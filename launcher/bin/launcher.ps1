@@ -1,991 +1,16 @@
 [CmdletBinding()]
 param(
-    [string]$RepoDir = "",
-    [string]$OutDir = "",
-    [switch]$Build,
-    [switch]$Full,
-    [switch]$Clean,
-    [switch]$Zip,
-    [switch]$NoPause
-)
-
-$ErrorActionPreference = "Stop"
-
-$scriptRoot = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
-$workspaceRoot = $scriptRoot
-if (-not (Test-Path -LiteralPath (Join-Path $workspaceRoot "ButterCreme-FullNative") -PathType Container)) {
-    $parentDir = Split-Path -Parent $scriptRoot
-    if ($parentDir -and (Test-Path -LiteralPath (Join-Path $parentDir "ButterCreme-FullNative") -PathType Container)) {
-        $workspaceRoot = $parentDir
-    }
-}
-if ([string]::IsNullOrWhiteSpace($RepoDir)) { $RepoDir = Join-Path $workspaceRoot "ButterCreme-FullNative" }
-if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = Join-Path $workspaceRoot "ButterCreme-FullNative-Release" }
-
-function Resolve-FullPath([string]$PathValue) {
-    return [System.IO.Path]::GetFullPath($PathValue).TrimEnd('\', '/')
-}
-
-function Write-Utf8File([string]$Path, [string]$Content, [switch]$CrLf) {
-    $text = $Content
-    if ($CrLf) {
-        $text = $text -replace "`r`n", "`n"
-        $text = $text -replace "`r", "`n"
-        $text = $text -replace "`n", "`r`n"
-    }
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllText($Path, $text, $utf8NoBom)
-}
-
-function Sync-DirectoryReal([string]$Source, [string]$Dest) {
-    if (-not (Test-Path -LiteralPath $Source -PathType Container)) {
-        return $false
-    }
-    if (Test-Path -LiteralPath $Dest) {
-        Remove-Item -LiteralPath $Dest -Recurse -Force
-    }
-    New-Item -ItemType Directory -Path $Dest -Force | Out-Null
-    $srcResolved = (Get-Item -LiteralPath $Source).FullName
-    Copy-Item -Path (Join-Path $srcResolved "*") -Destination $Dest -Recurse -Force
-    return $true
-}
-
-function Find-WindowsKitDll([string]$DllName, [string]$ReleaseDir) {
-    $local = Join-Path $ReleaseDir $DllName
-    if (Test-Path -LiteralPath $local -PathType Leaf) {
-        return $local
-    }
-    $kitsRoot = "C:\Program Files (x86)\Windows Kits\10\bin"
-    if (Test-Path -LiteralPath $kitsRoot -PathType Container) {
-        $candidates = Get-ChildItem -LiteralPath $kitsRoot -Directory -ErrorAction SilentlyContinue |
-            Sort-Object Name -Descending |
-            ForEach-Object { Join-Path $_.FullName ("x64\" + $DllName) } |
-            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
-        $first = $candidates | Select-Object -First 1
-        if ($first) { return $first }
-    }
-    $dxcCmd = Get-Command dxc.exe -ErrorAction SilentlyContinue
-    if ($dxcCmd) {
-        $beside = Join-Path (Split-Path -Parent $dxcCmd.Source) $DllName
-        if (Test-Path -LiteralPath $beside -PathType Leaf) {
-            return $beside
-        }
-    }
-    return $null
-}
-
-function Find-VcRedistCrtDir {
-    $roots = @(
-        "C:\Program Files\Microsoft Visual Studio",
-        "C:\Program Files (x86)\Microsoft Visual Studio"
-    )
-    $crtDirs = New-Object System.Collections.Generic.List[object]
-    foreach ($vsRoot in $roots) {
-        if (-not (Test-Path -LiteralPath $vsRoot -PathType Container)) { continue }
-        $editions = Get-ChildItem -LiteralPath $vsRoot -Directory -ErrorAction SilentlyContinue |
-            ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Directory -ErrorAction SilentlyContinue }
-        foreach ($ed in $editions) {
-            $msvcRedist = Join-Path $ed.FullName "VC\Redist\MSVC"
-            if (-not (Test-Path -LiteralPath $msvcRedist -PathType Container)) { continue }
-            $vers = Get-ChildItem -LiteralPath $msvcRedist -Directory -ErrorAction SilentlyContinue |
-                Sort-Object Name -Descending
-            foreach ($ver in $vers) {
-                $x64 = Join-Path $ver.FullName "x64"
-                if (-not (Test-Path -LiteralPath $x64 -PathType Container)) { continue }
-                $crts = Get-ChildItem -LiteralPath $x64 -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue |
-                    Sort-Object Name -Descending
-                foreach ($c in $crts) {
-                    if (Test-Path -LiteralPath (Join-Path $c.FullName "vcruntime140.dll") -PathType Leaf) {
-                        $crtDirs.Add([PSCustomObject]@{ Ver = $ver.Name; Path = $c.FullName })
-                    }
-                }
-            }
-        }
-    }
-    $best = $crtDirs | Sort-Object Ver -Descending | Select-Object -First 1
-    if ($best) { return $best.Path }
-    return $null
-}
-
-function Get-FileVersionTag([string]$Path) {
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return "-" }
-    try {
-        $v = (Get-Item -LiteralPath $Path).VersionInfo.FileVersion
-        if ([string]::IsNullOrWhiteSpace($v)) { return "-" }
-        return ($v.Trim() -split ' ')[0]
-    } catch {
-        return "-"
-    }
-}
-
-$repoFull = Resolve-FullPath $RepoDir
-$outFull = Resolve-FullPath $OutDir
-$fallbackRepo = Resolve-FullPath (Join-Path $workspaceRoot "ButterCreme")
-$modeLabel = if ($Full) { "FULL Offline Bundle (includes D3D12/DXC/DLSS/FSR DLLs)" } else { "SLIM Release (~43 MB; launcher fetches SDK DLLs on demand)" }
-
-Write-Host "======================================================================" -ForegroundColor Cyan
-Write-Host "  ButterCreme FullNative - Release Packager" -ForegroundColor Cyan
-Write-Host "======================================================================" -ForegroundColor Cyan
-Write-Host "  Package Mode : $modeLabel"
-Write-Host "  Source Repo  : $repoFull"
-Write-Host "  Release Dir  : $outFull"
-Write-Host ""
-
-if (-not (Test-Path -LiteralPath $repoFull -PathType Container)) {
-    throw "ButterCreme-FullNative repo not found: $repoFull"
-}
-
-if ($outFull.Equals($repoFull, [System.StringComparison]::OrdinalIgnoreCase) -or
-    $outFull.StartsWith($repoFull + "\", [System.StringComparison]::OrdinalIgnoreCase)) {
-    throw "OutDir ($outFull) must be outside the ButterCreme-FullNative repo ($repoFull) so policy.rs permits data/ and cache/ inside it."
-}
-
-$releaseDir = Join-Path $repoFull "target\release"
-$fallbackReleaseDir = Join-Path $fallbackRepo "target\release"
-$larpExe = Join-Path $releaseDir "larp.exe"
-
-if ($Build -or -not (Test-Path -LiteralPath $larpExe -PathType Leaf)) {
-    Write-Host "[1/6] Building ButterCreme-FullNative (full fat-LTO: cargo build --release -p larp)..." -ForegroundColor Cyan
-    Push-Location -LiteralPath $repoFull
-    try {
-        & cargo build --release -p larp
-        if ($LASTEXITCODE -ne 0) {
-            throw "cargo build --release -p larp failed with exit code $LASTEXITCODE"
-        }
-    } finally {
-        Pop-Location
-    }
-} else {
-    Write-Host "[1/6] Using existing release binary: $larpExe" -ForegroundColor Cyan
-    $exeTime = (Get-Item -LiteralPath $larpExe).LastWriteTime
-    $newerSrc = @(Get-ChildItem -Path (Join-Path $repoFull "apps"), (Join-Path $repoFull "crates"), (Join-Path $repoFull "shaders") -Recurse -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.LastWriteTime -gt $exeTime })
-    if ($newerSrc.Count -gt 0) {
-        Write-Warning "$($newerSrc.Count) source/shader file(s) are newer than target\release\larp.exe. Re-run with -Build to rebuild before shipping!"
-    }
-}
-
-if (-not (Test-Path -LiteralPath $larpExe -PathType Leaf)) {
-    throw "Missing built executable: $larpExe"
-}
-
-$gitCommit = "unknown"
-$gitBranch = "fullnative"
-$prevEapGit = $ErrorActionPreference
-$ErrorActionPreference = "Continue"
-try {
-    $rev = & git -c safe.directory=* -C $repoFull rev-parse --short HEAD 2>$null
-    if ($LASTEXITCODE -eq 0 -and $rev) { $gitCommit = $rev.Trim() }
-    $br = & git -c safe.directory=* -C $repoFull rev-parse --abbrev-ref HEAD 2>$null
-    if ($LASTEXITCODE -eq 0 -and $br) { $gitBranch = $br.Trim() }
-} catch {} finally {
-    $ErrorActionPreference = $prevEapGit
-}
-
-if ($Clean -and (Test-Path -LiteralPath $outFull)) {
-    Write-Host "[2/6] Cleaning existing release folder (-Clean)..." -ForegroundColor Yellow
-    Remove-Item -LiteralPath $outFull -Recurse -Force
-} else {
-    Write-Host "[2/6] Preparing release folder layout (preserving data/cache/logs/mods if present)..." -ForegroundColor Cyan
-}
-
-$binDir = Join-Path $outFull "bin"
-$d3d12Dest = Join-Path $binDir "D3D12"
-$dlssDest = Join-Path $binDir "dlss"
-$fsrDest = Join-Path $binDir "fsr"
-$shaderDest = Join-Path $binDir "shader-replace"
-$scriptsDest = Join-Path $outFull "scripts"
-$dataDir = Join-Path $outFull "data"
-$cacheDir = Join-Path $outFull "cache"
-$logsDir = Join-Path $outFull "logs"
-$modsDir = Join-Path $outFull "mods"
-
-New-Item -ItemType Directory -Path $outFull, $binDir, $d3d12Dest, $dlssDest, $fsrDest, $scriptsDest, $dataDir, $cacheDir, $logsDir, $modsDir -Force | Out-Null
-
-# Remove any stale machine-specific shortcuts or personal user config so the folder is 100% portable when zipped
-foreach ($staleRootFile in @(
-    "ButterCreme FullNative Launcher.lnk",
-    "Launch-ButterCreme.bat",
-    "game-dir.txt",
-    "launcher-prefs.json"
-)) {
-    $sf = Join-Path $outFull $staleRootFile
-    if (Test-Path -LiteralPath $sf) { Remove-Item -LiteralPath $sf -Force }
-}
-
-# In SLIM mode, clear any previously bundled heavy SDK DLLs so the output stays slim (~43 MB)
-if (-not $Full) {
-    foreach ($cleanDir in @($d3d12Dest, $dlssDest, $fsrDest, (Join-Path $binDir "zrox"))) {
-        if (Test-Path -LiteralPath $cleanDir) {
-            Remove-Item -LiteralPath $cleanDir -Recurse -Force
-        }
-    }
-    New-Item -ItemType Directory -Path $d3d12Dest, $dlssDest, $fsrDest -Force | Out-Null
-    foreach ($cleanFile in @("dxcompiler.dll", "dxil.dll", "SDL3.dll")) {
-        $cf = Join-Path $binDir $cleanFile
-        if (Test-Path -LiteralPath $cf) { Remove-Item -LiteralPath $cf -Force }
-    }
-}
-
-Write-Host "[3/6] Gathering core executable, VC++ x64 CRT, and compiled replacement shaders..." -ForegroundColor Cyan
-
-# 3a. Main executable
-Copy-Item -LiteralPath $larpExe -Destination (Join-Path $binDir "larp.exe") -Force
-
-# 3b. Visual C++ x64 App-Local Runtime DLLs (~1.3 MB total - lets larp.exe boot on a fresh Windows PC with zero VC++ Redist install!)
-$vcRedistDir = Find-VcRedistCrtDir
-$vcRequired = @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")
-$vcExtras = @("msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll", "concrt140.dll")
-$vcCopied = New-Object System.Collections.Generic.List[string]
-foreach ($dll in ($vcRequired + $vcExtras)) {
-    $src = $null
-    if ($vcRedistDir) {
-        $cand = Join-Path $vcRedistDir $dll
-        if (Test-Path -LiteralPath $cand -PathType Leaf) { $src = $cand }
-    }
-    if (-not $src) {
-        $sys = Join-Path $env:SystemRoot ("System32\" + $dll)
-        if (Test-Path -LiteralPath $sys -PathType Leaf) { $src = $sys }
-    }
-    if ($src) {
-        Copy-Item -LiteralPath $src -Destination (Join-Path $binDir $dll) -Force
-        $vcCopied.Add($dll)
-    } elseif ($vcRequired -contains $dll) {
-        throw "Missing required Visual C++ runtime DLL: $dll"
-    }
-}
-$vcSourceLabel = if ($vcRedistDir) { $vcRedistDir } else { "$env:SystemRoot\System32" }
-Write-Host "  + VC++ x64 CRT    <- $vcSourceLabel ($($vcCopied.Count) DLLs, ~1.3 MB)" -ForegroundColor Gray
-
-# 3c. Compiled replacement shaders (built from this repo's HLSL; ~0.5 MB)
-$shaderSrc = Join-Path $repoFull "target\shader-replace"
-if (-not (Test-Path -LiteralPath $shaderSrc -PathType Container)) {
-    $shaderSrc = Join-Path $releaseDir "shader-replace"
-}
-if (-not (Sync-DirectoryReal $shaderSrc $shaderDest)) {
-    throw "Missing compiled replacement shaders at $shaderSrc (build ButterCreme-FullNative first)."
-}
-$dxilCount = @(Get-ChildItem -LiteralPath $shaderDest -Recurse -Filter "*.dxil" -File).Count
-if ($dxilCount -eq 0) {
-    throw "No .dxil replacement shaders found inside $shaderDest"
-}
-Write-Host "  + shader-replace  <- $shaderSrc ($dxilCount .dxil shaders)" -ForegroundColor Gray
-
-# 3d. Heavy third-party SDK DLLs (only pre-bundled when -Full is passed; otherwise downloaded on demand by launcher)
-if ($Full) {
-    Write-Host "  (-Full mode: bundling D3D12 Agility SDK, DXC Optimizer, DLSS, and FSR locally...)" -ForegroundColor Yellow
-
-    $d3d12Src = Join-Path $releaseDir "D3D12"
-    if (-not (Test-Path -LiteralPath (Join-Path $d3d12Src "D3D12Core.dll") -PathType Leaf)) {
-        $d3d12Src = Join-Path $fallbackReleaseDir "D3D12"
-    }
-    if (-not (Test-Path -LiteralPath (Join-Path $d3d12Src "D3D12Core.dll") -PathType Leaf)) {
-        throw "Missing D3D12 Agility SDK (D3D12\D3D12Core.dll)."
-    }
-    [void](Sync-DirectoryReal $d3d12Src $d3d12Dest)
-
-    $dxcDll = Find-WindowsKitDll "dxcompiler.dll" $releaseDir
-    if (-not $dxcDll) {
-        throw "Could not find x64 dxcompiler.dll."
-    }
-    Copy-Item -LiteralPath $dxcDll -Destination (Join-Path $binDir "dxcompiler.dll") -Force
-    $dxilDll = Find-WindowsKitDll "dxil.dll" $releaseDir
-    if ($dxilDll) {
-        Copy-Item -LiteralPath $dxilDll -Destination (Join-Path $binDir "dxil.dll") -Force
-    }
-
-    $fsrSrc = Join-Path $releaseDir "fsr"
-    if (-not (Test-Path -LiteralPath (Join-Path $fsrSrc "amd_fidelityfx_loader_dx12.dll") -PathType Leaf)) {
-        $fsrSrc = Join-Path $fallbackReleaseDir "fsr"
-    }
-    if (-not (Sync-DirectoryReal $fsrSrc $fsrDest)) {
-        throw "Missing AMD FidelityFX (fsr\) DLLs at $fsrSrc"
-    }
-
-    if (Test-Path -LiteralPath $dlssDest) { Remove-Item -LiteralPath $dlssDest -Recurse -Force }
-    New-Item -ItemType Directory -Path $dlssDest -Force | Out-Null
-    foreach ($searchDir in @($releaseDir, (Join-Path $releaseDir "dlss"), $fallbackReleaseDir, (Join-Path $fallbackReleaseDir "dlss"))) {
-        if (-not (Test-Path -LiteralPath $searchDir -PathType Container)) { continue }
-        foreach ($pattern in @("nvngx_*.dll", "sl.*.dll")) {
-            Get-ChildItem -LiteralPath $searchDir -Filter $pattern -File -ErrorAction SilentlyContinue | ForEach-Object {
-                $dstFile = Join-Path $dlssDest $_.Name
-                if (-not (Test-Path -LiteralPath $dstFile -PathType Leaf)) {
-                    Copy-Item -LiteralPath $_.FullName -Destination $dstFile -Force
-                }
-            }
-        }
-    }
-
-    $zroxSrc = Join-Path $releaseDir "zrox\zrox_bench.dll"
-    if (Test-Path -LiteralPath $zroxSrc -PathType Leaf) {
-        $zroxDest = Join-Path $binDir "zrox"
-        New-Item -ItemType Directory -Path $zroxDest -Force | Out-Null
-        Copy-Item -LiteralPath $zroxSrc -Destination (Join-Path $zroxDest "zrox_bench.dll") -Force
-    }
-    foreach ($sdlCand in @((Join-Path $releaseDir "SDL3.dll"), (Join-Path $fallbackReleaseDir "SDL3.dll"))) {
-        if (Test-Path -LiteralPath $sdlCand -PathType Leaf) {
-            Copy-Item -LiteralPath $sdlCand -Destination (Join-Path $binDir "SDL3.dll") -Force
-            break
-        }
-    }
-} else {
-    Write-Host "  + Slim mode: skipping ~184 MB of third-party SDK DLLs (D3D12, DXC, DLSS, FSR)." -ForegroundColor Green
-    Write-Host "    The launcher detects missing DLLs and lets users Check Again or Download from official public sources." -ForegroundColor Gray
-}
-
-# 3e. Helper scripts, docs, licenses (sanitized so zero dev-machine paths ever enter the release)
-$nvScriptSrc = Join-Path $repoFull "scripts\fix-nvidia-shader-heap.ps1"
-if (Test-Path -LiteralPath $nvScriptSrc -PathType Leaf) {
-    $nvText = [System.IO.File]::ReadAllText($nvScriptSrc)
-    $nvText = [regex]::Replace(
-        $nvText,
-        'function Find-LarpExe\s*\{[\s\S]*?\r?\n\}',
-        @"
-function Find-LarpExe {
-    `$c = Join-Path `$RepoRoot 'bin\larp.exe'
-    if (Test-Path -LiteralPath `$c -PathType Leaf) { return `$c }
-    return `$null
-}
-"@
-    )
-    Write-Utf8File -Path (Join-Path $scriptsDest "fix-nvidia-shader-heap.ps1") -Content $nvText
-}
-$fixNvCmdSrc = Join-Path $repoFull "Fix-NvidiaShaderHeap.cmd"
-if (Test-Path -LiteralPath $fixNvCmdSrc -PathType Leaf) {
-    Copy-Item -LiteralPath $fixNvCmdSrc -Destination (Join-Path $outFull "Fix-NvidiaShaderHeap.cmd") -Force
-}
-$controlsEx = Join-Path $repoFull "docs\controls.example.ini"
-if (Test-Path -LiteralPath $controlsEx -PathType Leaf) {
-    Copy-Item -LiteralPath $controlsEx -Destination (Join-Path $outFull "controls.example.ini") -Force
-}
-foreach ($docFile in @("LICENSE", "NOTICE-ZROX.md")) {
-    $srcDoc = Join-Path $repoFull $docFile
-    if (Test-Path -LiteralPath $srcDoc -PathType Leaf) {
-        Copy-Item -LiteralPath $srcDoc -Destination (Join-Path $outFull $docFile) -Force
-    }
-}
-
-# ==============================================================================
-# [4/6] Generate Launcher Suite + Official Public DLL Downloader
-# ==============================================================================
-Write-Host "[4/6] Generating Launcher GUI, Preset Runner, and Official Public DLL Downloader..." -ForegroundColor Cyan
-
-$packagedAt = Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"
-$modeTag = if ($Full) { "Full" } else { "Slim" }
-Write-Utf8File -Path (Join-Path $binDir "version.txt") -Content "$gitCommit|$gitBranch|$packagedAt|$modeTag"
-
-# --- bin\get-dlls.ps1 ---
-$getDllsPs1 = @'
-[CmdletBinding()]
-param(
-    [string[]]$Packs = @("auto"),
-    [switch]$Force,
-    [switch]$NoPause
-)
-
-$ErrorActionPreference = "Stop"
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-
-$binDir = $PSScriptRoot
-$d3d12Dir = Join-Path $binDir "D3D12"
-$dlssDir = Join-Path $binDir "dlss"
-$fsrDir = Join-Path $binDir "fsr"
-New-Item -ItemType Directory -Path $d3d12Dir, $dlssDir, $fsrDir -Force | Out-Null
-
-function Test-IsNvidiaGpu {
-    $smi = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
-    if (-not $smi) {
-        $fb = Join-Path $env:SystemRoot "System32\nvidia-smi.exe"
-        if (Test-Path -LiteralPath $fb -PathType Leaf) { $smi = $fb }
-    }
-    if ($smi) {
-        try {
-            $exe = if ($smi -is [string]) { $smi } else { $smi.Source }
-            $raw = & $exe --query-gpu=name --format=csv,noheader 2>$null
-            if ($LASTEXITCODE -eq 0 -and $raw) { return $true }
-        } catch {}
-    }
-    try {
-        $regPath = "HKLM:\SYSTEM\ControlSet001\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*"
-        $hit = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue | Where-Object { $_.DriverDesc -match 'NVIDIA' } | Select-Object -First 1
-        if ($hit) { return $true }
-    } catch {}
-    return $false
-}
-
-function Test-FileMagic([string]$Path, [string]$ExpectedTwoChars) {
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
-    $len = (Get-Item -LiteralPath $Path).Length
-    if ($len -lt 1024) { return $false }
-    $fs = [System.IO.File]::OpenRead($Path)
-    try {
-        $b0 = $fs.ReadByte()
-        $b1 = $fs.ReadByte()
-        $got = [char]$b0 + [char]$b1
-        return ($got -eq $ExpectedTwoChars)
-    } finally {
-        $fs.Dispose()
-    }
-}
-
-function Invoke-StreamDownload([string]$Url, [string]$DestPath, [string]$Label, [string]$ExpectedMagic) {
-    $partPath = $DestPath + ".part"
-    if (Test-Path -LiteralPath $partPath) { Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue }
-
-    Write-Host ("  -> Downloading {0}" -f $Label) -ForegroundColor Cyan
-    Write-Host ("     Source: {0}" -f $Url) -ForegroundColor DarkGray
-
-    $req = [System.Net.HttpWebRequest]::Create($Url)
-    $req.Method = "GET"
-    $req.UserAgent = "ButterCreme-FullNative-Launcher/1.0"
-    $req.AllowAutoRedirect = $true
-    $req.Timeout = 30000
-    $req.ReadWriteTimeout = 60000
-
-    $resp = $null
-    $inStream = $null
-    $outStream = $null
-    try {
-        $resp = $req.GetResponse()
-        $totalBytes = $resp.ContentLength
-        $inStream = $resp.GetResponseStream()
-        $outStream = [System.IO.File]::Create($partPath)
-
-        $buf = New-Object byte[] 131072
-        [long]$received = 0
-        $lastReport = [Environment]::TickCount
-
-        while ($true) {
-            $n = $inStream.Read($buf, 0, $buf.Length)
-            if ($n -le 0) { break }
-            $outStream.Write($buf, 0, $n)
-            $received += $n
-
-            $now = [Environment]::TickCount
-            if (($now - $lastReport) -ge 400) {
-                $lastReport = $now
-                $recMb = [math]::Round($received / 1MB, 1)
-                if ($totalBytes -gt 0) {
-                    $totMb = [math]::Round($totalBytes / 1MB, 1)
-                    $pct = [math]::Min(100, [math]::Floor(($received * 100.0) / $totalBytes))
-                    Write-Host ("`r     Progress: {0,5:N1} / {1:N1} MB ({2,3}%)" -f $recMb, $totMb, $pct) -NoNewline -ForegroundColor Gray
-                } else {
-                    Write-Host ("`r     Progress: {0,5:N1} MB..." -f $recMb) -NoNewline -ForegroundColor Gray
-                }
-            }
-        }
-        $outStream.Flush()
-        $outStream.Dispose()
-        $outStream = $null
-
-        $finalMb = [math]::Round($received / 1MB, 2)
-        Write-Host ("`r     Downloaded: {0:N2} MB (100%)          " -f $finalMb) -ForegroundColor Green
-
-        if ($ExpectedMagic -and -not (Test-FileMagic $partPath $ExpectedMagic)) {
-            throw "Downloaded file failed integrity header check (expected '$ExpectedMagic') from $Url"
-        }
-
-        if (Test-Path -LiteralPath $DestPath) { Remove-Item -LiteralPath $DestPath -Force }
-        Move-Item -LiteralPath $partPath -Destination $DestPath -Force
-    } catch {
-        if ($outStream) { $outStream.Dispose(); $outStream = $null }
-        if (Test-Path -LiteralPath $partPath) { Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue }
-        throw
-    } finally {
-        if ($outStream) { $outStream.Dispose() }
-        if ($inStream) { $inStream.Dispose() }
-        if ($resp) { $resp.Close() }
-    }
-}
-
-function Extract-ZipEntries([string]$ZipPath, [hashtable]$FileMap) {
-    $zip = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
-    try {
-        foreach ($entry in $zip.Entries) {
-            $norm = $entry.FullName.Replace('\', '/')
-            foreach ($suffix in $FileMap.Keys) {
-                if ($norm.EndsWith($suffix, [System.StringComparison]::OrdinalIgnoreCase)) {
-                    $dst = $FileMap[$suffix]
-                    $parent = Split-Path -Parent $dst
-                    if ($parent -and -not (Test-Path -LiteralPath $parent)) {
-                        New-Item -ItemType Directory -Path $parent -Force | Out-Null
-                    }
-                    $tmpDst = $dst + ".extract"
-                    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmpDst, $true)
-                    if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force }
-                    Move-Item -LiteralPath $tmpDst -Destination $dst -Force
-                    $szMb = [math]::Round((Get-Item -LiteralPath $dst).Length / 1MB, 2)
-                    Write-Host ("     Extracted -> {0} ({1:N2} MB)" -f $dst, $szMb) -ForegroundColor Green
-                }
-            }
-        }
-    } finally {
-        $zip.Dispose()
-    }
-}
-
-function Get-LatestDxcZipUrl {
-    $fallback = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip"
-    try {
-        $ua = @{ "User-Agent" = "ButterCreme-FullNative-Launcher/1.0" }
-        $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/microsoft/DirectXShaderCompiler/releases/latest" -Headers $ua -TimeoutSec 10
-        $asset = $rel.assets | Where-Object { $_.name -match '^dxc_.*\.zip$' } | Select-Object -First 1
-        if ($asset -and $asset.browser_download_url) {
-            return $asset.browser_download_url
-        }
-    } catch {
-        # Fallback cleanly if GitHub API is rate-limited
-    }
-    return $fallback
-}
-
-# Expand comma-separated or shortcut pack arguments
-$requested = New-Object System.Collections.Generic.List[string]
-foreach ($p in $Packs) {
-    foreach ($tok in ($p -split ',')) {
-        $t = $tok.Trim().ToLowerInvariant()
-        if ($t) { $requested.Add($t) }
-    }
-}
-
-$resolved = New-Object System.Collections.Generic.List[string]
-if ($requested.Contains("all")) {
-    foreach ($x in @("d3d12", "dxc", "dlss", "fsr")) { $resolved.Add($x) }
-} elseif ($requested.Contains("auto") -or $requested.Count -eq 0) {
-    $resolved.Add("d3d12")
-    $resolved.Add("dxc")
-    if (Test-IsNvidiaGpu) {
-        $resolved.Add("dlss")
-    } else {
-        $resolved.Add("fsr")
-    }
-} else {
-    foreach ($x in $requested) {
-        if ($x -in @("d3d12", "dxc", "dlss", "fsr") -and -not $resolved.Contains($x)) {
-            $resolved.Add($x)
-        }
-    }
-}
-
-try { $Host.UI.RawUI.WindowTitle = "ButterCreme FullNative - Official Runtime DLL Downloader" } catch {}
-
-Write-Host "======================================================================" -ForegroundColor Cyan
-Write-Host "  ButterCreme FullNative - Official Public Runtime DLL Downloader" -ForegroundColor Cyan
-Write-Host "======================================================================" -ForegroundColor Cyan
-Write-Host ("  Target bin\ : " + $binDir)
-Write-Host ("  Packs       : " + ($resolved -join ", "))
-Write-Host ""
-
-$tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-dlls-" + [Guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
-
-$errors = New-Object System.Collections.Generic.List[string]
-try {
-    foreach ($pack in $resolved) {
-        switch ($pack) {
-            "d3d12" {
-                $coreOut = Join-Path $d3d12Dir "D3D12Core.dll"
-                if (-not $Force -and (Test-FileMagic $coreOut "MZ")) {
-                    Write-Host "[SKIP] D3D12 Agility SDK already present." -ForegroundColor DarkGray
-                    continue
-                }
-                Write-Host "[1] Microsoft D3D12 Agility SDK 1.620.2 (Official NuGet.org)" -ForegroundColor Yellow
-                try {
-                    $nupkg = Join-Path $tempDir "microsoft.direct3d.d3d12.1.620.2.nupkg"
-                    Invoke-StreamDownload `
-                        -Url "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg" `
-                        -DestPath $nupkg `
-                        -Label "Microsoft.Direct3D.D3D12 1.620.2 (.nupkg)" `
-                        -ExpectedMagic "PK"
-                    Extract-ZipEntries -ZipPath $nupkg -FileMap @{
-                        "build/native/bin/x64/D3D12Core.dll"      = (Join-Path $d3d12Dir "D3D12Core.dll")
-                        "build/native/bin/x64/d3d12SDKLayers.dll" = (Join-Path $d3d12Dir "d3d12SDKLayers.dll")
-                        "LICENSE.txt"                             = (Join-Path $d3d12Dir "microsoft-d3d12-license.txt")
-                    }
-                    if (-not (Test-FileMagic $coreOut "MZ")) {
-                        throw "D3D12Core.dll was not extracted cleanly."
-                    }
-                } catch {
-                    $errors.Add("D3D12 Agility SDK: $($_.Exception.Message)")
-                    Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
-                }
-                Write-Host ""
-            }
-
-            "dxc" {
-                $dxcOut = Join-Path $binDir "dxcompiler.dll"
-                if (-not $Force -and (Test-FileMagic $dxcOut "MZ")) {
-                    Write-Host "[SKIP] DXC Shader Optimizer (dxcompiler.dll) already present." -ForegroundColor DarkGray
-                    continue
-                }
-                Write-Host "[2] Microsoft DirectX Shader Compiler (Official GitHub Releases)" -ForegroundColor Yellow
-                try {
-                    $dxcUrl = Get-LatestDxcZipUrl
-                    $dxcZip = Join-Path $tempDir "dxc.zip"
-                    Invoke-StreamDownload `
-                        -Url $dxcUrl `
-                        -DestPath $dxcZip `
-                        -Label "DirectXShaderCompiler (x64 dxcompiler.dll + dxil.dll)" `
-                        -ExpectedMagic "PK"
-                    Extract-ZipEntries -ZipPath $dxcZip -FileMap @{
-                        "bin/x64/dxcompiler.dll" = (Join-Path $binDir "dxcompiler.dll")
-                        "bin/x64/dxil.dll"       = (Join-Path $binDir "dxil.dll")
-                    }
-                    if (-not (Test-FileMagic $dxcOut "MZ")) {
-                        throw "dxcompiler.dll was not extracted cleanly."
-                    }
-                } catch {
-                    $errors.Add("DXC Optimizer: $($_.Exception.Message)")
-                    Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
-                }
-                Write-Host ""
-            }
-
-            "dlss" {
-                $dlssOut = Join-Path $dlssDir "nvngx_dlss.dll"
-                $dlssgOut = Join-Path $dlssDir "nvngx_dlssg.dll"
-                if (-not $Force -and (Test-FileMagic $dlssOut "MZ") -and (Test-FileMagic $dlssgOut "MZ")) {
-                    Write-Host "[SKIP] NVIDIA DLSS & Frame Gen already present." -ForegroundColor DarkGray
-                    continue
-                }
-                Write-Host "[3] NVIDIA DLSS Super Resolution & Frame Generation (Official NVIDIA/DLSS GitHub)" -ForegroundColor Yellow
-                try {
-                    if ($Force -or -not (Test-FileMagic $dlssOut "MZ")) {
-                        Invoke-StreamDownload `
-                            -Url "https://github.com/NVIDIA/DLSS/raw/main/lib/Windows_x86_64/rel/nvngx_dlss.dll" `
-                            -DestPath $dlssOut `
-                            -Label "nvngx_dlss.dll (DLSS Super Resolution)" `
-                            -ExpectedMagic "MZ"
-                    }
-                    if ($Force -or -not (Test-FileMagic $dlssgOut "MZ")) {
-                        Invoke-StreamDownload `
-                            -Url "https://github.com/NVIDIA/DLSS/raw/main/lib/Windows_x86_64/rel/nvngx_dlssg.dll" `
-                            -DestPath $dlssgOut `
-                            -Label "nvngx_dlssg.dll (DLSS Frame Generation)" `
-                            -ExpectedMagic "MZ"
-                    }
-                } catch {
-                    $errors.Add("NVIDIA DLSS: $($_.Exception.Message)")
-                    Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
-                }
-                Write-Host ""
-            }
-
-            "fsr" {
-                $fsrLoader = Join-Path $fsrDir "amd_fidelityfx_loader_dx12.dll"
-                $fsrUp = Join-Path $fsrDir "amd_fidelityfx_upscaler_dx12.dll"
-                $fsrFg = Join-Path $fsrDir "amd_fidelityfx_framegeneration_dx12.dll"
-                if (-not $Force -and (Test-FileMagic $fsrLoader "MZ") -and (Test-FileMagic $fsrUp "MZ") -and (Test-FileMagic $fsrFg "MZ")) {
-                    Write-Host "[SKIP] AMD FidelityFX FSR 3.1/4 already present." -ForegroundColor DarkGray
-                    continue
-                }
-                Write-Host "[4] AMD FidelityFX SDK Signed DX12 DLLs (Official GPUOpen GitHub)" -ForegroundColor Yellow
-                try {
-                    $base = "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/raw/main/Kits/FidelityFX/signedbin/"
-                    foreach ($item in @(
-                        @{ Name = "amd_fidelityfx_loader_dx12.dll"; Path = $fsrLoader },
-                        @{ Name = "amd_fidelityfx_upscaler_dx12.dll"; Path = $fsrUp },
-                        @{ Name = "amd_fidelityfx_framegeneration_dx12.dll"; Path = $fsrFg }
-                    )) {
-                        if ($Force -or -not (Test-FileMagic $item.Path "MZ")) {
-                            Invoke-StreamDownload `
-                                -Url ($base + $item.Name) `
-                                -DestPath $item.Path `
-                                -Label $item.Name `
-                                -ExpectedMagic "MZ"
-                        }
-                    }
-                } catch {
-                    $errors.Add("AMD FidelityFX FSR: $($_.Exception.Message)")
-                    Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
-                }
-                Write-Host ""
-            }
-        }
-    }
-} finally {
-    if (Test-Path -LiteralPath $tempDir) {
-        Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
-    }
-}
-
-Write-Host "======================================================================" -ForegroundColor Cyan
-if ($errors.Count -eq 0) {
-    Write-Host "  ALL REQUESTED RUNTIME DLLs DOWNLOADED & VERIFIED!" -ForegroundColor Green
-    Write-Host "======================================================================" -ForegroundColor Cyan
-    if (-not $NoPause) {
-        Start-Sleep -Milliseconds 900
-    }
-    exit 0
-} else {
-    Write-Host "  COMPLETED WITH $($errors.Count) ERROR(S):" -ForegroundColor Red
-    foreach ($e in $errors) { Write-Host ("    - " + $e) -ForegroundColor Red }
-    Write-Host "======================================================================" -ForegroundColor Cyan
-    if (-not $NoPause) {
-        Write-Host ""
-        Read-Host "Press Enter to close"
-    }
-    exit 1
-}
-'@
-Write-Utf8File -Path (Join-Path $binDir "get-dlls.ps1") -Content $getDllsPs1
-
-# --- bin\run-game.ps1 ---
-$runGamePs1 = @'
-[CmdletBinding()]
-param(
-    [Parameter(Mandatory = $true)]
-    [ValidateSet("maxfps", "seriesx", "maxsettings")]
-    [string]$Preset,
-
-    [Parameter(Mandatory = $true)]
-    [string]$GameDir,
-
-    [ValidateSet("precompile", "fast")]
-    [string]$PipelineMode = "precompile",
-
-    [int]$PerfOverlay = 1,
-    [switch]$SetHighPerfGpu,
-    [switch]$NoPauseOnError,
-
-    [Parameter(ValueFromRemainingArguments = $true)]
-    [string[]]$ExtraArgs
-)
-
-$ErrorActionPreference = "Continue"
-
-$binDir = $PSScriptRoot
-$rootDir = Split-Path -Parent $binDir
-$larpExe = Join-Path $binDir "larp.exe"
-$cleanGameDir = $GameDir.Trim().Trim('"').TrimEnd('\', '/')
-$gameExe = Join-Path $cleanGameDir "game_scarlett_master.exe"
-
-if (-not (Test-Path -LiteralPath $larpExe -PathType Leaf)) {
-    Write-Host "[ERROR] Missing executable: $larpExe" -ForegroundColor Red
-    if (-not $NoPauseOnError) { Read-Host "Press Enter to close" }
-    exit 1
-}
-
-if (-not (Test-Path -LiteralPath $gameExe -PathType Leaf)) {
-    Write-Host "[ERROR] Missing game executable: $gameExe" -ForegroundColor Red
-    Write-Host "        Point the launcher to your v1.0.2.1 game files folder containing game_scarlett_master.exe." -ForegroundColor Yellow
-    if (-not $NoPauseOnError) { Read-Host "Press Enter to close" }
-    exit 2
-}
-
-$d3d12Core = Join-Path $binDir "D3D12\D3D12Core.dll"
-if (-not (Test-Path -LiteralPath $d3d12Core -PathType Leaf)) {
-    Write-Host "[ERROR] Missing D3D12 Agility SDK: $d3d12Core" -ForegroundColor Red
-    Write-Host "        Use the launcher's 'Download DLLs...' button (or copy D3D12Core.dll into bin\D3D12\)." -ForegroundColor Yellow
-    if (-not $NoPauseOnError) { Read-Host "Press Enter to close" }
-    exit 1
-}
-
-if ($SetHighPerfGpu) {
-    try {
-        $regPath = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
-        if (-not (Test-Path -LiteralPath $regPath)) {
-            New-Item -Path $regPath -Force | Out-Null
-        }
-        $currentVal = (Get-ItemProperty -LiteralPath $regPath -Name $larpExe -ErrorAction SilentlyContinue).$larpExe
-        if ($currentVal -ne "GpuPreference=2;") {
-            Set-ItemProperty -LiteralPath $regPath -Name $larpExe -Value "GpuPreference=2;" -Type String
-        }
-    } catch {}
-}
-
-$dataDir = Join-Path $rootDir "data"
-$cacheDir = Join-Path $rootDir "cache"
-$logsDir = Join-Path $rootDir "logs"
-$modsDir = Join-Path $rootDir "mods"
-New-Item -ItemType Directory -Path $dataDir, $cacheDir, $logsDir, $modsDir -Force | Out-Null
-
-# Clear preset-specific and external path env vars first so dev/other-install env vars never leak in
-foreach ($varName in @(
-    "LARP_GAME_DIR",
-    "LARP_DATA_DIR",
-    "LARP_CACHE_DIR",
-    "LARP_SHADER_REPLACE",
-    "LARP_RESOLUTION",
-    "LARP_FRAME_RATE",
-    "LARP_UPSCALER",
-    "LARP_UPSCALER_SCALE",
-    "LARP_RAY_TRACING",
-    "LARP_TEXTURE_DETAIL",
-    "LARP_REFLEX",
-    "LARP_MAX_SETTINGS",
-    "LARP_FAST_PLAY",
-    "LARP_FAST_PLAY_BASE",
-    "LARP_FSR_PATH",
-    "LARP_DLSS_PATH",
-    "LARP_DXC_DLL",
-    "LARP_SDL_PATH",
-    "LARP_STREAMLINE_DIR",
-    "LARP_DITTOSR_PATH",
-    "LARP_BENCH",
-    "LARP_ZROX"
-)) {
-    [Environment]::SetEnvironmentVariable($varName, $null, "Process")
-}
-
-# Core portable runtime paths
-$env:LARP_GAME_DIR = $cleanGameDir
-$env:LARP_DATA_DIR = $dataDir
-$env:LARP_CACHE_DIR = $cacheDir
-$env:LARP_SHADER_REPLACE = Join-Path $binDir "shader-replace"
-
-$fsrDir = Join-Path $binDir "fsr"
-if (Test-Path -LiteralPath (Join-Path $fsrDir "amd_fidelityfx_loader_dx12.dll") -PathType Leaf) {
-    $env:LARP_FSR_PATH = $fsrDir
-}
-$dlssDir = Join-Path $binDir "dlss"
-if (Test-Path -LiteralPath (Join-Path $dlssDir "nvngx_dlss.dll") -PathType Leaf) {
-    $env:LARP_DLSS_PATH = $dlssDir
-}
-$dxcPath = Join-Path $binDir "dxcompiler.dll"
-if (Test-Path -LiteralPath $dxcPath -PathType Leaf) {
-    $env:LARP_DXC_DLL = $dxcPath
-}
-$env:LARP_PERF_OVERLAY = if ($PerfOverlay -ne 0) { "1" } else { "0" }
-
-$pipelineSummary = "Pre-compile at boot (Recommended)"
-if ($PipelineMode -eq "fast") {
-    $env:LARP_FAST_PLAY = "1"
-    $env:LARP_FAST_PLAY_BASE = "512"
-    $pipelineSummary = "Fast Mode (LARP_FAST_PLAY=1, base=512) - faster boot, stutters while compiling"
-}
-
-$consoleArg = "series-x"
-$presetTitle = ""
-$presetSummary = ""
-
-switch ($Preset) {
-    "maxfps" {
-        $consoleArg = "series-s"
-        $env:LARP_RESOLUTION = "1280x720"
-        $env:LARP_FRAME_RATE = "144"
-        $env:LARP_UPSCALER_SCALE = "0.333"
-        $env:LARP_REFLEX = "off"
-        $presetTitle = "Max FPS (Series S / 720p Ultra-Performance)"
-        $presetSummary = "--console series-s | 1280x720 | scale=0.333 (DLSS/FSR) | 144 FPS cap | Reflex=off"
-    }
-    "seriesx" {
-        $consoleArg = "series-x"
-        $presetTitle = "Standard Series X"
-        $presetSummary = "--console series-x | Standard Series X console defaults | Auto DLSS / FSR"
-    }
-    "maxsettings" {
-        $consoleArg = "series-x"
-        $env:LARP_RESOLUTION = "3840x2160"
-        $env:LARP_UPSCALER_SCALE = "0.6667"
-        $env:LARP_RAY_TRACING = "full"
-        $env:LARP_TEXTURE_DETAIL = "full"
-        $env:LARP_MAX_SETTINGS = "1"
-        $env:LARP_FRAME_RATE = "144"
-        $env:LARP_REFLEX = "off"
-        $presetTitle = "Max Settings (1440p Upscaled to 4K / Full RT / Ultra Everything)"
-        $presetSummary = "--console series-x | 3840x2160 output (2560x1440 render, scale=0.6667 Quality DLSS/FSR) | RT=full | MaxSettings=1 | 144 FPS cap"
-    }
-}
-
-$ts = Get-Date -Format "yyyyMMdd-HHmmss"
-$logFile = Join-Path $logsDir ("buttercreme-" + $Preset + "-" + $ts + ".log")
-
-try {
-    $Host.UI.RawUI.WindowTitle = "ButterCreme FullNative - $presetTitle"
-} catch {}
-
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-$writer = New-Object System.IO.StreamWriter($logFile, $false, $utf8NoBom)
-$writer.AutoFlush = $true
-
-function Write-Both([string]$Line, [ConsoleColor]$Color = [ConsoleColor]::Gray) {
-    Write-Host $Line -ForegroundColor $Color
-    $writer.WriteLine($Line)
-}
-
-Write-Both "======================================================================" Cyan
-Write-Both ("  ButterCreme FullNative | " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz")) Cyan
-Write-Both "======================================================================" Cyan
-Write-Both ("  Preset : " + $presetTitle) White
-Write-Both ("  Mode   : " + $presetSummary) Gray
-Write-Both ("  Shaders: " + $pipelineSummary) $(if ($PipelineMode -eq "fast") { [ConsoleColor]::Yellow } else { [ConsoleColor]::Gray })
-Write-Both ("  Game   : " + $gameExe) Gray
-Write-Both ("  Data   : " + $dataDir) Gray
-Write-Both ("  Cache  : " + $cacheDir) Gray
-Write-Both ("  Log    : " + $logFile) Gray
-Write-Both "  Keys   : F9 = Perf Overlay | F10 = Settings Menu | F7 = First Person" Yellow
-if ($PipelineMode -eq "fast") {
-    Write-Both "  Note   : Fast Mode active - boots faster, but expect stutters as shaders compile in-game." Yellow
-} else {
-    Write-Both "  Note   : On first launch, wait for the top shader compilation bar to reach 100%." Yellow
-}
-Write-Both "======================================================================" Cyan
-Write-Both "" Gray
-
-$exitCode = 0
-try {
-    $runArgs = @("run", $gameExe, "--execute", "--console", $consoleArg)
-    if ($ExtraArgs) {
-        $runArgs += $ExtraArgs
-    }
-
-    & $larpExe @runArgs 2>&1 | ForEach-Object {
-        $line = if ($null -eq $_) { "" } else { $_.ToString() }
-        [Console]::Out.WriteLine($line)
-        $writer.WriteLine($line)
-    }
-    $exitCode = $LASTEXITCODE
-} finally {
-    $writer.Flush()
-    $writer.Dispose()
-}
-
-Write-Host ""
-Write-Host "Session log saved to: $logFile" -ForegroundColor Cyan
-
-if ($exitCode -ne 0) {
-    Write-Host ""
-    Write-Host "ButterCreme FullNative exited with code $exitCode." -ForegroundColor Red
-    switch ($exitCode) {
-        -2005270523 {
-            Write-Host "  HINT (0x887A0005 GPU Device Removed):" -ForegroundColor Yellow
-            Write-Host "    - NVIDIA GPU: Click 'Fix NVIDIA Shader Heap' in the launcher (or run Fix-NvidiaShaderHeap.cmd as Administrator)." -ForegroundColor Yellow
-            Write-Host "    - 8-12 GB VRAM GPU: Try the 'Max FPS' preset or lower Ray Tracing in F10." -ForegroundColor Yellow
-        }
-        -1073740791 {
-            Write-Host "  HINT (WaterTarget / Wrong GPU or Out of VRAM):" -ForegroundColor Yellow
-            Write-Host "    - On laptops/iGPU systems, verify Windows Graphics Settings -> High Performance for bin\larp.exe." -ForegroundColor Yellow
-            Write-Host "    - Try the 'Max FPS' preset if VRAM is under 12 GB." -ForegroundColor Yellow
-        }
-        -2147483645 {
-            Write-Host "  HINT (Missing Asset / Title Assert):" -ForegroundColor Yellow
-            Write-Host "    - Verify '<game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf' exists (34,411,776 bytes)." -ForegroundColor Yellow
-        }
-    }
-    if (-not $NoPauseOnError) {
-        Write-Host ""
-        Read-Host "Press Enter to close"
-    }
-}
-
-exit $exitCode
-'@
-Write-Utf8File -Path (Join-Path $binDir "run-game.ps1") -Content $runGamePs1
-
-# --- bin\launcher.ps1 ---
-$launcherPs1 = @'
-[CmdletBinding()]
-param(
     [ValidateSet("", "maxfps", "seriesx", "maxsettings")]
     [string]$Preset = "",
     [ValidateSet("", "precompile", "fast")]
     [string]$PipelineMode = "",
+    [ValidateSet("release", "diag")]
+    [string]$Channel = "release",
     [string]$GameDir = "",
     [switch]$Text,
     [switch]$NoLaunch,
-    [switch]$SelfTest
+    [switch]$SelfTest,
+    [string]$CaptureDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -993,13 +18,94 @@ $ErrorActionPreference = "Stop"
 $binDir = $PSScriptRoot
 $rootDir = Split-Path -Parent $binDir
 $larpExe = Join-Path $binDir "larp.exe"
+$larpDiagExe = Join-Path $binDir "larp-diag.exe"
 $runGameScript = Join-Path $binDir "run-game.ps1"
 $getDllsScript = Join-Path $binDir "get-dlls.ps1"
+$getBuildScript = Join-Path $binDir "get-build.ps1"
+$configFile = Join-Path $binDir "launcher-config.json"
+$installedFile = Join-Path $binDir "installed-builds.json"
 $gameDirFile = Join-Path $rootDir "game-dir.txt"
 $prefsFile = Join-Path $rootDir "launcher-prefs.json"
 $versionFile = Join-Path $binDir "version.txt"
 
-$buildCommit = "FullNative"
+function Load-LauncherConfig {
+    $c = [PSCustomObject]@{
+        launcherVersion     = "2.0.0"
+        gameRepo            = "edwardteach247/ButterCream"
+        launcherRepo        = ""
+        launcherManifestUrl = ""
+    }
+    if (Test-Path -LiteralPath $configFile -PathType Leaf) {
+        try {
+            $parsed = Get-Content -LiteralPath $configFile -Raw | ConvertFrom-Json
+            if ($parsed.launcherVersion) { $c.launcherVersion = [string]$parsed.launcherVersion }
+            if ($parsed.gameRepo) { $c.gameRepo = [string]$parsed.gameRepo }
+            if ($null -ne $parsed.launcherRepo) { $c.launcherRepo = [string]$parsed.launcherRepo }
+            if ($null -ne $parsed.launcherManifestUrl) { $c.launcherManifestUrl = [string]$parsed.launcherManifestUrl }
+        } catch {}
+    }
+    return $c
+}
+
+function Save-LauncherConfig($CfgObj) {
+    try {
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($configFile, ($CfgObj | ConvertTo-Json -Depth 4), $utf8NoBom)
+    } catch {}
+}
+
+$script:launcherCfg = Load-LauncherConfig
+
+function Get-InstalledBuildState {
+    $hasNormal = Test-Path -LiteralPath $larpExe -PathType Leaf
+    $hasDiag = Test-Path -LiteralPath $larpDiagExe -PathType Leaf
+    $hasProfiler = Test-Path -LiteralPath (Join-Path $rootDir "scripts\profile\buttercreme-profile.ps1") -PathType Leaf
+
+    $relMeta = $null
+    $diagMeta = $null
+    if (Test-Path -LiteralPath $installedFile -PathType Leaf) {
+        try {
+            $ib = Get-Content -LiteralPath $installedFile -Raw | ConvertFrom-Json
+            $relMeta = $ib.release
+            $diagMeta = $ib.diag
+        } catch {}
+    }
+
+    $normalLabel = "Not installed"
+    if ($hasNormal) {
+        if ($relMeta -and $relMeta.tag) {
+            $cPart = if ($relMeta.commit) { " ($($relMeta.commit))" } else { "" }
+            $normalLabel = "$($relMeta.tag)$cPart"
+        } elseif (Test-Path -LiteralPath $versionFile -PathType Leaf) {
+            $vp = ((Get-Content -LiteralPath $versionFile -TotalCount 1 -ErrorAction SilentlyContinue) -split '\|')
+            $normalLabel = if ($vp.Count -ge 1 -and $vp[0]) { "local ($($vp[0].Trim()))" } else { "Installed (local)" }
+        } else {
+            $normalLabel = "Installed (local)"
+        }
+    }
+
+    $diagLabel = "Not installed"
+    if ($hasDiag) {
+        if ($diagMeta -and $diagMeta.tag) {
+            $cPart = if ($diagMeta.commit) { " ($($diagMeta.commit))" } else { "" }
+            $diagLabel = "$($diagMeta.tag)$cPart"
+        } else {
+            $diagLabel = "Installed (local)"
+        }
+    }
+
+    return [PSCustomObject]@{
+        HasNormal   = $hasNormal
+        HasDiag     = $hasDiag
+        HasProfiler = $hasProfiler
+        NormalMeta  = $relMeta
+        DiagMeta    = $diagMeta
+        NormalLabel = $normalLabel
+        DiagLabel   = $diagLabel
+    }
+}
+
+$buildCommit = "v" + $script:launcherCfg.launcherVersion
 if (Test-Path -LiteralPath $versionFile -PathType Leaf) {
     $vParts = ((Get-Content -LiteralPath $versionFile -TotalCount 1 -ErrorAction SilentlyContinue) -split '\|')
     if ($vParts.Count -ge 1 -and -not [string]::IsNullOrWhiteSpace($vParts[0])) {
@@ -1083,10 +189,11 @@ function Save-GameDir([string]$PathValue) {
 
 function Load-Prefs {
     $defaults = [PSCustomObject]@{
-        preset         = "seriesx"
-        pipelineMode   = "precompile"
-        perfOverlay    = $true
-        setHighPerfGpu = $true
+        preset             = "seriesx"
+        pipelineMode       = "precompile"
+        perfOverlay        = $true
+        setHighPerfGpu     = $true
+        localReleaseSource = ""
     }
     if (Test-Path -LiteralPath $prefsFile -PathType Leaf) {
         try {
@@ -1095,22 +202,26 @@ function Load-Prefs {
             if ($parsed.pipelineMode -in @("precompile", "fast")) { $defaults.pipelineMode = $parsed.pipelineMode }
             if ($null -ne $parsed.perfOverlay) { $defaults.perfOverlay = [bool]$parsed.perfOverlay }
             if ($null -ne $parsed.setHighPerfGpu) { $defaults.setHighPerfGpu = [bool]$parsed.setHighPerfGpu }
+            if ($null -ne $parsed.localReleaseSource) { $defaults.localReleaseSource = [string]$parsed.localReleaseSource }
         } catch {}
     }
     return $defaults
 }
 
-function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [bool]$PerfOverlay, [bool]$SetHighPerfGpu) {
+function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [bool]$PerfOverlay, [bool]$SetHighPerfGpu, [string]$LocalReleaseSource = $null) {
     try {
+        $curLocal = if ($null -ne $LocalReleaseSource) { $LocalReleaseSource } elseif ($script:prefs) { [string]$script:prefs.localReleaseSource } else { "" }
         $obj = [PSCustomObject]@{
-            preset         = $SelectedPreset
-            pipelineMode   = $SelectedPipelineMode
-            perfOverlay    = $PerfOverlay
-            setHighPerfGpu = $SetHighPerfGpu
+            preset             = $SelectedPreset
+            pipelineMode       = $SelectedPipelineMode
+            perfOverlay        = $PerfOverlay
+            setHighPerfGpu     = $SetHighPerfGpu
+            localReleaseSource = $curLocal
         }
         $json = $obj | ConvertTo-Json -Depth 3
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
         [System.IO.File]::WriteAllText($prefsFile, $json, $utf8NoBom)
+        if ($script:prefs) { $script:prefs.localReleaseSource = $curLocal }
     } catch {}
 }
 
@@ -1556,12 +667,13 @@ function Get-GpuSummary {
     $heapLabel = "Not needed (AMD/Intel GPU)"
     if ($isNvidia) {
         $heapOk = $false
-        $heapLabel = "Needs Setup (default 512 MiB)"
-        if (Test-Path -LiteralPath $larpExe -PathType Leaf) {
+        $probeExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
+        $heapLabel = if ($probeExe) { "Needs Setup (default 512 MiB)" } else { "Download Game Build first to check" }
+        if ($probeExe) {
             $prevEap = $ErrorActionPreference
             $ErrorActionPreference = "Continue"
             try {
-                $outText = ((& $larpExe nv-profile 2>&1) | ForEach-Object { $_.ToString() }) -join "`n"
+                $outText = ((& $probeExe nv-profile 2>&1) | ForEach-Object { $_.ToString() }) -join "`n"
                 if ($outText -match '(\d+)\s*MiB') {
                     $mb = [int]$Matches[1]
                     if ($mb -ge 1024) {
@@ -1665,8 +777,44 @@ function Invoke-DllDownload([string[]]$PackIds) {
     return $false
 }
 
+function Invoke-BuildJson([string[]]$ExtraArgs) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $raw = ((& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $getBuildScript @ExtraArgs -Json 2>$null) -join "`n").Trim()
+        if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
+        return ($raw | ConvertFrom-Json)
+    } catch {
+        return $null
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+}
+
+function Invoke-BuildInstallConsole([string]$ChannelName, [string]$TagName, [string]$LocalSourceDir = "") {
+    $argParts = @(
+        "-NoProfile",
+        "-ExecutionPolicy", "Bypass",
+        "-File", "`"$getBuildScript`"",
+        "-Action", "install",
+        "-Channel", $ChannelName,
+        "-Tag", "`"$TagName`""
+    )
+    if (-not [string]::IsNullOrWhiteSpace($LocalSourceDir)) {
+        $argParts += @("-LocalSource", "`"$LocalSourceDir`"")
+    }
+    $proc = Start-Process -FilePath "powershell.exe" -ArgumentList ($argParts -join " ") -WorkingDirectory $rootDir -PassThru
+    if ($proc) {
+        $proc.WaitForExit()
+        return ($proc.ExitCode -eq 0)
+    }
+    return $false
+}
+
 function Invoke-NvidiaHeapFix([int]$TargetMb) {
-    $psCmd = "& `"$larpExe`" nv-profile --mb $TargetMb; Write-Host ''; Write-Host 'Updated NVIDIA profile status:'; & `"$larpExe`" nv-profile; Write-Host ''; Start-Sleep -Milliseconds 900"
+    $fixExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
+    if (-not $fixExe) { return $false }
+    $psCmd = "& `"$fixExe`" nv-profile --mb $TargetMb; Write-Host ''; Write-Host 'Updated NVIDIA profile status:'; & `"$fixExe`" nv-profile; Write-Host ''; Start-Sleep -Milliseconds 900"
     try {
         $proc = Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$psCmd`"" -PassThru
         if ($proc) { $proc.WaitForExit() }
@@ -1676,17 +824,18 @@ function Invoke-NvidiaHeapFix([int]$TargetMb) {
     }
 }
 
-function Start-SelectedGame([string]$SelectedPreset, [string]$SelectedPipelineMode, [string]$SelectedGameDir, [bool]$PerfOverlay, [bool]$SetHighPerfGpu) {
+function Start-SelectedGame([string]$SelectedPreset, [string]$SelectedPipelineMode, [string]$SelectedGameDir, [bool]$PerfOverlay, [bool]$SetHighPerfGpu, [string]$SelectedChannel = "release") {
     Save-GameDir $SelectedGameDir
     Save-Prefs $SelectedPreset $SelectedPipelineMode $PerfOverlay $SetHighPerfGpu
     if ($NoLaunch) {
-        Write-Host "NO-LAUNCH DRY RUN: Preset=$SelectedPreset | PipelineMode=$SelectedPipelineMode | GameDir=$SelectedGameDir | PerfOverlay=$PerfOverlay | HighPerfGpu=$SetHighPerfGpu"
+        Write-Host "NO-LAUNCH DRY RUN: Channel=$SelectedChannel | Preset=$SelectedPreset | PipelineMode=$SelectedPipelineMode | GameDir=$SelectedGameDir | PerfOverlay=$PerfOverlay | HighPerfGpu=$SetHighPerfGpu"
         return
     }
     $argList = @(
         "-NoProfile",
         "-ExecutionPolicy", "Bypass",
         "-File", "`"$runGameScript`"",
+        "-Channel", $SelectedChannel,
         "-Preset", $SelectedPreset,
         "-PipelineMode", $SelectedPipelineMode,
         "-GameDir", "`"$SelectedGameDir`"",
@@ -1909,12 +1058,14 @@ $fontSmall    = New-Object System.Drawing.Font("Segoe UI", 8.5)
 $fontBtn      = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
 $fontLaunch   = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
 
+$script:prefs = $prefs
+
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "ButterCreme FullNative Launcher"
 $form.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
 $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-$form.ClientSize = New-Object System.Drawing.Size(760, 862)
-$form.MinimumSize = New-Object System.Drawing.Size(760, 862)
+$form.ClientSize = New-Object System.Drawing.Size(780, 874)
+$form.MinimumSize = New-Object System.Drawing.Size(780, 874)
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
 $form.MaximizeBox = $false
 $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
@@ -1927,7 +1078,7 @@ $lblTitle.UseMnemonic = $false
 $lblTitle.Text = "ButterCreme FullNative"
 $lblTitle.Font = $fontHeader
 $lblTitle.ForeColor = $colText
-$lblTitle.Location = New-Object System.Drawing.Point(24, 10)
+$lblTitle.Location = New-Object System.Drawing.Point(24, 8)
 $lblTitle.AutoSize = $true
 $form.Controls.Add($lblTitle)
 
@@ -1935,41 +1086,53 @@ $gpuText = $script:gpuInfo.Name
 if ($script:gpuInfo.VramGb -gt 0) { $gpuText += (" (" + $script:gpuInfo.VramGb + " GB VRAM)") }
 $lblSub = New-Object System.Windows.Forms.Label
 $lblSub.UseMnemonic = $false
-$lblSub.Text = "Build $buildCommit  |  Slim Portable Release  |  GPU: $gpuText"
+$lblSub.Text = "Launcher v$($script:launcherCfg.launcherVersion)  |  Repo: $($script:launcherCfg.gameRepo)  |  GPU: $gpuText"
 $lblSub.Font = $fontSubHdr
 $lblSub.ForeColor = $colMuted
-$lblSub.Location = New-Object System.Drawing.Point(26, 40)
-$lblSub.Size = New-Object System.Drawing.Size(708, 18)
+$lblSub.Location = New-Object System.Drawing.Point(26, 36)
+$lblSub.Size = New-Object System.Drawing.Size(586, 18)
 $form.Controls.Add($lblSub)
+
+$btnLauncherUpd = New-Object System.Windows.Forms.Button
+$btnLauncherUpd.Text = "Launcher Update..."
+$btnLauncherUpd.Font = $fontSmall
+$btnLauncherUpd.Location = New-Object System.Drawing.Point(622, 14)
+$btnLauncherUpd.Size = New-Object System.Drawing.Size(134, 30)
+$btnLauncherUpd.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnLauncherUpd.FlatAppearance.BorderColor = $colBorder
+$btnLauncherUpd.BackColor = $colBtnSec
+$btnLauncherUpd.ForeColor = $colText
+$btnLauncherUpd.Cursor = [System.Windows.Forms.Cursors]::Hand
+$form.Controls.Add($btnLauncherUpd)
 
 # ==============================================================================
 # SYSTEM READINESS AT A GLANCE (Requirements + ReBAR / Performance Boosts)
 # ==============================================================================
 $pnlSys = New-Object System.Windows.Forms.Panel
-$pnlSys.Location = New-Object System.Drawing.Point(24, 62)
-$pnlSys.Size = New-Object System.Drawing.Size(712, 58)
+$pnlSys.Location = New-Object System.Drawing.Point(24, 58)
+$pnlSys.Size = New-Object System.Drawing.Size(732, 54)
 $pnlSys.BackColor = $colCard
 $pnlSys.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $form.Controls.Add($pnlSys)
 
 $lblSysReq = New-Object System.Windows.Forms.Label
 $lblSysReq.UseMnemonic = $false
-$lblSysReq.Location = New-Object System.Drawing.Point(14, 8)
-$lblSysReq.Size = New-Object System.Drawing.Size(554, 18)
+$lblSysReq.Location = New-Object System.Drawing.Point(14, 7)
+$lblSysReq.Size = New-Object System.Drawing.Size(574, 18)
 $lblSysReq.Font = $fontCardTag
 $pnlSys.Controls.Add($lblSysReq)
 
 $lblSysPerf = New-Object System.Windows.Forms.Label
 $lblSysPerf.UseMnemonic = $false
-$lblSysPerf.Location = New-Object System.Drawing.Point(14, 31)
-$lblSysPerf.Size = New-Object System.Drawing.Size(554, 18)
+$lblSysPerf.Location = New-Object System.Drawing.Point(14, 29)
+$lblSysPerf.Size = New-Object System.Drawing.Size(574, 18)
 $lblSysPerf.Font = $fontSmall
 $pnlSys.Controls.Add($lblSysPerf)
 
 $btnSysCheck = New-Object System.Windows.Forms.Button
 $btnSysCheck.Text = "System Check..."
 $btnSysCheck.Font = $fontBtn
-$btnSysCheck.Location = New-Object System.Drawing.Point(578, 13)
+$btnSysCheck.Location = New-Object System.Drawing.Point(598, 12)
 $btnSysCheck.Size = New-Object System.Drawing.Size(120, 30)
 $btnSysCheck.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSysCheck.FlatAppearance.BorderColor = $colBorder
@@ -1979,36 +1142,94 @@ $btnSysCheck.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlSys.Controls.Add($btnSysCheck)
 
 # ==============================================================================
-# STEP 1: Game Files Folder Panel (Required)
+# STEP 1: Game Build & Release Version (Normal / Diagnostic)
+# ==============================================================================
+$pnlBuild = New-Object System.Windows.Forms.Panel
+$pnlBuild.Location = New-Object System.Drawing.Point(24, 118)
+$pnlBuild.Size = New-Object System.Drawing.Size(732, 86)
+$pnlBuild.BackColor = $colCard
+$pnlBuild.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+$form.Controls.Add($pnlBuild)
+
+$lblBuildHeader = New-Object System.Windows.Forms.Label
+$lblBuildHeader.UseMnemonic = $false
+$lblBuildHeader.Text = "STEP 1: GAME BUILD & RELEASE VERSION (NORMAL / DIAGNOSTIC)"
+$lblBuildHeader.Font = $fontSecTitle
+$lblBuildHeader.ForeColor = $colAccent
+$lblBuildHeader.Location = New-Object System.Drawing.Point(14, 6)
+$lblBuildHeader.AutoSize = $true
+$pnlBuild.Controls.Add($lblBuildHeader)
+
+$lblBuildNormal = New-Object System.Windows.Forms.Label
+$lblBuildNormal.UseMnemonic = $false
+$lblBuildNormal.Location = New-Object System.Drawing.Point(14, 27)
+$lblBuildNormal.Size = New-Object System.Drawing.Size(404, 20)
+$lblBuildNormal.Font = $fontBtn
+$pnlBuild.Controls.Add($lblBuildNormal)
+
+$lblBuildDiag = New-Object System.Windows.Forms.Label
+$lblBuildDiag.UseMnemonic = $false
+$lblBuildDiag.Location = New-Object System.Drawing.Point(14, 49)
+$lblBuildDiag.Size = New-Object System.Drawing.Size(404, 28)
+$lblBuildDiag.Font = $fontSmall
+$pnlBuild.Controls.Add($lblBuildDiag)
+
+$btnVersions = New-Object System.Windows.Forms.Button
+$btnVersions.UseMnemonic = $false
+$btnVersions.Text = "Versions & Download..."
+$btnVersions.Font = $fontBtn
+$btnVersions.Location = New-Object System.Drawing.Point(426, 36)
+$btnVersions.Size = New-Object System.Drawing.Size(166, 32)
+$btnVersions.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnVersions.FlatAppearance.BorderColor = $colAccent
+$btnVersions.BackColor = $colBtnBlue
+$btnVersions.ForeColor = $colText
+$btnVersions.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlBuild.Controls.Add($btnVersions)
+
+$btnDiag = New-Object System.Windows.Forms.Button
+$btnDiag.Text = "Diagnostics..."
+$btnDiag.Font = $fontBtn
+$btnDiag.Location = New-Object System.Drawing.Point(598, 36)
+$btnDiag.Size = New-Object System.Drawing.Size(120, 32)
+$btnDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnDiag.FlatAppearance.BorderColor = $colBorder
+$btnDiag.BackColor = $colBtnSec
+$btnDiag.ForeColor = $colText
+$btnDiag.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlBuild.Controls.Add($btnDiag)
+
+# ==============================================================================
+# STEP 2: Game Files Folder Panel (Required)
 # ==============================================================================
 $pnlGame = New-Object System.Windows.Forms.Panel
-$pnlGame.Location = New-Object System.Drawing.Point(24, 128)
-$pnlGame.Size = New-Object System.Drawing.Size(712, 112)
+$pnlGame.Location = New-Object System.Drawing.Point(24, 210)
+$pnlGame.Size = New-Object System.Drawing.Size(732, 100)
 $pnlGame.BackColor = $colCard
 $pnlGame.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $form.Controls.Add($pnlGame)
 
 $lblGameHeader = New-Object System.Windows.Forms.Label
 $lblGameHeader.UseMnemonic = $false
-$lblGameHeader.Text = "STEP 1: POINT TO YOUR GAME FILES FOLDER (REQUIRED)"
+$lblGameHeader.Text = "STEP 2: POINT TO YOUR GAME FILES FOLDER (REQUIRED)"
 $lblGameHeader.Font = $fontSecTitle
 $lblGameHeader.ForeColor = $colAccent
-$lblGameHeader.Location = New-Object System.Drawing.Point(14, 7)
+$lblGameHeader.Location = New-Object System.Drawing.Point(14, 6)
 $lblGameHeader.AutoSize = $true
 $pnlGame.Controls.Add($lblGameHeader)
 
 $lblGameHint = New-Object System.Windows.Forms.Label
 $lblGameHint.UseMnemonic = $false
-$lblGameHint.Text = "Select your unpacked v1.0.2.1 game files containing game_scarlett_master.exe (and data\ttdb\graphics\ttdb_graphics.ttpf). Game files are not included."
+$lblGameHint.Text = "Select your unpacked the v1.0.2.1 game folder containing game_scarlett_master.exe & data\ttdb\graphics\ttdb_graphics.ttpf."
 $lblGameHint.Font = $fontSmall
 $lblGameHint.ForeColor = $colMuted
-$lblGameHint.Location = New-Object System.Drawing.Point(14, 26)
-$lblGameHint.Size = New-Object System.Drawing.Size(684, 28)
+$lblGameHint.Location = New-Object System.Drawing.Point(14, 25)
+$lblGameHint.Size = New-Object System.Drawing.Size(704, 18)
 $pnlGame.Controls.Add($lblGameHint)
 
 $txtGameDir = New-Object System.Windows.Forms.TextBox
-$txtGameDir.Location = New-Object System.Drawing.Point(14, 57)
-$txtGameDir.Size = New-Object System.Drawing.Size(556, 25)
+$txtGameDir.Location = New-Object System.Drawing.Point(14, 47)
+$txtGameDir.Size = New-Object System.Drawing.Size(576, 25)
 $txtGameDir.Font = $fontBody
 $txtGameDir.BackColor = $colInputBg
 $txtGameDir.ForeColor = $colText
@@ -2019,7 +1240,7 @@ $pnlGame.Controls.Add($txtGameDir)
 $btnBrowse = New-Object System.Windows.Forms.Button
 $btnBrowse.Text = "Browse Folder..."
 $btnBrowse.Font = $fontBtn
-$btnBrowse.Location = New-Object System.Drawing.Point(578, 55)
+$btnBrowse.Location = New-Object System.Drawing.Point(598, 45)
 $btnBrowse.Size = New-Object System.Drawing.Size(120, 28)
 $btnBrowse.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnBrowse.FlatAppearance.BorderColor = $colAccent
@@ -2030,41 +1251,41 @@ $pnlGame.Controls.Add($btnBrowse)
 
 $lblGameStatus = New-Object System.Windows.Forms.Label
 $lblGameStatus.UseMnemonic = $false
-$lblGameStatus.Location = New-Object System.Drawing.Point(14, 87)
-$lblGameStatus.Size = New-Object System.Drawing.Size(684, 20)
+$lblGameStatus.Location = New-Object System.Drawing.Point(14, 77)
+$lblGameStatus.Size = New-Object System.Drawing.Size(704, 18)
 $lblGameStatus.Font = $fontSmall
 $pnlGame.Controls.Add($lblGameStatus)
 
 # ==============================================================================
-# STEP 2: Runtime DLLs Card (Slim Release Check + Check Again + Public Download)
+# STEP 3: Runtime DLLs Card (Check Again + Official Public Download)
 # ==============================================================================
 $pnlDlls = New-Object System.Windows.Forms.Panel
-$pnlDlls.Location = New-Object System.Drawing.Point(24, 248)
-$pnlDlls.Size = New-Object System.Drawing.Size(712, 80)
+$pnlDlls.Location = New-Object System.Drawing.Point(24, 316)
+$pnlDlls.Size = New-Object System.Drawing.Size(732, 72)
 $pnlDlls.BackColor = $colCard
 $pnlDlls.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $form.Controls.Add($pnlDlls)
 
 $lblDllHeader = New-Object System.Windows.Forms.Label
 $lblDllHeader.UseMnemonic = $false
-$lblDllHeader.Text = "STEP 2: RUNTIME DLLs (D3D12 AGILITY SDK, DXC OPTIMIZER, DLSS / FSR)"
+$lblDllHeader.Text = "STEP 3: RUNTIME DLLs (D3D12 AGILITY SDK, DXC OPTIMIZER, DLSS / FSR)"
 $lblDllHeader.Font = $fontSecTitle
 $lblDllHeader.ForeColor = $colAccent
-$lblDllHeader.Location = New-Object System.Drawing.Point(14, 7)
+$lblDllHeader.Location = New-Object System.Drawing.Point(14, 6)
 $lblDllHeader.AutoSize = $true
 $pnlDlls.Controls.Add($lblDllHeader)
 
 $lblDllSummary = New-Object System.Windows.Forms.Label
 $lblDllSummary.UseMnemonic = $false
-$lblDllSummary.Location = New-Object System.Drawing.Point(14, 26)
-$lblDllSummary.Size = New-Object System.Drawing.Size(446, 48)
+$lblDllSummary.Location = New-Object System.Drawing.Point(14, 25)
+$lblDllSummary.Size = New-Object System.Drawing.Size(466, 42)
 $lblDllSummary.Font = $fontSmall
 $pnlDlls.Controls.Add($lblDllSummary)
 
 $btnCheckDlls = New-Object System.Windows.Forms.Button
 $btnCheckDlls.Text = "Check Again"
 $btnCheckDlls.Font = $fontBtn
-$btnCheckDlls.Location = New-Object System.Drawing.Point(468, 39)
+$btnCheckDlls.Location = New-Object System.Drawing.Point(488, 32)
 $btnCheckDlls.Size = New-Object System.Drawing.Size(96, 30)
 $btnCheckDlls.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnCheckDlls.FlatAppearance.BorderColor = $colBorder
@@ -2076,7 +1297,7 @@ $pnlDlls.Controls.Add($btnCheckDlls)
 $btnGetDlls = New-Object System.Windows.Forms.Button
 $btnGetDlls.Text = "Download DLLs..."
 $btnGetDlls.Font = $fontBtn
-$btnGetDlls.Location = New-Object System.Drawing.Point(572, 39)
+$btnGetDlls.Location = New-Object System.Drawing.Point(592, 32)
 $btnGetDlls.Size = New-Object System.Drawing.Size(126, 30)
 $btnGetDlls.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnGetDlls.FlatAppearance.BorderColor = $colAccent
@@ -2086,14 +1307,14 @@ $btnGetDlls.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlDlls.Controls.Add($btnGetDlls)
 
 # ==============================================================================
-# STEP 3: Graphics Preset Cards
+# STEP 4: Graphics Preset Cards
 # ==============================================================================
 $lblPresetHeader = New-Object System.Windows.Forms.Label
 $lblPresetHeader.UseMnemonic = $false
-$lblPresetHeader.Text = "STEP 3: SELECT GRAPHICS PRESET"
+$lblPresetHeader.Text = "STEP 4: SELECT GRAPHICS PRESET"
 $lblPresetHeader.Font = $fontSecTitle
 $lblPresetHeader.ForeColor = $colAccent
-$lblPresetHeader.Location = New-Object System.Drawing.Point(24, 336)
+$lblPresetHeader.Location = New-Object System.Drawing.Point(24, 394)
 $lblPresetHeader.AutoSize = $true
 $form.Controls.Add($lblPresetHeader)
 
@@ -2102,19 +1323,19 @@ $presetDefs = @(
         Id    = "maxfps"
         Title = "Max FPS"
         Tag   = "SERIES S  |  720p ULTRA-PERF (0.333x)  |  144 FPS CAP"
-        Desc  = "Lighter Series S RT/GI/shadow budgets at 1280x720 with 0.333x DLSS/FSR upscaling and Reflex off. Built for maximum framerate and lowest GPU load."
+        Desc  = "Lighter Series S RT/GI/shadow budgets at 1280x720 with 0.333x DLSS/FSR upscaling and Reflex off. Built for maximum framerate."
     },
     [PSCustomObject]@{
         Id    = "seriesx"
         Title = "Standard Series X"
         Tag   = "SERIES X  |  STANDARD CONSOLE PROFILE  |  AUTO DLSS / FSR"
-        Desc  = "Standard Xbox Series X visual profile and default resolution with automatic NVIDIA DLSS or AMD FSR upscaling. Recommended baseline experience."
+        Desc  = "Standard Xbox Series X visual profile & default resolution with automatic DLSS/FSR upscaling. Recommended baseline."
     },
     [PSCustomObject]@{
         Id    = "maxsettings"
         Title = "Max Settings (1440p Upscaled to 4K)"
         Tag   = "SERIES X  |  2560x1440 -> 3840x2160 4K (0.667x QUALITY)  |  FULL RT & ULTRA"
-        Desc  = "Renders internally at 2560x1440 and upscales to 4K (3840x2160) via DLSS/FSR Quality with Full Ray Tracing, Full Textures, and Ultra Everything."
+        Desc  = "Renders internally at 2560x1440 and upscales to 4K (3840x2160) via DLSS/FSR Quality with Full Ray Tracing & Ultra Everything."
     }
 )
 
@@ -2122,18 +1343,18 @@ $script:selectedPreset = $prefs.preset
 $script:selectedPipelineMode = if (-not [string]::IsNullOrWhiteSpace($PipelineMode)) { $PipelineMode } else { $prefs.pipelineMode }
 $script:cardMap = @{}
 
-$cardY = 356
+$cardY = 414
 foreach ($pDef in $presetDefs) {
     $card = New-Object System.Windows.Forms.Panel
     $card.Location = New-Object System.Drawing.Point(24, $cardY)
-    $card.Size = New-Object System.Drawing.Size(712, 77)
+    $card.Size = New-Object System.Drawing.Size(732, 69)
     $card.BackColor = $colCard
     $card.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $card.Cursor = [System.Windows.Forms.Cursors]::Hand
     $card.Tag = $pDef.Id
 
     $rb = New-Object System.Windows.Forms.RadioButton
-    $rb.Location = New-Object System.Drawing.Point(14, 10)
+    $rb.Location = New-Object System.Drawing.Point(14, 9)
     $rb.Size = New-Object System.Drawing.Size(22, 22)
     $rb.Text = ""
     $rb.TabStop = $true
@@ -2145,7 +1366,7 @@ foreach ($pDef in $presetDefs) {
     $tLbl.Text = $pDef.Title
     $tLbl.Font = $fontCardTit
     $tLbl.ForeColor = $colText
-    $tLbl.Location = New-Object System.Drawing.Point(40, 6)
+    $tLbl.Location = New-Object System.Drawing.Point(40, 4)
     $tLbl.AutoSize = $true
     $tLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $tLbl.Tag = $pDef.Id
@@ -2156,8 +1377,8 @@ foreach ($pDef in $presetDefs) {
     $tagLbl.Text = $pDef.Tag
     $tagLbl.Font = $fontCardTag
     $tagLbl.ForeColor = $colAccent
-    $tagLbl.Location = New-Object System.Drawing.Point(40, 27)
-    $tagLbl.Size = New-Object System.Drawing.Size(656, 15)
+    $tagLbl.Location = New-Object System.Drawing.Point(40, 24)
+    $tagLbl.Size = New-Object System.Drawing.Size(676, 15)
     $tagLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $tagLbl.Tag = $pDef.Id
     $card.Controls.Add($tagLbl)
@@ -2167,33 +1388,33 @@ foreach ($pDef in $presetDefs) {
     $dLbl.Text = $pDef.Desc
     $dLbl.Font = $fontSmall
     $dLbl.ForeColor = $colMuted
-    $dLbl.Location = New-Object System.Drawing.Point(40, 44)
-    $dLbl.Size = New-Object System.Drawing.Size(656, 30)
+    $dLbl.Location = New-Object System.Drawing.Point(40, 40)
+    $dLbl.Size = New-Object System.Drawing.Size(676, 26)
     $dLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $dLbl.Tag = $pDef.Id
     $card.Controls.Add($dLbl)
 
     $form.Controls.Add($card)
     $script:cardMap[$pDef.Id] = [PSCustomObject]@{ Panel = $card; Radio = $rb; Title = $tLbl; Tag = $tagLbl }
-    $cardY += 84
+    $cardY += 74
 }
 
 # ==============================================================================
-# STEP 4: Shader Pipeline Compilation Mode (Pre-compile at boot vs Fast Mode)
+# STEP 5: Shader Pipeline Compilation Mode (Pre-compile at boot vs Fast Mode)
 # ==============================================================================
 $pnlPipe = New-Object System.Windows.Forms.Panel
-$pnlPipe.Location = New-Object System.Drawing.Point(24, 616)
-$pnlPipe.Size = New-Object System.Drawing.Size(712, 98)
+$pnlPipe.Location = New-Object System.Drawing.Point(24, 638)
+$pnlPipe.Size = New-Object System.Drawing.Size(732, 90)
 $pnlPipe.BackColor = $colCard
 $pnlPipe.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $form.Controls.Add($pnlPipe)
 
 $lblPipeHeader = New-Object System.Windows.Forms.Label
 $lblPipeHeader.UseMnemonic = $false
-$lblPipeHeader.Text = "STEP 4: SHADER PIPELINE COMPILATION"
+$lblPipeHeader.Text = "STEP 5: SHADER PIPELINE COMPILATION"
 $lblPipeHeader.Font = $fontSecTitle
 $lblPipeHeader.ForeColor = $colAccent
-$lblPipeHeader.Location = New-Object System.Drawing.Point(14, 7)
+$lblPipeHeader.Location = New-Object System.Drawing.Point(14, 6)
 $lblPipeHeader.AutoSize = $true
 $pnlPipe.Controls.Add($lblPipeHeader)
 
@@ -2206,7 +1427,7 @@ $pipeDefs = @(
     },
     [PSCustomObject]@{
         Id    = "fast"
-        X     = 360
+        X     = 370
         Title = "Fast Mode"
         Desc  = "Boots much faster, but will stutter as shaders are compiled in-game."
     }
@@ -2214,8 +1435,8 @@ $pipeDefs = @(
 $script:pipeMap = @{}
 foreach ($pm in $pipeDefs) {
     $sub = New-Object System.Windows.Forms.Panel
-    $sub.Location = New-Object System.Drawing.Point($pm.X, 28)
-    $sub.Size = New-Object System.Drawing.Size(338, 61)
+    $sub.Location = New-Object System.Drawing.Point($pm.X, 26)
+    $sub.Size = New-Object System.Drawing.Size(348, 56)
     $sub.BackColor = $colInputBg
     $sub.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $sub.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -2234,8 +1455,8 @@ foreach ($pm in $pipeDefs) {
     $pt.Text = $pm.Title
     $pt.Font = $fontBtn
     $pt.ForeColor = $colText
-    $pt.Location = New-Object System.Drawing.Point(32, 6)
-    $pt.Size = New-Object System.Drawing.Size(298, 18)
+    $pt.Location = New-Object System.Drawing.Point(32, 5)
+    $pt.Size = New-Object System.Drawing.Size(308, 18)
     $pt.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pt.Tag = $pm.Id
     $sub.Controls.Add($pt)
@@ -2245,8 +1466,8 @@ foreach ($pm in $pipeDefs) {
     $pd.Text = $pm.Desc
     $pd.Font = $fontSmall
     $pd.ForeColor = $colMuted
-    $pd.Location = New-Object System.Drawing.Point(32, 24)
-    $pd.Size = New-Object System.Drawing.Size(298, 32)
+    $pd.Location = New-Object System.Drawing.Point(32, 23)
+    $pd.Size = New-Object System.Drawing.Size(308, 30)
     $pd.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pd.Tag = $pm.Id
     $sub.Controls.Add($pd)
@@ -2259,42 +1480,44 @@ foreach ($pm in $pipeDefs) {
 # Fresh-PC Options Row
 # ==============================================================================
 $pnlOpts = New-Object System.Windows.Forms.Panel
-$pnlOpts.Location = New-Object System.Drawing.Point(24, 722)
-$pnlOpts.Size = New-Object System.Drawing.Size(712, 64)
+$pnlOpts.Location = New-Object System.Drawing.Point(24, 734)
+$pnlOpts.Size = New-Object System.Drawing.Size(732, 60)
 $pnlOpts.BackColor = $colCard
 $pnlOpts.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $form.Controls.Add($pnlOpts)
 
 $chkOverlay = New-Object System.Windows.Forms.CheckBox
+$chkOverlay.UseMnemonic = $false
 $chkOverlay.Text = "Show Performance Overlay (F9)"
 $chkOverlay.Font = $fontBody
 $chkOverlay.ForeColor = $colText
-$chkOverlay.Location = New-Object System.Drawing.Point(14, 8)
+$chkOverlay.Location = New-Object System.Drawing.Point(14, 7)
 $chkOverlay.AutoSize = $true
 $chkOverlay.Checked = $prefs.perfOverlay
 $pnlOpts.Controls.Add($chkOverlay)
 
 $chkHighPerf = New-Object System.Windows.Forms.CheckBox
+$chkHighPerf.UseMnemonic = $false
 $chkHighPerf.Text = "Auto-force High-Performance GPU (recommended for laptops)"
 $chkHighPerf.Font = $fontBody
 $chkHighPerf.ForeColor = $colText
-$chkHighPerf.Location = New-Object System.Drawing.Point(260, 8)
+$chkHighPerf.Location = New-Object System.Drawing.Point(270, 7)
 $chkHighPerf.AutoSize = $true
 $chkHighPerf.Checked = $prefs.setHighPerfGpu
 $pnlOpts.Controls.Add($chkHighPerf)
 
 $lblNvStatus = New-Object System.Windows.Forms.Label
 $lblNvStatus.UseMnemonic = $false
-$lblNvStatus.Location = New-Object System.Drawing.Point(14, 37)
-$lblNvStatus.Size = New-Object System.Drawing.Size(340, 20)
+$lblNvStatus.Location = New-Object System.Drawing.Point(14, 34)
+$lblNvStatus.Size = New-Object System.Drawing.Size(356, 20)
 $lblNvStatus.Font = $fontSmall
 $pnlOpts.Controls.Add($lblNvStatus)
 
 $btnNvFix = New-Object System.Windows.Forms.Button
 $btnNvFix.Text = "Fix NVIDIA Shader Heap"
 $btnNvFix.Font = $fontSmall
-$btnNvFix.Location = New-Object System.Drawing.Point(362, 33)
-$btnNvFix.Size = New-Object System.Drawing.Size(166, 25)
+$btnNvFix.Location = New-Object System.Drawing.Point(378, 30)
+$btnNvFix.Size = New-Object System.Drawing.Size(168, 24)
 $btnNvFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnNvFix.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlOpts.Controls.Add($btnNvFix)
@@ -2302,8 +1525,8 @@ $pnlOpts.Controls.Add($btnNvFix)
 $btnDesktop = New-Object System.Windows.Forms.Button
 $btnDesktop.Text = "Desktop Shortcut"
 $btnDesktop.Font = $fontSmall
-$btnDesktop.Location = New-Object System.Drawing.Point(536, 33)
-$btnDesktop.Size = New-Object System.Drawing.Size(162, 25)
+$btnDesktop.Location = New-Object System.Drawing.Point(554, 30)
+$btnDesktop.Size = New-Object System.Drawing.Size(164, 24)
 $btnDesktop.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnDesktop.FlatAppearance.BorderColor = $colBorder
 $btnDesktop.BackColor = $colBtnSec
@@ -2319,14 +1542,14 @@ $lblKeys.UseMnemonic = $false
 $lblKeys.Text = "In-Game Keys:  F9 = Perf Overlay   |   F10 = Settings Menu   |   F7 = First Person`r`nPre-compile: Wait for the top shader bar to hit 100% before pressing inputs."
 $lblKeys.Font = $fontSmall
 $lblKeys.ForeColor = $colMuted
-$lblKeys.Location = New-Object System.Drawing.Point(24, 802)
-$lblKeys.Size = New-Object System.Drawing.Size(486, 40)
+$lblKeys.Location = New-Object System.Drawing.Point(24, 804)
+$lblKeys.Size = New-Object System.Drawing.Size(506, 44)
 $form.Controls.Add($lblKeys)
 
 $btnLaunch = New-Object System.Windows.Forms.Button
 $btnLaunch.Text = "LAUNCH GAME"
 $btnLaunch.Font = $fontLaunch
-$btnLaunch.Location = New-Object System.Drawing.Point(520, 798)
+$btnLaunch.Location = New-Object System.Drawing.Point(540, 802)
 $btnLaunch.Size = New-Object System.Drawing.Size(216, 48)
 $btnLaunch.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnLaunch.FlatAppearance.BorderSize = 0
@@ -2882,6 +2105,971 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     return (Update-DllStatus)
 }
 
+function Update-BuildStatus {
+    $script:buildState = Get-InstalledBuildState
+    if ($script:buildState.HasNormal) {
+        $pnlBuild.BackColor = $colCard
+        $lblBuildNormal.ForeColor = $colOkFg
+        $lblBuildNormal.Text = "[OK] Normal Build: " + $script:buildState.NormalLabel
+        $btnVersions.BackColor = $colBtnSec
+        $btnVersions.ForeColor = $colText
+        $btnVersions.FlatAppearance.BorderColor = $colBorder
+    } else {
+        $pnlBuild.BackColor = $colWarnCard
+        $lblBuildNormal.ForeColor = $colWarnFg
+        $lblBuildNormal.Text = "[MISSING] Normal Build: Not installed yet"
+        $btnVersions.BackColor = $colLaunch
+        $btnVersions.ForeColor = [System.Drawing.Color]::White
+        $btnVersions.FlatAppearance.BorderColor = $colLaunch
+    }
+
+    if ($script:buildState.HasDiag) {
+        $lblBuildDiag.ForeColor = $colWarnFg
+        $lblBuildDiag.Text = "Diagnostic Build: " + $script:buildState.DiagLabel + " (bin\larp-diag.exe ready)"
+        $btnDiag.BackColor = $colWarnBg
+        $btnDiag.ForeColor = $colWarnFg
+        $btnDiag.FlatAppearance.BorderColor = $colWarnFg
+    } else {
+        $lblBuildDiag.ForeColor = $colMuted
+        $lblBuildDiag.Text = "Diagnostic Build: Not installed (optional - only download if helping debug)"
+        $btnDiag.BackColor = $colBtnSec
+        $btnDiag.ForeColor = $colText
+        $btnDiag.FlatAppearance.BorderColor = $colBorder
+    }
+    return $script:buildState
+}
+
+function Show-BuildsDialog([switch]$FocusDiag, [string]$CaptureTo = "") {
+    $bdlg = New-Object System.Windows.Forms.Form
+    $bdlg.Text = "ButterCreme Releases & Version Manager"
+    $bdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $bdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $bdlg.ClientSize = New-Object System.Drawing.Size(700, 560)
+    $bdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $bdlg.MaximizeBox = $false
+    $bdlg.MinimizeBox = $false
+    $bdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $bdlg.BackColor = $colBg
+    $bdlg.ForeColor = $colText
+
+    $bTitle = New-Object System.Windows.Forms.Label
+    $bTitle.UseMnemonic = $false
+    $bTitle.Text = if ($FocusDiag) { "Choose a Release Version for Diagnostic / Normal Install" } else { "Download or Switch ButterCreme Release Versions" }
+    $bTitle.Font = $fontCardTit
+    $bTitle.ForeColor = $colText
+    $bTitle.Location = New-Object System.Drawing.Point(20, 12)
+    $bTitle.AutoSize = $true
+    $bdlg.Controls.Add($bTitle)
+
+    # Source Panel (GitHub Releases vs Local Release Folder)
+    $pSrc = New-Object System.Windows.Forms.Panel
+    $pSrc.Location = New-Object System.Drawing.Point(20, 42)
+    $pSrc.Size = New-Object System.Drawing.Size(660, 74)
+    $pSrc.BackColor = $colCard
+    $pSrc.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $bdlg.Controls.Add($pSrc)
+
+    $rbGh = New-Object System.Windows.Forms.RadioButton
+    $rbGh.UseMnemonic = $false
+    $rbGh.Text = "GitHub Releases ($($script:launcherCfg.gameRepo))"
+    $rbGh.Font = $fontBtn
+    $rbGh.ForeColor = $colText
+    $rbGh.Location = New-Object System.Drawing.Point(12, 8)
+    $rbGh.AutoSize = $true
+    $pSrc.Controls.Add($rbGh)
+
+    $rbLoc = New-Object System.Windows.Forms.RadioButton
+    $rbLoc.UseMnemonic = $false
+    $rbLoc.Text = "Local Release Folder:"
+    $rbLoc.Font = $fontBtn
+    $rbLoc.ForeColor = $colText
+    $rbLoc.Location = New-Object System.Drawing.Point(12, 38)
+    $rbLoc.AutoSize = $true
+    $pSrc.Controls.Add($rbLoc)
+
+    $txtLoc = New-Object System.Windows.Forms.TextBox
+    $txtLoc.Location = New-Object System.Drawing.Point(174, 37)
+    $txtLoc.Size = New-Object System.Drawing.Size(376, 24)
+    $txtLoc.Font = $fontSmall
+    $txtLoc.BackColor = $colInputBg
+    $txtLoc.ForeColor = $colText
+    $txtLoc.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $txtLoc.Text = [string]$script:prefs.localReleaseSource
+    $pSrc.Controls.Add($txtLoc)
+
+    $btnLocBrowse = New-Object System.Windows.Forms.Button
+    $btnLocBrowse.Text = "Browse..."
+    $btnLocBrowse.Font = $fontSmall
+    $btnLocBrowse.Location = New-Object System.Drawing.Point(558, 36)
+    $btnLocBrowse.Size = New-Object System.Drawing.Size(88, 25)
+    $btnLocBrowse.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnLocBrowse.FlatAppearance.BorderColor = $colBorder
+    $btnLocBrowse.BackColor = $colBtnSec
+    $btnLocBrowse.ForeColor = $colText
+    $btnLocBrowse.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pSrc.Controls.Add($btnLocBrowse)
+
+    $useLocalInit = (-not [string]::IsNullOrWhiteSpace($txtLoc.Text)) -and (Test-Path -LiteralPath $txtLoc.Text -PathType Container)
+    $rbLoc.Checked = $useLocalInit
+    $rbGh.Checked = (-not $useLocalInit)
+
+    # Release Version Picker
+    $pVer = New-Object System.Windows.Forms.Panel
+    $pVer.Location = New-Object System.Drawing.Point(20, 124)
+    $pVer.Size = New-Object System.Drawing.Size(660, 64)
+    $pVer.BackColor = $colCard
+    $pVer.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $bdlg.Controls.Add($pVer)
+
+    $lblVerPick = New-Object System.Windows.Forms.Label
+    $lblVerPick.UseMnemonic = $false
+    $lblVerPick.Text = "SELECT RELEASE VERSION (pick from list or type any tag):"
+    $lblVerPick.Font = $fontCardTag
+    $lblVerPick.ForeColor = $colAccent
+    $lblVerPick.Location = New-Object System.Drawing.Point(12, 6)
+    $lblVerPick.AutoSize = $true
+    $pVer.Controls.Add($lblVerPick)
+
+    $cmbReleases = New-Object System.Windows.Forms.ComboBox
+    $cmbReleases.Location = New-Object System.Drawing.Point(12, 27)
+    $cmbReleases.Size = New-Object System.Drawing.Size(374, 26)
+    $cmbReleases.Font = $fontBody
+    $cmbReleases.BackColor = $colInputBg
+    $cmbReleases.ForeColor = $colText
+    $cmbReleases.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $pVer.Controls.Add($cmbReleases)
+
+    $btnRefreshList = New-Object System.Windows.Forms.Button
+    $btnRefreshList.Text = "Refresh List"
+    $btnRefreshList.Font = $fontSmall
+    $btnRefreshList.Location = New-Object System.Drawing.Point(394, 26)
+    $btnRefreshList.Size = New-Object System.Drawing.Size(102, 26)
+    $btnRefreshList.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRefreshList.FlatAppearance.BorderColor = $colBorder
+    $btnRefreshList.BackColor = $colBtnSec
+    $btnRefreshList.ForeColor = $colText
+    $btnRefreshList.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pVer.Controls.Add($btnRefreshList)
+
+    $btnOpenGh = New-Object System.Windows.Forms.Button
+    $btnOpenGh.Text = "Open Release Page"
+    $btnOpenGh.Font = $fontSmall
+    $btnOpenGh.Location = New-Object System.Drawing.Point(504, 26)
+    $btnOpenGh.Size = New-Object System.Drawing.Size(142, 26)
+    $btnOpenGh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnOpenGh.FlatAppearance.BorderColor = $colBorder
+    $btnOpenGh.BackColor = $colBtnSec
+    $btnOpenGh.ForeColor = $colText
+    $btnOpenGh.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pVer.Controls.Add($btnOpenGh)
+
+    # Details Box
+    $txtDetails = New-Object System.Windows.Forms.TextBox
+    $txtDetails.Location = New-Object System.Drawing.Point(20, 196)
+    $txtDetails.Size = New-Object System.Drawing.Size(660, 198)
+    $txtDetails.Multiline = $true
+    $txtDetails.ReadOnly = $true
+    $txtDetails.ScrollBars = [System.Windows.Forms.ScrollBars]::Vertical
+    $txtDetails.Font = New-Object System.Drawing.Font("Consolas", 9)
+    $txtDetails.BackColor = $colInputBg
+    $txtDetails.ForeColor = $colText
+    $txtDetails.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $bdlg.Controls.Add($txtDetails)
+
+    # Installed Status Strip
+    $pCur = New-Object System.Windows.Forms.Panel
+    $pCur.Location = New-Object System.Drawing.Point(20, 402)
+    $pCur.Size = New-Object System.Drawing.Size(660, 46)
+    $pCur.BackColor = $colCard
+    $pCur.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $bdlg.Controls.Add($pCur)
+
+    $lblCurInstalled = New-Object System.Windows.Forms.Label
+    $lblCurInstalled.UseMnemonic = $false
+    $lblCurInstalled.Location = New-Object System.Drawing.Point(12, 6)
+    $lblCurInstalled.Size = New-Object System.Drawing.Size(636, 34)
+    $lblCurInstalled.Font = $fontSmall
+    $lblCurInstalled.ForeColor = $colMuted
+    $pCur.Controls.Add($lblCurInstalled)
+
+    # Action Buttons
+    $btnInstNormal = New-Object System.Windows.Forms.Button
+    $btnInstNormal.Text = "Install Normal Build"
+    $btnInstNormal.Font = $fontBtn
+    $btnInstNormal.Location = New-Object System.Drawing.Point(20, 460)
+    $btnInstNormal.Size = New-Object System.Drawing.Size(184, 38)
+    $btnInstNormal.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnInstNormal.FlatAppearance.BorderSize = 0
+    $btnInstNormal.BackColor = $colLaunch
+    $btnInstNormal.ForeColor = [System.Drawing.Color]::White
+    $btnInstNormal.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $bdlg.Controls.Add($btnInstNormal)
+
+    $btnInstDiag = New-Object System.Windows.Forms.Button
+    $btnInstDiag.Text = "Install Diagnostic Package"
+    $btnInstDiag.Font = $fontBtn
+    $btnInstDiag.Location = New-Object System.Drawing.Point(214, 460)
+    $btnInstDiag.Size = New-Object System.Drawing.Size(204, 38)
+    $btnInstDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnInstDiag.FlatAppearance.BorderColor = $colWarnFg
+    $btnInstDiag.BackColor = $colWarnBg
+    $btnInstDiag.ForeColor = $colWarnFg
+    $btnInstDiag.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $bdlg.Controls.Add($btnInstDiag)
+
+    $btnChkUpd = New-Object System.Windows.Forms.Button
+    $btnChkUpd.Text = "Launcher Update..."
+    $btnChkUpd.Font = $fontSmall
+    $btnChkUpd.Location = New-Object System.Drawing.Point(428, 460)
+    $btnChkUpd.Size = New-Object System.Drawing.Size(146, 38)
+    $btnChkUpd.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnChkUpd.FlatAppearance.BorderColor = $colBorder
+    $btnChkUpd.BackColor = $colBtnSec
+    $btnChkUpd.ForeColor = $colText
+    $btnChkUpd.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $bdlg.Controls.Add($btnChkUpd)
+
+    $btnBClose = New-Object System.Windows.Forms.Button
+    $btnBClose.Text = "Close"
+    $btnBClose.Font = $fontBtn
+    $btnBClose.Location = New-Object System.Drawing.Point(584, 460)
+    $btnBClose.Size = New-Object System.Drawing.Size(96, 38)
+    $btnBClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnBClose.FlatAppearance.BorderColor = $colBorder
+    $btnBClose.BackColor = $colBtnSec
+    $btnBClose.ForeColor = $colText
+    $btnBClose.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $bdlg.Controls.Add($btnBClose)
+
+    $lblSafeNote = New-Object System.Windows.Forms.Label
+    $lblSafeNote.UseMnemonic = $false
+    $lblSafeNote.Text = "All downloads are SHA-256 verified. Switching versions never deletes your game folder, saves, shader cache, or SDK DLLs."
+    $lblSafeNote.Font = $fontSmall
+    $lblSafeNote.ForeColor = $colMuted
+    $lblSafeNote.Location = New-Object System.Drawing.Point(20, 510)
+    $lblSafeNote.Size = New-Object System.Drawing.Size(660, 34)
+    $bdlg.Controls.Add($lblSafeNote)
+
+    $dlgState = [PSCustomObject]@{
+        Releases        = @()
+        CurrentManifest = $null
+        CurrentUrl      = "https://github.com/$($script:launcherCfg.gameRepo)/releases"
+        SelectedTag     = ""
+    }
+
+    $refreshCurInstalled = {
+        $bs = Update-BuildStatus
+        $lblCurInstalled.Text = "Currently Installed:`r`n  Normal: $($bs.NormalLabel)   |   Diagnostic: $($bs.DiagLabel)"
+    }
+
+    $getActiveLocal = {
+        if ($rbLoc.Checked) { return (Normalize-FolderPath $txtLoc.Text) }
+        return ""
+    }
+
+    $loadManifestForTag = {
+        param([string]$TagValue)
+        $dlgState.SelectedTag = $TagValue
+        $dlgState.CurrentManifest = $null
+        $btnInstNormal.Enabled = $false
+        $btnInstDiag.Enabled = $false
+        if ([string]::IsNullOrWhiteSpace($TagValue)) {
+            $txtDetails.Text = "Select or type a release tag above."
+            return
+        }
+        $txtDetails.Text = "Loading manifest.json for release '$TagValue'..."
+        [System.Windows.Forms.Application]::DoEvents()
+
+        $loc = & $getActiveLocal
+        $mArgs = @("-Action", "manifest", "-Tag", $TagValue)
+        if ($loc) { $mArgs += @("-LocalSource", $loc) }
+        $mfRes = Invoke-BuildJson $mArgs
+        if (-not $mfRes) {
+            $txtDetails.Text = "Failed to query manifest for '$TagValue'."
+            return
+        }
+        if ($mfRes.releaseUrl) { $dlgState.CurrentUrl = [string]$mfRes.releaseUrl }
+        if (-not $mfRes.found) {
+            $lines = @(
+                "Release Tag : $TagValue",
+                "Status      : Not auto-installable via launcher manifest",
+                "",
+                $mfRes.error,
+                "",
+                "Release URL : $($dlgState.CurrentUrl)"
+            )
+            $txtDetails.Text = ($lines -join "`r`n")
+            return
+        }
+
+        $mf = $mfRes.manifest
+        $dlgState.CurrentManifest = $mf
+        $hasRelAsset = ($null -ne $mf.assets -and $null -ne $mf.assets.release -and -not [string]::IsNullOrWhiteSpace($mf.assets.release.file))
+        $hasDiagAsset = ($null -ne $mf.assets -and $null -ne $mf.assets.diag -and -not [string]::IsNullOrWhiteSpace($mf.assets.diag.file))
+        $btnInstNormal.Enabled = $hasRelAsset
+        $btnInstDiag.Enabled = $hasDiagAsset
+
+        $lines = New-Object System.Collections.Generic.List[string]
+        $lines.Add("Release Tag  : $($mf.tag)   (Commit: $($mf.commit) / Branch: $($mf.branch))")
+        $lines.Add("Released At  : $($mf.releasedAt)")
+        if ($mf.notes) { $lines.Add("Notes        : $($mf.notes)") }
+        $lines.Add("")
+        $lines.Add("Packages in this release:")
+        if ($hasRelAsset) {
+            $a = $mf.assets.release
+            $h = if ($a.sha256) { ([string]$a.sha256).Substring(0, [Math]::Min(16, ([string]$a.sha256).Length)) + "..." } else { "-" }
+            $lines.Add("  [Normal]     $($a.file)  ($($a.sizeMb) MB)  SHA256: $h")
+        } else {
+            $lines.Add("  [Normal]     Not included")
+        }
+        if ($hasDiagAsset) {
+            $a = $mf.assets.diag
+            $h = if ($a.sha256) { ([string]$a.sha256).Substring(0, [Math]::Min(16, ([string]$a.sha256).Length)) + "..." } else { "-" }
+            $lines.Add("  [Diagnostic] $($a.file)  ($($a.sizeMb) MB)  SHA256: $h  (no PDB - fast download)")
+        } else {
+            $lines.Add("  [Diagnostic] Not included")
+        }
+        if ($mf.assets.symbolsDiag) {
+            $lines.Add("  [Dev PDBs]   $($mf.assets.symbolsDiag.file) ($($mf.assets.symbolsDiag.sizeMb) MB) archived on release for dev symbolization")
+        }
+        if ($mf.assets.launcher) {
+            $lv = if ($mf.assets.launcher.launcherVersion) { $mf.assets.launcher.launcherVersion } else { $mf.launcherVersion }
+            $lines.Add("  [Launcher]   $($mf.assets.launcher.file) (v$lv)")
+        }
+        $txtDetails.Text = ($lines -join "`r`n")
+    }
+
+    $loadReleaseList = {
+        $cmbReleases.Items.Clear()
+        $txtDetails.Text = "Fetching available releases..."
+        [System.Windows.Forms.Application]::DoEvents()
+        $loc = & $getActiveLocal
+        $lArgs = @("-Action", "list")
+        if ($loc) { $lArgs += @("-LocalSource", $loc) }
+        $listRes = Invoke-BuildJson $lArgs
+        if (-not $listRes -or -not $listRes.releases -or $listRes.releases.Count -eq 0) {
+            $txtDetails.Text = if ($loc) {
+                "No releases with manifest.json found in local folder:`r`n  $loc`r`n`r`nPoint to a folder created by Package-ButterCreme-Release.bat (either the version folder or its parent Releases folder)."
+            } else {
+                "Could not load release list from GitHub ($($script:launcherCfg.gameRepo)). Check your internet connection or switch to a Local Release Folder."
+            }
+            $btnInstNormal.Enabled = $false
+            $btnInstDiag.Enabled = $false
+            return
+        }
+        $dlgState.Releases = @($listRes.releases)
+        foreach ($r in $dlgState.Releases) {
+            $dt = if ($r.updated -and $r.updated.Length -ge 10) { $r.updated.Substring(0, 10) } else { "" }
+            $disp = if ($dt) { "$($r.tag)  ($dt)" } else { "$($r.tag)" }
+            [void]$cmbReleases.Items.Add($disp)
+        }
+        if ($cmbReleases.Items.Count -gt 0) {
+            $cmbReleases.SelectedIndex = 0
+        }
+    }
+
+    $getSelectedTag = {
+        $idx = $cmbReleases.SelectedIndex
+        if ($idx -ge 0 -and $idx -lt $dlgState.Releases.Count) {
+            return [string]$dlgState.Releases[$idx].tag
+        }
+        $typed = $cmbReleases.Text.Trim()
+        if ($typed -match '^([^\s]+)') { return $Matches[1] }
+        return ""
+    }
+
+    $cmbReleases.Add_SelectedIndexChanged({
+        $t = & $getSelectedTag
+        & $loadManifestForTag $t
+    })
+
+    $btnRefreshList.Add_Click({
+        if ($rbLoc.Checked) { Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked (Normalize-FolderPath $txtLoc.Text) }
+        & $loadReleaseList
+    })
+
+    $rbGh.Add_CheckedChanged({
+        if ($rbGh.Checked) {
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked ""
+            & $loadReleaseList
+        }
+    })
+    $rbLoc.Add_CheckedChanged({
+        if ($rbLoc.Checked -and -not [string]::IsNullOrWhiteSpace($txtLoc.Text)) {
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked (Normalize-FolderPath $txtLoc.Text)
+            & $loadReleaseList
+        }
+    })
+
+    $btnLocBrowse.Add_Click({
+        $fbd = New-Object System.Windows.Forms.FolderBrowserDialog
+        $fbd.Description = "Select a ButterCreme Release Folder (containing manifest.json or version subfolders)"
+        $fbd.ShowNewFolderButton = $false
+        if ($txtLoc.Text -and (Test-Path -LiteralPath $txtLoc.Text -PathType Container)) { $fbd.SelectedPath = $txtLoc.Text }
+        if ($fbd.ShowDialog($bdlg) -eq [System.Windows.Forms.DialogResult]::OK) {
+            $txtLoc.Text = $fbd.SelectedPath
+            $rbLoc.Checked = $true
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked $fbd.SelectedPath
+            & $loadReleaseList
+        }
+        $fbd.Dispose()
+    })
+
+    $btnOpenGh.Add_Click({
+        if ($dlgState.CurrentUrl) {
+            try { Start-Process $dlgState.CurrentUrl } catch {}
+        }
+    })
+
+    $btnInstNormal.Add_Click({
+        $t = & $getSelectedTag
+        if ([string]::IsNullOrWhiteSpace($t)) { return }
+        $loc = & $getActiveLocal
+        $btnInstNormal.Enabled = $false
+        $btnInstDiag.Enabled = $false
+        try {
+            $ok = Invoke-BuildInstallConsole -ChannelName "release" -TagName $t -LocalSourceDir $loc
+            & $refreshCurInstalled
+            Update-NvidiaBadge
+            if ($ok) {
+                [System.Windows.Forms.MessageBox]::Show($bdlg, "Normal build ($t) installed and SHA-256 verified!", "Install Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            }
+        } finally {
+            & $loadManifestForTag $t
+        }
+    })
+
+    $btnInstDiag.Add_Click({
+        $t = & $getSelectedTag
+        if ([string]::IsNullOrWhiteSpace($t)) { return }
+        $loc = & $getActiveLocal
+        $btnInstNormal.Enabled = $false
+        $btnInstDiag.Enabled = $false
+        try {
+            $ok = Invoke-BuildInstallConsole -ChannelName "diag" -TagName $t -LocalSourceDir $loc
+            & $refreshCurInstalled
+            if ($ok) {
+                [System.Windows.Forms.MessageBox]::Show($bdlg, "Diagnostic package ($t) installed to bin\larp-diag.exe!`r`n`r`nYour Normal build and SDK DLLs were not modified. Open 'Diagnostics...' from the main launcher to run Diagnostic Mode or collect a perf trace.", "Diagnostic Installed", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            }
+        } finally {
+            & $loadManifestForTag $t
+        }
+    })
+
+    $btnChkUpd.Add_Click({
+        Show-LauncherUpdateDialog -LocalSourceOverride (& $getActiveLocal)
+    })
+
+    $btnBClose.Add_Click({ $bdlg.Close() })
+
+    & $refreshCurInstalled
+    $bdlg.Add_Shown({
+        & $loadReleaseList
+        if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 150
+            $bmp = New-Object System.Drawing.Bitmap($bdlg.Width, $bdlg.Height)
+            $bdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $bdlg.Width, $bdlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $bdlg.Close()
+        }
+    })
+
+    [void]$bdlg.ShowDialog($form)
+    $bdlg.Dispose()
+    [void](Update-BuildStatus)
+}
+
+function Show-DiagnosticsDialog([string]$CaptureTo = "") {
+    $ddlg = New-Object System.Windows.Forms.Form
+    $ddlg.Text = "ButterCreme Diagnostics & Trace Tools"
+    $ddlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $ddlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $ddlg.ClientSize = New-Object System.Drawing.Size(660, 476)
+    $ddlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $ddlg.MaximizeBox = $false
+    $ddlg.MinimizeBox = $false
+    $ddlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $ddlg.BackColor = $colBg
+    $ddlg.ForeColor = $colText
+
+    $dTitle = New-Object System.Windows.Forms.Label
+    $dTitle.UseMnemonic = $false
+    $dTitle.Text = "Diagnostics & Performance Trace Tools (For Debugging)"
+    $dTitle.Font = $fontCardTit
+    $dTitle.ForeColor = $colText
+    $dTitle.Location = New-Object System.Drawing.Point(20, 12)
+    $dTitle.AutoSize = $true
+    $ddlg.Controls.Add($dTitle)
+
+    # Warning Banner
+    $pWarn = New-Object System.Windows.Forms.Panel
+    $pWarn.Location = New-Object System.Drawing.Point(20, 42)
+    $pWarn.Size = New-Object System.Drawing.Size(620, 56)
+    $pWarn.BackColor = $colWarnCard
+    $pWarn.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $ddlg.Controls.Add($pWarn)
+
+    $lblWarn = New-Object System.Windows.Forms.Label
+    $lblWarn.UseMnemonic = $false
+    $lblWarn.Text = "NOTE: Diagnostic builds include extra GPU pass timing & hitch instrumentation (~35-45% extra CPU overhead vs Normal). Use ONLY when helping debug or profile - use Normal mode for regular play & FPS benchmarks."
+    $lblWarn.Font = $fontSmall
+    $lblWarn.ForeColor = $colWarnFg
+    $lblWarn.Location = New-Object System.Drawing.Point(12, 8)
+    $lblWarn.Size = New-Object System.Drawing.Size(596, 42)
+    $pWarn.Controls.Add($lblWarn)
+
+    # Status Card
+    $pStat = New-Object System.Windows.Forms.Panel
+    $pStat.Location = New-Object System.Drawing.Point(20, 106)
+    $pStat.Size = New-Object System.Drawing.Size(620, 84)
+    $pStat.BackColor = $colCard
+    $pStat.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $ddlg.Controls.Add($pStat)
+
+    $lblDiagStat = New-Object System.Windows.Forms.Label
+    $lblDiagStat.UseMnemonic = $false
+    $lblDiagStat.Location = New-Object System.Drawing.Point(12, 8)
+    $lblDiagStat.Size = New-Object System.Drawing.Size(596, 68)
+    $lblDiagStat.Font = $fontSmall
+    $pStat.Controls.Add($lblDiagStat)
+
+    # Section 1: Install / Launch Diagnostic Build
+    $pAct1 = New-Object System.Windows.Forms.Panel
+    $pAct1.Location = New-Object System.Drawing.Point(20, 198)
+    $pAct1.Size = New-Object System.Drawing.Size(620, 82)
+    $pAct1.BackColor = $colCard
+    $pAct1.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $ddlg.Controls.Add($pAct1)
+
+    $lblA1 = New-Object System.Windows.Forms.Label
+    $lblA1.UseMnemonic = $false
+    $lblA1.Text = "1. DIAGNOSTIC BUILD (SIDE-BY-SIDE bin\larp-diag.exe - SHARES ALL SDK DLLs & SHADER CACHE)"
+    $lblA1.Font = $fontCardTag
+    $lblA1.ForeColor = $colAccent
+    $lblA1.Location = New-Object System.Drawing.Point(12, 8)
+    $lblA1.AutoSize = $true
+    $pAct1.Controls.Add($lblA1)
+
+    $btnDlDiag = New-Object System.Windows.Forms.Button
+    $btnDlDiag.Text = "Download / Switch Diag..."
+    $btnDlDiag.Font = $fontBtn
+    $btnDlDiag.Location = New-Object System.Drawing.Point(12, 34)
+    $btnDlDiag.Size = New-Object System.Drawing.Size(202, 34)
+    $btnDlDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnDlDiag.FlatAppearance.BorderColor = $colAccent
+    $btnDlDiag.BackColor = $colBtnBlue
+    $btnDlDiag.ForeColor = $colText
+    $btnDlDiag.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pAct1.Controls.Add($btnDlDiag)
+
+    $btnRunDiag = New-Object System.Windows.Forms.Button
+    $btnRunDiag.Text = "Launch Diagnostic Build"
+    $btnRunDiag.Font = $fontBtn
+    $btnRunDiag.Location = New-Object System.Drawing.Point(224, 34)
+    $btnRunDiag.Size = New-Object System.Drawing.Size(208, 34)
+    $btnRunDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRunDiag.FlatAppearance.BorderColor = $colWarnFg
+    $btnRunDiag.BackColor = $colWarnBg
+    $btnRunDiag.ForeColor = $colWarnFg
+    $btnRunDiag.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pAct1.Controls.Add($btnRunDiag)
+
+    $btnRmDiag = New-Object System.Windows.Forms.Button
+    $btnRmDiag.Text = "Remove Diag Package"
+    $btnRmDiag.Font = $fontSmall
+    $btnRmDiag.Location = New-Object System.Drawing.Point(442, 34)
+    $btnRmDiag.Size = New-Object System.Drawing.Size(164, 34)
+    $btnRmDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRmDiag.FlatAppearance.BorderColor = $colBorder
+    $btnRmDiag.BackColor = $colBtnSec
+    $btnRmDiag.ForeColor = $colText
+    $btnRmDiag.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pAct1.Controls.Add($btnRmDiag)
+
+    # Section 2: 1-Click Performance & Stutter Trace Collector
+    $pAct2 = New-Object System.Windows.Forms.Panel
+    $pAct2.Location = New-Object System.Drawing.Point(20, 288)
+    $pAct2.Size = New-Object System.Drawing.Size(620, 126)
+    $pAct2.BackColor = $colCard
+    $pAct2.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $ddlg.Controls.Add($pAct2)
+
+    $lblA2 = New-Object System.Windows.Forms.Label
+    $lblA2.UseMnemonic = $false
+    $lblA2.Text = "2. COLLECT SANITIZED PERFORMANCE & STUTTER TRACE (.ZIP)"
+    $lblA2.Font = $fontCardTag
+    $lblA2.ForeColor = $colAccent
+    $lblA2.Location = New-Object System.Drawing.Point(12, 8)
+    $lblA2.AutoSize = $true
+    $pAct2.Controls.Add($lblA2)
+
+    $lblA2Desc = New-Object System.Windows.Forms.Label
+    $lblA2Desc.UseMnemonic = $false
+    $lblA2Desc.Text = "Records system_info.txt (exact release tag & PDB ID), CardTimes GPU pass breakdown, hitch culprits, and frametime CSV into one username-redacted .zip ready to send back."
+    $lblA2Desc.Font = $fontSmall
+    $lblA2Desc.ForeColor = $colMuted
+    $lblA2Desc.Location = New-Object System.Drawing.Point(12, 27)
+    $lblA2Desc.Size = New-Object System.Drawing.Size(596, 30)
+    $pAct2.Controls.Add($lblA2Desc)
+
+    $chkAdminEtw = New-Object System.Windows.Forms.CheckBox
+    $chkAdminEtw.UseMnemonic = $false
+    $chkAdminEtw.Text = "Run as Administrator (also capture 20s Windows ETW CPU+GPU trace.etl)"
+    $chkAdminEtw.Font = $fontSmall
+    $chkAdminEtw.ForeColor = $colText
+    $chkAdminEtw.Location = New-Object System.Drawing.Point(12, 60)
+    $chkAdminEtw.AutoSize = $true
+    $pAct2.Controls.Add($chkAdminEtw)
+
+    $btnTrace = New-Object System.Windows.Forms.Button
+    $btnTrace.Text = "Collect Perf Trace (.zip)"
+    $btnTrace.Font = $fontBtn
+    $btnTrace.Location = New-Object System.Drawing.Point(12, 84)
+    $btnTrace.Size = New-Object System.Drawing.Size(210, 32)
+    $btnTrace.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnTrace.FlatAppearance.BorderSize = 0
+    $btnTrace.BackColor = $colLaunch
+    $btnTrace.ForeColor = [System.Drawing.Color]::White
+    $btnTrace.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pAct2.Controls.Add($btnTrace)
+
+    $btnOpenTraces = New-Object System.Windows.Forms.Button
+    $btnOpenTraces.Text = "Open Traces Folder"
+    $btnOpenTraces.Font = $fontSmall
+    $btnOpenTraces.Location = New-Object System.Drawing.Point(232, 84)
+    $btnOpenTraces.Size = New-Object System.Drawing.Size(156, 32)
+    $btnOpenTraces.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnOpenTraces.FlatAppearance.BorderColor = $colBorder
+    $btnOpenTraces.BackColor = $colBtnSec
+    $btnOpenTraces.ForeColor = $colText
+    $btnOpenTraces.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pAct2.Controls.Add($btnOpenTraces)
+
+    $btnOpenGuide = New-Object System.Windows.Forms.Button
+    $btnOpenGuide.Text = "Tester Guide"
+    $btnOpenGuide.Font = $fontSmall
+    $btnOpenGuide.Location = New-Object System.Drawing.Point(398, 84)
+    $btnOpenGuide.Size = New-Object System.Drawing.Size(116, 32)
+    $btnOpenGuide.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnOpenGuide.FlatAppearance.BorderColor = $colBorder
+    $btnOpenGuide.BackColor = $colBtnSec
+    $btnOpenGuide.ForeColor = $colText
+    $btnOpenGuide.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pAct2.Controls.Add($btnOpenGuide)
+
+    $btnDClose = New-Object System.Windows.Forms.Button
+    $btnDClose.Text = "Close"
+    $btnDClose.Font = $fontBtn
+    $btnDClose.Location = New-Object System.Drawing.Point(540, 428)
+    $btnDClose.Size = New-Object System.Drawing.Size(100, 34)
+    $btnDClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnDClose.FlatAppearance.BorderColor = $colBorder
+    $btnDClose.BackColor = $colBtnSec
+    $btnDClose.ForeColor = $colText
+    $btnDClose.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $ddlg.Controls.Add($btnDClose)
+
+    $refreshDiagUi = {
+        $bs = Update-BuildStatus
+        $symInfo = if ($bs.DiagMeta -and $bs.DiagMeta.symbolsFile) {
+            "$($bs.DiagMeta.symbolsFile) on Release $($bs.DiagMeta.tag)" + $(if ($bs.DiagMeta.pdbGuid) { " (PDB $($bs.DiagMeta.pdbGuid))" } else { "" })
+        } elseif ($bs.HasDiag) {
+            "Archived separately on matching GitHub Release (not needed on tester PC)"
+        } else {
+            "Not installed"
+        }
+        $lblDiagStat.Text = "Diagnostic Build : $($bs.DiagLabel)`r`nNormal Build     : $($bs.NormalLabel)`r`nDev Symbols PDB  : $symInfo"
+        $lblDiagStat.ForeColor = if ($bs.HasDiag) { $colText } else { $colMuted }
+        $btnRunDiag.Enabled = $bs.HasDiag
+        $btnRmDiag.Enabled = ($bs.HasDiag -or $bs.HasProfiler)
+        $btnTrace.Enabled = ($bs.HasDiag -and $bs.HasProfiler)
+        $btnOpenGuide.Enabled = (Test-Path -LiteralPath (Join-Path $rootDir "PROFILING-FOR-TESTERS.md") -PathType Leaf)
+    }
+
+    $btnDlDiag.Add_Click({
+        Show-BuildsDialog -FocusDiag
+        & $refreshDiagUi
+    })
+
+    $btnRunDiag.Add_Click({
+        $gStatus = Update-GameFolderStatus
+        if (-not $gStatus.Valid) {
+            [System.Windows.Forms.MessageBox]::Show($ddlg, "Please select your v1.0.2.1 game files folder in Step 2 first.", "Game Folder Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        $dState = Update-DllStatus
+        if (-not $dState.AllRequiredOk) {
+            [System.Windows.Forms.MessageBox]::Show($ddlg, "Required runtime DLLs are missing. Use 'Download DLLs...' in Step 3 first.", "DLLs Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $gStatus.Path -PerfOverlay $true -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel "diag"
+        $ddlg.Close()
+    })
+
+    $btnRmDiag.Add_Click({
+        $ans = [System.Windows.Forms.MessageBox]::Show($ddlg, "Remove the Diagnostic package (bin\larp-diag.exe & profiling scripts)?`r`n`r`nYour Normal build, game folder, shader cache, and SDK DLLs will remain untouched.", "Remove Diagnostic Package", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+            $r = Invoke-BuildJson @("-Action", "remove-diag")
+            & $refreshDiagUi
+        }
+    })
+
+    $btnTrace.Add_Click({
+        $gStatus = Update-GameFolderStatus
+        if (-not $gStatus.Valid) {
+            [System.Windows.Forms.MessageBox]::Show($ddlg, "Please select your v1.0.2.1 game files folder in Step 2 first.", "Game Folder Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        $profPs1 = Join-Path $rootDir "scripts\profile\buttercreme-profile.ps1"
+        if (-not (Test-Path -LiteralPath $profPs1 -PathType Leaf)) {
+            [System.Windows.Forms.MessageBox]::Show($ddlg, "Profiling script missing. Re-install the Diagnostic Package first.", "Missing Profiler", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        $modeArg = switch ($script:selectedPreset) { "maxfps" { "maxfps" } "maxsettings" { "1440p" } default { "1440p" } }
+        $cmdArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$profPs1`" -Tool tester -Mode $modeArg -Label tester -GameDir `"$($gStatus.Path)`""
+        try {
+            if ($chkAdminEtw.Checked) {
+                Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList $cmdArgs -WorkingDirectory $rootDir
+            } else {
+                Start-Process -FilePath "powershell.exe" -ArgumentList $cmdArgs -WorkingDirectory $rootDir
+            }
+        } catch {}
+    })
+
+    $btnOpenTraces.Add_Click({
+        $trDir = Join-Path $rootDir "runs\profiles"
+        New-Item -ItemType Directory -Path $trDir -Force | Out-Null
+        Start-Process explorer.exe -ArgumentList "`"$trDir`""
+    })
+
+    $btnOpenGuide.Add_Click({
+        $gPath = Join-Path $rootDir "PROFILING-FOR-TESTERS.md"
+        if (Test-Path -LiteralPath $gPath -PathType Leaf) { Start-Process notepad.exe -ArgumentList "`"$gPath`"" }
+    })
+
+    $btnDClose.Add_Click({ $ddlg.Close() })
+
+    & $refreshDiagUi
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $ddlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($ddlg.Width, $ddlg.Height)
+            $ddlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $ddlg.Width, $ddlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $ddlg.Close()
+        })
+    }
+    [void]$ddlg.ShowDialog($form)
+    $ddlg.Dispose()
+}
+
+function Show-LauncherUpdateDialog([string]$LocalSourceOverride = "", [string]$CaptureTo = "") {
+    $udlg = New-Object System.Windows.Forms.Form
+    $udlg.Text = "ButterCreme Launcher Self-Update"
+    $udlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $udlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $udlg.ClientSize = New-Object System.Drawing.Size(620, 384)
+    $udlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $udlg.MaximizeBox = $false
+    $udlg.MinimizeBox = $false
+    $udlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $udlg.BackColor = $colBg
+    $udlg.ForeColor = $colText
+
+    $uTitle = New-Object System.Windows.Forms.Label
+    $uTitle.UseMnemonic = $false
+    $uTitle.Text = "Launcher Self-Update (v$($script:launcherCfg.launcherVersion))"
+    $uTitle.Font = $fontCardTit
+    $uTitle.ForeColor = $colText
+    $uTitle.Location = New-Object System.Drawing.Point(20, 12)
+    $uTitle.AutoSize = $true
+    $udlg.Controls.Add($uTitle)
+
+    $txtUpdStatus = New-Object System.Windows.Forms.TextBox
+    $txtUpdStatus.Location = New-Object System.Drawing.Point(20, 44)
+    $txtUpdStatus.Size = New-Object System.Drawing.Size(580, 128)
+    $txtUpdStatus.Multiline = $true
+    $txtUpdStatus.ReadOnly = $true
+    $txtUpdStatus.ScrollBars = [System.Windows.Forms.ScrollBars]::Vertical
+    $txtUpdStatus.Font = New-Object System.Drawing.Font("Consolas", 9)
+    $txtUpdStatus.BackColor = $colInputBg
+    $txtUpdStatus.ForeColor = $colText
+    $txtUpdStatus.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $udlg.Controls.Add($txtUpdStatus)
+
+    $pCfg = New-Object System.Windows.Forms.Panel
+    $pCfg.Location = New-Object System.Drawing.Point(20, 180)
+    $pCfg.Size = New-Object System.Drawing.Size(580, 130)
+    $pCfg.BackColor = $colCard
+    $pCfg.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $udlg.Controls.Add($pCfg)
+
+    $lblCfgHdr = New-Object System.Windows.Forms.Label
+    $lblCfgHdr.UseMnemonic = $false
+    $lblCfgHdr.Text = "LAUNCHER UPDATE REPOSITORY (SET WHEN PUSHED TO REMOTE GIT)"
+    $lblCfgHdr.Font = $fontCardTag
+    $lblCfgHdr.ForeColor = $colAccent
+    $lblCfgHdr.Location = New-Object System.Drawing.Point(12, 8)
+    $lblCfgHdr.AutoSize = $true
+    $pCfg.Controls.Add($lblCfgHdr)
+
+    $lblCfgHint = New-Object System.Windows.Forms.Label
+    $lblCfgHint.UseMnemonic = $false
+    $lblCfgHint.Text = "GitHub owner/repo (e.g. edwardteach247/ButterCreme-Launcher). Leave blank while local-only to check the game repo's latest release or a Local Release Folder."
+    $lblCfgHint.Font = $fontSmall
+    $lblCfgHint.ForeColor = $colMuted
+    $lblCfgHint.Location = New-Object System.Drawing.Point(12, 27)
+    $lblCfgHint.Size = New-Object System.Drawing.Size(556, 30)
+    $pCfg.Controls.Add($lblCfgHint)
+
+    $txtLRepo = New-Object System.Windows.Forms.TextBox
+    $txtLRepo.Location = New-Object System.Drawing.Point(12, 62)
+    $txtLRepo.Size = New-Object System.Drawing.Size(442, 25)
+    $txtLRepo.Font = $fontBody
+    $txtLRepo.BackColor = $colInputBg
+    $txtLRepo.ForeColor = $colText
+    $txtLRepo.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $txtLRepo.Text = [string]$script:launcherCfg.launcherRepo
+    $pCfg.Controls.Add($txtLRepo)
+
+    $btnSaveRepo = New-Object System.Windows.Forms.Button
+    $btnSaveRepo.Text = "Save Repo"
+    $btnSaveRepo.Font = $fontSmall
+    $btnSaveRepo.Location = New-Object System.Drawing.Point(462, 61)
+    $btnSaveRepo.Size = New-Object System.Drawing.Size(104, 26)
+    $btnSaveRepo.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnSaveRepo.FlatAppearance.BorderColor = $colBorder
+    $btnSaveRepo.BackColor = $colBtnSec
+    $btnSaveRepo.ForeColor = $colText
+    $btnSaveRepo.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pCfg.Controls.Add($btnSaveRepo)
+
+    $lblCfgNote = New-Object System.Windows.Forms.Label
+    $lblCfgNote.UseMnemonic = $false
+    $lblCfgNote.Text = "Self-update preserves your game folder, installed builds, SDK DLLs, saves, and shader cache."
+    $lblCfgNote.Font = $fontSmall
+    $lblCfgNote.ForeColor = $colMuted
+    $lblCfgNote.Location = New-Object System.Drawing.Point(12, 96)
+    $lblCfgNote.Size = New-Object System.Drawing.Size(556, 22)
+    $pCfg.Controls.Add($lblCfgNote)
+
+    $btnUCheck = New-Object System.Windows.Forms.Button
+    $btnUCheck.Text = "Check Again"
+    $btnUCheck.Font = $fontBtn
+    $btnUCheck.Location = New-Object System.Drawing.Point(20, 326)
+    $btnUCheck.Size = New-Object System.Drawing.Size(116, 38)
+    $btnUCheck.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnUCheck.FlatAppearance.BorderColor = $colBorder
+    $btnUCheck.BackColor = $colBtnSec
+    $btnUCheck.ForeColor = $colText
+    $btnUCheck.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $udlg.Controls.Add($btnUCheck)
+
+    $btnUApply = New-Object System.Windows.Forms.Button
+    $btnUApply.UseMnemonic = $false
+    $btnUApply.Text = "Update & Restart Launcher"
+    $btnUApply.Font = $fontBtn
+    $btnUApply.Location = New-Object System.Drawing.Point(146, 326)
+    $btnUApply.Size = New-Object System.Drawing.Size(226, 38)
+    $btnUApply.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnUApply.FlatAppearance.BorderSize = 0
+    $btnUApply.BackColor = $colLaunch
+    $btnUApply.ForeColor = [System.Drawing.Color]::White
+    $btnUApply.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnUApply.Enabled = $false
+    $udlg.Controls.Add($btnUApply)
+
+    $btnUClose = New-Object System.Windows.Forms.Button
+    $btnUClose.Text = "Close"
+    $btnUClose.Font = $fontBtn
+    $btnUClose.Location = New-Object System.Drawing.Point(504, 326)
+    $btnUClose.Size = New-Object System.Drawing.Size(96, 38)
+    $btnUClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnUClose.FlatAppearance.BorderColor = $colBorder
+    $btnUClose.BackColor = $colBtnSec
+    $btnUClose.ForeColor = $colText
+    $btnUClose.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $udlg.Controls.Add($btnUClose)
+
+    $uState = [PSCustomObject]@{ Info = $null; LocalSrc = $LocalSourceOverride }
+    if ([string]::IsNullOrWhiteSpace($uState.LocalSrc) -and -not [string]::IsNullOrWhiteSpace($script:prefs.localReleaseSource) -and (Test-Path -LiteralPath $script:prefs.localReleaseSource -PathType Container)) {
+        $uState.LocalSrc = [string]$script:prefs.localReleaseSource
+    }
+
+    $runUpdCheck = {
+        $txtUpdStatus.Text = "Checking for launcher updates..."
+        $btnUApply.Enabled = $false
+        [System.Windows.Forms.Application]::DoEvents()
+        $uArgs = @("-Action", "check-launcher-update")
+        if (-not [string]::IsNullOrWhiteSpace($uState.LocalSrc)) { $uArgs += @("-LocalSource", $uState.LocalSrc) }
+        $info = Invoke-BuildJson $uArgs
+        $uState.Info = $info
+        if (-not $info) {
+            $txtUpdStatus.Text = "Could not check for launcher updates."
+            return
+        }
+        $lines = New-Object System.Collections.Generic.List[string]
+        $lines.Add("Current Version  : v$($info.currentVersion)")
+        $lines.Add("Latest Version   : " + $(if ($info.latestVersion) { "v$($info.latestVersion)" } else { "(none found)" }))
+        $lines.Add("Update Source    : $($info.source)")
+        if ($info.updateAvailable) {
+            $lines.Add("Status           : UPDATE AVAILABLE! Click 'Update & Restart Launcher' below.")
+            $btnUApply.Enabled = $true
+        } elseif ($info.error) {
+            $lines.Add("Status           : $($info.error)")
+        } else {
+            $lines.Add("Status           : Your launcher is up to date.")
+        }
+        if ($info.notes) { $lines.Add("Release Notes    : $($info.notes)") }
+        $txtUpdStatus.Text = ($lines -join "`r`n")
+    }
+
+    $btnSaveRepo.Add_Click({
+        $script:launcherCfg.launcherRepo = $txtLRepo.Text.Trim()
+        Save-LauncherConfig $script:launcherCfg
+        $uState.LocalSrc = ""
+        & $runUpdCheck
+    })
+
+    $btnUCheck.Add_Click({ & $runUpdCheck })
+
+    $btnUApply.Add_Click({
+        $uArgs = @("-Action", "update-launcher", "-WaitPid", "$PID", "-Relaunch")
+        if (-not [string]::IsNullOrWhiteSpace($uState.LocalSrc)) { $uArgs += @("-LocalSource", $uState.LocalSrc) }
+        $res = Invoke-BuildJson $uArgs
+        if ($res -and $res.ok -and $res.updated) {
+            [System.Windows.Forms.MessageBox]::Show($udlg, "Launcher update (v$($res.fromVersion) -> v$($res.toVersion)) downloaded and verified.`r`n`r`nThe launcher will now restart automatically.", "Updating Launcher", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            $udlg.Close()
+            $form.Close()
+        } else {
+            $errMsg = if ($res -and $res.error) { $res.error } else { "Update failed." }
+            [System.Windows.Forms.MessageBox]::Show($udlg, $errMsg, "Update Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        }
+    })
+
+    $btnUClose.Add_Click({ $udlg.Close() })
+
+    $udlg.Add_Shown({
+        & $runUpdCheck
+        if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($udlg.Width, $udlg.Height)
+            $udlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $udlg.Width, $udlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $udlg.Close()
+        }
+    })
+
+    [void]$udlg.ShowDialog($form)
+    $udlg.Dispose()
+}
+
 function Open-GameFolderBrowser {
     $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
     $dlg.Description = "Select your v1.0.2.1 game files folder (the folder containing game_scarlett_master.exe)"
@@ -2929,6 +3117,13 @@ foreach ($k in $script:pipeMap.Keys) {
 }
 
 $btnSysCheck.Add_Click({ Show-SystemCheckDialog })
+$btnLauncherUpd.Add_Click({ Show-LauncherUpdateDialog })
+$btnVersions.Add_Click({
+    Show-BuildsDialog
+    Update-NvidiaBadge
+    Update-SystemBar -Reprobe
+})
+$btnDiag.Add_Click({ Show-DiagnosticsDialog })
 $btnBrowse.Add_Click({ Open-GameFolderBrowser })
 $txtGameDir.Add_TextChanged({ [void](Update-GameFolderStatus -Persist) })
 $btnCheckDlls.Add_Click({
@@ -2940,6 +3135,10 @@ $btnCheckDlls.Add_Click({
 $btnGetDlls.Add_Click({ [void](Show-RuntimeDllsDialog) })
 
 $btnNvFix.Add_Click({
+    if (-not (Test-Path -LiteralPath $larpExe -PathType Leaf) -and -not (Test-Path -LiteralPath $larpDiagExe -PathType Leaf)) {
+        [System.Windows.Forms.MessageBox]::Show($form, "Please download the Normal Game Build in Step 1 first before running the NVIDIA Shader Heap tool.", "Download Build First", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        return
+    }
     $rec = $script:gpuInfo.RecHeapMb
     $msg = "Apply the recommended NVIDIA Driver Shader Heap fix ($rec MiB for your GPU)?`r`n`r`nThis prevents 0x887A0005 (GPU Device Removed) crashes on fresh NVIDIA PCs and requires a quick Administrator UAC prompt."
     $ans = [System.Windows.Forms.MessageBox]::Show($form, $msg, "Fix NVIDIA Shader Heap", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
@@ -2972,6 +3171,23 @@ $btnLaunch.Add_MouseEnter({ $btnLaunch.BackColor = $colLaunchHov })
 $btnLaunch.Add_MouseLeave({ $btnLaunch.BackColor = $colLaunch })
 
 $btnLaunch.Add_Click({
+    $bStateNow = Update-BuildStatus
+    if (-not $bStateNow.HasNormal) {
+        $dlAns = [System.Windows.Forms.MessageBox]::Show(
+            $form,
+            "The Normal game build (bin\larp.exe) is not downloaded yet.`r`n`r`nOpen the Releases & Version Manager now to download it?",
+            "Download Game Build",
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Information
+        )
+        if ($dlAns -eq [System.Windows.Forms.DialogResult]::Yes) {
+            Show-BuildsDialog
+            Update-NvidiaBadge
+            $bStateNow = Update-BuildStatus
+        }
+        if (-not $bStateNow.HasNormal) { return }
+    }
+
     if ($script:sysAudit -and -not $script:sysAudit.CpuIsaOk) {
         $miss = ($script:sysAudit.MissingIsa -join ", ")
         $cpuAns = [System.Windows.Forms.MessageBox]::Show(
@@ -3022,7 +3238,7 @@ $btnLaunch.Add_Click({
         }
     }
 
-    Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $status.Path -PerfOverlay $chkOverlay.Checked -SetHighPerfGpu $chkHighPerf.Checked
+    Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $status.Path -PerfOverlay $chkOverlay.Checked -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel "release"
     $form.Close()
 })
 
@@ -3033,10 +3249,13 @@ Update-PresetCards $script:selectedPreset
 Update-PipelineCards $script:selectedPipelineMode
 Update-NvidiaBadge
 Update-SystemBar
+$initBuild = Update-BuildStatus
 $initStatus = Update-GameFolderStatus
 $initDlls = Update-DllStatus
 $form.Add_Shown({
-    if (-not $initStatus.Valid) {
+    if (-not $initBuild.HasNormal) {
+        [void]$btnVersions.Focus()
+    } elseif (-not $initStatus.Valid) {
         [void]$btnBrowse.Focus()
     } elseif (-not $initDlls.AllRequiredOk) {
         [void]$btnGetDlls.Focus()
@@ -3045,238 +3264,26 @@ $form.Add_Shown({
     }
 })
 
-if ($SelfTest) {
+if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
     $form.Add_Shown({
-        Write-Host "GUI_SELFTEST_OK: Preset=$($script:selectedPreset) PipelineMode=$($script:selectedPipelineMode) DllsReady=$($initDlls.AllRequiredOk) Size=$($form.ClientSize.Width)x$($form.ClientSize.Height)"
+        New-Item -ItemType Directory -Path $CaptureDir -Force | Out-Null
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 150
+        $bmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+        $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+        $bmp.Save((Join-Path $CaptureDir "01-main.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp.Dispose()
+        Show-BuildsDialog -CaptureTo (Join-Path $CaptureDir "02-builds.png")
+        Show-DiagnosticsDialog -CaptureTo (Join-Path $CaptureDir "03-diagnostics.png")
+        Show-LauncherUpdateDialog -CaptureTo (Join-Path $CaptureDir "04-selfupdate.png")
+        $form.Close()
+    })
+} elseif ($SelfTest) {
+    $form.Add_Shown({
+        Write-Host "GUI_SELFTEST_OK: Launcher=v$($script:launcherCfg.launcherVersion) Normal=$($initBuild.HasNormal) Diag=$($initBuild.HasDiag) Preset=$($script:selectedPreset) PipelineMode=$($script:selectedPipelineMode) DllsReady=$($initDlls.AllRequiredOk) Size=$($form.ClientSize.Width)x$($form.ClientSize.Height)"
         $form.Close()
     })
 }
 
 [void]$form.ShowDialog()
 $form.Dispose()
-'@
-Write-Utf8File -Path (Join-Path $binDir "launcher.ps1") -Content $launcherPs1
-
-# --- bin\launcher.bat (CRLF) ---
-$launcherBat = @'
-@echo off
-setlocal EnableExtensions
-
-if "%~1"=="" (
-  start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File "%~dp0launcher.ps1"
-  exit /b 0
-)
-
-powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0launcher.ps1" %*
-exit /b %ERRORLEVEL%
-'@
-Write-Utf8File -Path (Join-Path $binDir "launcher.bat") -Content $launcherBat -CrLf
-
-# --- Root ButterCreme-FullNative-Launcher.bat (CRLF - 100% portable, zero hardcoded paths!) ---
-$rootLaunchBat = @'
-@echo off
-setlocal EnableExtensions
-call "%~dp0bin\launcher.bat" %*
-exit /b %ERRORLEVEL%
-'@
-Write-Utf8File -Path (Join-Path $outFull "ButterCreme-FullNative-Launcher.bat") -Content $rootLaunchBat -CrLf
-
-# ==============================================================================
-# [5/6] Generate Fresh-PC Documentation (no machine-specific .lnk files in zip!)
-# ==============================================================================
-Write-Host "[5/6] Generating README-QUICKSTART.txt and BUILD.txt (100% portable, no hardcoded .lnk paths)..." -ForegroundColor Cyan
-
-$readmeTxt = @"
-======================================================================
-  ButterCreme FullNative - Slim Fresh-PC Portable Release ($gitCommit)
-======================================================================
-
-HOW TO PLAY ON A FRESH WINDOWS 10/11 PC
-----------------------------------------------------------------------
-1. Extract this folder anywhere on your PC (for example, D:\Games\ButterCreme\)
-   and double-click:
-     ButterCreme-FullNative-Launcher.bat
-
-   (Tip: Once open, click "Desktop Shortcut" inside the launcher to create
-    a desktop icon pointing to YOUR extracted folder on this PC!)
-
-2. STEP 1 - POINT TO YOUR GAME FILES FOLDER (REQUIRED):
-   This release does NOT contain the v1.0.2.1 game game files.
-   Click "Browse Folder..." and select your unpacked the v1.0.2.1 game folder
-   containing:
-     - game_scarlett_master.exe
-     - .rpf archives (common.rpf, levels.rpf, shaders.rpf, etc.)
-     - data\ttdb\graphics\ttdb_graphics.ttpf
-
-3. STEP 2 - RUNTIME DLLs (KEPT SLIM ON PURPOSE!):
-   To keep this release ~43 MB instead of 215 MB, third-party SDK DLLs
-   are NOT pre-bundled by default. When any required DLLs are missing,
-   the launcher shows exactly what is needed and lets you either:
-     - Copy them into bin\ manually and click "Check Again", OR
-     - Click "Download DLLs..." to automatically fetch them directly
-       from official public sources:
-         * D3D12 Agility SDK 1.620.2 -> api.nuget.org (Microsoft)
-           Placed in: bin\D3D12\D3D12Core.dll
-         * DXC Shader Optimizer      -> github.com/microsoft/DirectXShaderCompiler
-           Placed in: bin\dxcompiler.dll (+ dxil.dll)
-         * NVIDIA DLSS & Frame Gen   -> github.com/NVIDIA/DLSS
-           Placed in: bin\dlss\nvngx_dlss.dll + nvngx_dlssg.dll
-         * AMD FidelityFX FSR 3.1/4  -> github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
-           Placed in: bin\fsr\amd_fidelityfx_*_dx12.dll
-
-   (Visual C++ x64 runtime DLLs ARE already bundled in bin\ so the
-    launcher and game boot cleanly on a fresh Windows PC with zero
-    VC++ Redistributable installation.)
-
-4. STEP 3 - SELECT YOUR GRAPHICS PRESET:
-   - Max FPS
-       Xbox Series S | 1280x720 | 0.333x DLSS/FSR | 144 FPS cap | Reflex off
-   - Standard Series X
-       Standard Xbox Series X profile & defaults | Auto DLSS / FSR
-   - Max Settings (1440p Upscaled to 4K)
-       Xbox Series X | 2560x1440 render -> 3840x2160 4K output
-       (0.667x Quality DLSS/FSR) | Full RT | Full Textures | Ultra Everything
-
-5. STEP 4 - SHADER PIPELINE COMPILATION:
-   - Pre-compile at boot (Recommended)
-       Compiles pipelines before gameplay for smooth, stutter-free play.
-   - Fast Mode (LARP_FAST_PLAY=1)
-       Boots much faster, but will stutter as shaders compile in-game.
-
-6. CLICK "LAUNCH GAME"!
-   - NVIDIA GPUs: The launcher checks your NVIDIA D3D12 shader heap
-     automatically and offers a 1-click fix (2048/1024 MiB) to prevent
-     0x887A0005 crashes.
-   - Laptops: Auto-registers bin\larp.exe for High-Performance GPU.
-   - First Launch: Wait for the top shader compilation bar to hit 100%
-     (unless using Fast Mode).
-
-IN-GAME HOTKEYS
-----------------------------------------------------------------------
-  F9   Toggle live Performance Overlay
-  F10  Open live Settings Menu (Upscaler, Frame Gen, Ray Tracing, FPS Cap)
-  F7   Toggle First-Person Mode
-
-OPTIONAL COMMAND-LINE USAGE
-----------------------------------------------------------------------
-  ButterCreme-FullNative-Launcher.bat -Preset maxfps
-  ButterCreme-FullNative-Launcher.bat -Preset seriesx
-  ButterCreme-FullNative-Launcher.bat -Preset maxsettings
-  ButterCreme-FullNative-Launcher.bat -Preset seriesx -PipelineMode fast
-  ButterCreme-FullNative-Launcher.bat -Text
-  powershell -File bin\get-dlls.ps1 -Packs auto
-"@
-Write-Utf8File -Path (Join-Path $outFull "README-QUICKSTART.txt") -Content $readmeTxt -CrLf
-
-# Inventory for BUILD.txt & verification
-$coreItems = @(
-    "bin\larp.exe",
-    "bin\vcruntime140.dll",
-    "bin\vcruntime140_1.dll",
-    "bin\msvcp140.dll"
-)
-$sdkItems = @(
-    "bin\D3D12\D3D12Core.dll",
-    "bin\dxcompiler.dll",
-    "bin\dxil.dll",
-    "bin\dlss\nvngx_dlss.dll",
-    "bin\dlss\nvngx_dlssg.dll",
-    "bin\fsr\amd_fidelityfx_loader_dx12.dll",
-    "bin\fsr\amd_fidelityfx_upscaler_dx12.dll",
-    "bin\fsr\amd_fidelityfx_framegeneration_dx12.dll"
-)
-
-$buildLines = New-Object System.Collections.Generic.List[string]
-$buildLines.Add("ButterCreme FullNative ($gitCommit / branch $gitBranch) - $modeTag Portable Release")
-$buildLines.Add("Packaged: $packagedAt")
-$buildLines.Add("Replacement Shaders: $dxilCount .dxil files (incl. heap-2097152)")
-$buildLines.Add("")
-$buildLines.Add("Packaged Core Files:")
-
-Write-Host "[6/6] Verifying packaged release contents..." -ForegroundColor Cyan
-foreach ($rel in $coreItems) {
-    $fullPath = Join-Path $outFull $rel
-    if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
-        throw "Missing critical core file: $rel"
-    }
-    $item = Get-Item -LiteralPath $fullPath
-    $mb = [math]::Round($item.Length / 1MB, 2)
-    $ver = Get-FileVersionTag $fullPath
-    $line = ("  [OK]   {0,-48} {1,7:N2} MB   v{2}" -f $rel, $mb, $ver)
-    Write-Host $line -ForegroundColor Green
-    $buildLines.Add($line)
-}
-
-$buildLines.Add("")
-$buildLines.Add("External SDK DLLs (fetched on demand by launcher in Slim mode):")
-foreach ($rel in $sdkItems) {
-    $fullPath = Join-Path $outFull $rel
-    if (Test-Path -LiteralPath $fullPath -PathType Leaf) {
-        $item = Get-Item -LiteralPath $fullPath
-        $mb = [math]::Round($item.Length / 1MB, 2)
-        $ver = Get-FileVersionTag $fullPath
-        $line = ("  [OK]   {0,-48} {1,7:N2} MB   v{2}" -f $rel, $mb, $ver)
-        Write-Host $line -ForegroundColor Green
-        $buildLines.Add($line)
-    } else {
-        $line = ("  [DL]   {0,-48} (downloaded on demand via launcher)" -f $rel)
-        Write-Host $line -ForegroundColor DarkGray
-        $buildLines.Add($line)
-    }
-}
-
-Write-Utf8File -Path (Join-Path $outFull "BUILD.txt") -Content ($buildLines -join "`r`n") -CrLf
-
-# Automated portability audit: fail if ANY .lnk or hardcoded dev path leaked into the release folder!
-$leaks = New-Object System.Collections.Generic.List[string]
-Get-ChildItem -LiteralPath $outFull -Recurse -Filter "*.lnk" -File -ErrorAction SilentlyContinue | ForEach-Object {
-    $leaks.Add("Machine-specific shortcut found: " + $_.FullName.Replace($outFull + "\", ""))
-}
-Get-ChildItem -LiteralPath $outFull -Recurse -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.Extension -in @(".ps1", ".bat", ".cmd", ".txt", ".json", ".ini", ".md") } |
-    ForEach-Object {
-        $hits = Select-String -LiteralPath $_.FullName -Pattern 'C:\\projects|<WORKSPACE>|game-files|larp-main|C:\\Users\\' -CaseSensitive:$false
-        foreach ($h in $hits) {
-            $leaks.Add(("{0}:{1}: {2}" -f $_.FullName.Replace($outFull + "\", ""), $h.LineNumber, $h.Line.Trim()))
-        }
-    }
-if ($leaks.Count -gt 0) {
-    throw ("Portability audit FAILED - dev-machine path(s) leaked into release:`n" + ($leaks -join "`n"))
-}
-Write-Host "  [OK]   Portability audit passed (0 hardcoded dev paths, 0 machine-specific .lnk files)" -ForegroundColor Green
-
-$totalBytes = (Get-ChildItem -LiteralPath $outFull -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
-$totalMb = [math]::Round($totalBytes / 1MB, 1)
-
-if ($Zip) {
-    $zipSuffix = if ($Full) { "windows-FULL.zip" } else { "windows-SLIM.zip" }
-    $zipPath = "$outFull-$zipSuffix"
-    if (Test-Path -LiteralPath $zipPath) {
-        Remove-Item -LiteralPath $zipPath -Force
-    }
-    Write-Host ""
-    Write-Host "Creating clean fresh-PC archive: $zipPath ..." -ForegroundColor Cyan
-    $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-fullnative-zip-" + [Guid]::NewGuid().ToString("N"))
-    New-Item -ItemType Directory -Path $stage -Force | Out-Null
-    try {
-        foreach ($topItem in (Get-ChildItem -LiteralPath $outFull -Force)) {
-            if ($topItem.Name -in @("game-dir.txt", "launcher-prefs.json", "data", "cache", "logs")) { continue }
-            Copy-Item -LiteralPath $topItem.FullName -Destination (Join-Path $stage $topItem.Name) -Recurse -Force
-        }
-        New-Item -ItemType Directory -Path (Join-Path $stage "data"), (Join-Path $stage "cache"), (Join-Path $stage "logs"), (Join-Path $stage "mods") -Force | Out-Null
-        Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zipPath -CompressionLevel Optimal
-    } finally {
-        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
-    }
-    $zipMb = [math]::Round((Get-Item -LiteralPath $zipPath).Length / 1MB, 1)
-    Write-Host "Archive created: $zipPath ($zipMb MB)" -ForegroundColor Green
-}
-
-Write-Host ""
-Write-Host "======================================================================" -ForegroundColor Green
-Write-Host "  SUCCESS! ButterCreme FullNative [$modeTag] packaged ($totalMb MB):" -ForegroundColor Green
-Write-Host "    $outFull" -ForegroundColor White
-Write-Host ""
-Write-Host "  Pass -Full if you ever want an offline 215 MB bundle with all SDK DLLs." -ForegroundColor Gray
-Write-Host "  Pass -Zip  to create a ready-to-share .zip archive." -ForegroundColor Gray
-Write-Host "======================================================================" -ForegroundColor Green
