@@ -1,0 +1,17 @@
+# Packaged release outputs & archives
+ButterCreme-FullNative-Release/
+release-out/
+*.zip
+*.rar
+*.7z
+
+# Runtime launcher state & user data
+game-dir.txt
+launcher-prefs.json
+data/
+cache/
+logs/
+mods/
+runs/
+*.log
+*.etl
