@@ -181,6 +181,35 @@ function Assert-PortabilityClean([string]$StageDir, [string]$PackageName) {
     }
 }
 
+function Assert-BinaryPrivacyClean([string]$ExePath, [string]$Label) {
+    if (-not (Test-Path -LiteralPath $ExePath -PathType Leaf)) {
+        throw "Privacy audit FAILED: missing binary $ExePath"
+    }
+    $bytes = [System.IO.File]::ReadAllBytes($ExePath)
+    $ascii = [System.Text.Encoding]::ASCII.GetString($bytes)
+    $patterns = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+        $patterns.Add([regex]::Escape($env:USERPROFILE))
+        $patterns.Add([regex]::Escape($env:USERPROFILE.Replace('\', '/')))
+    }
+    # Catch any real Windows user-profile path (C:\Users\<name>\...) while ignoring ziplogs.rs literal C:\Users\<user>
+    $patterns.Add('[A-Za-z]:\\Users\\(?!<user>\\)[A-Za-z0-9._ -]+\\')
+    $patterns.Add('[A-Za-z]:/Users/(?!<user>/)[A-Za-z0-9._ -]+/')
+    $hits = New-Object System.Collections.Generic.List[string]
+    foreach ($pat in $patterns) {
+        $m = [regex]::Match($ascii, $pat, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        if ($m.Success) {
+            $start = [Math]::Max(0, $m.Index - 16)
+            $len = [Math]::Min(120, $ascii.Length - $start)
+            $snip = ($ascii.Substring($start, $len) -replace '[^\x20-\x7E]', '.')
+            $hits.Add("Matched '$pat': $snip")
+        }
+    }
+    if ($hits.Count -gt 0) {
+        throw ("Binary privacy audit FAILED for $Label ($ExePath) - rebuild with --remap-path-prefix:`n  " + ($hits -join "`n  "))
+    }
+}
+
 function New-CleanZip([string]$SourceDir, [string]$DestZip) {
     if (Test-Path -LiteralPath $DestZip) { Remove-Item -LiteralPath $DestZip -Force }
     [System.IO.Compression.ZipFile]::CreateFromDirectory($SourceDir, $DestZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
@@ -307,9 +336,19 @@ $diagExe = Join-Path $diagBinDir "larp.exe"
 $diagPdb = Join-Path $diagBinDir "larp.pdb"
 
 if ($Build) {
-    Write-Host "[1/6] Building fat-LTO release & diagnostic binaries..." -ForegroundColor Cyan
+    Write-Host "[1/6] Building fat-LTO release & diagnostic binaries (with path-prefix privacy remapping)..." -ForegroundColor Cyan
+    $prevEncodedFlags = [Environment]::GetEnvironmentVariable("CARGO_ENCODED_RUSTFLAGS", "Process")
+    $prevDxc = [Environment]::GetEnvironmentVariable("DXC", "Process")
+    $sep = [char]0x1f
     Push-Location $repoFull
     try {
+        [Environment]::SetEnvironmentVariable("DXC", $null, "Process")
+        $encodedFlags = @(
+            "-C", "target-cpu=x86-64-v3",
+            "--remap-path-prefix=$($env:USERPROFILE)=~",
+            "--remap-path-prefix=$repoFull=/src"
+        ) -join $sep
+        [Environment]::SetEnvironmentVariable("CARGO_ENCODED_RUSTFLAGS", $encodedFlags, "Process")
         & cargo build --release -p larp
         if ($LASTEXITCODE -ne 0) { throw "cargo build --release -p larp failed (exit $LASTEXITCODE)" }
         if (-not $SkipDiag) {
@@ -317,6 +356,8 @@ if ($Build) {
             if ($LASTEXITCODE -ne 0) { throw "cargo build --profile diag -p larp --features diagnostics failed (exit $LASTEXITCODE)" }
         }
     } finally {
+        [Environment]::SetEnvironmentVariable("CARGO_ENCODED_RUSTFLAGS", $prevEncodedFlags, "Process")
+        [Environment]::SetEnvironmentVariable("DXC", $prevDxc, "Process")
         Pop-Location
     }
 } else {
@@ -412,6 +453,13 @@ try {
     $stShaderDest = Join-Path $stRelBin "shader-replace"
     New-Item -ItemType Directory -Path $stShaderDest -Force | Out-Null
     Copy-Item -Path (Join-Path (Get-Item -LiteralPath $shaderSrc).FullName "*") -Destination $stShaderDest -Recurse -Force
+    $shippedShaders = @(
+        Get-ChildItem -LiteralPath $stShaderDest -Recurse -File |
+            Where-Object { $_.Extension -in @(".dxil", ".views", ".interface") } |
+            ForEach-Object { $_.FullName.Substring($stShaderDest.Length + 1).Replace('\', '/').ToLowerInvariant() } |
+            Sort-Object -Unique
+    )
+    Write-Utf8File -Path (Join-Path $stShaderDest "shipped-shaders.txt") -Content (($shippedShaders -join "`r`n") + "`r`n") -CrLf
     $dxilCount = @(Get-ChildItem -LiteralPath $stShaderDest -Recurse -Filter "*.dxil" -File).Count
 
     # Docs & licenses
@@ -433,6 +481,7 @@ try {
     Write-Utf8File -Path (Join-Path $stRelBin "version.txt") -Content "$gitCommit|$Tag|$packagedLocal|Release"
 
     Assert-PortabilityClean -StageDir $stRel -PackageName "buttercreme-release.zip"
+    Assert-BinaryPrivacyClean -ExePath (Join-Path $stRelBin "larp.exe") -Label "buttercreme-release.zip (bin\larp.exe)"
     $relZipPath = Join-Path $releaseOutDir "buttercreme-release.zip"
     $releaseAsset = New-CleanZip -SourceDir $stRel -DestZip $relZipPath
     $releaseAsset | Add-Member -NotePropertyName "pdbGuid" -NotePropertyValue $relSig.Signature
@@ -485,6 +534,7 @@ try {
         if ($strayPdbs.Count -gt 0) { throw "PDB leaked into buttercreme-diag.zip!" }
 
         Assert-PortabilityClean -StageDir $stDiag -PackageName "buttercreme-diag.zip"
+        Assert-BinaryPrivacyClean -ExePath (Join-Path $stDiagBin "larp-diag.exe") -Label "buttercreme-diag.zip (bin\larp-diag.exe)"
         $diagZipPath = Join-Path $releaseOutDir "buttercreme-diag.zip"
         $diagAsset = New-CleanZip -SourceDir $stDiag -DestZip $diagZipPath
         $diagAsset | Add-Member -NotePropertyName "pdbGuid" -NotePropertyValue $diagSig.Signature

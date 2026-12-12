@@ -8,6 +8,8 @@ release-out/
 # Runtime launcher state & user data
 game-dir.txt
 launcher-prefs.json
+user.env
+user.ps1
 data/
 cache/
 logs/

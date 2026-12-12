@@ -10,10 +10,32 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $binDir = $PSScriptRoot
+$rootDir = Split-Path -Parent $binDir
 $d3d12Dir = Join-Path $binDir "D3D12"
 $dlssDir = Join-Path $binDir "dlss"
 $fsrDir = Join-Path $binDir "fsr"
-New-Item -ItemType Directory -Path $d3d12Dir, $dlssDir, $fsrDir -Force | Out-Null
+$mfgDir = Join-Path $binDir "mfg"
+$partialDir = Join-Path $rootDir "cache\downloads"
+New-Item -ItemType Directory -Path $d3d12Dir, $dlssDir, $fsrDir, $partialDir -Force | Out-Null
+
+# Prune stale interrupted download partials older than 3 days
+try {
+    $cutoff = (Get-Date).AddDays(-3)
+    Get-ChildItem -LiteralPath $partialDir -Filter "partial-*.part" -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -lt $cutoff } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+} catch {}
+
+function Get-UrlKey([string]$Url) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($Url)
+        $hash = $sha.ComputeHash($bytes)
+        return ([System.BitConverter]::ToString($hash).Replace("-", "").ToLowerInvariant().Substring(0, 16))
+    } finally {
+        $sha.Dispose()
+    }
+}
 
 function Test-IsNvidiaGpu {
     $smi = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
@@ -51,77 +73,272 @@ function Test-FileMagic([string]$Path, [string]$ExpectedTwoChars) {
     }
 }
 
-function Invoke-StreamDownload([string]$Url, [string]$DestPath, [string]$Label, [string]$ExpectedMagic) {
-    $partPath = $DestPath + ".part"
-    if (Test-Path -LiteralPath $partPath) { Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue }
+function Test-AuthenticodeSigned([string]$Path, [string]$PublisherPattern) {
+    if (-not (Test-FileMagic $Path "MZ")) { return $false }
+    try {
+        $sig = Get-AuthenticodeSignature -LiteralPath $Path
+        if ($null -eq $sig -or $sig.Status -ne [System.Management.Automation.SignatureStatus]::Valid) {
+            return $false
+        }
+        if ($null -eq $sig.SignerCertificate) { return $false }
+        return ($sig.SignerCertificate.Subject -match $PublisherPattern)
+    } catch {
+        return $false
+    }
+}
+
+function Assert-AuthenticodeSigned([string]$Path, [string]$PublisherPattern, [string]$Label) {
+    if (-not (Test-FileMagic $Path "MZ")) {
+        throw "$Label failed PE header (MZ) verification."
+    }
+    $sig = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($null -eq $sig -or $sig.Status -ne [System.Management.Automation.SignatureStatus]::Valid) {
+        $st = if ($sig) { $sig.Status.ToString() } else { "Unknown" }
+        throw "$Label failed Authenticode signature verification (status: $st)."
+    }
+    $subj = if ($sig.SignerCertificate) { [string]$sig.SignerCertificate.Subject } else { "" }
+    if ($subj -notmatch $PublisherPattern) {
+        throw "$Label signer '$subj' does not match expected publisher '$PublisherPattern'."
+    }
+    Write-Host ("     [OK] Authenticode verified: {0}" -f $Label) -ForegroundColor DarkGreen
+}
+
+function Get-AgilitySdkMinor([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    try {
+        $vi = (Get-Item -LiteralPath $Path).VersionInfo
+        if ($vi.FileMajorPart -eq 1 -and $vi.FileMinorPart -ge 600) {
+            return [int]$vi.FileMinorPart
+        }
+    } catch {}
+    return $null
+}
+
+function Move-AsideStaleAgility([string]$Dir, [string]$Tag) {
+    foreach ($name in @("D3D12Core.dll", "d3d12SDKLayers.dll")) {
+        $p = Join-Path $Dir $name
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+        $dst = Join-Path $Dir ("{0}.{1}.old" -f $name, $Tag)
+        if (Test-Path -LiteralPath $dst) {
+            $dst = Join-Path $Dir ("{0}.{1}.{2}.old" -f $name, $Tag, $PID)
+        }
+        try {
+            Move-Item -LiteralPath $p -Destination $dst -Force
+            Write-Host ("     Moved aside stale {0} -> {1}" -f $name, (Split-Path -Leaf $dst)) -ForegroundColor Yellow
+        } catch {
+            Write-Host ("     [WARN] Could not move aside {0}: {1}" -f $name, $_.Exception.Message) -ForegroundColor Yellow
+        }
+    }
+}
+
+function Resolve-HttpsRedirectResponse([string]$Url, [int64]$RangeOffset) {
+    $currentUri = New-Object System.Uri($Url)
+    for ($hop = 0; $hop -lt 6; $hop++) {
+        if ($currentUri.Scheme -ne "https") {
+            throw "Refusing non-HTTPS download URL: $($currentUri.AbsoluteUri)"
+        }
+        $req = [System.Net.HttpWebRequest]::Create($currentUri)
+        $req.Method = "GET"
+        $req.UserAgent = "ButterCreme-FullNative-Launcher/2.1"
+        $req.AllowAutoRedirect = $false
+        $req.Timeout = 30000
+        $req.ReadWriteTimeout = 60000
+        if ($RangeOffset -gt 0) {
+            $req.AddRange([int64]$RangeOffset)
+        }
+        $resp = $null
+        try {
+            $resp = $req.GetResponse()
+        } catch [System.Net.WebException] {
+            if ($_.Exception.Response) {
+                $resp = $_.Exception.Response
+            } else {
+                throw
+            }
+        }
+        $code = [int]$resp.StatusCode
+        if ($code -in @(301, 302, 303, 307, 308)) {
+            $loc = $resp.Headers["Location"]
+            $resp.Close()
+            if ([string]::IsNullOrWhiteSpace($loc)) {
+                throw "HTTP $code redirect missing Location header from $($currentUri.AbsoluteUri)"
+            }
+            $currentUri = New-Object System.Uri($currentUri, $loc)
+            continue
+        }
+        return $resp
+    }
+    throw "Too many HTTPS redirects (>6) for $Url"
+}
+
+function Invoke-StreamDownload(
+    [string]$Url,
+    [string]$DestPath,
+    [string]$Label,
+    [string]$ExpectedMagic = "",
+    [string]$PublisherPattern = "",
+    [string]$ExpectedSha256 = ""
+) {
+    $partPath = Join-Path $partialDir ("partial-" + (Get-UrlKey $Url) + ".part")
 
     Write-Host ("  -> Downloading {0}" -f $Label) -ForegroundColor Cyan
     Write-Host ("     Source: {0}" -f $Url) -ForegroundColor DarkGray
 
-    $req = [System.Net.HttpWebRequest]::Create($Url)
-    $req.Method = "GET"
-    $req.UserAgent = "ButterCreme-FullNative-Launcher/1.0"
-    $req.AllowAutoRedirect = $true
-    $req.Timeout = 30000
-    $req.ReadWriteTimeout = 60000
-
-    $resp = $null
-    $inStream = $null
-    $outStream = $null
-    try {
-        $resp = $req.GetResponse()
-        $totalBytes = $resp.ContentLength
-        $inStream = $resp.GetResponseStream()
-        $outStream = [System.IO.File]::Create($partPath)
-
-        $buf = New-Object byte[] 131072
-        [long]$received = 0
-        $lastReport = [Environment]::TickCount
+    $cleanRetried = $false
+    while ($true) {
+        $startedWithPartial = (Test-Path -LiteralPath $partPath -PathType Leaf) -and ((Get-Item -LiteralPath $partPath).Length -gt 0)
+        $zeroProgressFailures = 0
+        $maxFailures = 12
 
         while ($true) {
-            $n = $inStream.Read($buf, 0, $buf.Length)
-            if ($n -le 0) { break }
-            $outStream.Write($buf, 0, $n)
-            $received += $n
+            [int64]$offset = 0
+            if (Test-Path -LiteralPath $partPath -PathType Leaf) {
+                $offset = (Get-Item -LiteralPath $partPath).Length
+            }
 
-            $now = [Environment]::TickCount
-            if (($now - $lastReport) -ge 400) {
-                $lastReport = $now
-                $recMb = [math]::Round($received / 1MB, 1)
-                if ($totalBytes -gt 0) {
-                    $totMb = [math]::Round($totalBytes / 1MB, 1)
-                    $pct = [math]::Min(100, [math]::Floor(($received * 100.0) / $totalBytes))
-                    Write-Host ("`r     Progress: {0,5:N1} / {1:N1} MB ({2,3}%)" -f $recMb, $totMb, $pct) -NoNewline -ForegroundColor Gray
-                } else {
-                    Write-Host ("`r     Progress: {0,5:N1} MB..." -f $recMb) -NoNewline -ForegroundColor Gray
+            $resp = $null
+            $inStream = $null
+            $outStream = $null
+            [int64]$sessionBytes = 0
+            try {
+                $resp = Resolve-HttpsRedirectResponse -Url $Url -RangeOffset $offset
+                $code = [int]$resp.StatusCode
+
+                if ($code -eq 416) {
+                    $resp.Close()
+                    $resp = $null
+                    if (Test-Path -LiteralPath $partPath) { Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue }
+                    $startedWithPartial = $false
+                    continue
                 }
+
+                if ($code -ne 200 -and $code -ne 206) {
+                    throw "HTTP error $code downloading $Url"
+                }
+
+                $appendMode = $false
+                [int64]$totalBytes = -1
+                if ($offset -gt 0 -and $code -eq 206) {
+                    $cr = [string]$resp.Headers["Content-Range"]
+                    if ($cr -match ("^bytes\s+" + $offset + "-(\d+)/(\d+|\*)")) {
+                        $appendMode = $true
+                        if ($Matches[2] -ne "*") { $totalBytes = [int64]$Matches[2] }
+                        Write-Host ("     Resuming from {0:N2} MB..." -f ($offset / 1MB)) -ForegroundColor Yellow
+                    }
+                }
+                if (-not $appendMode) {
+                    $offset = 0
+                    if ($resp.ContentLength -gt 0) { $totalBytes = [int64]$resp.ContentLength }
+                }
+
+                $inStream = $resp.GetResponseStream()
+                $fileMode = if ($appendMode) { [System.IO.FileMode]::Append } else { [System.IO.FileMode]::Create }
+                $outStream = New-Object System.IO.FileStream($partPath, $fileMode, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+
+                $buf = New-Object byte[] 131072
+                [int64]$received = $offset
+                $lastReport = [Environment]::TickCount
+
+                while ($true) {
+                    $n = $inStream.Read($buf, 0, $buf.Length)
+                    if ($n -le 0) { break }
+                    $outStream.Write($buf, 0, $n)
+                    $received += $n
+                    $sessionBytes += $n
+
+                    $now = [Environment]::TickCount
+                    if (($now - $lastReport) -ge 400) {
+                        $lastReport = $now
+                        $recMb = [math]::Round($received / 1MB, 1)
+                        if ($totalBytes -gt 0) {
+                            $totMb = [math]::Round($totalBytes / 1MB, 1)
+                            $pct = [math]::Min(100, [math]::Floor(($received * 100.0) / $totalBytes))
+                            Write-Host ("`r     Progress: {0,5:N1} / {1:N1} MB ({2,3}%)" -f $recMb, $totMb, $pct) -NoNewline -ForegroundColor Gray
+                        } else {
+                            Write-Host ("`r     Progress: {0,5:N1} MB..." -f $recMb) -NoNewline -ForegroundColor Gray
+                        }
+                    }
+                }
+                $outStream.Flush()
+                $outStream.Dispose()
+                $outStream = $null
+
+                if ($totalBytes -gt 0 -and $received -lt $totalBytes) {
+                    throw "Truncated response ($received of $totalBytes bytes)."
+                }
+
+                $finalMb = [math]::Round($received / 1MB, 2)
+                Write-Host ("`r     Downloaded: {0:N2} MB (100%)          " -f $finalMb) -ForegroundColor Green
+                break
+            } catch {
+                if ($outStream) { $outStream.Dispose(); $outStream = $null }
+                if ($inStream) { $inStream.Dispose(); $inStream = $null }
+                if ($resp) { $resp.Close(); $resp = $null }
+
+                if ($sessionBytes -gt 0) {
+                    $zeroProgressFailures = 0
+                } else {
+                    $zeroProgressFailures++
+                }
+                if ($zeroProgressFailures -ge $maxFailures) {
+                    throw "Download failed after $maxFailures consecutive zero-progress errors ($Url): $($_.Exception.Message)"
+                }
+                $delayMs = [Math]::Min(5000, 1000 * [Math]::Max(1, $zeroProgressFailures))
+                Write-Host ("`r     Interrupted ($($_.Exception.Message)); retrying in $([math]::Round($delayMs / 1000.0, 1))s..." ) -ForegroundColor Yellow
+                Start-Sleep -Milliseconds $delayMs
+            } finally {
+                if ($outStream) { $outStream.Dispose() }
+                if ($inStream) { $inStream.Dispose() }
+                if ($resp) { $resp.Close() }
             }
         }
-        $outStream.Flush()
-        $outStream.Dispose()
-        $outStream = $null
 
-        $finalMb = [math]::Round($received / 1MB, 2)
-        Write-Host ("`r     Downloaded: {0:N2} MB (100%)          " -f $finalMb) -ForegroundColor Green
+        # Verify magic / SHA-256 / Authenticode on the .part BEFORE atomic move
+        if (-not [string]::IsNullOrWhiteSpace($ExpectedSha256)) {
+            $actual = (Get-FileHash -LiteralPath $partPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $want = $ExpectedSha256.Trim().ToLowerInvariant()
+            if ($actual -ne $want) {
+                Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
+                if ($startedWithPartial -and -not $cleanRetried) {
+                    $cleanRetried = $true
+                    Write-Host "     SHA-256 mismatch on resumed partial; retrying clean download from 0..." -ForegroundColor Yellow
+                    continue
+                }
+                throw "SHA-256 mismatch for $Label! Expected $want, got $actual."
+            }
+            Write-Host ("     [OK] SHA-256 verified: {0}..." -f $actual.Substring(0, 16)) -ForegroundColor DarkGreen
+        }
 
         if ($ExpectedMagic -and -not (Test-FileMagic $partPath $ExpectedMagic)) {
+            Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
+            if ($startedWithPartial -and -not $cleanRetried) {
+                $cleanRetried = $true
+                Write-Host "     Header check failed on resumed partial; retrying clean download from 0..." -ForegroundColor Yellow
+                continue
+            }
             throw "Downloaded file failed integrity header check (expected '$ExpectedMagic') from $Url"
         }
 
+        if (-not [string]::IsNullOrWhiteSpace($PublisherPattern)) {
+            try {
+                Assert-AuthenticodeSigned -Path $partPath -PublisherPattern $PublisherPattern -Label $Label
+            } catch {
+                Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
+                throw
+            }
+        }
+
+        $destParent = Split-Path -Parent $DestPath
+        if ($destParent -and -not (Test-Path -LiteralPath $destParent -PathType Container)) {
+            New-Item -ItemType Directory -Path $destParent -Force | Out-Null
+        }
         if (Test-Path -LiteralPath $DestPath) { Remove-Item -LiteralPath $DestPath -Force }
         Move-Item -LiteralPath $partPath -Destination $DestPath -Force
-    } catch {
-        if ($outStream) { $outStream.Dispose(); $outStream = $null }
-        if (Test-Path -LiteralPath $partPath) { Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue }
-        throw
-    } finally {
-        if ($outStream) { $outStream.Dispose() }
-        if ($inStream) { $inStream.Dispose() }
-        if ($resp) { $resp.Close() }
+        return
     }
 }
 
-function Extract-ZipEntries([string]$ZipPath, [hashtable]$FileMap) {
+function Extract-ZipEntries([string]$ZipPath, [hashtable]$FileMap, [string]$DllPublisherPattern = "") {
     $zip = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
     try {
         foreach ($entry in $zip.Entries) {
@@ -134,9 +351,18 @@ function Extract-ZipEntries([string]$ZipPath, [hashtable]$FileMap) {
                         New-Item -ItemType Directory -Path $parent -Force | Out-Null
                     }
                     $tmpDst = $dst + ".extract"
+                    if (Test-Path -LiteralPath $tmpDst) { Remove-Item -LiteralPath $tmpDst -Force -ErrorAction SilentlyContinue }
                     [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmpDst, $true)
-                    if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force }
-                    Move-Item -LiteralPath $tmpDst -Destination $dst -Force
+                    try {
+                        if (-not [string]::IsNullOrWhiteSpace($DllPublisherPattern) -and $dst.EndsWith(".dll", [System.StringComparison]::OrdinalIgnoreCase)) {
+                            Assert-AuthenticodeSigned -Path $tmpDst -PublisherPattern $DllPublisherPattern -Label (Split-Path -Leaf $dst)
+                        }
+                        if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force }
+                        Move-Item -LiteralPath $tmpDst -Destination $dst -Force
+                    } catch {
+                        if (Test-Path -LiteralPath $tmpDst) { Remove-Item -LiteralPath $tmpDst -Force -ErrorAction SilentlyContinue }
+                        throw
+                    }
                     $szMb = [math]::Round((Get-Item -LiteralPath $dst).Length / 1MB, 2)
                     Write-Host ("     Extracted -> {0} ({1:N2} MB)" -f $dst, $szMb) -ForegroundColor Green
                 }
@@ -150,7 +376,7 @@ function Extract-ZipEntries([string]$ZipPath, [hashtable]$FileMap) {
 function Get-LatestDxcZipUrl {
     $fallback = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip"
     try {
-        $ua = @{ "User-Agent" = "ButterCreme-FullNative-Launcher/1.0" }
+        $ua = @{ "User-Agent" = "ButterCreme-FullNative-Launcher/2.1" }
         $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/microsoft/DirectXShaderCompiler/releases/latest" -Headers $ua -TimeoutSec 10
         $asset = $rel.assets | Where-Object { $_.name -match '^dxc_.*\.zip$' } | Select-Object -First 1
         if ($asset -and $asset.browser_download_url) {
@@ -184,7 +410,7 @@ if ($requested.Contains("all")) {
     }
 } else {
     foreach ($x in $requested) {
-        if ($x -in @("d3d12", "dxc", "dlss", "fsr") -and -not $resolved.Contains($x)) {
+        if ($x -in @("d3d12", "dxc", "dlss", "fsr", "mfg") -and -not $resolved.Contains($x)) {
             $resolved.Add($x)
         }
     }
@@ -208,9 +434,15 @@ try {
         switch ($pack) {
             "d3d12" {
                 $coreOut = Join-Path $d3d12Dir "D3D12Core.dll"
-                if (-not $Force -and (Test-FileMagic $coreOut "MZ")) {
-                    Write-Host "[SKIP] D3D12 Agility SDK already present." -ForegroundColor DarkGray
+                $minor = Get-AgilitySdkMinor $coreOut
+                if (-not $Force -and $null -ne $minor -and $minor -ge 620 -and (Test-AuthenticodeSigned $coreOut 'O=Microsoft Corporation')) {
+                    Write-Host ("[SKIP] D3D12 Agility SDK 1.{0} already present & Microsoft-signed." -f $minor) -ForegroundColor DarkGray
                     continue
+                }
+                if (Test-Path -LiteralPath $coreOut -PathType Leaf) {
+                    $staleTag = if ($null -ne $minor) { "1.$minor" } else { "stale" }
+                    Write-Host ("  [!] Existing D3D12Core.dll ({0}) is below 1.620 or unsigned; moving aside..." -f $staleTag) -ForegroundColor Yellow
+                    Move-AsideStaleAgility -Dir $d3d12Dir -Tag $staleTag
                 }
                 Write-Host "[1] Microsoft D3D12 Agility SDK 1.620.2 (Official NuGet.org)" -ForegroundColor Yellow
                 try {
@@ -220,13 +452,14 @@ try {
                         -DestPath $nupkg `
                         -Label "Microsoft.Direct3D.D3D12 1.620.2 (.nupkg)" `
                         -ExpectedMagic "PK"
-                    Extract-ZipEntries -ZipPath $nupkg -FileMap @{
+                    Extract-ZipEntries -ZipPath $nupkg -DllPublisherPattern 'O=Microsoft Corporation' -FileMap @{
                         "build/native/bin/x64/D3D12Core.dll"      = (Join-Path $d3d12Dir "D3D12Core.dll")
                         "build/native/bin/x64/d3d12SDKLayers.dll" = (Join-Path $d3d12Dir "d3d12SDKLayers.dll")
                         "LICENSE.txt"                             = (Join-Path $d3d12Dir "microsoft-d3d12-license.txt")
                     }
-                    if (-not (Test-FileMagic $coreOut "MZ")) {
-                        throw "D3D12Core.dll was not extracted cleanly."
+                    $newMinor = Get-AgilitySdkMinor $coreOut
+                    if ($null -eq $newMinor -or $newMinor -lt 620) {
+                        throw "D3D12Core.dll was not extracted cleanly (expected >= 1.620)."
                     }
                 } catch {
                     $errors.Add("D3D12 Agility SDK: $($_.Exception.Message)")
@@ -237,8 +470,8 @@ try {
 
             "dxc" {
                 $dxcOut = Join-Path $binDir "dxcompiler.dll"
-                if (-not $Force -and (Test-FileMagic $dxcOut "MZ")) {
-                    Write-Host "[SKIP] DXC Shader Optimizer (dxcompiler.dll) already present." -ForegroundColor DarkGray
+                if (-not $Force -and (Test-AuthenticodeSigned $dxcOut 'O=Microsoft Corporation')) {
+                    Write-Host "[SKIP] DXC Shader Optimizer (dxcompiler.dll) already present & Microsoft-signed." -ForegroundColor DarkGray
                     continue
                 }
                 Write-Host "[2] Microsoft DirectX Shader Compiler (Official GitHub Releases)" -ForegroundColor Yellow
@@ -250,11 +483,11 @@ try {
                         -DestPath $dxcZip `
                         -Label "DirectXShaderCompiler (x64 dxcompiler.dll + dxil.dll)" `
                         -ExpectedMagic "PK"
-                    Extract-ZipEntries -ZipPath $dxcZip -FileMap @{
+                    Extract-ZipEntries -ZipPath $dxcZip -DllPublisherPattern 'O=Microsoft Corporation' -FileMap @{
                         "bin/x64/dxcompiler.dll" = (Join-Path $binDir "dxcompiler.dll")
                         "bin/x64/dxil.dll"       = (Join-Path $binDir "dxil.dll")
                     }
-                    if (-not (Test-FileMagic $dxcOut "MZ")) {
+                    if (-not (Test-AuthenticodeSigned $dxcOut 'O=Microsoft Corporation')) {
                         throw "dxcompiler.dll was not extracted cleanly."
                     }
                 } catch {
@@ -267,25 +500,27 @@ try {
             "dlss" {
                 $dlssOut = Join-Path $dlssDir "nvngx_dlss.dll"
                 $dlssgOut = Join-Path $dlssDir "nvngx_dlssg.dll"
-                if (-not $Force -and (Test-FileMagic $dlssOut "MZ") -and (Test-FileMagic $dlssgOut "MZ")) {
-                    Write-Host "[SKIP] NVIDIA DLSS & Frame Gen already present." -ForegroundColor DarkGray
+                if (-not $Force -and (Test-AuthenticodeSigned $dlssOut 'O=NVIDIA Corporation') -and (Test-AuthenticodeSigned $dlssgOut 'O=NVIDIA Corporation')) {
+                    Write-Host "[SKIP] NVIDIA DLSS & Frame Gen already present & NVIDIA-signed." -ForegroundColor DarkGray
                     continue
                 }
                 Write-Host "[3] NVIDIA DLSS Super Resolution & Frame Generation (Official NVIDIA/DLSS GitHub)" -ForegroundColor Yellow
                 try {
-                    if ($Force -or -not (Test-FileMagic $dlssOut "MZ")) {
+                    if ($Force -or -not (Test-AuthenticodeSigned $dlssOut 'O=NVIDIA Corporation')) {
                         Invoke-StreamDownload `
                             -Url "https://github.com/NVIDIA/DLSS/raw/main/lib/Windows_x86_64/rel/nvngx_dlss.dll" `
                             -DestPath $dlssOut `
                             -Label "nvngx_dlss.dll (DLSS Super Resolution)" `
-                            -ExpectedMagic "MZ"
+                            -ExpectedMagic "MZ" `
+                            -PublisherPattern 'O=NVIDIA Corporation'
                     }
-                    if ($Force -or -not (Test-FileMagic $dlssgOut "MZ")) {
+                    if ($Force -or -not (Test-AuthenticodeSigned $dlssgOut 'O=NVIDIA Corporation')) {
                         Invoke-StreamDownload `
                             -Url "https://github.com/NVIDIA/DLSS/raw/main/lib/Windows_x86_64/rel/nvngx_dlssg.dll" `
                             -DestPath $dlssgOut `
                             -Label "nvngx_dlssg.dll (DLSS Frame Generation)" `
-                            -ExpectedMagic "MZ"
+                            -ExpectedMagic "MZ" `
+                            -PublisherPattern 'O=NVIDIA Corporation'
                     }
                 } catch {
                     $errors.Add("NVIDIA DLSS: $($_.Exception.Message)")
@@ -298,8 +533,8 @@ try {
                 $fsrLoader = Join-Path $fsrDir "amd_fidelityfx_loader_dx12.dll"
                 $fsrUp = Join-Path $fsrDir "amd_fidelityfx_upscaler_dx12.dll"
                 $fsrFg = Join-Path $fsrDir "amd_fidelityfx_framegeneration_dx12.dll"
-                if (-not $Force -and (Test-FileMagic $fsrLoader "MZ") -and (Test-FileMagic $fsrUp "MZ") -and (Test-FileMagic $fsrFg "MZ")) {
-                    Write-Host "[SKIP] AMD FidelityFX FSR 3.1/4 already present." -ForegroundColor DarkGray
+                if (-not $Force -and (Test-AuthenticodeSigned $fsrLoader 'O=Advanced Micro Devices') -and (Test-AuthenticodeSigned $fsrUp 'O=Advanced Micro Devices') -and (Test-AuthenticodeSigned $fsrFg 'O=Advanced Micro Devices')) {
+                    Write-Host "[SKIP] AMD FidelityFX FSR 3.1/4 already present & AMD-signed." -ForegroundColor DarkGray
                     continue
                 }
                 Write-Host "[4] AMD FidelityFX SDK Signed DX12 DLLs (Official GPUOpen GitHub)" -ForegroundColor Yellow
@@ -310,16 +545,94 @@ try {
                         @{ Name = "amd_fidelityfx_upscaler_dx12.dll"; Path = $fsrUp },
                         @{ Name = "amd_fidelityfx_framegeneration_dx12.dll"; Path = $fsrFg }
                     )) {
-                        if ($Force -or -not (Test-FileMagic $item.Path "MZ")) {
+                        if ($Force -or -not (Test-AuthenticodeSigned $item.Path 'O=Advanced Micro Devices')) {
                             Invoke-StreamDownload `
                                 -Url ($base + $item.Name) `
                                 -DestPath $item.Path `
                                 -Label $item.Name `
-                                -ExpectedMagic "MZ"
+                                -ExpectedMagic "MZ" `
+                                -PublisherPattern 'O=Advanced Micro Devices'
                         }
                     }
                 } catch {
                     $errors.Add("AMD FidelityFX FSR: $($_.Exception.Message)")
+                    Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
+                }
+                Write-Host ""
+            }
+
+            "mfg" {
+                Write-Host "[OPT] MFG-Unlocker (Third-Party MIT Mod: dashdogy/MFG-Unlocker)" -ForegroundColor Yellow
+                Write-Host "      Opt-in only (not loaded unless LARP_MFG_UNLOCKER=1 or enabled in F10)." -ForegroundColor DarkGray
+                try {
+                    New-Item -ItemType Directory -Path $mfgDir -Force | Out-Null
+                    $sumsUrl = "https://github.com/dashdogy/MFG-Unlocker/releases/latest/download/SHA256SUMS.txt"
+                    $sumsPath = Join-Path $tempDir "SHA256SUMS.txt"
+                    Invoke-StreamDownload -Url $sumsUrl -DestPath $sumsPath -Label "MFG-Unlocker SHA256SUMS.txt"
+                    $sumsLines = Get-Content -LiteralPath $sumsPath -ErrorAction Stop
+
+                    $zipName = $null
+                    $zipSha = $null
+                    $dllSha = $null
+                    foreach ($line in $sumsLines) {
+                        if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?([^\s]+)\s*$') {
+                            $h = $Matches[1].ToLowerInvariant()
+                            $n = $Matches[2].Trim()
+                            if ($n -match '^MFGUnlocker-[A-Za-z0-9._-]+\.zip$') {
+                                $zipName = $n
+                                $zipSha = $h
+                            } elseif ($n -match '(^|[/\\])MFGUnlocker\.dll$') {
+                                $dllSha = $h
+                            }
+                        }
+                    }
+                    if (-not $zipName -or -not $zipSha) {
+                        throw "SHA256SUMS.txt did not list a valid MFGUnlocker-*.zip checksum."
+                    }
+
+                    $mfgZip = Join-Path $tempDir $zipName
+                    $zipUrl = "https://github.com/dashdogy/MFG-Unlocker/releases/latest/download/" + $zipName
+                    Invoke-StreamDownload -Url $zipUrl -DestPath $mfgZip -Label $zipName -ExpectedMagic "PK" -ExpectedSha256 $zipSha
+
+                    # Extract ONLY MFGUnlocker.dll (NEVER winmm.dll, which would dual-load with mods.rs!)
+                    $mfgDst = Join-Path $mfgDir "MFGUnlocker.dll"
+                    $mfgTmp = $mfgDst + ".extract"
+                    if (Test-Path -LiteralPath $mfgTmp) { Remove-Item -LiteralPath $mfgTmp -Force -ErrorAction SilentlyContinue }
+                    $foundEntry = $false
+                    $z = [System.IO.Compression.ZipFile]::OpenRead($mfgZip)
+                    try {
+                        foreach ($ent in $z.Entries) {
+                            $leaf = [System.IO.Path]::GetFileName($ent.FullName)
+                            if ($leaf.Equals("MFGUnlocker.dll", [System.StringComparison]::OrdinalIgnoreCase)) {
+                                [System.IO.Compression.ZipFileExtensions]::ExtractToFile($ent, $mfgTmp, $true)
+                                $foundEntry = $true
+                                break
+                            }
+                        }
+                    } finally {
+                        $z.Dispose()
+                    }
+                    if (-not $foundEntry -or -not (Test-FileMagic $mfgTmp "MZ")) {
+                        if (Test-Path -LiteralPath $mfgTmp) { Remove-Item -LiteralPath $mfgTmp -Force -ErrorAction SilentlyContinue }
+                        throw "MFGUnlocker.dll not found or invalid PE inside $zipName."
+                    }
+                    if ($dllSha) {
+                        $gotDllSha = (Get-FileHash -LiteralPath $mfgTmp -Algorithm SHA256).Hash.ToLowerInvariant()
+                        if ($gotDllSha -ne $dllSha) {
+                            Remove-Item -LiteralPath $mfgTmp -Force -ErrorAction SilentlyContinue
+                            throw "MFGUnlocker.dll SHA-256 mismatch! Expected $dllSha, got $gotDllSha."
+                        }
+                        Write-Host ("     [OK] MFGUnlocker.dll SHA-256 verified: {0}..." -f $gotDllSha.Substring(0, 16)) -ForegroundColor DarkGreen
+                    }
+                    if (Test-Path -LiteralPath $mfgDst) { Remove-Item -LiteralPath $mfgDst -Force }
+                    Move-Item -LiteralPath $mfgTmp -Destination $mfgDst -Force
+
+                    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+                    $verText = ($zipName -replace '\.zip$', '') + " | sha256=" + $zipSha + "`r`n"
+                    [System.IO.File]::WriteAllText((Join-Path $mfgDir "MFGUnlocker-version.txt"), $verText, $utf8NoBom)
+                    Write-Host ("     Installed -> {0}" -f $mfgDst) -ForegroundColor Green
+                } catch {
+                    $errors.Add("MFG-Unlocker: $($_.Exception.Message)")
                     Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
                 }
                 Write-Host ""
