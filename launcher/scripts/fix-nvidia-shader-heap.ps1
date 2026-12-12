@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Interactive NVIDIA Shader Heap (0x001ABC0F) setup helper for ButterCreme.
+  Interactive NVIDIA Shader Heap (0x001ABC0F) + DXCache Isolation setup helper for ButterCreme.
   Prevents 0x887A0005 (DXGI_ERROR_DEVICE_REMOVED) crashes caused by NVIDIA's default 512 MiB shader heap.
 #>
 [CmdletBinding()]
@@ -27,7 +27,6 @@ function Test-IsAdmin {
 }
 
 function Get-NvidiaGpuInfo {
-    # 1. Preferred: nvidia-smi reports exact dedicated VRAM in MiB (no 4 GB 32-bit WMI overflow)
     $smi = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
     if (-not $smi) {
         $fallback = Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'
@@ -54,7 +53,6 @@ function Get-NvidiaGpuInfo {
         } catch { }
     }
 
-    # 2. Fallback: 64-bit registry qwMemorySize under Display class key
     try {
         $regPath = 'HKLM:\SYSTEM\ControlSet001\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*'
         $items = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue |
@@ -75,14 +73,14 @@ function Get-NvidiaGpuInfo {
 }
 
 Write-Host '=====================================================================' -ForegroundColor Cyan
-Write-Host '  ButterCreme - NVIDIA Shader Heap Fix (0x001ABC0F)' -ForegroundColor Cyan
+Write-Host '  ButterCreme - NVIDIA Shader Heap (0x001ABC0F) & DXCache Isolation' -ForegroundColor Cyan
 Write-Host '=====================================================================' -ForegroundColor Cyan
 Write-Host ''
 
 $larpExe = Find-LarpExe
 if (-not $larpExe) {
-    Write-Host '[ERROR] Could not find larp.exe in target\release\ or target\diag\.' -ForegroundColor Red
-    Write-Host '        Build ButterCreme first (`cargo build --release -p larp`).' -ForegroundColor Yellow
+    Write-Host '[ERROR] Could not find bin\larp.exe or bin\larp-diag.exe.' -ForegroundColor Red
+    Write-Host '        Download the Normal build from the launcher first.' -ForegroundColor Yellow
     exit 1
 }
 Write-Host "Using executable : $larpExe"
@@ -140,33 +138,51 @@ if ($Remove) {
 }
 
 Write-Host 'Choose an action:' -ForegroundColor Cyan
-Write-Host "  [Y] Apply recommended setting ($recMb MiB)  <-- default"
-Write-Host '  [1] Apply 1024 MiB (recommended for 8-10 GB VRAM cards)'
-Write-Host '  [2] Apply 2048 MiB (recommended for 12 GB+ VRAM cards)'
+Write-Host "  [Y] Apply recommended setting ($recMb MiB + DXCache Isolation)  <-- default"
+Write-Host '  [1] Apply 1024 MiB + DXCache Isolation (recommended for 8-10 GB VRAM cards)'
+Write-Host '  [2] Apply 2048 MiB + DXCache Isolation (recommended for 12 GB+ VRAM cards)'
+Write-Host '  [H] Apply recommended shader heap ONLY (no DXCache change)'
 Write-Host '  [R] Remove profile (restore NVIDIA default 512 MiB)'
 Write-Host '  [Q] Cancel / Quit'
 Write-Host ''
-$choice = Read-Host "Selection [Y/1/2/R/Q] (Enter = Y)"
+$choice = Read-Host "Selection [Y/1/2/H/R/Q] (Enter = Y)"
 if ([string]::IsNullOrWhiteSpace($choice)) { $choice = 'Y' }
 
 $action = $null
 $targetMb = $recMb
+$isolateDx = $true
 switch ($choice.Trim().ToUpperInvariant()) {
-    'Y' { $action = 'install'; $targetMb = $recMb }
-    '1' { $action = 'install'; $targetMb = 1024 }
-    '2' { $action = 'install'; $targetMb = 2048 }
+    'Y' { $action = 'install'; $targetMb = $recMb; $isolateDx = $true }
+    '1' { $action = 'install'; $targetMb = 1024; $isolateDx = $true }
+    '2' { $action = 'install'; $targetMb = 2048; $isolateDx = $true }
+    'H' { $action = 'install'; $targetMb = $recMb; $isolateDx = $false }
     'R' { $action = 'remove' }
     'Q' { Write-Host 'Cancelled.'; exit 0 }
     default { Write-Host "Unrecognized choice '$choice'. Cancelled." -ForegroundColor Yellow; exit 0 }
 }
+
+$diagExe = Join-Path $RepoRoot 'bin\larp-diag.exe'
+$exeArgs = @()
+if ($action -eq 'install') {
+    $exeArgs += @('nv-profile', '--mb', "$targetMb")
+    if ($isolateDx) {
+        $exeArgs += @('--isolate-dxcache', '--dxcache-mb', 'unlimited')
+    }
+    if ((Test-Path -LiteralPath $diagExe -PathType Leaf) -and -not $larpExe.EndsWith('larp-diag.exe', [System.StringComparison]::OrdinalIgnoreCase)) {
+        $exeArgs += @('--exe', 'larp-diag.exe')
+    }
+} else {
+    $exeArgs += @('nv-profile', '--remove')
+}
+$cacheDir = Join-Path $RepoRoot 'cache'
 
 if (-not $isAdmin) {
     Write-Host ''
     Write-Host 'Administrator privilege is required to save the NVIDIA driver profile.' -ForegroundColor Yellow
     $elev = Read-Host 'Request UAC elevation now and run the command? [Y/n]'
     if ([string]::IsNullOrWhiteSpace($elev) -or $elev.Trim().ToUpperInvariant() -eq 'Y') {
-        $arg = if ($action -eq 'remove') { 'nv-profile --remove' } else { "nv-profile --mb $targetMb" }
-        $psCmd = "& `"$larpExe`" $arg; Write-Host ''; Write-Host 'Verification:'; & `"$larpExe`" nv-profile; Write-Host ''; Read-Host 'Press Enter to close'"
+        $argStr = ($exeArgs -join ' ')
+        $psCmd = "`$env:LARP_CACHE_DIR = `"$cacheDir`"; & `"$larpExe`" $argStr; Write-Host ''; Write-Host 'Verification:'; & `"$larpExe`" nv-profile; Write-Host ''; Read-Host 'Press Enter to close'"
         Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$psCmd`""
         exit 0
     } else {
@@ -176,11 +192,12 @@ if (-not $isAdmin) {
 }
 
 Write-Host ''
+$env:LARP_CACHE_DIR = $cacheDir
 if ($action -eq 'remove') {
-    & $larpExe nv-profile --remove
+    & $larpExe @exeArgs
 } else {
-    Write-Host "Applying NVIDIA shader heap = $targetMb MiB..." -ForegroundColor Cyan
-    & $larpExe nv-profile --mb $targetMb
+    Write-Host ("Applying NVIDIA shader heap = $targetMb MiB" + $(if ($isolateDx) { ' + isolated unlimited DXCache' } else { '' }) + '...') -ForegroundColor Cyan
+    & $larpExe @exeArgs
 }
 
 Write-Host ''

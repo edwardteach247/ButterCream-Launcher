@@ -31,7 +31,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 # Load defaults from bin\launcher-config.json
 $cfg = [PSCustomObject]@{
-    launcherVersion     = "2.0.0"
+    launcherVersion     = "2.1.0"
     gameRepo            = "edwardteach247/ButterCream"
     launcherRepo        = ""
     launcherManifestUrl = ""
@@ -105,64 +105,196 @@ function Invoke-HttpText([string]$Url, [int]$TimeoutSec = 15) {
     }
 }
 
-function Invoke-DownloadFile([string]$Url, [string]$DestPath, [string]$Label = "") {
-    $lastErr = $null
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
+function Get-UrlKey([string]$Url) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($Url)
+        $hash = $sha.ComputeHash($bytes)
+        return ([System.BitConverter]::ToString($hash).Replace("-", "").ToLowerInvariant().Substring(0, 16))
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function Resolve-HttpsRedirectResponse([string]$Url, [int64]$RangeOffset) {
+    $currentUri = New-Object System.Uri($Url)
+    for ($hop = 0; $hop -lt 6; $hop++) {
+        if ($currentUri.Scheme -ne "https") {
+            throw "Refusing non-HTTPS download URL: $($currentUri.AbsoluteUri)"
+        }
+        $req = [System.Net.HttpWebRequest]::Create($currentUri)
+        $req.Method = "GET"
+        $req.UserAgent = $userAgent
+        $req.AllowAutoRedirect = $false
+        $req.Timeout = 30000
+        $req.ReadWriteTimeout = 60000
+        if ($RangeOffset -gt 0) {
+            $req.AddRange([int64]$RangeOffset)
+        }
+        $resp = $null
         try {
-            if (Test-Path -LiteralPath $DestPath) { Remove-Item -LiteralPath $DestPath -Force }
-            Write-Log ("  Downloading $Label (attempt $attempt/3)...") Cyan
-            $req = [System.Net.HttpWebRequest]::Create($Url)
-            $req.UserAgent = $userAgent
-            $req.Timeout = 30000
-            $req.ReadWriteTimeout = 60000
-            $req.AllowAutoRedirect = $true
             $resp = $req.GetResponse()
+        } catch [System.Net.WebException] {
+            if ($_.Exception.Response) {
+                $resp = $_.Exception.Response
+            } else {
+                throw
+            }
+        }
+        $code = [int]$resp.StatusCode
+        if ($code -in @(301, 302, 303, 307, 308)) {
+            $loc = $resp.Headers["Location"]
+            $resp.Close()
+            if ([string]::IsNullOrWhiteSpace($loc)) {
+                throw "HTTP $code redirect missing Location header from $($currentUri.AbsoluteUri)"
+            }
+            $currentUri = New-Object System.Uri($currentUri, $loc)
+            continue
+        }
+        return $resp
+    }
+    throw "Too many HTTPS redirects (>6) for $Url"
+}
+
+function Invoke-DownloadFile([string]$Url, [string]$DestPath, [string]$Label = "", [string]$ExpectedSha256 = "") {
+    $partialDir = Join-Path $rootDir "cache\downloads"
+    New-Item -ItemType Directory -Path $partialDir -Force | Out-Null
+    try {
+        $cutoff = (Get-Date).AddDays(-3)
+        Get-ChildItem -LiteralPath $partialDir -Filter "partial-*.part" -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -lt $cutoff } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+    } catch {}
+
+    $partPath = Join-Path $partialDir ("partial-" + (Get-UrlKey $Url) + ".part")
+    Write-Log ("  Downloading $Label...") Cyan
+
+    $cleanRetried = $false
+    while ($true) {
+        $startedWithPartial = (Test-Path -LiteralPath $partPath -PathType Leaf) -and ((Get-Item -LiteralPath $partPath).Length -gt 0)
+        $zeroProgressFailures = 0
+        $maxFailures = 12
+
+        while ($true) {
+            [int64]$offset = 0
+            if (Test-Path -LiteralPath $partPath -PathType Leaf) {
+                $offset = (Get-Item -LiteralPath $partPath).Length
+            }
+
+            $resp = $null
+            $inStream = $null
+            $outStream = $null
+            [int64]$sessionBytes = 0
             try {
-                $total = $resp.ContentLength
+                $resp = Resolve-HttpsRedirectResponse -Url $Url -RangeOffset $offset
+                $code = [int]$resp.StatusCode
+
+                if ($code -eq 416) {
+                    $resp.Close()
+                    $resp = $null
+                    if (Test-Path -LiteralPath $partPath) { Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue }
+                    $startedWithPartial = $false
+                    continue
+                }
+                if ($code -ne 200 -and $code -ne 206) {
+                    throw "HTTP error $code downloading $Url"
+                }
+
+                $appendMode = $false
+                [int64]$total = -1
+                if ($offset -gt 0 -and $code -eq 206) {
+                    $cr = [string]$resp.Headers["Content-Range"]
+                    if ($cr -match ("^bytes\s+" + $offset + "-(\d+)/(\d+|\*)")) {
+                        $appendMode = $true
+                        if ($Matches[2] -ne "*") { $total = [int64]$Matches[2] }
+                        Write-Log ("    Resuming from {0:N2} MB..." -f ($offset / 1MB)) Yellow
+                    }
+                }
+                if (-not $appendMode) {
+                    $offset = 0
+                    if ($resp.ContentLength -gt 0) { $total = [int64]$resp.ContentLength }
+                }
+
                 $inStream = $resp.GetResponseStream()
-                $outStream = [System.IO.File]::Create($DestPath)
-                try {
-                    $buf = New-Object byte[] 131072
-                    $readTotal = [int64]0
-                    $lastPct = -1
-                    $lastMbReport = 0
-                    while (($n = $inStream.Read($buf, 0, $buf.Length)) -gt 0) {
-                        $outStream.Write($buf, 0, $n)
-                        $readTotal += $n
-                        if (-not $Json) {
-                            if ($total -gt 0) {
-                                $pct = [int][Math]::Floor(($readTotal * 100.0) / $total)
-                                if ($pct -ge ($lastPct + 10) -or $pct -eq 100) {
-                                    $lastPct = $pct
-                                    Write-Host ("    {0,3}% ({1:N1} / {2:N1} MB)" -f $pct, ($readTotal / 1MB), ($total / 1MB)) -ForegroundColor DarkGray
-                                }
-                            } else {
-                                $mb = [int][Math]::Floor($readTotal / 5MB)
-                                if ($mb -gt $lastMbReport) {
-                                    $lastMbReport = $mb
-                                    Write-Host ("    Downloaded {0:N1} MB..." -f ($readTotal / 1MB)) -ForegroundColor DarkGray
-                                }
+                $fileMode = if ($appendMode) { [System.IO.FileMode]::Append } else { [System.IO.FileMode]::Create }
+                $outStream = New-Object System.IO.FileStream($partPath, $fileMode, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+
+                $buf = New-Object byte[] 131072
+                [int64]$readTotal = $offset
+                $lastPct = -1
+                $lastMbReport = [int][Math]::Floor($readTotal / 5MB)
+                while (($n = $inStream.Read($buf, 0, $buf.Length)) -gt 0) {
+                    $outStream.Write($buf, 0, $n)
+                    $readTotal += $n
+                    $sessionBytes += $n
+                    if (-not $Json) {
+                        if ($total -gt 0) {
+                            $pct = [int][Math]::Floor(($readTotal * 100.0) / $total)
+                            if ($pct -ge ($lastPct + 10) -or $pct -eq 100) {
+                                $lastPct = $pct
+                                Write-Host ("    {0,3}% ({1:N1} / {2:N1} MB)" -f $pct, ($readTotal / 1MB), ($total / 1MB)) -ForegroundColor DarkGray
+                            }
+                        } else {
+                            $mb = [int][Math]::Floor($readTotal / 5MB)
+                            if ($mb -gt $lastMbReport) {
+                                $lastMbReport = $mb
+                                Write-Host ("    Downloaded {0:N1} MB..." -f ($readTotal / 1MB)) -ForegroundColor DarkGray
                             }
                         }
                     }
-                } finally {
-                    $outStream.Dispose()
-                    $inStream.Dispose()
                 }
+                $outStream.Flush()
+                $outStream.Dispose()
+                $outStream = $null
+
+                if ($total -gt 0 -and $readTotal -lt $total) {
+                    throw "Truncated response ($readTotal of $total bytes)."
+                }
+                if ($readTotal -le 0) {
+                    throw "Downloaded file is empty."
+                }
+                break
+            } catch {
+                if ($outStream) { $outStream.Dispose(); $outStream = $null }
+                if ($inStream) { $inStream.Dispose(); $inStream = $null }
+                if ($resp) { $resp.Close(); $resp = $null }
+
+                if ($sessionBytes -gt 0) {
+                    $zeroProgressFailures = 0
+                } else {
+                    $zeroProgressFailures++
+                }
+                if ($zeroProgressFailures -ge $maxFailures) {
+                    throw "Download failed after $maxFailures zero-progress errors ($Url): $($_.Exception.Message)"
+                }
+                $delayMs = [Math]::Min(5000, 1000 * [Math]::Max(1, $zeroProgressFailures))
+                Write-Log ("  Download interrupted ($($_.Exception.Message)); retrying in $([math]::Round($delayMs / 1000.0, 1))s...") Yellow
+                Start-Sleep -Milliseconds $delayMs
             } finally {
-                $resp.Dispose()
+                if ($outStream) { $outStream.Dispose() }
+                if ($inStream) { $inStream.Dispose() }
+                if ($resp) { $resp.Close() }
             }
-            if ((Test-Path -LiteralPath $DestPath -PathType Leaf) -and (Get-Item -LiteralPath $DestPath).Length -gt 0) {
-                return
-            }
-            throw "Downloaded file is empty."
-        } catch {
-            $lastErr = $_
-            Write-Log ("  Attempt $attempt failed: " + $_.Exception.Message) Yellow
-            Start-Sleep -Seconds 2
         }
+
+        if (-not [string]::IsNullOrWhiteSpace($ExpectedSha256)) {
+            $actualHash = (Get-FileHash -LiteralPath $partPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $wantHash = $ExpectedSha256.Trim().ToLowerInvariant()
+            if ($actualHash -ne $wantHash) {
+                Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
+                if ($startedWithPartial -and -not $cleanRetried) {
+                    $cleanRetried = $true
+                    Write-Log "  SHA-256 mismatch on resumed partial; retrying clean download from 0..." Yellow
+                    continue
+                }
+                throw "SHA-256 mismatch for $Label! Expected $wantHash, got $actualHash."
+            }
+        }
+
+        if (Test-Path -LiteralPath $DestPath) { Remove-Item -LiteralPath $DestPath -Force }
+        Move-Item -LiteralPath $partPath -Destination $DestPath -Force
+        return
     }
-    throw "Download failed after 3 attempts ($Url): $($lastErr.Exception.Message)"
 }
 
 function Get-LocalReleaseEntries([string]$DirPath) {
@@ -624,7 +756,8 @@ try {
                 } else {
                     $escTag = [System.Uri]::EscapeDataString($actualTag)
                     $dlUrl = if ($asset.url) { [string]$asset.url } else { "https://github.com/$($cfg.gameRepo)/releases/download/$escTag/$($asset.file)" }
-                    Invoke-DownloadFile -Url $dlUrl -DestPath $zipFile -Label ("$($asset.file) ($($asset.sizeMb) MB)")
+                    $expHash = if ($asset.sha256) { [string]$asset.sha256 } else { "" }
+                    Invoke-DownloadFile -Url $dlUrl -DestPath $zipFile -Label ("$($asset.file) ($($asset.sizeMb) MB)") -ExpectedSha256 $expHash
                 }
 
                 # Verify SHA-256 checksum
@@ -665,6 +798,8 @@ try {
                 $protectedFiles = @(
                     "game-dir.txt",
                     "launcher-prefs.json",
+                    "user.env",
+                    "user.ps1",
                     "bin\launcher-config.json",
                     "bin\installed-builds.json"
                 )
@@ -774,7 +909,8 @@ try {
                 }
                 Copy-Item -LiteralPath $info.localZipPath -Destination $zipFile -Force
             } else {
-                Invoke-DownloadFile -Url $info.downloadUrl -DestPath $zipFile -Label ("ButterCreme-Launcher v$($info.latestVersion)")
+                $expHash = if ($info.sha256) { [string]$info.sha256 } else { "" }
+                Invoke-DownloadFile -Url $info.downloadUrl -DestPath $zipFile -Label ("ButterCreme-Launcher v$($info.latestVersion)") -ExpectedSha256 $expHash
             }
 
             if (-not [string]::IsNullOrWhiteSpace($info.sha256)) {

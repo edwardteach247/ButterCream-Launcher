@@ -56,8 +56,24 @@ GRAPHICS PRESETS
 IN-GAME HOTKEYS
 ----------------------------------------------------------------------
   F9   Toggle Performance / VRAM / Upscaler Overlay
-  F10  Open live Settings Menu (Upscaler, Frame Gen, Ray Tracing, FPS)
+  F10  Open live Settings Menu (Upscaler, Frame Gen, Ray Tracing, FPS, Population)
   F7   Toggle First-Person Mode
+
+CUSTOM ENVIRONMENT OVERRIDES (UPDATE-SAFE)
+----------------------------------------------------------------------
+Create either file in the launcher root folder (next to this readme)
+to apply custom tweaks that survive all launcher and build updates:
+  - user.env  : KEY=VALUE lines (put # or ; comments on their own line;
+                leave value empty like LARP_REFLEX= to unset a preset var)
+  - user.ps1  : PowerShell script dot-sourced right before launching larp
+
+OFFLINE SHADER PRECOMPILATION & PRIOR-INSTALL CARRY-OVER
+----------------------------------------------------------------------
+  - Use "Precompile Shaders..." in Step 5 to warm used pipelines offline
+    before launching (`larp.exe precompile --used-only --progress`).
+  - Use "Advanced / Tuning..." -> "Carry Over Prior Install..." to
+    migrate saves, shader cache, controls, and user overrides from an
+    older ButterCreme folder without losing anything.
 
 COMMAND-LINE USAGE
 ----------------------------------------------------------------------

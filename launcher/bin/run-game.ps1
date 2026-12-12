@@ -17,6 +17,15 @@ param(
     [switch]$SetHighPerfGpu,
     [switch]$NoPauseOnError,
 
+    [string]$Resolution = "",
+    [string]$KeptMipsMb = "",
+    [int]$DrawScale = 100,
+    [int]$CrowdDensity = 100,
+    [int]$TrafficDensity = 100,
+    [int]$Fov = 0,
+    [switch]$UltimateEdition,
+    [switch]$EnableMfgUnlocker,
+
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$ExtraArgs
 )
@@ -34,10 +43,10 @@ $gameExe = Join-Path $cleanGameDir "game_scarlett_master.exe"
 if (-not (Test-Path -LiteralPath $larpExe -PathType Leaf)) {
     if ($isDiag) {
         Write-Host "[ERROR] Diagnostic build not installed: $larpExe" -ForegroundColor Red
-        Write-Host "        Open the launcher -> 'Diagnostics / Debug...' -> 'Download Diagnostic Package'." -ForegroundColor Yellow
+        Write-Host "        Open the launcher -> 'Diagnostics...' -> 'Download / Switch Diag...'." -ForegroundColor Yellow
     } else {
         Write-Host "[ERROR] Game build not installed: $larpExe" -ForegroundColor Red
-        Write-Host "        Open the launcher -> 'Download / Change Version...' -> 'Install Normal Build'." -ForegroundColor Yellow
+        Write-Host "        Open the launcher -> 'Versions & Download...' -> 'Install Normal Build'." -ForegroundColor Yellow
     }
     if (-not $NoPauseOnError) { Read-Host "Press Enter to close" }
     exit 1
@@ -57,6 +66,57 @@ if (-not (Test-Path -LiteralPath $d3d12Core -PathType Leaf)) {
     if (-not $NoPauseOnError) { Read-Host "Press Enter to close" }
     exit 1
 }
+
+$startupWarnings = New-Object System.Collections.Generic.List[string]
+try {
+    $d3dVi = (Get-Item -LiteralPath $d3d12Core).VersionInfo
+    if ($d3dVi.FileMajorPart -ne 1 -or $d3dVi.FileMinorPart -lt 620) {
+        $startupWarnings.Add(("Stale D3D12Core.dll ({0}.{1}) detected - Agility SDK 1.620+ is recommended! Use 'Download DLLs...' to upgrade." -f $d3dVi.FileMajorPart, $d3dVi.FileMinorPart))
+    }
+} catch {}
+
+# Foreign shader-replace check against shipped-shaders.txt
+try {
+    $srDir = Join-Path $binDir "shader-replace"
+    $manifestTxt = Join-Path $srDir "shipped-shaders.txt"
+    if (Test-Path -LiteralPath $srDir -PathType Container) {
+        if (Test-Path -LiteralPath (Join-Path $srDir ".shader-pack-version") -PathType Leaf) {
+            $startupWarnings.Add("Third-party Victory/ReVictory shader pack marker (.shader-pack-version) found in bin\shader-replace\ - may conflict with ButterCreme shaders!")
+        }
+        if (Test-Path -LiteralPath $manifestTxt -PathType Leaf) {
+            $shippedSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($ln in (Get-Content -LiteralPath $manifestTxt -ErrorAction SilentlyContinue)) {
+                $t = $ln.Trim().Replace('\', '/')
+                if ($t) { [void]$shippedSet.Add($t) }
+            }
+            $foreignCount = 0
+            Get-ChildItem -LiteralPath $srDir -Recurse -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Extension -in @(".dxil", ".views", ".interface") } |
+                ForEach-Object {
+                    $rel = $_.FullName.Substring($srDir.Length + 1).Replace('\', '/')
+                    if (-not $shippedSet.Contains($rel)) { $foreignCount++ }
+                }
+            if ($foreignCount -gt 0) {
+                $startupWarnings.Add("$foreignCount unrecognized foreign shader file(s) found in bin\shader-replace\ (use System Check -> 'Remove Foreign Shaders').")
+            }
+        }
+    }
+} catch {}
+
+# Conflicting overlays & controller remappers check
+try {
+    $overlayNames = @("MSIAfterburner", "RTSS", "obs64", "obs32")
+    $remapperNames = @("DS4Windows", "DSX", "reWASD", "reWASDEngine", "x360ce", "JoyToKey", "antimicrox")
+    $running = @(Get-Process -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ProcessName -Unique)
+    $hitOverlays = @($overlayNames | Where-Object { $running -contains $_ })
+    $hitRemappers = @($remapperNames | Where-Object { $running -contains $_ })
+    if ($hitOverlays.Count -gt 0) {
+        $startupWarnings.Add(("Running overlay/hook app(s): {0} - can cause DX12 crashes or stutters if hooking larp." -f ($hitOverlays -join ", ")))
+    }
+    if ($hitRemappers.Count -gt 0) {
+        $startupWarnings.Add(("Running controller remapper(s): {0} - can cause double inputs (native DualSense/Xbox/Switch support is built in)." -f ($hitRemappers -join ", ")))
+    }
+} catch {}
 
 if ($SetHighPerfGpu) {
     try {
@@ -105,7 +165,18 @@ foreach ($varName in @(
     "LARP_CARD_TIMES",
     "LARP_HITCH_MS",
     "LARP_MEM_MAP",
-    "LARP_FRAME_TIMES_FILE"
+    "LARP_FRAME_TIMES_FILE",
+    "LARP_OWNED",
+    "LARP_KEPT_MIPS_MB",
+    "LARP_DRAW_SCALE",
+    "LARP_CROWD_DENSITY",
+    "LARP_TRAFFIC_DENSITY",
+    "LARP_FOV",
+    "LARP_MFG_UNLOCKER",
+    "LARP_MFG_UNLOCKER_DLL",
+    "LARP_GAME_LANGUAGE",
+    "LARP_MOUSE_THREAD",
+    "LARP_PAD_MERGE"
 )) {
     [Environment]::SetEnvironmentVariable($varName, $null, "Process")
 }
@@ -177,6 +248,85 @@ switch ($Preset) {
     }
 }
 
+# Optional Advanced / Tuning overrides from launcher GUI
+$tuningNotes = New-Object System.Collections.Generic.List[string]
+if (-not [string]::IsNullOrWhiteSpace($Resolution) -and $Resolution.Trim().ToLowerInvariant() -ne "default") {
+    $env:LARP_RESOLUTION = $Resolution.Trim()
+    $tuningNotes.Add("Res=" + $env:LARP_RESOLUTION)
+}
+if (-not [string]::IsNullOrWhiteSpace($KeptMipsMb) -and $KeptMipsMb.Trim().ToLowerInvariant() -ne "auto") {
+    $env:LARP_KEPT_MIPS_MB = $KeptMipsMb.Trim()
+    $tuningNotes.Add("KeptMips=" + $env:LARP_KEPT_MIPS_MB + "MB")
+}
+if ($DrawScale -ne 100 -and $DrawScale -ge 50 -and $DrawScale -le 200) {
+    $env:LARP_DRAW_SCALE = ([math]::Round($DrawScale / 100.0, 2)).ToString([System.Globalization.CultureInfo]::InvariantCulture)
+    $tuningNotes.Add("Draw=" + $DrawScale + "%")
+}
+if ($CrowdDensity -ne 100 -and $CrowdDensity -ge 0 -and $CrowdDensity -le 150) {
+    $env:LARP_CROWD_DENSITY = ([math]::Round($CrowdDensity / 100.0, 2)).ToString([System.Globalization.CultureInfo]::InvariantCulture)
+    $tuningNotes.Add("Crowd=" + $CrowdDensity + "%")
+}
+if ($TrafficDensity -ne 100 -and $TrafficDensity -ge 0 -and $TrafficDensity -le 150) {
+    $env:LARP_TRAFFIC_DENSITY = ([math]::Round($TrafficDensity / 100.0, 2)).ToString([System.Globalization.CultureInfo]::InvariantCulture)
+    $tuningNotes.Add("Traffic=" + $TrafficDensity + "%")
+}
+if ($Fov -ge 45 -and $Fov -le 120) {
+    $env:LARP_FOV = $Fov.ToString()
+    $tuningNotes.Add("FOV=" + $Fov)
+}
+if ($UltimateEdition) {
+    $env:LARP_OWNED = "9PN4LLBR8RCH"
+    $tuningNotes.Add("UltimateEdition=ON")
+}
+if ($EnableMfgUnlocker) {
+    $mfgDll = Join-Path $binDir "mfg\MFGUnlocker.dll"
+    if (Test-Path -LiteralPath $mfgDll -PathType Leaf) {
+        $env:LARP_MFG_UNLOCKER = "1"
+        $env:LARP_MFG_UNLOCKER_DLL = $mfgDll
+        $tuningNotes.Add("MFGUnlocker=ON")
+    }
+}
+
+# Update-safe user overrides: root\user.env then root\user.ps1
+$userEnvKeys = New-Object System.Collections.Generic.List[string]
+$userEnvPath = Join-Path $rootDir "user.env"
+if (Test-Path -LiteralPath $userEnvPath -PathType Leaf) {
+    foreach ($rawLine in (Get-Content -LiteralPath $userEnvPath -ErrorAction SilentlyContinue)) {
+        $trimmed = $rawLine.Trim()
+        if ([string]::IsNullOrWhiteSpace($trimmed)) { continue }
+        if ($trimmed.StartsWith("#") -or $trimmed.StartsWith(";")) { continue }
+        if ($trimmed -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$') {
+            $k = $Matches[1]
+            $v = $Matches[2].Trim()
+            if ($v.Length -ge 2) {
+                if (($v.StartsWith('"') -and $v.EndsWith('"')) -or ($v.StartsWith("'") -and $v.EndsWith("'"))) {
+                    $v = $v.Substring(1, $v.Length - 2)
+                }
+            }
+            if ([string]::IsNullOrEmpty($v)) {
+                [Environment]::SetEnvironmentVariable($k, $null, "Process")
+                $userEnvKeys.Add("$k=<unset>")
+            } else {
+                [Environment]::SetEnvironmentVariable($k, $v, "Process")
+                $dispVal = if ($k -eq "LARP_OWNED") { "<set>" } else { $v }
+                $userEnvKeys.Add("$k=$dispVal")
+            }
+        }
+    }
+}
+
+$userPs1Applied = $false
+$userPs1Err = ""
+$userPs1Path = Join-Path $rootDir "user.ps1"
+if (Test-Path -LiteralPath $userPs1Path -PathType Leaf) {
+    try {
+        . $userPs1Path
+        $userPs1Applied = $true
+    } catch {
+        $userPs1Err = $_.Exception.Message
+    }
+}
+
 # Read installed build metadata for traceable logs / PDB lookup
 $buildMetaText = "local"
 $installedFile = Join-Path $binDir "installed-builds.json"
@@ -224,6 +374,17 @@ Write-Both "====================================================================
 Write-Both ("  Build  : " + $buildMetaText + " (" + $exeName + ")") White
 Write-Both ("  Preset : " + $presetTitle) White
 Write-Both ("  Mode   : " + $presetSummary) Gray
+if ($tuningNotes.Count -gt 0) {
+    Write-Both ("  Tuning : " + ($tuningNotes -join " | ")) Cyan
+}
+if ($userEnvKeys.Count -gt 0) {
+    Write-Both ("  user.env: " + ($userEnvKeys -join ", ")) DarkCyan
+}
+if ($userPs1Applied) {
+    Write-Both "  user.ps1: applied custom PowerShell overrides" DarkCyan
+} elseif ($userPs1Err) {
+    Write-Both ("  [WARN] user.ps1 error: " + $userPs1Err) Yellow
+}
 Write-Both ("  Shaders: " + $pipelineSummary) $(if ($PipelineMode -eq "fast") { [ConsoleColor]::Yellow } else { [ConsoleColor]::Gray })
 Write-Both ("  Game   : " + $gameExe) Gray
 Write-Both ("  Data   : " + $dataDir) Gray
@@ -238,6 +399,9 @@ if ($PipelineMode -eq "fast") {
     Write-Both "  Note   : Fast Mode active - boots faster, but expect stutters as shaders compile in-game." Yellow
 } else {
     Write-Both "  Note   : On first launch, wait for the top shader compilation bar to reach 100%." Yellow
+}
+foreach ($w in $startupWarnings) {
+    Write-Both ("  [WARN] " + $w) Yellow
 }
 Write-Both "======================================================================" $(if ($isDiag) { [ConsoleColor]::Yellow } else { [ConsoleColor]::Cyan })
 Write-Both "" Gray
@@ -266,28 +430,150 @@ if ($isDiag -and (Test-Path -LiteralPath $frameCsv -PathType Leaf)) {
     Write-Host "Frametime CSV saved to: $frameCsv" -ForegroundColor Cyan
 }
 
-if ($exitCode -ne 0) {
-    Write-Host ""
-    Write-Host "ButterCreme FullNative [$Channel] exited with code $exitCode." -ForegroundColor Red
-    switch ($exitCode) {
-        -2005270523 {
-            Write-Host "  HINT (0x887A0005 GPU Device Removed):" -ForegroundColor Yellow
-            Write-Host "    - NVIDIA GPU: Click 'Fix NVIDIA Shader Heap' in the launcher (or run Fix-NvidiaShaderHeap.cmd as Administrator)." -ForegroundColor Yellow
-            Write-Host "    - 8-12 GB VRAM GPU: Try the 'Max FPS' preset or lower Ray Tracing in F10." -ForegroundColor Yellow
+function Show-CrashExplainer([int]$Code, [string]$SessionLogPath) {
+    $tailLines = @()
+    try {
+        if (Test-Path -LiteralPath $SessionLogPath -PathType Leaf) {
+            $tailLines = @(Get-Content -LiteralPath $SessionLogPath -Tail 400 -ErrorAction SilentlyContinue)
         }
-        -1073740791 {
-            Write-Host "  HINT (WaterTarget / Wrong GPU or Out of VRAM):" -ForegroundColor Yellow
-            Write-Host "    - On laptops/iGPU systems, verify Windows Graphics Settings -> High Performance for bin\$exeName." -ForegroundColor Yellow
-            Write-Host "    - Try the 'Max FPS' preset if VRAM is under 12 GB." -ForegroundColor Yellow
+    } catch {}
+    $crashLogPath = Join-Path $dataDir "7952987A\crashes.log"
+    $recentCrashText = ""
+    try {
+        if (Test-Path -LiteralPath $crashLogPath -PathType Leaf) {
+            $fi = Get-Item -LiteralPath $crashLogPath
+            if (((Get-Date) - $fi.LastWriteTime).TotalSeconds -le 120) {
+                $recentCrashText = (Get-Content -LiteralPath $crashLogPath -Tail 120 -ErrorAction SilentlyContinue) -join "`n"
+            }
         }
-        -2147483645 {
-            Write-Host "  HINT (Missing Asset / Title Assert):" -ForegroundColor Yellow
-            Write-Host "    - Verify '<game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf' exists (34,411,776 bytes)." -ForegroundColor Yellow
+    } catch {}
+
+    $combined = (($tailLines -join "`n") + "`n" + $recentCrashText)
+    $hints = New-Object System.Collections.Generic.List[string]
+    $title = ""
+
+    # Priority 1: OOM / Windows Pagefile exhaustion
+    if ($combined -match '(?i)(paging file is too small|os error 1455|LLVM ERROR:\s*out of memory|memory allocation of \d+ bytes failed|refused to commit pages|0x8007000e)') {
+        $title = "Out of Memory / Pagefile Too Small"
+        $hints.Add("Windows ran out of commit memory (RAM + Pagefile) during shader compilation or world streaming.")
+        $hints.Add("Open System Check in the launcher -> click 'Set Pagefile System Managed (Admin)' (and keep 20+ GB free on your system drive).")
+        $hints.Add("Close browsers/apps before launching, or lower Texture Detail / Kept Mips in Advanced Tuning.")
+    }
+
+    # Priority 2: Rust panic
+    if (-not $title) {
+        $panicLine = $tailLines | Where-Object { $_ -match "^thread '.*' (\(\d+\) )?panicked at " -and $_ -notmatch 'cannot unwind' } | Select-Object -Last 1
+        if ($panicLine) {
+            $title = "Internal Runtime Panic"
+            $hints.Add($panicLine.Trim())
+            $hints.Add("Please zip logs below and share with the developer.")
         }
     }
+
+    # Priority 3: CLI Error block on exit code 1
+    if (-not $title -and $Code -eq 1) {
+        $errLine = $tailLines | Where-Object { $_ -match '^\s*Error:\s*' } | Select-Object -Last 1
+        if ($errLine) {
+            $title = "Startup / Configuration Error"
+            $hints.Add($errLine.Trim())
+        }
+    }
+
+    # Priority 4: C++ exception (0xE06D7363 = -529697949)
+    if (-not $title -and $Code -eq -529697949) {
+        $title = "C++ Exception (0xE06D7363)"
+        $ctxLine = $tailLines | Where-Object { $_ -match '(?i)(title said:|C\+\+ .* thrown)' } | Select-Object -Last 1
+        if ($ctxLine) { $hints.Add($ctxLine.Trim()) }
+        if ($combined -match '(?i)887a0005') {
+            $hints.Add("GPU Device Removed (0x887A0005): Apply NVIDIA Shader Heap fix + Raise TDR (10s) in launcher.")
+        } elseif ($combined -match '(?i)887e0003') {
+            $hints.Add("D3D12 Agility SDK mismatch (0x887E0003): Run 'Download DLLs...' to refresh D3D12Core.dll 1.620.2.")
+        } elseif ($combined -match '(?i)8007000e') {
+            $hints.Add("Out of memory / VRAM (0x8007000E): Set pagefile to System Managed and try Max FPS or lower RT.")
+        } elseif ($combined -match '(?i)(sl\.|mfgunlocker|nvngx)') {
+            $hints.Add("Crash inside DLSS / Streamline / MFGUnlocker: Disable MFGUnlocker or refresh DLSS DLLs via 'Download DLLs...'.")
+        }
+    }
+
+    # Priority 5: Known NTSTATUS / HRESULT exit codes
+    if (-not $title) {
+        switch ($Code) {
+            -1073741819 {
+                $title = "Access Violation (0xC0000005)"
+                if ($combined -match '(?i)(\+0x2215c35|\+0x23cf683)') {
+                    $hints.Add("Game watchdog / timeout hit while compiling shaders or loading. Use Pre-compile mode (or Raise TDR 10s).")
+                }
+                if ($combined -match '(?i)amdxc64\.dll') {
+                    $hints.Add("Crash inside AMD driver (amdxc64.dll): Update AMD Adrenalin drivers or clear driver shader cache.")
+                }
+                if ($combined -match '(?i)nvwgf2umx\.dll') {
+                    $hints.Add("Crash inside NVIDIA driver (nvwgf2umx.dll): Apply NVIDIA Shader Heap + DXCache Isolation and close RTSS/Afterburner.")
+                }
+                if ($hints.Count -eq 0) {
+                    $hints.Add("Close overlays (MSI Afterburner / RTSS / OBS) and check System Check for foreign shader-replace files.")
+                }
+            }
+            -2005270523 {
+                $title = "GPU Device Removed (0x887A0005)"
+                $hints.Add("NVIDIA GPU: Apply 'Fix NVIDIA Shader Heap' + DXCache Isolation in the launcher.")
+                $hints.Add("Raise Windows GPU timeout (TDR 10s) in System Check if timeouts happen during heavy shaders.")
+                $hints.Add("8-12 GB VRAM GPU: Try Max FPS preset or lower Ray Tracing / Texture Detail in F10.")
+            }
+            -2005270522 {
+                $title = "GPU Device Hung (0x887A0006)"
+                $hints.Add("Windows TDR reset the GPU while executing a long shader/frame. Use System Check -> 'Raise TDR (10s)' (reboot required).")
+                $hints.Add("On NVIDIA GPUs, ensure Shader Heap is 1024/2048 MiB and close overlays (RTSS/Afterburner).")
+            }
+            -1073740791 {
+                $title = "Stack Buffer / Fatal GPU Allocation (0xC0000409)"
+                $hints.Add("On laptops/iGPU systems, verify Windows Graphics Settings -> High Performance for bin\$exeName.")
+                $hints.Add("Try Max FPS preset if VRAM is under 12 GB.")
+            }
+            -2147483645 {
+                $title = "Title Assert / Breakpoint (0x80000003)"
+                if ($combined -match '(?i)\+0x3e42541') {
+                    $hints.Add("Missing texture DB! Verify '<game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf' exists (34,411,776 bytes).")
+                } elseif ($combined -match '(?i)\+0x2237178') {
+                    $hints.Add("Missing/corrupt appdata0 pack in your game folder. Re-verify your unpacked game files.")
+                } elseif ($combined -match '(?i)\+0x2219650') {
+                    $hints.Add("Series S Native/DLAA render-target assert: Keep upscaling enabled (scale < 1.0) on Series S, or use Series X.")
+                } else {
+                    $hints.Add("Verify '<game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf' exists and check the end of the session log.")
+                }
+            }
+            -1073741515 {
+                $title = "Missing System DLL / VC++ Runtime (0xC0000135)"
+                $hints.Add("Re-install the Normal build from the launcher or install Microsoft Visual C++ 2015-2022 x64 Redistributable.")
+            }
+            78 {
+                $title = "DXR Ray Tracing Not Supported (Exit 78)"
+                $hints.Add("Your selected GPU does not expose DirectX Raytracing (DXR 1.1+). Ensure your dedicated RTX/RX GPU is selected in Windows Graphics Settings.")
+            }
+        }
+    }
+
+    if ($title) {
+        Write-Host ("  DIAGNOSIS: " + $title) -ForegroundColor Yellow
+        foreach ($h in $hints) {
+            Write-Host ("    - " + $h) -ForegroundColor Yellow
+        }
+    }
+}
+
+# Ignore normal exit (0) and Ctrl+C (-1073741510 / 0xC000013A)
+if ($exitCode -ne 0 -and $exitCode -ne -1073741510) {
+    Write-Host ""
+    Write-Host ("ButterCreme FullNative [$Channel] exited with code $exitCode (0x{0:X8})." -f ($exitCode -band 0xFFFFFFFF)) -ForegroundColor Red
+    Show-CrashExplainer -Code $exitCode -SessionLogPath $logFile
     if (-not $NoPauseOnError) {
         Write-Host ""
-        Read-Host "Press Enter to close"
+        $ans = (Read-Host "Press [Y] to zip sanitized logs for bug report (larp zip-logs), or Enter to close").Trim().ToUpperInvariant()
+        if ($ans -eq "Y") {
+            Write-Host ""
+            & $larpExe zip-logs
+            Write-Host ""
+            Read-Host "Press Enter to close"
+        }
     }
 }
 
