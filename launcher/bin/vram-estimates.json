@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "calibratedAgainstBuild": "ButterCreme FullNative 2.1.0 (commit 88d0ef7)",
+  "calibratedDate": "2026-12-14",
+  "notes": "Composite VRAM budget model anchored to Tour-Explosion empirical benchmark runs (gamePeak = nvidia-smi peak minus idle desktop start) plus engine memory pool formulas. Units are MiB unless suffixed with Pct/Ratio.",
+  "osReserveMb": 700,
+  "thresholds": {
+    "safeRatio": 0.82,
+    "warnRatio": 0.96,
+    "popupGuardRatio": 0.98
+  },
+  "consoleBaseMb": {
+    "series-s": 6360,
+    "series-x": 7445
+  },
+  "defaultResolution": {
+    "series-s": "1920x1080",
+    "series-x": "3840x2160"
+  },
+  "defaultUpscalerScale": {
+    "series-s": 0.6667,
+    "series-x": 0.58
+  },
+  "pixelModel": {
+    "fixedFrameOverheadMb": 260,
+    "outputMbPerMp": 72,
+    "renderMbPerMp": 310
+  },
+  "upscalerModeScales": {
+    "native": 1.0,
+    "ultra quality": 0.77,
+    "quality": 0.6667,
+    "balanced": 0.58,
+    "performance": 0.5,
+    "ultra performance": 0.333
+  },
+  "upscalerOverheadMb": {
+    "off": 0,
+    "default": 90,
+    "dlss": 90,
+    "fsr": 90,
+    "xess": 95,
+    "dlss-rr": 280,
+    "dittosr": 120
+  },
+  "rayTracingDeltaMb": {
+    "off": -450,
+    "reduced": -200,
+    "default": 0,
+    "full": 250,
+    "reflectionFullExtraMb": 320,
+    "distantShadowsOffMb": -80,
+    "minimizeMemoryMb": -250
+  },
+  "textureDetailDeltaMb": {
+    "default": 0,
+    "full": 0,
+    "1": -950,
+    "1 level down": -950,
+    "2": -1550,
+    "2 levels down": -1550
+  },
+  "keptMipsDeltaMb": {
+    "auto": 0,
+    "default": 0,
+    "256": -150,
+    "256mb": -150,
+    "512": 100,
+    "512mb": 100,
+    "1024": 450,
+    "1gb": 450,
+    "2048": 1200,
+    "2gb": 1200,
+    "4096": 2600,
+    "4gb": 2600,
+    "-1": 1800,
+    "no cap": 1800
+  },
+  "graphicsTierDeltaMb": {
+    "maxSettingsPresetMb": 2150,
+    "inGameUltraTierMb": 1500
+  },
+  "untestedQualityDeltaMb": {
+    "low": -120,
+    "medium": -50,
+    "default": 0,
+    "high": 0,
+    "ultra": 160
+  },
+  "frameGenDeltaMb": {
+    "off": 0,
+    "default": 0,
+    "2x": 400,
+    "3x": 550,
+    "4x": 700,
+    "mfgUnlockerExtraMb": 350
+  },
+  "densityPerPctMb": {
+    "drawScale": 8.0,
+    "crowdDensity": 3.0,
+    "trafficDensity": 4.0
+  },
+  "streamBudgetModel": {
+    "seriesSDefaultMb": 3000,
+    "seriesXDefaultMb": 3800,
+    "scaleFactor": 0.75,
+    "minSaveMb": -2200,
+    "maxAddMb": 1800
+  },
+  "smallGpuAutoTrimMb": {
+    "under95GbNormal": -600,
+    "under95GbMaxSettings": -350,
+    "under70GbNormal": -1000,
+    "under70GbMaxSettings": -500
+  }
+}
