@@ -440,6 +440,13 @@ try {
     Write-Utf8File -Path (Join-Path $stLauncher "bin\launcher-config.json") -Content ($outCfg | ConvertTo-Json -Depth 4)
     # Create empty standard folders inside launcher-unpacked (not needed inside zip, created on first run)
     Assert-PortabilityClean -StageDir $stLauncher -PackageName "ButterCreme-Launcher.zip"
+    foreach ($stPs1 in (Get-ChildItem -LiteralPath $stLauncher -Recurse -Filter "*.ps1" -File -ErrorAction SilentlyContinue)) {
+        $pTok = $null; $pErr = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile($stPs1.FullName, [ref]$pTok, [ref]$pErr)
+        if ($pErr.Count -gt 0) {
+            throw ("PowerShell 5.1 AST syntax check FAILED on staged $($stPs1.Name): " + (($pErr | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Message)" }) -join "; "))
+        }
+    }
 
     $launcherZipPath = Join-Path $releaseOutDir "ButterCreme-Launcher.zip"
     $launcherAsset = New-CleanZip -SourceDir $stLauncher -DestZip $launcherZipPath

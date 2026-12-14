@@ -89,7 +89,7 @@ try {
         throw "Staged launcher update is missing bin\launcher.ps1: $stageFull"
     }
 
-    # Reject only true symbolic links / NTFS junctions — allow OneDrive Cloud Files benign reparse points!
+    # Reject only true symbolic links / NTFS junctions - allow OneDrive Cloud Files benign reparse points!
     function Assert-NotSymlinkOrJunction([string]$PathToCheck) {
         if (-not (Test-Path -LiteralPath $PathToCheck)) { return }
         try {
@@ -190,7 +190,7 @@ try {
         }
         Write-UpdLog "Copied $copiedCount launcher file(s) successfully."
     } catch {
-        Write-UpdLog "ERROR during copy: $($_.Exception.Message) — rolling back..."
+        Write-UpdLog "ERROR during copy: $($_.Exception.Message) - rolling back..."
         foreach ($rel in $createdNew) {
             $dst = Join-Path $installFull $rel
             if (Test-Path -LiteralPath $dst -PathType Leaf) {

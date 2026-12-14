@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidateSet("", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ingame")]
     [string]$Preset = "",
@@ -30,7 +30,7 @@ $versionFile = Join-Path $binDir "version.txt"
 
 function Load-LauncherConfig {
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.3.1"
+        launcherVersion     = "2.3.2"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -1232,7 +1232,7 @@ if (`$rc -eq 0) {
     Write-Host 'Precompilation completed (exit 0).' -ForegroundColor Green
 } else {
     Write-Host "Precompilation exited with code `$rc." -ForegroundColor Yellow
-    Write-Host 'Tip: If it says "no recorded pipeline catalog", launch the game once first so ButterCreme records its pipeline catalog — then offline precompile works anytime.' -ForegroundColor Gray
+    Write-Host 'Tip: If it says "no recorded pipeline catalog", launch the game once first so ButterCreme records its pipeline catalog - then offline precompile works anytime.' -ForegroundColor Gray
 }
 Read-Host 'Press Enter to close'
 "@
@@ -2971,7 +2971,7 @@ $savedSettingsIniPath = Join-Path $rootDir "data\7952987A\settings.ini"
 $ingameDesc = if (Test-Path -LiteralPath $savedSettingsIniPath -PathType Leaf) {
     "Uses your saved F10 settings & console profile (settings.ini found). Edit before boot in Tab 3 or live in F10."
 } else {
-    "Starts with every F10 option unlocked — edit settings before boot in Tab 3 or press F10 in-game (all choices persist)."
+    "Starts with every F10 option unlocked - edit settings before boot in Tab 3 or press F10 in-game (all choices persist)."
 }
 
 $presetDefs = @(
@@ -3847,7 +3847,7 @@ function Update-SetupReadinessState {
     if ($allReady) {
         $lblReadyPill.Text = "[READY] All required setup checks passed"
         $lblReadyPill.ForeColor = $colOkFg
-        $lblSetupReadyMsg.Text = "All required checks passed — ready to launch!"
+        $lblSetupReadyMsg.Text = "All required checks passed - ready to launch!"
         $lblSetupReadyMsg.ForeColor = $colOkFg
         $btnGoPlay.BackColor = $colLaunch
         $btnGoPlay.ForeColor = $colAccentFg
@@ -3911,7 +3911,7 @@ function Reload-InGameSettingsControls {
     $lblIniStatus.Text = if ($sMap.Exists) {
         "Loaded settings.ini" + $(if ($mMap.Exists) { " & menu_style.ini" } else { "" }) + " (changes apply before boot)"
     } else {
-        "No settings.ini yet — defaults shown; click 'Save In-Game Settings' to create it."
+        "No settings.ini yet - defaults shown; click 'Save In-Game Settings' to create it."
     }
     foreach ($ctl in $script:inGameControls) {
         $rawVal = $null
@@ -6549,7 +6549,7 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
             $chkControls.Text = "Controls mapping (controls.ini)" ; $chkControls.Checked = $false ; $chkControls.Enabled = $false
             $chkCfg.Text = "Launcher config & overrides (game-dir.txt, user.env, user.ps1, settings.ini)" ; $chkCfg.Checked = $false ; $chkCfg.Enabled = $false
             $chkSdk.Text = "Existing SDK DLLs (bin\D3D12, dlss, fsr, dxcompiler)" ; $chkSdk.Checked = $false ; $chkSdk.Enabled = $false
-            $lblCarryNote.Text = "No prior saves selected yet. Click 'Browse & Scan...' and select ANY other ButterCreme launcher folder, repo folder, or saves folder — subfolders are scanned automatically."
+            $lblCarryNote.Text = "No prior saves selected yet. Click 'Browse & Scan...' and select ANY other ButterCreme launcher folder, repo folder, or saves folder - subfolders are scanned automatically."
             return
         }
 
@@ -6604,7 +6604,7 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
 
     $btnBrowseSrc.Add_Click({
         $fbd = New-Object System.Windows.Forms.FolderBrowserDialog
-        $fbd.Description = "Select ANY ButterCreme launcher, other repo folder (LARP/Victory/Darner/etc.), or parent folder — subfolders will be scanned automatically"
+        $fbd.Description = "Select ANY ButterCreme launcher, other repo folder (LARP/Victory/Darner/etc.), or parent folder - subfolders will be scanned automatically"
         $fbd.ShowNewFolderButton = $false
         if ($fbd.ShowDialog($cdlg) -eq [System.Windows.Forms.DialogResult]::OK) {
             $picked = $fbd.SelectedPath
@@ -7404,7 +7404,7 @@ function Show-SaveManagerDialog([string]$CaptureTo = "") {
         if (Test-Path -LiteralPath $activeDir -PathType Container) {
             $stats = Get-SaveFolderStats $activeDir
             if (-not $stats.HasSaves) {
-                [void]$lstCurSaves.Items.Add("(No save files found yet — click 'Import From Other Repo / Folder...' to pull existing saves)")
+                [void]$lstCurSaves.Items.Add("(No save files found yet - click 'Import From Other Repo / Folder...' to pull existing saves)")
             } elseif ($stats.Containers.Count -gt 0) {
                 foreach ($c in $stats.Containers) {
                     $kb = [math]::Round($c.Bytes / 1KB, 1)
@@ -7421,7 +7421,7 @@ function Show-SaveManagerDialog([string]$CaptureTo = "") {
                 }
             }
         } else {
-            [void]$lstCurSaves.Items.Add("(Saves folder does not exist yet — will be created when the game saves or when you import)")
+            [void]$lstCurSaves.Items.Add("(Saves folder does not exist yet - will be created when the game saves or when you import)")
         }
 
         $lstSets.Items.Clear()
@@ -8526,7 +8526,7 @@ $form.Add_Shown({
         $priors = @(Find-PriorInstalls)
         if ($priors.Count -gt 0) {
             $saveHits = @($priors | Where-Object { $_.HasSaves }).Count
-            $lblMigStatus.Text = "Detected $($priors.Count) prior source(s) ($saveHits with GTA VI saves) — click Import!"
+            $lblMigStatus.Text = "Detected $($priors.Count) prior source(s) ($saveHits with GTA VI saves) - click Import!"
             $lblMigStatus.ForeColor = $colOkFg
         }
         if (-not $activeStats.HasSaves -and $priors.Count -gt 0) {

@@ -548,7 +548,7 @@ try {
             $exitCode = $LASTEXITCODE
             if ($exitCode -eq 82) {
                 Write-Both "" Gray
-                Write-Both "  [Restart] Seamless restart requested by F10 menu (exit 82) — relaunching..." Yellow
+                Write-Both "  [Restart] Seamless restart requested by F10 menu (exit 82) - relaunching..." Yellow
                 Start-Sleep -Milliseconds 400
             }
         } while ($exitCode -eq 82)
