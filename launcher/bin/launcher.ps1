@@ -30,10 +30,11 @@ $versionFile = Join-Path $binDir "version.txt"
 
 function Load-LauncherConfig {
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.1.0"
+        launcherVersion     = "2.2.0"
         gameRepo            = "edwardteach247/ButterCream"
-        launcherRepo        = ""
+        launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
+        manifestPublicKey   = ""
     }
     if (Test-Path -LiteralPath $configFile -PathType Leaf) {
         try {
@@ -42,6 +43,7 @@ function Load-LauncherConfig {
             if ($parsed.gameRepo) { $c.gameRepo = [string]$parsed.gameRepo }
             if ($null -ne $parsed.launcherRepo) { $c.launcherRepo = [string]$parsed.launcherRepo }
             if ($null -ne $parsed.launcherManifestUrl) { $c.launcherManifestUrl = [string]$parsed.launcherManifestUrl }
+            if ($null -ne $parsed.manifestPublicKey) { $c.manifestPublicKey = [string]$parsed.manifestPublicKey }
         } catch {}
     }
     return $c
@@ -4329,7 +4331,7 @@ function Show-LauncherUpdateDialog([string]$LocalSourceOverride = "", [string]$C
 
     $lblCfgHdr = New-Object System.Windows.Forms.Label
     $lblCfgHdr.UseMnemonic = $false
-    $lblCfgHdr.Text = "LAUNCHER UPDATE REPOSITORY (SET WHEN PUSHED TO REMOTE GIT)"
+    $lblCfgHdr.Text = "LAUNCHER UPDATE REPOSITORY"
     $lblCfgHdr.Font = $fontCardTag
     $lblCfgHdr.ForeColor = $colAccent
     $lblCfgHdr.Location = New-Object System.Drawing.Point(12, 8)
@@ -4338,7 +4340,7 @@ function Show-LauncherUpdateDialog([string]$LocalSourceOverride = "", [string]$C
 
     $lblCfgHint = New-Object System.Windows.Forms.Label
     $lblCfgHint.UseMnemonic = $false
-    $lblCfgHint.Text = "GitHub owner/repo (e.g. edwardteach247/ButterCreme-Launcher). Leave blank while local-only to check the game repo's latest release or a Local Release Folder."
+    $lblCfgHint.Text = "GitHub owner/repo for self-updates (default: edwardteach247/ButterCream-Launcher). Falls back to the game repo's latest release if no standalone launcher release exists."
     $lblCfgHint.Font = $fontSmall
     $lblCfgHint.ForeColor = $colMuted
     $lblCfgHint.Location = New-Object System.Drawing.Point(12, 27)
@@ -5909,6 +5911,67 @@ function Start-SystemAuditAsync {
     }
 }
 
+$script:updAsyncPs = $null
+$script:updAsyncHandle = $null
+$script:updAsyncWatch = $null
+$script:updAsyncTimer = $null
+
+function Start-LauncherUpdateCheckAsync {
+    if ($SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { return }
+    if (-not (Test-Path -LiteralPath $getBuildScript -PathType Leaf)) { return }
+    try {
+        $ps = [powershell]::Create()
+        [void]$ps.AddScript({
+            param([string]$BuildScriptPath)
+            try {
+                $raw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $BuildScriptPath -Action check-launcher-update -Json -NoPause 2>$null
+                $joined = ($raw -join "`n").Trim()
+                if (-not [string]::IsNullOrWhiteSpace($joined)) {
+                    return ($joined | ConvertFrom-Json)
+                }
+            } catch {}
+            return $null
+        }).AddArgument($getBuildScript)
+        $script:updAsyncPs = $ps
+        $script:updAsyncHandle = $ps.BeginInvoke()
+        $script:updAsyncWatch = [System.Diagnostics.Stopwatch]::StartNew()
+        $script:updAsyncTimer = New-Object System.Windows.Forms.Timer
+        $script:updAsyncTimer.Interval = 250
+        $script:updAsyncTimer.Add_Tick({
+            try {
+                $done = ($null -eq $script:updAsyncHandle) -or $script:updAsyncHandle.IsCompleted
+                $timedOut = ($script:updAsyncWatch -and $script:updAsyncWatch.ElapsedMilliseconds -ge 12000)
+                if ($done -or $timedOut) {
+                    $script:updAsyncTimer.Stop()
+                    $info = $null
+                    if ($script:updAsyncPs) {
+                        try {
+                            if ($done) {
+                                $res = $script:updAsyncPs.EndInvoke($script:updAsyncHandle)
+                                if ($res -and $res.Count -gt 0) { $info = $res[0] }
+                            } else {
+                                $script:updAsyncPs.Stop()
+                            }
+                        } catch {}
+                        try { $script:updAsyncPs.Dispose() } catch {}
+                    }
+                    $script:updAsyncPs = $null
+                    $script:updAsyncHandle = $null
+                    if (-not $form.IsDisposed -and $info -and $info.updateAvailable -and $info.latestVersion) {
+                        $btnLauncherUpd.Text = "Update v$($info.latestVersion)!"
+                        $btnLauncherUpd.BackColor = [System.Drawing.Color]::FromArgb(22, 101, 52)
+                        $btnLauncherUpd.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(74, 222, 128)
+                        $btnLauncherUpd.ForeColor = [System.Drawing.Color]::White
+                    }
+                }
+            } catch {
+                if ($script:updAsyncTimer) { $script:updAsyncTimer.Stop() }
+            }
+        })
+        $script:updAsyncTimer.Start()
+    } catch {}
+}
+
 # Active game watcher timer (STA-safe auto-minimize, live CLOSE GAME toggle & F10 sync on exit)
 $script:watchedGameProc = $null
 $script:gameWatchTimer = New-Object System.Windows.Forms.Timer
@@ -6280,6 +6343,7 @@ $initBuild = Update-BuildStatus
 $initStatus = Update-GameFolderStatus
 $initDlls = Update-DllStatus
 Start-SystemAuditAsync
+Start-LauncherUpdateCheckAsync
 $form.Add_Shown({
     if (-not $initBuild.HasNormal) {
         [void]$btnVersions.Focus()

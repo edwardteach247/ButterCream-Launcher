@@ -5,11 +5,12 @@ param(
     [string]$RepoDir = "",
     [string]$OutRoot = "",
     [string]$GameRepo = "edwardteach247/ButterCream",
-    [string]$LauncherRepo = "",
+    [string]$LauncherRepo = "edwardteach247/ButterCream-Launcher",
     [string]$LauncherVersion = "",
     [string]$SigningKeyPath = "",
     [switch]$Build,
     [switch]$SkipDiag,
+    [switch]$LauncherOnly,
     [switch]$NoPause
 )
 
@@ -273,30 +274,38 @@ function Patch-ProfilerScriptForRelease([string]$SrcPath, [string]$DestPath) {
 
 $repoFull = Resolve-FullPath $RepoDir
 $outRootFull = Resolve-FullPath $OutRoot
-if (-not (Test-Path -LiteralPath $repoFull -PathType Container)) {
-    throw "Source repo not found: $repoFull"
-}
-if ($outRootFull.Equals($repoFull, [System.StringComparison]::OrdinalIgnoreCase) -or
-    $outRootFull.StartsWith($repoFull + "\", [System.StringComparison]::OrdinalIgnoreCase)) {
-    throw "OutRoot ($outRootFull) must be outside the ButterCreme repo ($repoFull)."
+if (-not $LauncherOnly) {
+    if (-not (Test-Path -LiteralPath $repoFull -PathType Container)) {
+        throw "Source repo not found: $repoFull"
+    }
+    if ($outRootFull.Equals($repoFull, [System.StringComparison]::OrdinalIgnoreCase) -or
+        $outRootFull.StartsWith($repoFull + "\", [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "OutRoot ($outRootFull) must be outside the ButterCreme repo ($repoFull)."
+    }
 }
 
-# Read default launcherVersion from launcher\bin\launcher-config.json if not overridden
+# Read default launcherVersion / manifestPublicKey from launcher\bin\launcher-config.json
 $cfgSrcPath = Join-Path $launcherSrcDir "bin\launcher-config.json"
 $defaultCfg = Get-Content -LiteralPath $cfgSrcPath -Raw | ConvertFrom-Json
 if ([string]::IsNullOrWhiteSpace($LauncherVersion)) {
     $LauncherVersion = [string]$defaultCfg.launcherVersion
 }
+$pinnedPubKey = if ($defaultCfg.PSObject.Properties.Name -contains 'manifestPublicKey' -and $defaultCfg.manifestPublicKey) {
+    [string]$defaultCfg.manifestPublicKey
+} else {
+    ""
+}
 
 # Resolve git commit & branch safely
 $gitCommit = "unknown"
 $gitBranch = "unknown"
+$gitQueryDir = if ($LauncherOnly) { $scriptRoot } else { $repoFull }
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 try {
-    $rev = & git -c safe.directory=* -C $repoFull rev-parse --short HEAD 2>$null
+    $rev = & git -c safe.directory=* -C $gitQueryDir rev-parse --short HEAD 2>$null
     if ($LASTEXITCODE -eq 0 -and $rev) { $gitCommit = ($rev | Select-Object -First 1).ToString().Trim() }
-    $br = & git -c safe.directory=* -C $repoFull rev-parse --abbrev-ref HEAD 2>$null
+    $br = & git -c safe.directory=* -C $gitQueryDir rev-parse --abbrev-ref HEAD 2>$null
     if ($LASTEXITCODE -eq 0 -and $br) { $gitBranch = ($br | Select-Object -First 1).ToString().Trim() }
 } catch {} finally {
     $ErrorActionPreference = $prevEap
@@ -304,25 +313,27 @@ try {
 
 # Prompt/default release tag
 if ([string]::IsNullOrWhiteSpace($Tag)) {
-    $suggested = (Get-Date -Format "yyyy.MM.dd") + "-" + $gitCommit
+    $suggested = if ($LauncherOnly) { "v$LauncherVersion" } else { (Get-Date -Format "yyyy.MM.dd") + "-" + $gitCommit }
     if (-not $NoPause) {
         Write-Host ""
-        $enteredTag = Read-Host "Enter Release Tag (e.g. 1.0.1) [default: $suggested]"
+        $enteredTag = Read-Host "Enter Release Tag (e.g. $(if ($LauncherOnly) { "v$LauncherVersion" } else { '1.5.0' })) [default: $suggested]"
         $Tag = if ([string]::IsNullOrWhiteSpace($enteredTag)) { $suggested } else { $enteredTag.Trim() }
     } else {
         $Tag = $suggested
     }
 }
 $safeTagDir = ($Tag -replace '[<>:"/\\|?*]', '_')
-$releaseOutDir = Join-Path $outRootFull $safeTagDir
+$releaseOutDir = if ($LauncherOnly) { Join-Path $outRootFull ("launcher-" + $safeTagDir) } else { Join-Path $outRootFull $safeTagDir }
 
 Write-Host "======================================================================" -ForegroundColor Cyan
-Write-Host "  ButterCreme FullNative - Unified Release Package Builder" -ForegroundColor Cyan
+Write-Host ("  ButterCreme FullNative - " + $(if ($LauncherOnly) { "Standalone Launcher Update Builder" } else { "Unified Release Package Builder" })) -ForegroundColor Cyan
 Write-Host "======================================================================" -ForegroundColor Cyan
 Write-Host "  Release Tag     : $Tag" -ForegroundColor White
-Write-Host "  Source Repo     : $repoFull ($gitCommit / $gitBranch)" -ForegroundColor Gray
+if (-not $LauncherOnly) {
+    Write-Host "  Source Repo     : $repoFull ($gitCommit / $gitBranch)" -ForegroundColor Gray
+}
 Write-Host "  Game GitHub Repo: $GameRepo" -ForegroundColor Gray
-Write-Host "  Launcher Ver    : v$LauncherVersion (remote: $(if ($LauncherRepo) { $LauncherRepo } else { 'local-only for now' }))" -ForegroundColor Gray
+Write-Host "  Launcher Ver    : v$LauncherVersion (remote: $(if ($LauncherRepo) { $LauncherRepo } else { 'unset' }))" -ForegroundColor Gray
 Write-Host "  Output Folder   : $releaseOutDir" -ForegroundColor White
 Write-Host ""
 
@@ -335,57 +346,64 @@ $relPdb = Join-Path $relBinDir "larp.pdb"
 $diagBinDir = Join-Path $repoFull "target\diag"
 $diagExe = Join-Path $diagBinDir "larp.exe"
 $diagPdb = Join-Path $diagBinDir "larp.pdb"
+$hasDiag = $false
+$relSig = [PSCustomObject]@{ Signature = ""; Guid = ""; Age = 0; PdbName = "" }
+$diagSig = [PSCustomObject]@{ Signature = ""; Guid = ""; Age = 0; PdbName = "" }
 
-if ($Build) {
-    Write-Host "[1/6] Building fat-LTO release & diagnostic binaries (with path-prefix privacy remapping)..." -ForegroundColor Cyan
-    $prevEncodedFlags = [Environment]::GetEnvironmentVariable("CARGO_ENCODED_RUSTFLAGS", "Process")
-    $prevDxc = [Environment]::GetEnvironmentVariable("DXC", "Process")
-    $sep = [char]0x1f
-    Push-Location $repoFull
-    try {
-        [Environment]::SetEnvironmentVariable("DXC", $null, "Process")
-        $encodedFlags = @(
-            "-C", "target-cpu=x86-64-v3",
-            "--remap-path-prefix=$($env:USERPROFILE)=~",
-            "--remap-path-prefix=$repoFull=/src"
-        ) -join $sep
-        [Environment]::SetEnvironmentVariable("CARGO_ENCODED_RUSTFLAGS", $encodedFlags, "Process")
-        & cargo build --release -p larp
-        if ($LASTEXITCODE -ne 0) { throw "cargo build --release -p larp failed (exit $LASTEXITCODE)" }
-        if (-not $SkipDiag) {
-            & cargo build --profile diag -p larp --features diagnostics
-            if ($LASTEXITCODE -ne 0) { throw "cargo build --profile diag -p larp --features diagnostics failed (exit $LASTEXITCODE)" }
+if (-not $LauncherOnly) {
+    if ($Build) {
+        Write-Host "[1/6] Building fat-LTO release & diagnostic binaries (with path-prefix privacy remapping)..." -ForegroundColor Cyan
+        $prevEncodedFlags = [Environment]::GetEnvironmentVariable("CARGO_ENCODED_RUSTFLAGS", "Process")
+        $prevDxc = [Environment]::GetEnvironmentVariable("DXC", "Process")
+        $sep = [char]0x1f
+        Push-Location $repoFull
+        try {
+            [Environment]::SetEnvironmentVariable("DXC", $null, "Process")
+            $encodedFlags = @(
+                "-C", "target-cpu=x86-64-v3",
+                "--remap-path-prefix=$($env:USERPROFILE)=~",
+                "--remap-path-prefix=$repoFull=/src"
+            ) -join $sep
+            [Environment]::SetEnvironmentVariable("CARGO_ENCODED_RUSTFLAGS", $encodedFlags, "Process")
+            & cargo build --release -p larp
+            if ($LASTEXITCODE -ne 0) { throw "cargo build --release -p larp failed (exit $LASTEXITCODE)" }
+            if (-not $SkipDiag) {
+                & cargo build --profile diag -p larp --features diagnostics
+                if ($LASTEXITCODE -ne 0) { throw "cargo build --profile diag -p larp --features diagnostics failed (exit $LASTEXITCODE)" }
+            }
+        } finally {
+            [Environment]::SetEnvironmentVariable("CARGO_ENCODED_RUSTFLAGS", $prevEncodedFlags, "Process")
+            [Environment]::SetEnvironmentVariable("DXC", $prevDxc, "Process")
+            Pop-Location
         }
-    } finally {
-        [Environment]::SetEnvironmentVariable("CARGO_ENCODED_RUSTFLAGS", $prevEncodedFlags, "Process")
-        [Environment]::SetEnvironmentVariable("DXC", $prevDxc, "Process")
-        Pop-Location
+    } else {
+        Write-Host "[1/6] Checking existing built binaries (pass -Build to rebuild fat-LTO first)..." -ForegroundColor Cyan
+    }
+
+    if (-not (Test-Path -LiteralPath $relExe -PathType Leaf)) {
+        throw "Missing release binary: $relExe (run with -Build or 'cargo build --release -p larp')"
+    }
+    $hasDiag = (-not $SkipDiag) -and (Test-Path -LiteralPath $diagExe -PathType Leaf)
+    if (-not $SkipDiag -and -not $hasDiag) {
+        Write-Warning "Diagnostic binary not found at $diagExe; skipping diag package (run with -Build to compile both)."
+    }
+
+    # Check source staleness warning
+    $relMtime = (Get-Item -LiteralPath $relExe).LastWriteTimeUtc
+    $newerSrc = @(Get-ChildItem -LiteralPath (Join-Path $repoFull "crates") -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -in @(".rs", ".hlsl", ".toml") -and $_.LastWriteTimeUtc -gt $relMtime })
+    if ($newerSrc.Count -gt 0) {
+        Write-Warning "$($newerSrc.Count) source/shader file(s) are newer than target\release\larp.exe. Re-run with -Build before public release!"
+    }
+
+    $relSig = Get-PePdbSignature $relExe
+    $diagSig = if ($hasDiag) { Get-PePdbSignature $diagExe } else { [PSCustomObject]@{ Signature = ""; Guid = ""; Age = 0; PdbName = "" } }
+    Write-Host ("  [OK] Release exe : {0:N2} MB  (PDB ID: {1})" -f ((Get-Item $relExe).Length / 1MB), $(if ($relSig.Signature) { $relSig.Signature } else { "none" })) -ForegroundColor Green
+    if ($hasDiag) {
+        Write-Host ("  [OK] Diag exe    : {0:N2} MB  (PDB ID: {1})" -f ((Get-Item $diagExe).Length / 1MB), $(if ($diagSig.Signature) { $diagSig.Signature } else { "none" })) -ForegroundColor Green
     }
 } else {
-    Write-Host "[1/6] Checking existing built binaries (pass -Build to rebuild fat-LTO first)..." -ForegroundColor Cyan
-}
-
-if (-not (Test-Path -LiteralPath $relExe -PathType Leaf)) {
-    throw "Missing release binary: $relExe (run with -Build or 'cargo build --release -p larp')"
-}
-$hasDiag = (-not $SkipDiag) -and (Test-Path -LiteralPath $diagExe -PathType Leaf)
-if (-not $SkipDiag -and -not $hasDiag) {
-    Write-Warning "Diagnostic binary not found at $diagExe; skipping diag package (run with -Build to compile both)."
-}
-
-# Check source staleness warning
-$relMtime = (Get-Item -LiteralPath $relExe).LastWriteTimeUtc
-$newerSrc = @(Get-ChildItem -LiteralPath (Join-Path $repoFull "crates") -Recurse -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.Extension -in @(".rs", ".hlsl", ".toml") -and $_.LastWriteTimeUtc -gt $relMtime })
-if ($newerSrc.Count -gt 0) {
-    Write-Warning "$($newerSrc.Count) source/shader file(s) are newer than target\release\larp.exe. Re-run with -Build before public release!"
-}
-
-$relSig = Get-PePdbSignature $relExe
-$diagSig = if ($hasDiag) { Get-PePdbSignature $diagExe } else { [PSCustomObject]@{ Signature = ""; Guid = ""; Age = 0; PdbName = "" } }
-Write-Host ("  [OK] Release exe : {0:N2} MB  (PDB ID: {1})" -f ((Get-Item $relExe).Length / 1MB), $(if ($relSig.Signature) { $relSig.Signature } else { "none" })) -ForegroundColor Green
-if ($hasDiag) {
-    Write-Host ("  [OK] Diag exe    : {0:N2} MB  (PDB ID: {1})" -f ((Get-Item $diagExe).Length / 1MB), $(if ($diagSig.Signature) { $diagSig.Signature } else { "none" })) -ForegroundColor Green
+    Write-Host "[1/2] Launcher-only mode: skipping game binary packaging." -ForegroundColor Cyan
 }
 
 # Prepare output & staging folders
@@ -404,12 +422,13 @@ try {
     New-Item -ItemType Directory -Path $stLauncher -Force | Out-Null
     Copy-Item -Path (Join-Path $launcherSrcDir "*") -Destination $stLauncher -Recurse -Force
 
-    # Inject clean launcher-config.json with requested GameRepo / LauncherRepo / LauncherVersion
-    $outCfg = [PSCustomObject]@{
+    # Inject clean launcher-config.json with requested GameRepo / LauncherRepo / LauncherVersion / manifestPublicKey
+    $outCfg = [ordered]@{
         launcherVersion     = $LauncherVersion
         gameRepo            = $GameRepo
         launcherRepo        = $LauncherRepo
         launcherManifestUrl = ""
+        manifestPublicKey   = $pinnedPubKey
     }
     Write-Utf8File -Path (Join-Path $stLauncher "bin\launcher-config.json") -Content ($outCfg | ConvertTo-Json -Depth 4)
     # Create empty standard folders inside launcher-unpacked (not needed inside zip, created on first run)
@@ -424,6 +443,76 @@ try {
     if (Test-Path -LiteralPath $unpackedDir) { Remove-Item -LiteralPath $unpackedDir -Recurse -Force }
     Copy-Item -LiteralPath $stLauncher -Destination $unpackedDir -Recurse -Force
     Write-Host ("  [OK] {0,-34} {1,6:N2} MB  SHA256: {2}..." -f $launcherAsset.file, $launcherAsset.sizeMb, $launcherAsset.sha256.Substring(0, 16)) -ForegroundColor Green
+
+    $signKeyFile = if (-not [string]::IsNullOrWhiteSpace($SigningKeyPath)) { $SigningKeyPath } else { [string]$env:BUTTERCREME_MANIFEST_SIGN_KEY }
+    $signJsonFile = {
+        param([string]$JsonPath, [string]$LabelName)
+        if (-not [string]::IsNullOrWhiteSpace($signKeyFile) -and (Test-Path -LiteralPath $signKeyFile -PathType Leaf)) {
+            try {
+                $privBytes = [System.Convert]::FromBase64String((Get-Content -LiteralPath $signKeyFile -Raw).Trim())
+                $cngKey = [System.Security.Cryptography.CngKey]::Import($privBytes, [System.Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
+                $ecdsa = New-Object System.Security.Cryptography.ECDsaCng($cngKey)
+                try {
+                    $ecdsa.HashAlgorithm = [System.Security.Cryptography.CngAlgorithm]::Sha256
+                    $mfBytes = [System.IO.File]::ReadAllBytes($JsonPath)
+                    $sigBytes = $ecdsa.SignData($mfBytes)
+                    Write-Utf8File -Path ($JsonPath + ".sig") -Content ([System.Convert]::ToBase64String($sigBytes))
+                    Write-Host "  [OK] Signed $LabelName -> $LabelName.sig (CNG ECDSA-P256)" -ForegroundColor Green
+                } finally {
+                    $ecdsa.Dispose()
+                    $cngKey.Dispose()
+                }
+            } catch {
+                Write-Warning "Could not sign $LabelName with '$signKeyFile': $($_.Exception.Message)"
+            }
+        }
+    }
+
+    $launcherManifestObj = [ordered]@{
+        schemaVersion   = 1
+        launcherVersion = $LauncherVersion
+        releasedAt      = $releasedAtIso
+        file            = $launcherAsset.file
+        sizeBytes       = $launcherAsset.sizeBytes
+        sizeMb          = $launcherAsset.sizeMb
+        sha256          = $launcherAsset.sha256
+        notes           = if ($Notes) { $Notes } else { "ButterCreme FullNative Portable Launcher v$LauncherVersion." }
+    }
+    $launcherManifestPath = Join-Path $releaseOutDir "launcher-manifest.json"
+    Write-Utf8File -Path $launcherManifestPath -Content ($launcherManifestObj | ConvertTo-Json -Depth 4)
+    & $signJsonFile $launcherManifestPath "launcher-manifest.json"
+
+    if ($LauncherOnly) {
+        $luLines = @(
+            "======================================================================",
+            "  ButterCreme Launcher v$LauncherVersion - GitHub Auto-Update Checklist",
+            "======================================================================",
+            "Target Repo : https://github.com/$LauncherRepo/releases/new?tag=$Tag",
+            "Git Commit  : $gitCommit ($gitBranch)",
+            "Packaged    : $packagedLocal",
+            "",
+            "FILES TO DRAG-AND-DROP ONTO GITHUB RELEASE '$Tag' (DO NOT RENAME!):",
+            "  1. launcher-manifest.json       (required for auto-updater version check & SHA-256)",
+            "  2. ButterCreme-Launcher.zip     (~$([Math]::Round($launcherAsset.sizeBytes / 1KB, 0)) KB portable launcher zip)",
+            $(if (Test-Path -LiteralPath ($launcherManifestPath + ".sig")) { "  3. launcher-manifest.json.sig   (ECDSA-P256 detached signature)" } else { "  (Optional: pass -SigningKeyPath to generate launcher-manifest.json.sig)" }),
+            "",
+            "IMPORTANT:",
+            "  - Keep 'Set as the latest release' CHECKED (do NOT mark as Pre-release).",
+            "  - The launcher checks: https://github.com/$LauncherRepo/releases/latest/download/launcher-manifest.json",
+            "",
+            "SHA-256 CHECKSUM:",
+            ("  {0}  {1} ({2:N2} MB)" -f $launcherAsset.sha256, $launcherAsset.file, $launcherAsset.sizeMb)
+        )
+        Write-Utf8File -Path (Join-Path $releaseOutDir "UPLOAD-LAUNCHER-TO-GITHUB.txt") -Content ($luLines -join "`r`n") -CrLf
+        Write-Host ""
+        Write-Host "======================================================================" -ForegroundColor Green
+        Write-Host "  SUCCESS! Standalone launcher update folder ready:" -ForegroundColor Green
+        Write-Host "    $releaseOutDir" -ForegroundColor White
+        Write-Host "  Upload 'launcher-manifest.json' + 'ButterCreme-Launcher.zip' to:" -ForegroundColor Cyan
+        Write-Host "    https://github.com/$LauncherRepo/releases/new?tag=$Tag" -ForegroundColor White
+        Write-Host "======================================================================" -ForegroundColor Green
+        return
+    }
 
     # ==========================================================================
     # [3/6] Package 2: Normal Release Build -> buttercreme-release.zip
@@ -639,40 +728,7 @@ in xperf.exe, WPA, or WinDbg to symbolize crash dumps or ETW traces from Release
     }
     $manifestPath = Join-Path $releaseOutDir "manifest.json"
     Write-Utf8File -Path $manifestPath -Content ($manifestObj | ConvertTo-Json -Depth 6)
-
-    # Optional Windows CNG ECDSA-P256 detached manifest signature (`manifest.json.sig`)
-    $signKeyFile = if (-not [string]::IsNullOrWhiteSpace($SigningKeyPath)) { $SigningKeyPath } else { [string]$env:BUTTERCREME_MANIFEST_SIGN_KEY }
-    if (-not [string]::IsNullOrWhiteSpace($signKeyFile) -and (Test-Path -LiteralPath $signKeyFile -PathType Leaf)) {
-        try {
-            $privBytes = [System.Convert]::FromBase64String((Get-Content -LiteralPath $signKeyFile -Raw).Trim())
-            $cngKey = [System.Security.Cryptography.CngKey]::Import($privBytes, [System.Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
-            $ecdsa = New-Object System.Security.Cryptography.ECDsaCng($cngKey)
-            try {
-                $ecdsa.HashAlgorithm = [System.Security.Cryptography.CngAlgorithm]::Sha256
-                $mfBytes = [System.IO.File]::ReadAllBytes($manifestPath)
-                $sigBytes = $ecdsa.SignData($mfBytes)
-                Write-Utf8File -Path ($manifestPath + ".sig") -Content ([System.Convert]::ToBase64String($sigBytes))
-                Write-Host "  [OK] Signed manifest.json -> manifest.json.sig (CNG ECDSA-P256)" -ForegroundColor Green
-            } finally {
-                $ecdsa.Dispose()
-                $cngKey.Dispose()
-            }
-        } catch {
-            Write-Warning "Could not sign manifest.json with '$signKeyFile': $($_.Exception.Message)"
-        }
-    }
-
-    $launcherManifestObj = [ordered]@{
-        schemaVersion   = 1
-        launcherVersion = $LauncherVersion
-        releasedAt      = $releasedAtIso
-        file            = $launcherAsset.file
-        sizeBytes       = $launcherAsset.sizeBytes
-        sizeMb          = $launcherAsset.sizeMb
-        sha256          = $launcherAsset.sha256
-        notes           = if ($Notes) { $Notes } else { "ButterCreme FullNative Portable Launcher v$LauncherVersion." }
-    }
-    Write-Utf8File -Path (Join-Path $releaseOutDir "launcher-manifest.json") -Content ($launcherManifestObj | ConvertTo-Json -Depth 4)
+    & $signJsonFile $manifestPath "manifest.json"
 
     $uploadLines = New-Object System.Collections.Generic.List[string]
     $uploadLines.Add("======================================================================")
@@ -696,8 +752,9 @@ in xperf.exe, WPA, or WinDbg to symbolize crash dumps or ETW traces from Release
         $uploadLines.Add("  6. buttercreme-symbols-release.zip    ($($symbolsRelAsset.sizeMb) MB - Dev-only release larp.pdb, ID $($relSig.Signature))")
     }
     $uploadLines.Add("")
-    $uploadLines.Add("FOR FUTURE LAUNCHER SELF-UPDATES (once ButterCreme-Launcher has a remote repo):")
-    $uploadLines.Add("  Upload 'launcher-manifest.json' + 'ButterCreme-Launcher.zip' to ButterCreme-Launcher Releases.")
+    $uploadLines.Add("FOR LAUNCHER AUTO-UPDATES (https://github.com/$LauncherRepo/releases/new?tag=v$LauncherVersion):")
+    $uploadLines.Add("  Upload 'launcher-manifest.json' + 'ButterCreme-Launcher.zip' (+ optional 'launcher-manifest.json.sig')")
+    $uploadLines.Add("  to $LauncherRepo Releases (keep 'Set as the latest release' checked, NOT Pre-release).")
     $uploadLines.Add("")
     $uploadLines.Add("SHA-256 CHECKSUMS:")
     foreach ($a in @($launcherAsset, $releaseAsset, $diagAsset, $symbolsDiagAsset, $symbolsRelAsset)) {

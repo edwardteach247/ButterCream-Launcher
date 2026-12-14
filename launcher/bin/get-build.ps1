@@ -33,7 +33,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $cfg = [PSCustomObject]@{
     launcherVersion     = "2.2.0"
     gameRepo            = "edwardteach247/ButterCream"
-    launcherRepo        = ""
+    launcherRepo        = "edwardteach247/ButterCream-Launcher"
     launcherManifestUrl = ""
     manifestPublicKey   = ""
 }
@@ -680,7 +680,7 @@ function Check-LauncherUpdateInfo {
         }
     }
 
-    # 2. Dedicated launcher remote repo (future ButterCreme-Launcher GitHub repo)
+    # 2. Dedicated launcher remote repo (https://github.com/edwardteach247/ButterCream-Launcher)
     $manifestUrl = ""
     $baseDl = ""
     if (-not [string]::IsNullOrWhiteSpace($cfg.launcherManifestUrl)) {
@@ -691,9 +691,32 @@ function Check-LauncherUpdateInfo {
         $baseDl = "https://github.com/$($cfg.launcherRepo)/releases/latest/download/"
     }
 
+    $launcherRepoErr = ""
     if ($manifestUrl) {
         $res = Invoke-HttpText -Url $manifestUrl -TimeoutSec 12
         if ($res.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($res.Content)) {
+            $sigRes = $null
+            if (-not [string]::IsNullOrWhiteSpace($cfg.manifestPublicKey)) {
+                $sigUrl = $manifestUrl + ".sig"
+                $sigHttp = Invoke-HttpText -Url $sigUrl -TimeoutSec 10
+                $sigText = if ($sigHttp.StatusCode -eq 200) { $sigHttp.Content.Trim() } else { "" }
+                $mfBytes = [System.Text.Encoding]::UTF8.GetBytes($res.Content)
+                $sigRes = Test-ManifestSignature -ManifestBytes $mfBytes -SigBase64 $sigText -PubKeyBase64 $cfg.manifestPublicKey
+                if ($sigRes.Enforced -and -not $sigRes.Verified) {
+                    return [PSCustomObject]@{
+                        currentVersion         = $curVer
+                        latestVersion          = ""
+                        updateAvailable        = $false
+                        launcherRepoConfigured = $true
+                        source                 = "launcher-repo"
+                        localZipPath           = ""
+                        downloadUrl            = ""
+                        sha256                 = ""
+                        notes                  = ""
+                        error                  = "Launcher manifest signature verification FAILED: $($sigRes.Message)"
+                    }
+                }
+            }
             try {
                 $lm = $res.Content | ConvertFrom-Json
                 $latVer = [string]$lm.launcherVersion
@@ -712,21 +735,14 @@ function Check-LauncherUpdateInfo {
                 }
             } catch {}
         }
-        return [PSCustomObject]@{
-            currentVersion         = $curVer
-            latestVersion          = ""
-            updateAvailable        = $false
-            launcherRepoConfigured = $true
-            source                 = "launcher-repo"
-            localZipPath           = ""
-            downloadUrl            = ""
-            sha256                 = ""
-            notes                  = ""
-            error                  = "Could not fetch launcher-manifest.json from $manifestUrl ($($res.Error))"
+        $launcherRepoErr = if ($res.StatusCode -eq 404) {
+            "No published launcher release with launcher-manifest.json on $($cfg.launcherRepo) yet."
+        } else {
+            "Could not fetch launcher-manifest.json from $manifestUrl ($($res.Error))"
         }
     }
 
-    # 3. Fallback while launcherRepo is local-only: check game repo's latest manifest.json for assets.launcher
+    # 3. Fallback if launcher repo has no standalone release yet: check game repo's latest manifest.json for assets.launcher
     $gameMf = Get-ReleaseManifest -RequestedTag "latest"
     if ($gameMf.found -and $gameMf.manifest.assets -and $gameMf.manifest.assets.launcher) {
         $la = $gameMf.manifest.assets.launcher
@@ -737,7 +753,7 @@ function Check-LauncherUpdateInfo {
             currentVersion         = $curVer
             latestVersion          = $latVer
             updateAvailable        = ((Compare-SemVer $latVer $curVer) -gt 0)
-            launcherRepoConfigured = $false
+            launcherRepoConfigured = $hasRemoteRepo
             source                 = "game-release"
             localZipPath           = ""
             downloadUrl            = $dl
@@ -751,13 +767,17 @@ function Check-LauncherUpdateInfo {
         currentVersion         = $curVer
         latestVersion          = ""
         updateAvailable        = $false
-        launcherRepoConfigured = $false
-        source                 = "none"
+        launcherRepoConfigured = $hasRemoteRepo
+        source                 = if ($hasRemoteRepo) { "launcher-repo" } else { "none" }
         localZipPath           = ""
         downloadUrl            = ""
         sha256                 = ""
         notes                  = ""
-        error                  = "Launcher remote repository is not configured yet (launcherRepo in bin\launcher-config.json is empty, and latest game release has no manifest.json yet)."
+        error                  = if ($launcherRepoErr) {
+            "$launcherRepoErr (And latest $($cfg.gameRepo) release has no manifest.json yet.)"
+        } else {
+            "Launcher remote repository is not configured (set launcherRepo in bin\launcher-config.json to edwardteach247/ButterCream-Launcher)."
+        }
     }
 }
 
