@@ -31,7 +31,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 # Load defaults from bin\launcher-config.json
 $cfg = [PSCustomObject]@{
-    launcherVersion     = "2.3.0"
+    launcherVersion     = "2.3.1"
     gameRepo            = "edwardteach247/ButterCream"
     launcherRepo        = "edwardteach247/ButterCream-Launcher"
     launcherManifestUrl = ""
@@ -50,9 +50,14 @@ if (Test-Path -LiteralPath $configPath -PathType Leaf) {
 
 function Assert-SafePathNoReparse([string]$PathToCheck) {
     if (-not (Test-Path -LiteralPath $PathToCheck)) { return }
-    $attr = [System.IO.File]::GetAttributes($PathToCheck)
-    if (($attr -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-        throw "Refusing to read or write through symlink/reparse point: $PathToCheck"
+    # Reject only true symbolic links / NTFS junctions (allow OneDrive Cloud Files benign reparse points)
+    try {
+        $item = Get-Item -LiteralPath $PathToCheck -Force -ErrorAction Stop
+        if ($item.LinkType -in @("SymbolicLink", "Junction")) {
+            throw "Refusing to read or write through $($item.LinkType): $PathToCheck"
+        }
+    } catch {
+        if ($_.Exception.Message -like "Refusing to read or write*") { throw }
     }
 }
 
@@ -1135,7 +1140,10 @@ try {
             if ($Relaunch) { $applyArgs += "-Relaunch" }
 
             if ($WaitPid -gt 0) {
-                Start-Process -FilePath "powershell.exe" -ArgumentList $applyArgs -WindowStyle Hidden
+                # Build an explicitly quoted argument string so Start-Process never splits spaces in %TEMP% or $rootDir
+                $applyArgLine = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -InstallDir "{1}" -StageDir "{2}" -WaitPid {3}' -f $tempApply, $rootDir, $stageDir, $WaitPid
+                if ($Relaunch) { $applyArgLine += " -Relaunch" }
+                Start-Process -FilePath "powershell.exe" -ArgumentList $applyArgLine -WorkingDirectory $tempRoot -WindowStyle Hidden
                 Write-Log ("Launcher self-update staged (v$($info.currentVersion) -> v$($info.latestVersion)). Restarting...") Green
             } else {
                 & powershell.exe @applyArgs
