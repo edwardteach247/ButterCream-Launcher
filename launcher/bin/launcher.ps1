@@ -641,11 +641,91 @@ function Test-ShaderReplaceAudit {
     }
 }
 
+function Invoke-VerifiedAdminRun {
+    <#
+    .SYNOPSIS
+        TOCTOU-hardened UAC elevation helper (`05-larp-dilih` AdminRun pattern).
+        Opens the target executable/script with FileShare.Read before hashing,
+        verifies its SHA-256 against installed-builds.json (when known) or rejects
+        reparse points, and holds the read-only FileStream lock open until the
+        elevated child process starts so no unprivileged process can swap the file
+        during the UAC prompt window.
+    #>
+    param(
+        [string]$TargetFilePath = "",
+        [string]$ExpectedSha256 = "",
+        [Parameter(Mandatory = $true)]
+        [string]$FilePath,
+        [Parameter(Mandatory = $true)]
+        [string]$ArgumentList,
+        [string]$WorkingDirectory = "",
+        [switch]$Wait
+    )
+    $lockStream = $null
+    try {
+        if (-not [string]::IsNullOrWhiteSpace($TargetFilePath)) {
+            if (-not (Test-Path -LiteralPath $TargetFilePath -PathType Leaf)) {
+                throw "Admin target missing: $TargetFilePath"
+            }
+            $attr = [System.IO.File]::GetAttributes($TargetFilePath)
+            if (($attr -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Refusing to elevate through symlink/reparse point: $TargetFilePath"
+            }
+            # Hold FileShare.Read lock across hash check + UAC spawn to prevent TOCTOU swap
+            $lockStream = [System.IO.File]::Open(
+                $TargetFilePath,
+                [System.IO.FileMode]::Open,
+                [System.IO.FileAccess]::Read,
+                [System.IO.FileShare]::Read
+            )
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                $actual = ([System.BitConverter]::ToString($sha.ComputeHash($lockStream)).Replace("-", "").ToLowerInvariant())
+            } finally {
+                $sha.Dispose()
+            }
+            $want = $ExpectedSha256.Trim().ToLowerInvariant()
+            if ([string]::IsNullOrWhiteSpace($want)) {
+                # Cross-check against installed-builds.json exeSha256 for larp.exe / larp-diag.exe if recorded
+                $instPath = Join-Path $binDir "installed-builds.json"
+                if (Test-Path -LiteralPath $instPath -PathType Leaf) {
+                    try {
+                        $ib = Get-Content -LiteralPath $instPath -Raw | ConvertFrom-Json
+                        $leaf = [System.IO.Path]::GetFileName($TargetFilePath)
+                        if ($leaf -ieq "larp.exe" -and $ib.release -and $ib.release.exeSha256) {
+                            $want = ([string]$ib.release.exeSha256).Trim().ToLowerInvariant()
+                        } elseif ($leaf -ieq "larp-diag.exe" -and $ib.diag -and $ib.diag.exeSha256) {
+                            $want = ([string]$ib.diag.exeSha256).Trim().ToLowerInvariant()
+                        }
+                    } catch {}
+                }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($want) -and $actual -ne $want) {
+                throw "Pre-elevation SHA-256 mismatch for '$TargetFilePath'! Expected $want, got $actual."
+            }
+        }
+        $spArgs = @{
+            FilePath     = $FilePath
+            Verb         = "RunAs"
+            ArgumentList = $ArgumentList
+            PassThru     = $true
+        }
+        if (-not [string]::IsNullOrWhiteSpace($WorkingDirectory)) {
+            $spArgs.WorkingDirectory = $WorkingDirectory
+        }
+        $proc = Start-Process @spArgs
+        if ($Wait -and $proc) { $proc.WaitForExit() }
+        return $proc
+    } finally {
+        if ($lockStream) { try { $lockStream.Dispose() } catch {} }
+    }
+}
+
 function Invoke-SetPagefileSystemManaged {
     $psCmd = "Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' -Name 'PagingFiles' -Type MultiString -Value (`$env:SystemDrive + '\pagefile.sys 0 0'); Write-Host 'Pagefile set to System Managed on ' + `$env:SystemDrive + '. Reboot Windows for this change to take effect.' -ForegroundColor Green; Start-Sleep -Milliseconds 1200"
     try {
-        $proc = Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$psCmd`"" -PassThru
-        if ($proc) { $proc.WaitForExit(); return ($proc.ExitCode -eq 0) }
+        $proc = Invoke-VerifiedAdminRun -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$psCmd`"" -Wait
+        if ($proc) { return ($proc.ExitCode -eq 0) }
     } catch {}
     return $false
 }
@@ -662,8 +742,8 @@ function Invoke-TdrAction([ValidateSet("raise", "reset")][string]$Mode) {
         $psCmd = "`$p = 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'; Remove-ItemProperty -LiteralPath `$p -Name TdrDelay -ErrorAction SilentlyContinue; Remove-ItemProperty -LiteralPath `$p -Name TdrDdiDelay -ErrorAction SilentlyContinue; Write-Host 'Reset TdrDelay/TdrDdiDelay to Windows defaults. Reboot Windows to apply.' -ForegroundColor Green; Start-Sleep -Milliseconds 1200"
     }
     try {
-        $proc = Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$psCmd`"" -PassThru
-        if ($proc) { $proc.WaitForExit(); return ($proc.ExitCode -eq 0) }
+        $proc = Invoke-VerifiedAdminRun -TargetFilePath $(if ($toolExe) { $toolExe } else { "" }) -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$psCmd`"" -Wait
+        if ($proc) { return ($proc.ExitCode -eq 0) }
     } catch {}
     return $false
 }
@@ -1100,9 +1180,11 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
     $hasDxc   = (Test-Path -LiteralPath (Join-Path $binDir "dxcompiler.dll") -PathType Leaf)
     $hasDlss  = (Test-Path -LiteralPath (Join-Path $binDir "dlss\nvngx_dlss.dll") -PathType Leaf) -and
                 (Test-Path -LiteralPath (Join-Path $binDir "dlss\nvngx_dlssg.dll") -PathType Leaf)
+    $hasDlssRr = (Test-Path -LiteralPath (Join-Path $binDir "dlss\nvngx_dlssd.dll") -PathType Leaf)
     $hasFsr   = (Test-Path -LiteralPath (Join-Path $binDir "fsr\amd_fidelityfx_loader_dx12.dll") -PathType Leaf) -and
                 (Test-Path -LiteralPath (Join-Path $binDir "fsr\amd_fidelityfx_upscaler_dx12.dll") -PathType Leaf) -and
                 (Test-Path -LiteralPath (Join-Path $binDir "fsr\amd_fidelityfx_framegeneration_dx12.dll") -PathType Leaf)
+    $hasFsrRr = (Test-Path -LiteralPath (Join-Path $binDir "fsr\amd_fidelityfx_denoiser_dx12.dll") -PathType Leaf)
     $hasMfg   = (Test-Path -LiteralPath (Join-Path $binDir "mfg\MFGUnlocker.dll") -PathType Leaf)
 
     $d3dStaleMsg = if ($d3dStale) {
@@ -1134,24 +1216,24 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
         },
         [PSCustomObject]@{
             Id           = "dlss"
-            Name         = "NVIDIA DLSS & Frame Generation"
-            Files        = "bin\dlss\nvngx_dlss.dll + nvngx_dlssg.dll"
+            Name         = if ($hasDlss -and -not $hasDlssRr) { "NVIDIA DLSS + FG (missing Ray Recon nvngx_dlssd.dll)" } else { "NVIDIA DLSS, Frame Gen & Ray Reconstruction" }
+            Files        = "bin\dlss\nvngx_dlss.dll + nvngx_dlssg.dll + nvngx_dlssd.dll"
             Source       = "Official NVIDIA/DLSS GitHub"
-            SizeHint     = "~63 MB download"
-            Present      = $hasDlss
-            Stale        = $false
-            StaleMessage = ""
+            SizeHint     = "~115 MB download"
+            Present      = ($hasDlss -and $hasDlssRr)
+            Stale        = ($hasDlss -and -not $hasDlssRr)
+            StaleMessage = if ($hasDlss -and -not $hasDlssRr) { "Missing nvngx_dlssd.dll (Ray Reconstruction)" } else { "" }
             Required     = $IsNvidia
         },
         [PSCustomObject]@{
             Id           = "fsr"
-            Name         = "AMD FidelityFX FSR 3.1/4 & Frame Gen"
-            Files        = "bin\fsr\amd_fidelityfx_*_dx12.dll"
+            Name         = if ($hasFsr -and -not $hasFsrRr) { "AMD FidelityFX FSR + FG (missing Ray Regen denoiser)" } else { "AMD FidelityFX FSR 3.1/4, Frame Gen & Ray Regen" }
+            Files        = "bin\fsr\amd_fidelityfx_{loader,upscaler,fg,denoiser}_dx12.dll"
             Source       = "Official AMD GPUOpen FidelityFX-SDK GitHub"
-            SizeHint     = "~83 MB download"
-            Present      = $hasFsr
-            Stale        = $false
-            StaleMessage = ""
+            SizeHint     = "~95 MB download"
+            Present      = ($hasFsr -and $hasFsrRr)
+            Stale        = ($hasFsr -and -not $hasFsrRr)
+            StaleMessage = if ($hasFsr -and -not $hasFsrRr) { "Missing amd_fidelityfx_denoiser_dx12.dll (FSR-RR)" } else { "" }
             Required     = (-not $IsNvidia)
         }
     )
@@ -1235,8 +1317,7 @@ function Invoke-NvidiaHeapFix([int]$TargetMb, [switch]$IsolateDxCache) {
     }
     $psCmd = "`$env:LARP_CACHE_DIR = `"$cacheDir`"; & `"$fixExe`" $nvArgs; Write-Host ''; Write-Host 'Updated NVIDIA profile status:'; & `"$fixExe`" nv-profile; Write-Host ''; Start-Sleep -Milliseconds 1000"
     try {
-        $proc = Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$psCmd`"" -PassThru
-        if ($proc) { $proc.WaitForExit() }
+        [void](Invoke-VerifiedAdminRun -TargetFilePath $fixExe -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$psCmd`"" -Wait)
         return $true
     } catch {
         return $false
@@ -3587,7 +3668,7 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
         $cmdArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$profPs1`" -Tool tester -Mode $modeArg -Label tester -GameDir `"$($gStatus.Path)`""
         try {
             if ($chkAdminEtw.Checked) {
-                Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList $cmdArgs -WorkingDirectory $rootDir
+                [void](Invoke-VerifiedAdminRun -TargetFilePath $profPs1 -FilePath "powershell.exe" -ArgumentList $cmdArgs -WorkingDirectory $rootDir)
             } else {
                 Start-Process -FilePath "powershell.exe" -ArgumentList $cmdArgs -WorkingDirectory $rootDir
             }

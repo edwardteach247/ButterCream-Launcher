@@ -31,10 +31,11 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 # Load defaults from bin\launcher-config.json
 $cfg = [PSCustomObject]@{
-    launcherVersion     = "2.1.0"
+    launcherVersion     = "2.2.0"
     gameRepo            = "edwardteach247/ButterCream"
     launcherRepo        = ""
     launcherManifestUrl = ""
+    manifestPublicKey   = ""
 }
 if (Test-Path -LiteralPath $configPath -PathType Leaf) {
     try {
@@ -43,7 +44,46 @@ if (Test-Path -LiteralPath $configPath -PathType Leaf) {
         if ($loaded.gameRepo) { $cfg.gameRepo = [string]$loaded.gameRepo }
         if ($null -ne $loaded.launcherRepo) { $cfg.launcherRepo = [string]$loaded.launcherRepo }
         if ($null -ne $loaded.launcherManifestUrl) { $cfg.launcherManifestUrl = [string]$loaded.launcherManifestUrl }
+        if ($null -ne $loaded.manifestPublicKey) { $cfg.manifestPublicKey = [string]$loaded.manifestPublicKey }
     } catch {}
+}
+
+function Assert-SafePathNoReparse([string]$PathToCheck) {
+    if (-not (Test-Path -LiteralPath $PathToCheck)) { return }
+    $attr = [System.IO.File]::GetAttributes($PathToCheck)
+    if (($attr -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Refusing to read or write through symlink/reparse point: $PathToCheck"
+    }
+}
+
+function Test-ManifestSignature([byte[]]$ManifestBytes, [string]$SigBase64, [string]$PubKeyBase64) {
+    # Zero-dependency Windows CNG ECDSA P-256 verification (native in .NET 4.8 / PS 5.1).
+    if ([string]::IsNullOrWhiteSpace($PubKeyBase64)) {
+        return [PSCustomObject]@{ Verified = $false; Enforced = $false; Message = "unsigned (no manifestPublicKey pinned)" }
+    }
+    if ([string]::IsNullOrWhiteSpace($SigBase64)) {
+        return [PSCustomObject]@{ Verified = $false; Enforced = $true; Message = "manifest.json.sig missing while manifestPublicKey is pinned" }
+    }
+    try {
+        $pubBytes = [System.Convert]::FromBase64String($PubKeyBase64.Trim())
+        $sigBytes = [System.Convert]::FromBase64String($SigBase64.Trim())
+        $cngKey = [System.Security.Cryptography.CngKey]::Import($pubBytes, [System.Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+        $ecdsa = New-Object System.Security.Cryptography.ECDsaCng($cngKey)
+        try {
+            $ecdsa.HashAlgorithm = [System.Security.Cryptography.CngAlgorithm]::Sha256
+            $ok = $ecdsa.VerifyData($ManifestBytes, $sigBytes)
+            return [PSCustomObject]@{
+                Verified = $ok
+                Enforced = $true
+                Message  = if ($ok) { "ECDSA-P256 signature verified" } else { "ECDSA-P256 signature INVALID" }
+            }
+        } finally {
+            $ecdsa.Dispose()
+            $cngKey.Dispose()
+        }
+    } catch {
+        return [PSCustomObject]@{ Verified = $false; Enforced = $true; Message = "Signature verification error: $($_.Exception.Message)" }
+    }
 }
 if (-not [string]::IsNullOrWhiteSpace($GameRepo)) { $cfg.gameRepo = $GameRepo.Trim() }
 if (-not [string]::IsNullOrWhiteSpace($LauncherRepo)) { $cfg.launcherRepo = $LauncherRepo.Trim() }
@@ -308,15 +348,16 @@ function Get-LocalReleaseEntries([string]$DirPath) {
         try {
             $m = Get-Content -LiteralPath $directManifest -Raw | ConvertFrom-Json
             $entries.Add([PSCustomObject]@{
-                tag         = [string]$m.tag
-                title       = if ($m.title) { [string]$m.title } else { [string]$m.tag }
-                updated     = [string]$m.releasedAt
-                commit      = [string]$m.commit
-                notes       = [string]$m.notes
-                hasManifest = $true
-                source      = "local"
-                localDir    = $clean
-                url         = $clean
+                tag          = [string]$m.tag
+                title        = if ($m.title) { [string]$m.title } else { [string]$m.tag }
+                updated      = [string]$m.releasedAt
+                commit       = [string]$m.commit
+                notes        = [string]$m.notes
+                isPrerelease = (([string]$m.tag) -match '-(alpha|beta|rc|pre|dev)') -or ($m.prerelease -eq $true)
+                hasManifest  = $true
+                source       = "local"
+                localDir     = $clean
+                url          = $clean
             })
         } catch {}
         return $entries
@@ -330,15 +371,16 @@ function Get-LocalReleaseEntries([string]$DirPath) {
             $m = Get-Content -LiteralPath $mf -Raw | ConvertFrom-Json
             $tagVal = if ($m.tag) { [string]$m.tag } else { $d.Name }
             $entries.Add([PSCustomObject]@{
-                tag         = $tagVal
-                title       = if ($m.title) { [string]$m.title } else { $tagVal }
-                updated     = if ($m.releasedAt) { [string]$m.releasedAt } else { $d.LastWriteTimeUtc.ToString("yyyy-MM-ddTHH:mm:ssZ") }
-                commit      = [string]$m.commit
-                notes       = [string]$m.notes
-                hasManifest = $true
-                source      = "local"
-                localDir    = $d.FullName
-                url         = $d.FullName
+                tag          = $tagVal
+                title        = if ($m.title) { [string]$m.title } else { $tagVal }
+                updated      = if ($m.releasedAt) { [string]$m.releasedAt } else { $d.LastWriteTimeUtc.ToString("yyyy-MM-ddTHH:mm:ssZ") }
+                commit       = [string]$m.commit
+                notes        = [string]$m.notes
+                isPrerelease = ($tagVal -match '-(alpha|beta|rc|pre|dev)') -or ($m.prerelease -eq $true)
+                hasManifest  = $true
+                source       = "local"
+                localDir     = $d.FullName
+                url          = $d.FullName
             })
         } catch {}
     }
@@ -371,15 +413,16 @@ function Get-GitHubReleaseEntries([string]$RepoSlug) {
                 if ([string]::IsNullOrWhiteSpace($tagName)) { continue }
                 $titleStr = if ($e.title) { [string]$e.title } else { $tagName }
                 $entries.Add([PSCustomObject]@{
-                    tag         = $tagName
-                    title       = $titleStr.Trim()
-                    updated     = [string]$e.updated
-                    commit      = ""
-                    notes       = ""
-                    hasManifest = $null
-                    source      = "github"
-                    localDir    = ""
-                    url         = if ($href) { $href } else { "https://github.com/$RepoSlug/releases/tag/$tagName" }
+                    tag          = $tagName
+                    title        = $titleStr.Trim()
+                    updated      = [string]$e.updated
+                    commit       = ""
+                    notes        = ""
+                    isPrerelease = ($tagName -match '-(alpha|beta|rc|pre|dev)') -or ($titleStr -match '\b(pre-?release|rc|beta|alpha)\b')
+                    hasManifest  = $null
+                    source       = "github"
+                    localDir     = ""
+                    url          = if ($href) { $href } else { "https://github.com/$RepoSlug/releases/tag/$tagName" }
                 })
             }
         } catch {}
@@ -441,7 +484,23 @@ function Get-ReleaseManifest([string]$RequestedTag) {
             }
         }
         $mfPath = Join-Path $picked.localDir "manifest.json"
-        $mf = Get-Content -LiteralPath $mfPath -Raw | ConvertFrom-Json
+        $mfBytes = [System.IO.File]::ReadAllBytes($mfPath)
+        $sigPath = Join-Path $picked.localDir "manifest.json.sig"
+        $sigText = if (Test-Path -LiteralPath $sigPath -PathType Leaf) { (Get-Content -LiteralPath $sigPath -Raw).Trim() } else { "" }
+        $sigCheck = Test-ManifestSignature $mfBytes $sigText $cfg.manifestPublicKey
+        if ($sigCheck.Enforced -and -not $sigCheck.Verified) {
+            return [PSCustomObject]@{
+                found      = $false
+                legacy     = $false
+                tag        = $RequestedTag
+                source     = "local"
+                localDir   = $picked.localDir
+                releaseUrl = $picked.localDir
+                manifest   = $null
+                error      = "Refusing unverified local manifest.json: $($sigCheck.Message)"
+            }
+        }
+        $mf = ([System.Text.Encoding]::UTF8.GetString($mfBytes)) | ConvertFrom-Json
         return [PSCustomObject]@{
             found      = $true
             legacy     = $false
@@ -450,6 +509,7 @@ function Get-ReleaseManifest([string]$RequestedTag) {
             localDir   = $picked.localDir
             releaseUrl = $picked.localDir
             manifest   = $mf
+            signature  = $sigCheck.Message
             error      = ""
         }
     }
@@ -464,6 +524,26 @@ function Get-ReleaseManifest([string]$RequestedTag) {
     $res = Invoke-HttpText -Url $manifestUrl -TimeoutSec 15
     if ($res.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($res.Content)) {
         try {
+            $mfBytes = [System.Text.Encoding]::UTF8.GetBytes($res.Content)
+            $sigCheck = [PSCustomObject]@{ Verified = $false; Enforced = $false; Message = "unsigned" }
+            if (-not [string]::IsNullOrWhiteSpace($cfg.manifestPublicKey)) {
+                $sigUrl = $manifestUrl + ".sig"
+                $sigRes = Invoke-HttpText -Url $sigUrl -TimeoutSec 10
+                $sigText = if ($sigRes.StatusCode -eq 200) { $sigRes.Content.Trim() } else { "" }
+                $sigCheck = Test-ManifestSignature $mfBytes $sigText $cfg.manifestPublicKey
+                if (-not $sigCheck.Verified) {
+                    return [PSCustomObject]@{
+                        found      = $false
+                        legacy     = $false
+                        tag        = $RequestedTag
+                        source     = "github"
+                        localDir   = ""
+                        releaseUrl = "https://github.com/$($cfg.gameRepo)/releases"
+                        manifest   = $null
+                        error      = "Refusing unverified manifest.json from GitHub: $($sigCheck.Message)"
+                    }
+                }
+            }
             $mf = $res.Content | ConvertFrom-Json
             $actualTag = if ($mf.tag) { [string]$mf.tag } else { $RequestedTag }
             return [PSCustomObject]@{
@@ -474,6 +554,7 @@ function Get-ReleaseManifest([string]$RequestedTag) {
                 localDir   = ""
                 releaseUrl = "https://github.com/$($cfg.gameRepo)/releases/tag/$([System.Uri]::EscapeDataString($actualTag))"
                 manifest   = $mf
+                signature  = $sigCheck.Message
                 error      = ""
             }
         } catch {
@@ -517,12 +598,14 @@ function Load-InstalledBuilds {
         try {
             $j = Get-Content -LiteralPath $installedPath -Raw | ConvertFrom-Json
             return [PSCustomObject]@{
-                release = $j.release
-                diag    = $j.diag
+                release         = $j.release
+                diag            = $j.diag
+                previousRelease = if ($j.PSObject.Properties.Name -contains 'previousRelease') { $j.previousRelease } else { $null }
+                previousDiag    = if ($j.PSObject.Properties.Name -contains 'previousDiag') { $j.previousDiag } else { $null }
             }
         } catch {}
     }
-    return [PSCustomObject]@{ release = $null; diag = $null }
+    return [PSCustomObject]@{ release = $null; diag = $null; previousRelease = $null; previousDiag = $null }
 }
 
 function Save-InstalledBuilds($Obj) {
@@ -775,26 +858,17 @@ try {
                 Write-Log "  Extracting package..." Cyan
                 [System.IO.Compression.ZipFile]::ExtractToDirectory($zipFile, $extractDir)
 
-                # Validate expected binary exists in archive before touching install folder
+                # Validate expected binary exists in archive and reject any symlink/reparse points
                 $expectedBinRel = if ($Channel -eq "diag") { "bin\larp-diag.exe" } else { "bin\larp.exe" }
-                if (-not (Test-Path -LiteralPath (Join-Path $extractDir $expectedBinRel) -PathType Leaf)) {
+                $expectedSrcBin = Join-Path $extractDir $expectedBinRel
+                if (-not (Test-Path -LiteralPath $expectedSrcBin -PathType Leaf)) {
                     throw "Package archive '$($asset.file)' is missing $expectedBinRel!"
                 }
+                Assert-SafePathNoReparse $rootDir
+                Assert-SafePathNoReparse $binDir
 
-                # Clean channel-owned replaceable subdirectories so stale files don't linger
-                if ($Channel -eq "release") {
-                    $shaderDir = Join-Path $binDir "shader-replace"
-                    if ((Test-Path -LiteralPath (Join-Path $extractDir "bin\shader-replace") -PathType Container) -and (Test-Path -LiteralPath $shaderDir)) {
-                        Remove-Item -LiteralPath $shaderDir -Recurse -Force
-                    }
-                } else {
-                    $profDir = Join-Path $rootDir "scripts\profile"
-                    if ((Test-Path -LiteralPath (Join-Path $extractDir "scripts\profile") -PathType Container) -and (Test-Path -LiteralPath $profDir)) {
-                        Remove-Item -LiteralPath $profDir -Recurse -Force
-                    }
-                }
-
-                # Copy extracted files into $rootDir while NEVER overwriting user config or launcher scripts
+                # Copy extracted files into $rootDir atomically with pre-flight backup & rollback
+                # while NEVER overwriting user config or launcher scripts.
                 $protectedFiles = @(
                     "game-dir.txt",
                     "launcher-prefs.json",
@@ -803,25 +877,114 @@ try {
                     "bin\launcher-config.json",
                     "bin\installed-builds.json"
                 )
-                $copiedCount = 0
-                Get-ChildItem -LiteralPath $extractDir -Recurse -File | ForEach-Object {
-                    $rel = $_.FullName.Substring($extractDir.Length + 1)
-                    if ($protectedFiles -contains $rel) { return }
+                $rollbackDir = Join-Path $tempRoot "rollback"
+                New-Item -ItemType Directory -Path $rollbackDir -Force | Out-Null
+                $backedUpFiles = New-Object System.Collections.Generic.List[string]
+                $createdFiles = New-Object System.Collections.Generic.List[string]
+                $replacedDirRel = if ($Channel -eq "release") { "bin\shader-replace" } else { "scripts\profile" }
+                $hadReplacedDir = $false
+
+                # Build ordered install file list with core exe FIRST so a locked exe aborts cleanly before any writes
+                $allExtracted = @(Get-ChildItem -LiteralPath $extractDir -Recurse -File | ForEach-Object {
+                    Assert-SafePathNoReparse $_.FullName
+                    $_.FullName.Substring($extractDir.Length + 1)
+                } | Where-Object { $protectedFiles -notcontains $_ })
+                $orderedRels = New-Object System.Collections.Generic.List[string]
+                if ($allExtracted -contains $expectedBinRel) { $orderedRels.Add($expectedBinRel) }
+                foreach ($r in $allExtracted) {
+                    if ($r -ne $expectedBinRel) { $orderedRels.Add($r) }
+                }
+
+                # Back up existing replaced directory & files before touching anything
+                $targetSubDir = Join-Path $rootDir $replacedDirRel
+                if ((Test-Path -LiteralPath (Join-Path $extractDir $replacedDirRel) -PathType Container) -and (Test-Path -LiteralPath $targetSubDir -PathType Container)) {
+                    Assert-SafePathNoReparse $targetSubDir
+                    $bakSub = Join-Path $rollbackDir $replacedDirRel
+                    New-Item -ItemType Directory -Path (Split-Path -Parent $bakSub) -Force | Out-Null
+                    Copy-Item -LiteralPath $targetSubDir -Destination $bakSub -Recurse -Force
+                    $hadReplacedDir = $true
+                }
+                foreach ($rel in $orderedRels) {
                     $dst = Join-Path $rootDir $rel
-                    $dstParent = Split-Path -Parent $dst
-                    if (-not (Test-Path -LiteralPath $dstParent -PathType Container)) {
-                        New-Item -ItemType Directory -Path $dstParent -Force | Out-Null
+                    Assert-SafePathNoReparse $dst
+                    if (Test-Path -LiteralPath $dst -PathType Leaf) {
+                        $bak = Join-Path $rollbackDir $rel
+                        $bakParent = Split-Path -Parent $bak
+                        if (-not (Test-Path -LiteralPath $bakParent -PathType Container)) {
+                            New-Item -ItemType Directory -Path $bakParent -Force | Out-Null
+                        }
+                        Copy-Item -LiteralPath $dst -Destination $bak -Force
+                        $backedUpFiles.Add($rel)
                     }
-                    Copy-Item -LiteralPath $_.FullName -Destination $dst -Force
-                    $copiedCount++
+                }
+
+                $copiedCount = 0
+                try {
+                    # Swap core binary FIRST; if locked, throws cleanly before any subdir deletion
+                    $firstRel = $orderedRels[0]
+                    if ($firstRel -eq $expectedBinRel) {
+                        $dstBin = Join-Path $rootDir $firstRel
+                        $dstBinParent = Split-Path -Parent $dstBin
+                        if (-not (Test-Path -LiteralPath $dstBinParent -PathType Container)) {
+                            New-Item -ItemType Directory -Path $dstBinParent -Force | Out-Null
+                        }
+                        $existedBin = Test-Path -LiteralPath $dstBin -PathType Leaf
+                        Copy-Item -LiteralPath (Join-Path $extractDir $firstRel) -Destination $dstBin -Force
+                        if (-not $existedBin) { $createdFiles.Add($firstRel) }
+                        $copiedCount++
+                    }
+
+                    # Clean channel-owned replaceable subdir now that binary swap succeeded
+                    if ($hadReplacedDir -and (Test-Path -LiteralPath $targetSubDir -PathType Container)) {
+                        Remove-Item -LiteralPath $targetSubDir -Recurse -Force
+                    }
+
+                    foreach ($rel in $orderedRels) {
+                        if ($rel -eq $expectedBinRel) { continue }
+                        $dst = Join-Path $rootDir $rel
+                        $dstParent = Split-Path -Parent $dst
+                        if (-not (Test-Path -LiteralPath $dstParent -PathType Container)) {
+                            New-Item -ItemType Directory -Path $dstParent -Force | Out-Null
+                        }
+                        $existed = Test-Path -LiteralPath $dst -PathType Leaf
+                        Copy-Item -LiteralPath (Join-Path $extractDir $rel) -Destination $dst -Force
+                        if (-not $existed) { $createdFiles.Add($rel) }
+                        $copiedCount++
+                    }
+                } catch {
+                    Write-Log "  [ROLLBACK] Install error detected; restoring previous build cleanly..." Yellow
+                    foreach ($rel in $createdFiles) {
+                        $p = Join-Path $rootDir $rel
+                        if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+                    }
+                    if ($hadReplacedDir) {
+                        if (Test-Path -LiteralPath $targetSubDir) { Remove-Item -LiteralPath $targetSubDir -Recurse -Force -ErrorAction SilentlyContinue }
+                        $bakSub = Join-Path $rollbackDir $replacedDirRel
+                        if (Test-Path -LiteralPath $bakSub -PathType Container) {
+                            Copy-Item -LiteralPath $bakSub -Destination $targetSubDir -Recurse -Force -ErrorAction SilentlyContinue
+                        }
+                    }
+                    foreach ($rel in $backedUpFiles) {
+                        $bak = Join-Path $rollbackDir $rel
+                        $dst = Join-Path $rootDir $rel
+                        if (Test-Path -LiteralPath $bak -PathType Leaf) {
+                            Copy-Item -LiteralPath $bak -Destination $dst -Force -ErrorAction SilentlyContinue
+                        }
+                    }
+                    throw "Install aborted and rolled back cleanly: $($_.Exception.Message)"
                 }
 
                 # Ensure standard portable folders exist
                 New-Item -ItemType Directory -Path (Join-Path $rootDir "data"), (Join-Path $rootDir "cache"), (Join-Path $rootDir "logs"), (Join-Path $rootDir "mods") -Force | Out-Null
 
-                # Record exact installed metadata (including PDB GUID + symbols asset name!)
+                # Record exact installed metadata (+ binary SHA-256 for verified UAC AdminRun + previousRelease for 1-click Rollback!)
                 $installed = Load-InstalledBuilds
                 $symbolsEntry = if ($Channel -eq "diag") { $mf.assets.symbolsDiag } else { $mf.assets.symbolsRelease }
+                $installedBinPath = Join-Path $rootDir $expectedBinRel
+                $exeSha = ""
+                if (Test-Path -LiteralPath $installedBinPath -PathType Leaf) {
+                    try { $exeSha = (Get-FileHash -LiteralPath $installedBinPath -Algorithm SHA256).Hash.ToLowerInvariant() } catch {}
+                }
                 $rec = [PSCustomObject]@{
                     tag         = $actualTag
                     version     = if ($mf.version) { [string]$mf.version } else { $actualTag }
@@ -829,11 +992,24 @@ try {
                     branch      = [string]$mf.branch
                     installedAt = (Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz")
                     sha256      = [string]$asset.sha256
+                    exeSha256   = $exeSha
                     pdbGuid     = if ($asset.pdbGuid) { [string]$asset.pdbGuid } else { "" }
                     symbolsFile = if ($symbolsEntry -and $symbolsEntry.file) { [string]$symbolsEntry.file } else { "" }
                     source      = $mfRes.source
+                    localDir    = if ($mfRes.localDir) { [string]$mfRes.localDir } else { "" }
+                    notes       = if ($mf.notes) { [string]$mf.notes } else { "" }
                 }
-                if ($Channel -eq "diag") { $installed.diag = $rec } else { $installed.release = $rec }
+                if ($Channel -eq "diag") {
+                    if ($installed.diag -and $installed.diag.tag -and $installed.diag.tag -ne $actualTag) {
+                        $installed.previousDiag = $installed.diag
+                    }
+                    $installed.diag = $rec
+                } else {
+                    if ($installed.release -and $installed.release.tag -and $installed.release.tag -ne $actualTag) {
+                        $installed.previousRelease = $installed.release
+                    }
+                    $installed.release = $rec
+                }
                 Save-InstalledBuilds $installed
 
                 Write-Log "" Gray

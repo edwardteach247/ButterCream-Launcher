@@ -500,11 +500,12 @@ try {
             "dlss" {
                 $dlssOut = Join-Path $dlssDir "nvngx_dlss.dll"
                 $dlssgOut = Join-Path $dlssDir "nvngx_dlssg.dll"
-                if (-not $Force -and (Test-AuthenticodeSigned $dlssOut 'O=NVIDIA Corporation') -and (Test-AuthenticodeSigned $dlssgOut 'O=NVIDIA Corporation')) {
-                    Write-Host "[SKIP] NVIDIA DLSS & Frame Gen already present & NVIDIA-signed." -ForegroundColor DarkGray
+                $dlssdOut = Join-Path $dlssDir "nvngx_dlssd.dll"
+                if (-not $Force -and (Test-AuthenticodeSigned $dlssOut 'O=NVIDIA Corporation') -and (Test-AuthenticodeSigned $dlssgOut 'O=NVIDIA Corporation') -and (Test-AuthenticodeSigned $dlssdOut 'O=NVIDIA Corporation')) {
+                    Write-Host "[SKIP] NVIDIA DLSS SR, Frame Gen & Ray Reconstruction already present & NVIDIA-signed." -ForegroundColor DarkGray
                     continue
                 }
-                Write-Host "[3] NVIDIA DLSS Super Resolution & Frame Generation (Official NVIDIA/DLSS GitHub)" -ForegroundColor Yellow
+                Write-Host "[3] NVIDIA DLSS Super Resolution, Frame Generation & Ray Reconstruction (Official NVIDIA/DLSS GitHub)" -ForegroundColor Yellow
                 try {
                     if ($Force -or -not (Test-AuthenticodeSigned $dlssOut 'O=NVIDIA Corporation')) {
                         Invoke-StreamDownload `
@@ -522,6 +523,14 @@ try {
                             -ExpectedMagic "MZ" `
                             -PublisherPattern 'O=NVIDIA Corporation'
                     }
+                    if ($Force -or -not (Test-AuthenticodeSigned $dlssdOut 'O=NVIDIA Corporation')) {
+                        Invoke-StreamDownload `
+                            -Url "https://github.com/NVIDIA/DLSS/raw/main/lib/Windows_x86_64/rel/nvngx_dlssd.dll" `
+                            -DestPath $dlssdOut `
+                            -Label "nvngx_dlssd.dll (DLSS Ray Reconstruction)" `
+                            -ExpectedMagic "MZ" `
+                            -PublisherPattern 'O=NVIDIA Corporation'
+                    }
                 } catch {
                     $errors.Add("NVIDIA DLSS: $($_.Exception.Message)")
                     Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
@@ -533,17 +542,19 @@ try {
                 $fsrLoader = Join-Path $fsrDir "amd_fidelityfx_loader_dx12.dll"
                 $fsrUp = Join-Path $fsrDir "amd_fidelityfx_upscaler_dx12.dll"
                 $fsrFg = Join-Path $fsrDir "amd_fidelityfx_framegeneration_dx12.dll"
-                if (-not $Force -and (Test-AuthenticodeSigned $fsrLoader 'O=Advanced Micro Devices') -and (Test-AuthenticodeSigned $fsrUp 'O=Advanced Micro Devices') -and (Test-AuthenticodeSigned $fsrFg 'O=Advanced Micro Devices')) {
-                    Write-Host "[SKIP] AMD FidelityFX FSR 3.1/4 already present & AMD-signed." -ForegroundColor DarkGray
+                $fsrDenoiser = Join-Path $fsrDir "amd_fidelityfx_denoiser_dx12.dll"
+                if (-not $Force -and (Test-AuthenticodeSigned $fsrLoader 'O=Advanced Micro Devices') -and (Test-AuthenticodeSigned $fsrUp 'O=Advanced Micro Devices') -and (Test-AuthenticodeSigned $fsrFg 'O=Advanced Micro Devices') -and (Test-AuthenticodeSigned $fsrDenoiser 'O=Advanced Micro Devices')) {
+                    Write-Host "[SKIP] AMD FidelityFX FSR 3.1/4, Frame Gen & Ray Regeneration already present & AMD-signed." -ForegroundColor DarkGray
                     continue
                 }
-                Write-Host "[4] AMD FidelityFX SDK Signed DX12 DLLs (Official GPUOpen GitHub)" -ForegroundColor Yellow
+                Write-Host "[4] AMD FidelityFX SDK Signed DX12 DLLs (FSR + FG + Ray Regeneration Denoiser)" -ForegroundColor Yellow
                 try {
                     $base = "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/raw/main/Kits/FidelityFX/signedbin/"
                     foreach ($item in @(
                         @{ Name = "amd_fidelityfx_loader_dx12.dll"; Path = $fsrLoader },
                         @{ Name = "amd_fidelityfx_upscaler_dx12.dll"; Path = $fsrUp },
-                        @{ Name = "amd_fidelityfx_framegeneration_dx12.dll"; Path = $fsrFg }
+                        @{ Name = "amd_fidelityfx_framegeneration_dx12.dll"; Path = $fsrFg },
+                        @{ Name = "amd_fidelityfx_denoiser_dx12.dll"; Path = $fsrDenoiser }
                     )) {
                         if ($Force -or -not (Test-AuthenticodeSigned $item.Path 'O=Advanced Micro Devices')) {
                             Invoke-StreamDownload `

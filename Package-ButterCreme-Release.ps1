@@ -7,6 +7,7 @@ param(
     [string]$GameRepo = "edwardteach247/ButterCream",
     [string]$LauncherRepo = "",
     [string]$LauncherVersion = "",
+    [string]$SigningKeyPath = "",
     [switch]$Build,
     [switch]$SkipDiag,
     [switch]$NoPause
@@ -636,7 +637,30 @@ in xperf.exe, WPA, or WinDbg to symbolize crash dumps or ETW traces from Release
             symbolsRelease = $symbolsRelAsset
         }
     }
-    Write-Utf8File -Path (Join-Path $releaseOutDir "manifest.json") -Content ($manifestObj | ConvertTo-Json -Depth 6)
+    $manifestPath = Join-Path $releaseOutDir "manifest.json"
+    Write-Utf8File -Path $manifestPath -Content ($manifestObj | ConvertTo-Json -Depth 6)
+
+    # Optional Windows CNG ECDSA-P256 detached manifest signature (`manifest.json.sig`)
+    $signKeyFile = if (-not [string]::IsNullOrWhiteSpace($SigningKeyPath)) { $SigningKeyPath } else { [string]$env:BUTTERCREME_MANIFEST_SIGN_KEY }
+    if (-not [string]::IsNullOrWhiteSpace($signKeyFile) -and (Test-Path -LiteralPath $signKeyFile -PathType Leaf)) {
+        try {
+            $privBytes = [System.Convert]::FromBase64String((Get-Content -LiteralPath $signKeyFile -Raw).Trim())
+            $cngKey = [System.Security.Cryptography.CngKey]::Import($privBytes, [System.Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
+            $ecdsa = New-Object System.Security.Cryptography.ECDsaCng($cngKey)
+            try {
+                $ecdsa.HashAlgorithm = [System.Security.Cryptography.CngAlgorithm]::Sha256
+                $mfBytes = [System.IO.File]::ReadAllBytes($manifestPath)
+                $sigBytes = $ecdsa.SignData($mfBytes)
+                Write-Utf8File -Path ($manifestPath + ".sig") -Content ([System.Convert]::ToBase64String($sigBytes))
+                Write-Host "  [OK] Signed manifest.json -> manifest.json.sig (CNG ECDSA-P256)" -ForegroundColor Green
+            } finally {
+                $ecdsa.Dispose()
+                $cngKey.Dispose()
+            }
+        } catch {
+            Write-Warning "Could not sign manifest.json with '$signKeyFile': $($_.Exception.Message)"
+        }
+    }
 
     $launcherManifestObj = [ordered]@{
         schemaVersion   = 1

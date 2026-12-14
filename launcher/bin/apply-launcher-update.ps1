@@ -29,18 +29,31 @@ if (-not (Test-Path -LiteralPath (Join-Path $stageFull "bin\launcher.ps1") -Path
     throw "Staged launcher update is missing bin\launcher.ps1: $stageFull"
 }
 
-# Preserve any existing custom launcher-config.json overrides (e.g. custom launcherRepo/gameRepo)
+function Assert-NotReparsePoint([string]$PathToCheck) {
+    if (-not (Test-Path -LiteralPath $PathToCheck)) { return }
+    $attr = [System.IO.File]::GetAttributes($PathToCheck)
+    if (($attr -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Refusing to modify or read through symlink/reparse point: $PathToCheck"
+    }
+}
+
+Assert-NotReparsePoint $installFull
+Assert-NotReparsePoint $stageFull
+
+# Preserve any existing custom launcher-config.json overrides (e.g. custom launcherRepo/gameRepo/manifestPublicKey)
 $existingCfgPath = Join-Path $installFull "bin\launcher-config.json"
 $stagedCfgPath = Join-Path $stageFull "bin\launcher-config.json"
 $preservedRepo = $null
 $preservedLauncherRepo = $null
 $preservedManifestUrl = $null
+$preservedPubKey = $null
 if (Test-Path -LiteralPath $existingCfgPath -PathType Leaf) {
     try {
         $oldCfg = Get-Content -LiteralPath $existingCfgPath -Raw | ConvertFrom-Json
         if ($oldCfg.gameRepo) { $preservedRepo = [string]$oldCfg.gameRepo }
         if ($oldCfg.launcherRepo) { $preservedLauncherRepo = [string]$oldCfg.launcherRepo }
         if ($oldCfg.launcherManifestUrl) { $preservedManifestUrl = [string]$oldCfg.launcherManifestUrl }
+        if ($oldCfg.manifestPublicKey) { $preservedPubKey = [string]$oldCfg.manifestPublicKey }
     } catch {}
 }
 
@@ -59,18 +72,63 @@ $allowedRelFiles = @(
     "scripts\fix-nvidia-shader-heap.ps1"
 )
 
-foreach ($rel in $allowedRelFiles) {
-    $src = Join-Path $stageFull $rel
-    if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { continue }
-    $dst = Join-Path $installFull $rel
-    $dstDir = Split-Path -Parent $dst
-    if (-not (Test-Path -LiteralPath $dstDir -PathType Container)) {
-        New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
-    }
-    Copy-Item -LiteralPath $src -Destination $dst -Force
-}
+# Pre-flight reparse-point check + atomic backup for guaranteed rollback on partial failure
+$rollbackDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-launcher-rollback-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $rollbackDir -Force | Out-Null
+$backedUp = New-Object System.Collections.Generic.List[string]
+$createdNew = New-Object System.Collections.Generic.List[string]
 
-# If the incoming launcher-config.json left launcherRepo blank but the user previously configured one, preserve it
+try {
+    foreach ($rel in $allowedRelFiles) {
+        $src = Join-Path $stageFull $rel
+        if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { continue }
+        Assert-NotReparsePoint $src
+        $dst = Join-Path $installFull $rel
+        Assert-NotReparsePoint $dst
+        if (Test-Path -LiteralPath $dst -PathType Leaf) {
+            $bak = Join-Path $rollbackDir $rel
+            $bakDir = Split-Path -Parent $bak
+            if (-not (Test-Path -LiteralPath $bakDir -PathType Container)) {
+                New-Item -ItemType Directory -Path $bakDir -Force | Out-Null
+            }
+            Copy-Item -LiteralPath $dst -Destination $bak -Force
+            $backedUp.Add($rel)
+        }
+    }
+
+    foreach ($rel in $allowedRelFiles) {
+        $src = Join-Path $stageFull $rel
+        if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { continue }
+        $dst = Join-Path $installFull $rel
+        $dstDir = Split-Path -Parent $dst
+        if (-not (Test-Path -LiteralPath $dstDir -PathType Container)) {
+            New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
+        }
+        $existed = Test-Path -LiteralPath $dst -PathType Leaf
+        Copy-Item -LiteralPath $src -Destination $dst -Force
+        if (-not $existed) { $createdNew.Add($rel) }
+    }
+} catch {
+    # Atomic rollback: restore every modified file and remove newly created files
+    foreach ($rel in $createdNew) {
+        $dst = Join-Path $installFull $rel
+        if (Test-Path -LiteralPath $dst -PathType Leaf) {
+            Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+        }
+    }
+    foreach ($rel in $backedUp) {
+        $bak = Join-Path $rollbackDir $rel
+        $dst = Join-Path $installFull $rel
+        if (Test-Path -LiteralPath $bak -PathType Leaf) {
+            Copy-Item -LiteralPath $bak -Destination $dst -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Remove-Item -LiteralPath $rollbackDir -Recurse -Force -ErrorAction SilentlyContinue
+    throw "Launcher update failed and was rolled back cleanly: $($_.Exception.Message)"
+}
+Remove-Item -LiteralPath $rollbackDir -Recurse -Force -ErrorAction SilentlyContinue
+
+# If the incoming launcher-config.json left fields blank that the user previously configured, preserve them
 if (Test-Path -LiteralPath $existingCfgPath -PathType Leaf) {
     try {
         $newCfg = Get-Content -LiteralPath $existingCfgPath -Raw | ConvertFrom-Json
@@ -85,6 +143,10 @@ if (Test-Path -LiteralPath $existingCfgPath -PathType Leaf) {
         }
         if ([string]::IsNullOrWhiteSpace($newCfg.gameRepo) -and -not [string]::IsNullOrWhiteSpace($preservedRepo)) {
             $newCfg.gameRepo = $preservedRepo
+            $changed = $true
+        }
+        if ([string]::IsNullOrWhiteSpace($newCfg.manifestPublicKey) -and -not [string]::IsNullOrWhiteSpace($preservedPubKey)) {
+            $newCfg | Add-Member -NotePropertyName "manifestPublicKey" -NotePropertyValue $preservedPubKey -Force
             $changed = $true
         }
         if ($changed) {
