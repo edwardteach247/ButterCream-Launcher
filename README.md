@@ -44,10 +44,10 @@ ButterCreme-Launcher\
 Run from this repo or via the workspace-root `Package-ButterCreme-Release.bat`:
 
 ```bat
-:: Package existing built release + diag binaries into ButterCreme-Release-Packages\<Tag>\
+:: Package existing built release binary into a slim ButterCreme-Release-Packages\<Tag>\ folder
 Package-ButterCreme-Release.bat -Tag 1.5.0 -Notes "Release summary"
 
-:: Rebuild BOTH fat-LTO release & diag binaries first, then package
+:: Rebuild fat-LTO release binary first, then package (add -IncludeDiag / -IncludeSymbols only if explicitly needed)
 Package-ButterCreme-Release.bat -Tag 1.5.0 -Build
 
 :: Package ONLY a standalone launcher auto-update (~1 sec) for edwardteach247/ButterCream-Launcher Releases
@@ -58,21 +58,21 @@ Package-Launcher-Update.bat -Tag v2.2.0 -Notes "Launcher update notes"
 
 | File | Purpose |
 | --- | --- |
-| `ButterCreme-Launcher.zip` (~50 KB) | Tiny standalone portable launcher to share with users (and used for launcher self-updates). |
-| `buttercreme-release.zip` (~16 MB) | Normal fat-LTO build (`bin\larp.exe`), compiled `bin\shader-replace\*.dxil`, and VC++ x64 CRT DLLs. |
-| `buttercreme-diag.zip` (~18 MB) | Diagnostic fat-LTO build (`bin\larp-diag.exe`) + `Collect-Perf-Trace.cmd` + `scripts\profile\` (**NO `.pdb` inside**). |
-| `buttercreme-symbols-diag.zip` (~22 MB) | **Dev-only** matching `larp.pdb` + `symbol-info.txt` (exact PE RSDS PDB ID + `xperf` commands). Upload alongside the release so you always have matching symbols for any tester trace! |
-| `buttercreme-symbols-release.zip` (~18 MB) | **Dev-only** matching `larp.pdb` for Normal release crash/ETW symbolization. |
-| `manifest.json` | Machine-readable version metadata, release notes, sizes, PDB IDs, and SHA-256 checksums. |
-| `launcher-manifest.json` | Standalone self-update manifest for when `ButterCreme-Launcher` gets its own remote GitHub repo. |
-| `UPLOAD-TO-GITHUB.txt` | Drag-and-drop upload checklist & SHA-256 summary. |
+| `ButterCreme-Launcher.zip` (~100 KB) | Tiny standalone portable launcher to share with users (and used for launcher self-updates). |
+| `Buttercream-Win11.zip` (~26 MB) | Normal PGO / fat-LTO release build (`bin\larp.exe`), compiled `bin\shader-replace\*.dxil`, and VC++ x64 CRT DLLs. |
+| `manifest.json` | Machine-readable version metadata, release notes, sizes, PDB ID, and SHA-256 checksums. |
+| `launcher-manifest.json` | Standalone self-update manifest for `edwardteach247/ButterCream-Launcher` Releases. |
+| `UPLOAD-TO-GITHUB.txt` | Upload checklist & SHA-256 summary. |
 | `launcher-unpacked\` | Ready-to-run unpacked copy of the tiny launcher for instant local testing. |
+| *(Opt-in `-IncludeDiag`)* `buttercreme-diag.zip` | Diagnostic fat-LTO build (`bin\larp-diag.exe`) + `Collect-Perf-Trace.cmd` + `scripts\profile\` (**skipped by default** to keep GitHub tags slim). |
+| *(Opt-in `-IncludeSymbols`)* `buttercreme-symbols-*.zip` | Dev-only `larp.pdb` symbol archives (**skipped by default** to keep GitHub tags slim). |
 
-## What's New in Launcher v2.1.0
+## What's New in Launcher v2.2.0
 
-- **Binary Privacy & Signed Downloads:** Packager remaps build paths (`--remap-path-prefix` via `CARGO_ENCODED_RUSTFLAGS` preserving `-C target-cpu=x86-64-v3`) and runs `Assert-BinaryPrivacyClean` on `larp.exe` / `larp-diag.exe`. `get-dlls.ps1` verifies PE headers and Authenticode signers (Microsoft, NVIDIA, AMD), upgrades stale `D3D12Core.dll < 1.620` via move-aside, and supports persistent HTTPS range-resume + retry across redirects.
-- **System Check & Reliability Tools:** Actual Windows `PagingFiles` / `ExistingPageFiles` free-space audit with 1-click **Set Pagefile System Managed (Admin)**, **GPU Timeout (TDR)** 10s raise/reset (`larp tdr`), **NVIDIA Shader Heap + Isolated Unlimited DXCache** (`larp nv-profile`), running overlay/remapper conflict detection, **Foreign `shader-replace` Detector** against `shipped-shaders.txt`, and structured post-exit **Crash Log Explainer** + 1-key `larp zip-logs`.
-- **UX, Performance & Tuning:** Flicker-free WinForms `WM_SETREDRAW` + dark title bar + cached `Format32bppPArgb` decor painting, **Precompile Shaders** (`larp precompile --used-only --progress`), **Carry Over Prior Install** migrator, update-safe **`user.env` / `user.ps1`** overrides, one-time `settings.before-launcher.ini` backup, **Auto-Minimize** while the game runs, and an **Advanced / Tuning** dialog (16:10 resolutions, `LARP_KEPT_MIPS_MB`, Draw Distance / Crowd / Traffic Density, Global FOV, Ultimate Edition `LARP_OWNED=9PN4LLBR8RCH`, and strictly opt-in SHA-256-verified MFG-Unlocker).
+- **Official ButterCreme Brand Identity:** Unified Dark Espresso (`#120E0C`), Whipped Buttercreme Gold (`#F4C97A`), and Berry Frosting Rose (`#F06E9C`) theme across the entire WinForms GUI, WCAG AAA Deep Espresso ink on all Gold primary CTA buttons, zero-flicker cached `3px` Gold→Berry top gradient bar, and an anti-aliased GDI+ **ButterCreme Cupcake** header emblem & window icon.
+- **Scrollable 6-Preset Graphics Picker & `"Use In-Game Menu Selections"` Mode:** Choose from **Max FPS**, **Balanced (1440p)**, **Standard Series S**, **Standard Series X**, **Max Settings (1440p → 4K)**, or **Use In-Game Menu Selections** (`-Preset ingame`), which omits `--console` and all graphics env locks so every F10 setting (including Console Profile) persists across **F10 → System → Restart** and future launches.
+- **In-Game Menu & Overlay Theme Picker:** Select `ButterCreme`, `Red Velvet`, `Vice Night`, `Obsidian`, `Light Frosting`, or `In-Game F10 (Unlocked)` right inside **Advanced / Tuning...** (`LARP_OVERLAY_THEME`, zero shader-cache invalidation).
+- **Binary Privacy, Signed Downloads & Reliability Tools (v2.1.0+):** Build path-prefix remapping + `Assert-BinaryPrivacyClean`, Authenticode DLL checks + `D3D12Core.dll` upgrade, Windows `PagingFiles` audit & System Managed fix, `larp tdr` 10s GPU timeout, NVIDIA Shader Heap + isolated DXCache, foreign `shader-replace` detector, crash explainer + `larp zip-logs`, offline `Precompile Shaders`, `Carry Over Prior Install`, `user.env` / `user.ps1`, and 16:10 / population / FOV / Save Manager tools.
 
 ## License & Upstream Credits (GPL-3.0-or-later)
 

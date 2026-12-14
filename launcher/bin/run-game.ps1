@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("maxfps", "seriesx", "maxsettings")]
+    [ValidateSet("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ingame")]
     [string]$Preset,
 
     [Parameter(Mandatory = $true)]
@@ -25,11 +25,13 @@ param(
     [int]$Fov = 0,
     [string]$SavesDir = "",
     [int]$StreamBudgetMb = 0,
+    [string]$OverlayTheme = "",
     [switch]$Compact8GbAmd,
     [switch]$Compact6Gb,
     [switch]$NoLauncherSync,
     [switch]$UltimateEdition,
     [switch]$EnableMfgUnlocker,
+    [switch]$NoLaunch,
 
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$ExtraArgs
@@ -190,7 +192,9 @@ foreach ($varName in @(
     "LARP_LAUNCHER_SYNC",
     "LARP_F10_SYNC_PATH",
     "LARP_RT_MINIMIZE_MEMORY",
-    "LARP_DLSS_PRESET"
+    "LARP_DLSS_PRESET",
+    "LARP_OVERLAY_THEME",
+    "LARP_PERF_OVERLAY"
 )) {
     [Environment]::SetEnvironmentVariable($varName, $null, "Process")
 }
@@ -203,11 +207,12 @@ $env:LARP_SHADER_REPLACE = Join-Path $binDir "shader-replace"
 
 # Two-way Launcher <-> F10 sync (`f10-sync.json`, 14-minixs / 16-darlinglucia):
 # Delete any stale sync file before launch so only edits from this session are imported on exit.
+# In `ingame` mode, larp's own settings.ini + menu.ini are the sole source of truth, so skip sync.
 $f10SyncPath = Join-Path $dataDir "f10-sync.json"
 if (Test-Path -LiteralPath $f10SyncPath -PathType Leaf) {
     Remove-Item -LiteralPath $f10SyncPath -Force -ErrorAction SilentlyContinue
 }
-if (-not $NoLauncherSync) {
+if (-not $NoLauncherSync -and $Preset -ne "ingame") {
     $env:LARP_LAUNCHER_SYNC = "1"
     $env:LARP_F10_SYNC_PATH = $f10SyncPath
 }
@@ -231,7 +236,9 @@ $dxcPath = Join-Path $binDir "dxcompiler.dll"
 if (Test-Path -LiteralPath $dxcPath -PathType Leaf) {
     $env:LARP_DXC_DLL = $dxcPath
 }
-$env:LARP_PERF_OVERLAY = if ($PerfOverlay -ne 0 -or $isDiag) { "1" } else { "0" }
+if ($Preset -ne "ingame" -or $isDiag) {
+    $env:LARP_PERF_OVERLAY = if ($PerfOverlay -ne 0 -or $isDiag) { "1" } else { "0" }
+}
 
 if ($isDiag) {
     $env:LARP_LOG = "info,larp=debug,larp_hle::modules::audio=info,larp_hle::modules::apu=info"
@@ -247,7 +254,7 @@ if ($PipelineMode -eq "fast") {
     $pipelineSummary = "Fast Mode (LARP_FAST_PLAY=1, base=512) - faster boot, stutters while compiling"
 }
 
-$consoleArg = "series-x"
+$consoleArg = ""
 $presetTitle = ""
 $presetSummary = ""
 
@@ -260,6 +267,20 @@ switch ($Preset) {
         $env:LARP_REFLEX = "off"
         $presetTitle = "Max FPS (Series S / 720p Ultra-Performance)"
         $presetSummary = "--console series-s | 1280x720 | scale=0.333 (DLSS/FSR) | 144 FPS cap | Reflex=off"
+    }
+    "balanced" {
+        $consoleArg = "series-x"
+        $env:LARP_RESOLUTION = "2560x1440"
+        $env:LARP_UPSCALER_SCALE = "0.58"
+        $env:LARP_FRAME_RATE = "60"
+        $env:LARP_REFLEX = "off"
+        $presetTitle = "Balanced (Series X / 1440p Balanced DLSS/FSR / 60 FPS Cap)"
+        $presetSummary = "--console series-x | 2560x1440 | scale=0.58 Balanced (DLSS/FSR) | 60 FPS cap | Reflex=off"
+    }
+    "seriess" {
+        $consoleArg = "series-s"
+        $presetTitle = "Standard Series S"
+        $presetSummary = "--console series-s | Standard Series S console defaults (lighter RT/GI/shadows) | Auto DLSS / FSR"
     }
     "seriesx" {
         $consoleArg = "series-x"
@@ -278,56 +299,70 @@ switch ($Preset) {
         $presetTitle = "Max Settings (1440p Upscaled to 4K / Full RT / Ultra Everything)"
         $presetSummary = "--console series-x | 3840x2160 output (2560x1440 render, scale=0.6667 Quality DLSS/FSR) | RT=full | MaxSettings=1 | 144 FPS cap"
     }
+    "ingame" {
+        $consoleArg = ""
+        $presetTitle = "Use In-Game Menu Selections (Unlocked F10)"
+        $presetSummary = "Unlocked F10 menu | No --console or graphics env locks | All F10 choices persist across reboots"
+    }
 }
 
 # Optional Advanced / Tuning overrides from launcher GUI
 $tuningNotes = New-Object System.Collections.Generic.List[string]
-if (-not [string]::IsNullOrWhiteSpace($Resolution) -and $Resolution.Trim().ToLowerInvariant() -ne "default") {
-    $env:LARP_RESOLUTION = $Resolution.Trim()
-    $tuningNotes.Add("Res=" + $env:LARP_RESOLUTION)
+if ($Preset -ne "ingame") {
+    if (-not [string]::IsNullOrWhiteSpace($Resolution) -and $Resolution.Trim().ToLowerInvariant() -ne "default") {
+        $env:LARP_RESOLUTION = $Resolution.Trim()
+        $tuningNotes.Add("Res=" + $env:LARP_RESOLUTION)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($KeptMipsMb) -and $KeptMipsMb.Trim().ToLowerInvariant() -ne "auto") {
+        $env:LARP_KEPT_MIPS_MB = $KeptMipsMb.Trim()
+        $tuningNotes.Add("KeptMips=" + $env:LARP_KEPT_MIPS_MB + "MB")
+    }
+    if ($DrawScale -ne 100 -and $DrawScale -ge 50 -and $DrawScale -le 200) {
+        $env:LARP_DRAW_SCALE = ([math]::Round($DrawScale / 100.0, 2)).ToString([System.Globalization.CultureInfo]::InvariantCulture)
+        $tuningNotes.Add("Draw=" + $DrawScale + "%")
+    }
+    if ($CrowdDensity -ne 100 -and $CrowdDensity -ge 0 -and $CrowdDensity -le 150) {
+        $env:LARP_CROWD_DENSITY = ([math]::Round($CrowdDensity / 100.0, 2)).ToString([System.Globalization.CultureInfo]::InvariantCulture)
+        $tuningNotes.Add("Crowd=" + $CrowdDensity + "%")
+    }
+    if ($TrafficDensity -ne 100 -and $TrafficDensity -ge 0 -and $TrafficDensity -le 150) {
+        $env:LARP_TRAFFIC_DENSITY = ([math]::Round($TrafficDensity / 100.0, 2)).ToString([System.Globalization.CultureInfo]::InvariantCulture)
+        $tuningNotes.Add("Traffic=" + $TrafficDensity + "%")
+    }
+    if ($Fov -ge 45 -and $Fov -le 120) {
+        $env:LARP_FOV = $Fov.ToString()
+        $tuningNotes.Add("FOV=" + $Fov)
+    }
+    if ($Compact8GbAmd) {
+        # Compact <=8 GB AMD GPU safe profile (`08-victory-xmem` / `17-revive`: Anti-Lag 2 stays OFF).
+        $env:LARP_RESOLUTION = "1920x1080"
+        $env:LARP_UPSCALER_SCALE = "0.5"
+        $env:LARP_RAY_TRACING = "reduced"
+        $env:LARP_TEXTURE_DETAIL = "1"
+        [Environment]::SetEnvironmentVariable("LARP_ANTILAG2", $null, "Process")
+        $tuningNotes.Add("Compact8GB-AMD=ON (Anti-Lag 2 OFF)")
+    }
+    if ($Compact6Gb) {
+        # Compact <=6.5 GB GPU survival profile (`35-shadder` `e138276`: RT minimize memory + auto CNN/Transformer DLSS preset).
+        $env:LARP_RT_MINIMIZE_MEMORY = "1"
+        $env:LARP_DLSS_PRESET = "auto"
+        $tuningNotes.Add("Compact6GB=ON (RTMinMem=1, DLSSPreset=auto)")
+    }
+    if ($StreamBudgetMb -gt 0) {
+        $ExtraArgs = @("--stream-budget", "$StreamBudgetMb") + @($ExtraArgs)
+        $tuningNotes.Add("StreamBudget=" + $StreamBudgetMb + "MB")
+    }
 }
-if (-not [string]::IsNullOrWhiteSpace($KeptMipsMb) -and $KeptMipsMb.Trim().ToLowerInvariant() -ne "auto") {
-    $env:LARP_KEPT_MIPS_MB = $KeptMipsMb.Trim()
-    $tuningNotes.Add("KeptMips=" + $env:LARP_KEPT_MIPS_MB + "MB")
-}
-if ($DrawScale -ne 100 -and $DrawScale -ge 50 -and $DrawScale -le 200) {
-    $env:LARP_DRAW_SCALE = ([math]::Round($DrawScale / 100.0, 2)).ToString([System.Globalization.CultureInfo]::InvariantCulture)
-    $tuningNotes.Add("Draw=" + $DrawScale + "%")
-}
-if ($CrowdDensity -ne 100 -and $CrowdDensity -ge 0 -and $CrowdDensity -le 150) {
-    $env:LARP_CROWD_DENSITY = ([math]::Round($CrowdDensity / 100.0, 2)).ToString([System.Globalization.CultureInfo]::InvariantCulture)
-    $tuningNotes.Add("Crowd=" + $CrowdDensity + "%")
-}
-if ($TrafficDensity -ne 100 -and $TrafficDensity -ge 0 -and $TrafficDensity -le 150) {
-    $env:LARP_TRAFFIC_DENSITY = ([math]::Round($TrafficDensity / 100.0, 2)).ToString([System.Globalization.CultureInfo]::InvariantCulture)
-    $tuningNotes.Add("Traffic=" + $TrafficDensity + "%")
-}
-if ($Fov -ge 45 -and $Fov -le 120) {
-    $env:LARP_FOV = $Fov.ToString()
-    $tuningNotes.Add("FOV=" + $Fov)
+if (-not [string]::IsNullOrWhiteSpace($OverlayTheme)) {
+    $themeClean = $OverlayTheme.Trim().ToLowerInvariant()
+    if ($themeClean -notin @("default", "ingame")) {
+        $env:LARP_OVERLAY_THEME = $themeClean
+        $tuningNotes.Add("Theme=" + $themeClean)
+    }
 }
 if ($UltimateEdition) {
     $env:LARP_OWNED = "9PN4LLBR8RCH"
     $tuningNotes.Add("UltimateEdition=ON")
-}
-if ($Compact8GbAmd) {
-    # Compact <=8 GB AMD GPU safe profile (`08-victory-xmem` / `17-revive`: Anti-Lag 2 stays OFF).
-    $env:LARP_RESOLUTION = "1920x1080"
-    $env:LARP_UPSCALER_SCALE = "0.5"
-    $env:LARP_RAY_TRACING = "reduced"
-    $env:LARP_TEXTURE_DETAIL = "1"
-    [Environment]::SetEnvironmentVariable("LARP_ANTILAG2", $null, "Process")
-    $tuningNotes.Add("Compact8GB-AMD=ON (Anti-Lag 2 OFF)")
-}
-if ($Compact6Gb) {
-    # Compact <=6.5 GB GPU survival profile (`35-shadder` `e138276`: RT minimize memory + auto CNN/Transformer DLSS preset).
-    $env:LARP_RT_MINIMIZE_MEMORY = "1"
-    $env:LARP_DLSS_PRESET = "auto"
-    $tuningNotes.Add("Compact6GB=ON (RTMinMem=1, DLSSPreset=auto)")
-}
-if ($StreamBudgetMb -gt 0) {
-    $ExtraArgs = @("--stream-budget", "$StreamBudgetMb") + @($ExtraArgs)
-    $tuningNotes.Add("StreamBudget=" + $StreamBudgetMb + "MB")
 }
 if ($EnableMfgUnlocker) {
     $mfgDll = Join-Path $binDir "mfg\MFGUnlocker.dll"
@@ -419,20 +454,20 @@ function Write-Both([string]$Line, [ConsoleColor]$Color = [ConsoleColor]::Gray) 
     $writer.WriteLine($Line)
 }
 
-Write-Both "======================================================================" $(if ($isDiag) { [ConsoleColor]::Yellow } else { [ConsoleColor]::Cyan })
-Write-Both ("  ButterCreme FullNative | $chanBanner | " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz")) $(if ($isDiag) { [ConsoleColor]::Yellow } else { [ConsoleColor]::Cyan })
-Write-Both "======================================================================" $(if ($isDiag) { [ConsoleColor]::Yellow } else { [ConsoleColor]::Cyan })
+Write-Both "======================================================================" $(if ($isDiag) { [ConsoleColor]::Magenta } else { [ConsoleColor]::Yellow })
+Write-Both ("  ButterCreme FullNative | $chanBanner | " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz")) $(if ($isDiag) { [ConsoleColor]::Magenta } else { [ConsoleColor]::Yellow })
+Write-Both "======================================================================" $(if ($isDiag) { [ConsoleColor]::Magenta } else { [ConsoleColor]::Yellow })
 Write-Both ("  Build  : " + $buildMetaText + " (" + $exeName + ")") White
 Write-Both ("  Preset : " + $presetTitle) White
 Write-Both ("  Mode   : " + $presetSummary) Gray
 if ($tuningNotes.Count -gt 0) {
-    Write-Both ("  Tuning : " + ($tuningNotes -join " | ")) Cyan
+    Write-Both ("  Tuning : " + ($tuningNotes -join " | ")) Magenta
 }
 if ($userEnvKeys.Count -gt 0) {
-    Write-Both ("  user.env: " + ($userEnvKeys -join ", ")) DarkCyan
+    Write-Both ("  user.env: " + ($userEnvKeys -join ", ")) DarkYellow
 }
 if ($userPs1Applied) {
-    Write-Both "  user.ps1: applied custom PowerShell overrides" DarkCyan
+    Write-Both "  user.ps1: applied custom PowerShell overrides" DarkYellow
 } elseif ($userPs1Err) {
     Write-Both ("  [WARN] user.ps1 error: " + $userPs1Err) Yellow
 }
@@ -454,7 +489,7 @@ if ($PipelineMode -eq "fast") {
 foreach ($w in $startupWarnings) {
     Write-Both ("  [WARN] " + $w) Yellow
 }
-Write-Both "======================================================================" $(if ($isDiag) { [ConsoleColor]::Yellow } else { [ConsoleColor]::Cyan })
+Write-Both "======================================================================" $(if ($isDiag) { [ConsoleColor]::Magenta } else { [ConsoleColor]::Yellow })
 Write-Both "" Gray
 
 # Pre-launch hygiene (`30-port-gellhorn` + `17-revive`, GPL-3.0):
@@ -490,33 +525,48 @@ try {
 
 $exitCode = 0
 try {
-    $runArgs = @("run", $gameExe, "--execute", "--console", $consoleArg)
+    $runArgs = @("run", $gameExe, "--execute")
+    if (-not [string]::IsNullOrWhiteSpace($consoleArg)) {
+        $runArgs += @("--console", $consoleArg)
+    }
     if ($ExtraArgs) {
         $runArgs += $ExtraArgs
     }
 
-    do {
-        & $larpExe @runArgs 2>&1 | ForEach-Object {
-            $line = if ($null -eq $_) { "" } else { $_.ToString() }
-            [Console]::Out.WriteLine($line)
-            $writer.WriteLine($line)
-        }
-        $exitCode = $LASTEXITCODE
-        if ($exitCode -eq 82) {
-            Write-Both "" Gray
-            Write-Both "  [Restart] Seamless restart requested by F10 menu (exit 82) — relaunching..." Yellow
-            Start-Sleep -Milliseconds 400
-        }
-    } while ($exitCode -eq 82)
+    if ($NoLaunch) {
+        $larpVars = Get-ChildItem Env:LARP_* -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }
+        Write-Both ("DRYRUN_ARGS=" + ($runArgs -join " ")) White
+        Write-Both ("DRYRUN_ENV=" + ($larpVars -join ";")) Gray
+        $exitCode = 0
+    } else {
+        do {
+            & $larpExe @runArgs 2>&1 | ForEach-Object {
+                $line = if ($null -eq $_) { "" } else { $_.ToString() }
+                [Console]::Out.WriteLine($line)
+                $writer.WriteLine($line)
+            }
+            $exitCode = $LASTEXITCODE
+            if ($exitCode -eq 82) {
+                Write-Both "" Gray
+                Write-Both "  [Restart] Seamless restart requested by F10 menu (exit 82) — relaunching..." Yellow
+                Start-Sleep -Milliseconds 400
+            }
+        } while ($exitCode -eq 82)
+    }
 } finally {
     $writer.Flush()
     $writer.Dispose()
 }
 
+if ($NoLaunch) {
+    Remove-Item -LiteralPath $logFile -Force -ErrorAction SilentlyContinue
+    exit 0
+}
+
 Write-Host ""
-Write-Host "Session log saved to: $logFile" -ForegroundColor Cyan
+Write-Host "Session log saved to: $logFile" -ForegroundColor Yellow
 if ($isDiag -and (Test-Path -LiteralPath $frameCsv -PathType Leaf)) {
-    Write-Host "Frametime CSV saved to: $frameCsv" -ForegroundColor Cyan
+    Write-Host "Frametime CSV saved to: $frameCsv" -ForegroundColor Yellow
 }
 
 function Show-CrashExplainer([int]$Code, [string]$SessionLogPath) {
