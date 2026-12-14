@@ -43,15 +43,25 @@ If a developer asks for a debug log or performance trace:
   Note: Diagnostic builds have ~35-45% extra CPU instrumentation
   overhead - always use Normal mode for regular play & FPS benchmarks.
 
-GRAPHICS PRESETS
+GRAPHICS PRESETS (SCROLLABLE IN STEP 4)
 ----------------------------------------------------------------------
   1. Max FPS
        Series S profile, 1280x720, 0.333x upscaling, 144 FPS cap.
-  2. Standard Series X
+  2. Balanced (1440p)
+       Series X profile, 2560x1440, 0.58x Balanced DLSS/FSR, 60 FPS cap.
+  3. Standard Series S
+       Standard Xbox Series S profile (lighter RT/GI/shadows, Auto DLSS/FSR).
+  4. Standard Series X
        Standard Xbox Series X defaults with automatic DLSS / FSR.
-  3. Max Settings (1440p Upscaled to 4K)
+  5. Max Settings (1440p Upscaled to 4K)
        Renders internally at 2560x1440 and upscales to 3840x2160 4K
        (0.6667x Quality DLSS/FSR) with Full Ray Tracing & Ultra assets.
+  6. Use In-Game Menu Selections (Unlocked F10)
+       Launches with NO --console lock and NO preset graphics env locks!
+       Every F10 option (including Console Profile Series X / Series S,
+       resolution, upscaler, RT, and themes) is editable inside F10 and
+       remembered automatically across F10 -> System -> Restart and
+       future Launcher sessions via data\7952987A\settings.ini.
 
 IN-GAME HOTKEYS
 ----------------------------------------------------------------------
