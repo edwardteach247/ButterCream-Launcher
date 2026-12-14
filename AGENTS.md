@@ -1,0 +1,29 @@
+# ButterCreme-Launcher Agent Rules
+
+Whenever you modify files under `ButterCreme-Launcher\launcher\` (UI, presets, build/update manager, DLL downloader, `run-game.ps1`, scripts, or config) and the update is verified and ready to ship:
+
+## Mandatory Packaging & GitHub Release Workflow (`Release-Launcher.cmd`)
+
+Do **not** leave launcher updates only committed to `main` — existing users only receive self-updates when a **non-prerelease `--latest`** GitHub Release with `launcher-manifest.json` + `ButterCreme-Launcher.zip` is published on **`edwardteach247/ButterCream-Launcher`**.
+
+Run the dedicated 1-command launcher release script from `C:\projects\GTAVI CL\ButterCreme-Launcher\`:
+
+```powershell
+# Auto-resolve version (ships current launcherVersion if unreleased, else bumps patch),
+# AST-check all scripts, run launcher.ps1 -SelfTest, commit, tag vX.Y.Z, package,
+# push main --follow-tags (origin + local-backup), and publish --latest GitHub Release:
+.\Release-Launcher.cmd -Highlights "Summary of user-facing UI/QoL change 1; Fix or feature 2"
+
+# Minor version bump (e.g. 2.2.0 -> 2.3.0) with optional credits (names/repos ported in THIS tag only):
+.\Release-Launcher.cmd -Bump minor -Highlights "New feature; UI polish" -Credits "repoA/author"
+
+# Preview without modifying git or publishing:
+.\Release-Launcher.cmd -Highlights "Preview change" -DryRun
+```
+
+### Rules & Conventions
+1. **Always run `Release-Launcher.cmd` after shipping launcher changes** (you may skip it only if explicitly asked for a local-only edit, or pass `-SkipPublish` when working offline).
+2. **Never rename release assets:** The GitHub Release on `edwardteach247/ButterCream-Launcher` MUST attach **`launcher-manifest.json`** and **`ButterCreme-Launcher.zip`** (plus `launcher-manifest.json.sig` if signed) and MUST be marked **`--latest`** (never Draft or Pre-release), otherwise `/releases/latest/download/launcher-manifest.json` will fail to trigger auto-updates.
+3. **SemVer bump required for auto-update:** `Release-Launcher.ps1` automatically keeps `launcherVersion` synchronized across `launcher\bin\launcher-config.json`, `launcher\bin\launcher.ps1`, and `launcher\bin\get-build.ps1` so existing launchers always see a strictly higher SemVer.
+4. **Release Notes style:** Keep notes concise and user-facing (top disclaimer that ButterCreme is performance-focused / expect graphical glitches in-game, bulleted QoL/UI/fix highlights, auto-update & fresh-install steps, and Credits listing **only** contributor names/repos ported in that specific tag with no technical explanations).
+5. **Shell & Line Endings:** Windows PowerShell 5.1 (`;` + `$LASTEXITCODE`, no `&&`/`||`, no unescaped single backticks in double-quoted strings). Keep `.cmd`/`.bat` files **CRLF**. Never leak dev-machine paths (`C:\projects\...`) into `launcher\`.

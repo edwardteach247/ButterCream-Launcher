@@ -9,6 +9,8 @@ param(
     [string]$LauncherVersion = "",
     [string]$SigningKeyPath = "",
     [switch]$Build,
+    [switch]$IncludeDiag,
+    [switch]$IncludeSymbols,
     [switch]$SkipDiag,
     [switch]$LauncherOnly,
     [switch]$NoPause
@@ -341,8 +343,10 @@ Write-Host "  Output Folder   : $releaseOutDir" -ForegroundColor White
 Write-Host ""
 
 # ==============================================================================
-# [1/6] Build or Verify Fat-LTO Release & Diagnostic Binaries
+# [1/6] Build or Verify Fat-LTO Release Binary (Diag & PDBs are opt-in only)
 # ==============================================================================
+$wantDiag = $IncludeDiag.IsPresent -and (-not $SkipDiag.IsPresent)
+$wantSymbols = $IncludeSymbols.IsPresent
 $relBinDir = Join-Path $repoFull "target\release"
 $relExe = Join-Path $relBinDir "larp.exe"
 $relPdb = Join-Path $relBinDir "larp.pdb"
@@ -355,7 +359,7 @@ $diagSig = [PSCustomObject]@{ Signature = ""; Guid = ""; Age = 0; PdbName = "" }
 
 if (-not $LauncherOnly) {
     if ($Build) {
-        Write-Host "[1/6] Building fat-LTO release & diagnostic binaries (with path-prefix privacy remapping)..." -ForegroundColor Cyan
+        Write-Host ("[1/6] Building fat-LTO release" + $(if ($wantDiag) { " & diagnostic" } else { "" }) + " binary (with path-prefix privacy remapping)...") -ForegroundColor Cyan
         $prevEncodedFlags = [Environment]::GetEnvironmentVariable("CARGO_ENCODED_RUSTFLAGS", "Process")
         $prevDxc = [Environment]::GetEnvironmentVariable("DXC", "Process")
         $sep = [char]0x1f
@@ -370,7 +374,7 @@ if (-not $LauncherOnly) {
             [Environment]::SetEnvironmentVariable("CARGO_ENCODED_RUSTFLAGS", $encodedFlags, "Process")
             & cargo build --release -p larp
             if ($LASTEXITCODE -ne 0) { throw "cargo build --release -p larp failed (exit $LASTEXITCODE)" }
-            if (-not $SkipDiag) {
+            if ($wantDiag) {
                 & cargo build --profile diag -p larp --features diagnostics
                 if ($LASTEXITCODE -ne 0) { throw "cargo build --profile diag -p larp --features diagnostics failed (exit $LASTEXITCODE)" }
             }
@@ -380,15 +384,15 @@ if (-not $LauncherOnly) {
             Pop-Location
         }
     } else {
-        Write-Host "[1/6] Checking existing built binaries (pass -Build to rebuild fat-LTO first)..." -ForegroundColor Cyan
+        Write-Host "[1/6] Checking existing built release binary (pass -Build to rebuild fat-LTO first)..." -ForegroundColor Cyan
     }
 
     if (-not (Test-Path -LiteralPath $relExe -PathType Leaf)) {
         throw "Missing release binary: $relExe (run with -Build or 'cargo build --release -p larp')"
     }
-    $hasDiag = (-not $SkipDiag) -and (Test-Path -LiteralPath $diagExe -PathType Leaf)
-    if (-not $SkipDiag -and -not $hasDiag) {
-        Write-Warning "Diagnostic binary not found at $diagExe; skipping diag package (run with -Build to compile both)."
+    $hasDiag = $wantDiag -and (Test-Path -LiteralPath $diagExe -PathType Leaf)
+    if ($wantDiag -and -not $hasDiag) {
+        Write-Warning "Diagnostic binary not found at $diagExe; skipping diag package (run with -Build -IncludeDiag to compile both)."
     }
 
     # Check source staleness warning
@@ -518,9 +522,9 @@ try {
     }
 
     # ==========================================================================
-    # [3/6] Package 2: Normal Release Build -> buttercreme-release.zip
+    # [3/6] Package 2: Normal Release Build -> Buttercream-Win11.zip
     # ==========================================================================
-    Write-Host "[3/6] Packaging buttercreme-release.zip (Normal fat-LTO + shaders + VC++ CRT)..." -ForegroundColor Cyan
+    Write-Host "[3/6] Packaging Buttercream-Win11.zip (Normal fat-LTO + shaders + VC++ CRT)..." -ForegroundColor Cyan
     $stRel = Join-Path $stageBase "release"
     $stRelBin = Join-Path $stRel "bin"
     New-Item -ItemType Directory -Path $stRelBin -Force | Out-Null
@@ -573,15 +577,15 @@ try {
     Write-Utf8File -Path (Join-Path $stRel "BUILD.txt") -Content $buildTxt -CrLf
     Write-Utf8File -Path (Join-Path $stRelBin "version.txt") -Content "$gitCommit|$Tag|$packagedLocal|Release"
 
-    Assert-PortabilityClean -StageDir $stRel -PackageName "buttercreme-release.zip"
-    Assert-BinaryPrivacyClean -ExePath (Join-Path $stRelBin "larp.exe") -Label "buttercreme-release.zip (bin\larp.exe)"
-    $relZipPath = Join-Path $releaseOutDir "buttercreme-release.zip"
+    Assert-PortabilityClean -StageDir $stRel -PackageName "Buttercream-Win11.zip"
+    Assert-BinaryPrivacyClean -ExePath (Join-Path $stRelBin "larp.exe") -Label "Buttercream-Win11.zip (bin\larp.exe)"
+    $relZipPath = Join-Path $releaseOutDir "Buttercream-Win11.zip"
     $releaseAsset = New-CleanZip -SourceDir $stRel -DestZip $relZipPath
     $releaseAsset | Add-Member -NotePropertyName "pdbGuid" -NotePropertyValue $relSig.Signature
     Write-Host ("  [OK] {0,-34} {1,6:N2} MB  SHA256: {2}... ({3} shaders, {4} CRT DLLs)" -f $releaseAsset.file, $releaseAsset.sizeMb, $releaseAsset.sha256.Substring(0, 16), $dxilCount, $vcCount) -ForegroundColor Green
 
     # ==========================================================================
-    # [4/6] Package 3: Diagnostic Package (NO PDB!) -> buttercreme-diag.zip
+    # [4/6] Package 3 (Opt-in -IncludeDiag): Diagnostic Package -> buttercreme-diag.zip
     # ==========================================================================
     $diagAsset = $null
     if ($hasDiag) {
@@ -633,24 +637,25 @@ try {
         $diagAsset | Add-Member -NotePropertyName "pdbGuid" -NotePropertyValue $diagSig.Signature
         Write-Host ("  [OK] {0,-34} {1,6:N2} MB  SHA256: {2}..." -f $diagAsset.file, $diagAsset.sizeMb, $diagAsset.sha256.Substring(0, 16)) -ForegroundColor Green
     } else {
-        Write-Host "[4/6] Skipping buttercreme-diag.zip." -ForegroundColor DarkGray
+        Write-Host "[4/6] Skipping buttercreme-diag.zip (slim release default; pass -IncludeDiag to bundle)." -ForegroundColor DarkGray
     }
 
     # ==========================================================================
-    # [5/6] Package 4 & 5: Dev-Only Symbol PDB Archives (uploaded separately on Release!)
+    # [5/6] Package 4 & 5 (Opt-in -IncludeSymbols): Dev-Only Symbol PDB Archives
     # ==========================================================================
-    Write-Host "[5/6] Packaging dev-only PDB symbol archive(s) (NOT bundled in user/diag zips)..." -ForegroundColor Cyan
     $symbolsDiagAsset = $null
     $symbolsRelAsset = $null
+    if ($wantSymbols) {
+        Write-Host "[5/6] Packaging dev-only PDB symbol archive(s) (-IncludeSymbols)..." -ForegroundColor Cyan
 
-    if ($hasDiag -and (Test-Path -LiteralPath $diagPdb -PathType Leaf)) {
-        if ((Get-Item -LiteralPath $diagPdb).LastWriteTimeUtc -lt (Get-Item -LiteralPath $diagExe).LastWriteTimeUtc.AddSeconds(-5)) {
-            Write-Warning "target\diag\larp.pdb is older than target\diag\larp.exe! Rebuild with -Build to guarantee symbol match."
-        }
-        $stSymD = Join-Path $stageBase "symbols-diag"
-        New-Item -ItemType Directory -Path $stSymD -Force | Out-Null
-        Copy-Item -LiteralPath $diagPdb -Destination (Join-Path $stSymD "larp.pdb") -Force
-        $symInfo = @"
+        if ($hasDiag -and (Test-Path -LiteralPath $diagPdb -PathType Leaf)) {
+            if ((Get-Item -LiteralPath $diagPdb).LastWriteTimeUtc -lt (Get-Item -LiteralPath $diagExe).LastWriteTimeUtc.AddSeconds(-5)) {
+                Write-Warning "target\diag\larp.pdb is older than target\diag\larp.exe! Rebuild with -Build -IncludeDiag to guarantee symbol match."
+            }
+            $stSymD = Join-Path $stageBase "symbols-diag"
+            New-Item -ItemType Directory -Path $stSymD -Force | Out-Null
+            Copy-Item -LiteralPath $diagPdb -Destination (Join-Path $stSymD "larp.pdb") -Force
+            $symInfo = @"
 ButterCreme FullNative - Diagnostic Symbols (Developer Use Only)
 ======================================================================
 Release Tag : $Tag
@@ -671,38 +676,41 @@ HOW TO SYMBOLIZE A TESTER'S ETW TRACE (trace.etl) FROM RELEASE ${Tag}:
 
 (Or open <trace-dir>\trace.etl in Windows Performance Analyzer with the same _NT_SYMBOL_PATH.)
 "@
-        Write-Utf8File -Path (Join-Path $stSymD "symbol-info.txt") -Content $symInfo -CrLf
-        $symDiagZip = Join-Path $releaseOutDir "buttercreme-symbols-diag.zip"
-        $symbolsDiagAsset = New-CleanZip -SourceDir $stSymD -DestZip $symDiagZip
-        $symbolsDiagAsset | Add-Member -NotePropertyName "pdbGuid" -NotePropertyValue $diagSig.Signature
-        Write-Host ("  [OK] {0,-34} {1,6:N2} MB  SHA256: {2}... (PDB ID: {3})" -f $symbolsDiagAsset.file, $symbolsDiagAsset.sizeMb, $symbolsDiagAsset.sha256.Substring(0, 16), $diagSig.Signature) -ForegroundColor Green
-    }
-
-    if (Test-Path -LiteralPath $relPdb -PathType Leaf) {
-        if ((Get-Item -LiteralPath $relPdb).LastWriteTimeUtc -lt (Get-Item -LiteralPath $relExe).LastWriteTimeUtc.AddSeconds(-5)) {
-            Write-Warning "target\release\larp.pdb is older than target\release\larp.exe! Rebuild with -Build to guarantee symbol match."
+            Write-Utf8File -Path (Join-Path $stSymD "symbol-info.txt") -Content $symInfo -CrLf
+            $symDiagZip = Join-Path $releaseOutDir "buttercreme-symbols-diag.zip"
+            $symbolsDiagAsset = New-CleanZip -SourceDir $stSymD -DestZip $symDiagZip
+            $symbolsDiagAsset | Add-Member -NotePropertyName "pdbGuid" -NotePropertyValue $diagSig.Signature
+            Write-Host ("  [OK] {0,-34} {1,6:N2} MB  SHA256: {2}... (PDB ID: {3})" -f $symbolsDiagAsset.file, $symbolsDiagAsset.sizeMb, $symbolsDiagAsset.sha256.Substring(0, 16), $diagSig.Signature) -ForegroundColor Green
         }
-        $stSymR = Join-Path $stageBase "symbols-release"
-        New-Item -ItemType Directory -Path $stSymR -Force | Out-Null
-        Copy-Item -LiteralPath $relPdb -Destination (Join-Path $stSymR "larp.pdb") -Force
-        $symInfoR = @"
+
+        if (Test-Path -LiteralPath $relPdb -PathType Leaf) {
+            if ((Get-Item -LiteralPath $relPdb).LastWriteTimeUtc -lt (Get-Item -LiteralPath $relExe).LastWriteTimeUtc.AddSeconds(-5)) {
+                Write-Warning "target\release\larp.pdb is older than target\release\larp.exe! Rebuild with -Build to guarantee symbol match."
+            }
+            $stSymR = Join-Path $stageBase "symbols-release"
+            New-Item -ItemType Directory -Path $stSymR -Force | Out-Null
+            Copy-Item -LiteralPath $relPdb -Destination (Join-Path $stSymR "larp.pdb") -Force
+            $symInfoR = @"
 ButterCreme FullNative - Normal Release Symbols (Developer Use Only)
 ======================================================================
 Release Tag : $Tag
 Git Commit  : $gitCommit (branch: $gitBranch)
 Packaged    : $packagedLocal
-Binary      : bin\larp.exe (from buttercreme-release.zip)
+Binary      : bin\larp.exe (from Buttercream-Win11.zip)
 PDB File    : larp.pdb
 PDB ID      : $($relSig.Signature)  (GUID: $($relSig.Guid)  Age: $($relSig.Age))
 
 Use _NT_SYMBOL_PATH="<extracted-dir>;srv*C:\Symbols*https://msdl.microsoft.com/download/symbols"
 in xperf.exe, WPA, or WinDbg to symbolize crash dumps or ETW traces from Release $Tag.
 "@
-        Write-Utf8File -Path (Join-Path $stSymR "symbol-info.txt") -Content $symInfoR -CrLf
-        $symRelZip = Join-Path $releaseOutDir "buttercreme-symbols-release.zip"
-        $symbolsRelAsset = New-CleanZip -SourceDir $stSymR -DestZip $symRelZip
-        $symbolsRelAsset | Add-Member -NotePropertyName "pdbGuid" -NotePropertyValue $relSig.Signature
-        Write-Host ("  [OK] {0,-34} {1,6:N2} MB  SHA256: {2}... (PDB ID: {3})" -f $symbolsRelAsset.file, $symbolsRelAsset.sizeMb, $symbolsRelAsset.sha256.Substring(0, 16), $relSig.Signature) -ForegroundColor Green
+            Write-Utf8File -Path (Join-Path $stSymR "symbol-info.txt") -Content $symInfoR -CrLf
+            $symRelZip = Join-Path $releaseOutDir "buttercreme-symbols-release.zip"
+            $symbolsRelAsset = New-CleanZip -SourceDir $stSymR -DestZip $symRelZip
+            $symbolsRelAsset | Add-Member -NotePropertyName "pdbGuid" -NotePropertyValue $relSig.Signature
+            Write-Host ("  [OK] {0,-34} {1,6:N2} MB  SHA256: {2}... (PDB ID: {3})" -f $symbolsRelAsset.file, $symbolsRelAsset.sizeMb, $symbolsRelAsset.sha256.Substring(0, 16), $relSig.Signature) -ForegroundColor Green
+        }
+    } else {
+        Write-Host "[5/6] Skipping dev PDB symbol zips (slim release default; pass -IncludeSymbols to bundle)." -ForegroundColor DarkGray
     }
 
     # ==========================================================================
@@ -744,15 +752,15 @@ in xperf.exe, WPA, or WinDbg to symbolize crash dumps or ETW traces from Release
     $uploadLines.Add("FILES TO DRAG-AND-DROP ONTO GITHUB RELEASE '$Tag':")
     $uploadLines.Add("  1. manifest.json                      (required for launcher version picker & SHA-256)")
     $uploadLines.Add("  2. ButterCreme-Launcher.zip           (tiny ~$($launcherAsset.sizeMb) MB launcher to pass out to users)")
-    $uploadLines.Add("  3. buttercreme-release.zip            ($($releaseAsset.sizeMb) MB - Normal release build)")
+    $uploadLines.Add("  3. Buttercream-Win11.zip              ($($releaseAsset.sizeMb) MB - Normal release build)")
     if ($diagAsset) {
-        $uploadLines.Add("  4. buttercreme-diag.zip               ($($diagAsset.sizeMb) MB - Diagnostic build + profiler, NO PDB)")
+        $uploadLines.Add("  4. buttercreme-diag.zip               ($($diagAsset.sizeMb) MB - Opt-in diagnostic build + profiler, NO PDB)")
     }
     if ($symbolsDiagAsset) {
-        $uploadLines.Add("  5. buttercreme-symbols-diag.zip       ($($symbolsDiagAsset.sizeMb) MB - Dev-only diag larp.pdb, ID $($diagSig.Signature))")
+        $uploadLines.Add("  5. buttercreme-symbols-diag.zip       ($($symbolsDiagAsset.sizeMb) MB - Opt-in dev diag larp.pdb, ID $($diagSig.Signature))")
     }
     if ($symbolsRelAsset) {
-        $uploadLines.Add("  6. buttercreme-symbols-release.zip    ($($symbolsRelAsset.sizeMb) MB - Dev-only release larp.pdb, ID $($relSig.Signature))")
+        $uploadLines.Add("  6. buttercreme-symbols-release.zip    ($($symbolsRelAsset.sizeMb) MB - Opt-in dev release larp.pdb, ID $($relSig.Signature))")
     }
     $uploadLines.Add("")
     $uploadLines.Add("FOR LAUNCHER AUTO-UPDATES (https://github.com/$LauncherRepo/releases/new?tag=v$LauncherVersion):")
