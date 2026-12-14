@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet("maxfps", "seriesx", "maxsettings")]
@@ -26,6 +26,7 @@ param(
     [string]$SavesDir = "",
     [int]$StreamBudgetMb = 0,
     [switch]$Compact8GbAmd,
+    [switch]$Compact6Gb,
     [switch]$NoLauncherSync,
     [switch]$UltimateEdition,
     [switch]$EnableMfgUnlocker,
@@ -187,7 +188,9 @@ foreach ($varName in @(
     "LARP_ANTILAG2",
     "LARP_SAVES_DIR",
     "LARP_LAUNCHER_SYNC",
-    "LARP_F10_SYNC_PATH"
+    "LARP_F10_SYNC_PATH",
+    "LARP_RT_MINIMIZE_MEMORY",
+    "LARP_DLSS_PRESET"
 )) {
     [Environment]::SetEnvironmentVariable($varName, $null, "Process")
 }
@@ -315,6 +318,12 @@ if ($Compact8GbAmd) {
     $env:LARP_TEXTURE_DETAIL = "1"
     [Environment]::SetEnvironmentVariable("LARP_ANTILAG2", $null, "Process")
     $tuningNotes.Add("Compact8GB-AMD=ON (Anti-Lag 2 OFF)")
+}
+if ($Compact6Gb) {
+    # Compact <=6.5 GB GPU survival profile (`35-shadder` `e138276`: RT minimize memory + auto CNN/Transformer DLSS preset).
+    $env:LARP_RT_MINIMIZE_MEMORY = "1"
+    $env:LARP_DLSS_PRESET = "auto"
+    $tuningNotes.Add("Compact6GB=ON (RTMinMem=1, DLSSPreset=auto)")
 }
 if ($StreamBudgetMb -gt 0) {
     $ExtraArgs = @("--stream-budget", "$StreamBudgetMb") + @($ExtraArgs)
@@ -448,6 +457,37 @@ foreach ($w in $startupWarnings) {
 Write-Both "======================================================================" $(if ($isDiag) { [ConsoleColor]::Yellow } else { [ConsoleColor]::Cyan })
 Write-Both "" Gray
 
+# Pre-launch hygiene (`30-port-gellhorn` + `17-revive`, GPL-3.0):
+# 1) Prune orphaned *.tmp files from cache\ left behind by interrupted writes.
+# 2) Automatic pre-launch save backup into backups\auto-<timestamp> (retains newest 10).
+try {
+    if (Test-Path -LiteralPath $cacheDir -PathType Container) {
+        Get-ChildItem -LiteralPath $cacheDir -Recurse -Filter "*.tmp" -File -ErrorAction SilentlyContinue |
+            Where-Object { ((Get-Date) - $_.LastWriteTime).TotalMinutes -ge 2 } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+    }
+} catch {}
+try {
+    $saveSrc = if (-not [string]::IsNullOrWhiteSpace($SavesDir) -and (Test-Path -LiteralPath $SavesDir -PathType Container)) {
+        $SavesDir.Trim().Trim('"').TrimEnd('\', '/')
+    } else {
+        Join-Path $dataDir "7952987A\saves"
+    }
+    if (Test-Path -LiteralPath $saveSrc -PathType Container) {
+        $saveFiles = @(Get-ChildItem -LiteralPath $saveSrc -Recurse -File -ErrorAction SilentlyContinue)
+        if ($saveFiles.Count -gt 0) {
+            $autoRoot = Join-Path $rootDir "backups"
+            New-Item -ItemType Directory -Path $autoRoot -Force | Out-Null
+            $autoDst = Join-Path $autoRoot ("auto-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+            Copy-Item -LiteralPath $saveSrc -Destination $autoDst -Recurse -Force -ErrorAction SilentlyContinue
+            $autoDirs = @(Get-ChildItem -LiteralPath $autoRoot -Directory -Filter "auto-*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+            if ($autoDirs.Count -gt 10) {
+                $autoDirs | Select-Object -Skip 10 | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+} catch {}
+
 $exitCode = 0
 try {
     $runArgs = @("run", $gameExe, "--execute", "--console", $consoleArg)
@@ -455,12 +495,19 @@ try {
         $runArgs += $ExtraArgs
     }
 
-    & $larpExe @runArgs 2>&1 | ForEach-Object {
-        $line = if ($null -eq $_) { "" } else { $_.ToString() }
-        [Console]::Out.WriteLine($line)
-        $writer.WriteLine($line)
-    }
-    $exitCode = $LASTEXITCODE
+    do {
+        & $larpExe @runArgs 2>&1 | ForEach-Object {
+            $line = if ($null -eq $_) { "" } else { $_.ToString() }
+            [Console]::Out.WriteLine($line)
+            $writer.WriteLine($line)
+        }
+        $exitCode = $LASTEXITCODE
+        if ($exitCode -eq 82) {
+            Write-Both "" Gray
+            Write-Both "  [Restart] Seamless restart requested by F10 menu (exit 82) — relaunching..." Yellow
+            Start-Sleep -Milliseconds 400
+        }
+    } while ($exitCode -eq 82)
 } finally {
     $writer.Flush()
     $writer.Dispose()
