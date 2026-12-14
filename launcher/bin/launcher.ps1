@@ -916,11 +916,29 @@ function Import-F10SyncChanges {
 
 function Get-HardwareAutoProfile($GpuInfo) {
     $isAmd = ($GpuInfo -and -not $GpuInfo.IsNvidia -and $GpuInfo.Name -match 'AMD|Radeon')
+    $isStrixHalo = ($isAmd -and $GpuInfo.Name -match '8060S|8050S|8040S|Strix Halo|DEV_1586')
     $vram = if ($GpuInfo) { [double]$GpuInfo.VramGb } else { 0.0 }
+    if ($isStrixHalo) {
+        return [PSCustomObject]@{
+            Preset        = "seriesx"
+            Compact8GbAmd = $false
+            Compact6Gb    = $false
+            Note          = "Recommended for AMD Strix Halo APU (UMA unified memory): Standard Series X with UMA engine enabled."
+        }
+    }
+    if ($vram -gt 0 -and $vram -le 6.5) {
+        return [PSCustomObject]@{
+            Preset        = "maxfps"
+            Compact8GbAmd = $isAmd
+            Compact6Gb    = $true
+            Note          = "Recommended for <=6 GB GPU: Max FPS + RT Minimize Memory + Auto DLSS Preset (Anti-Lag 2 OFF)."
+        }
+    }
     if ($isAmd -and $vram -gt 0 -and $vram -le 8.5) {
         return [PSCustomObject]@{
             Preset        = "maxfps"
             Compact8GbAmd = $true
+            Compact6Gb    = $false
             Note          = "Recommended for <=8 GB AMD GPU: Compact 1080p FSR Performance, Reduced RT, Texture Drop 1, Anti-Lag 2 OFF."
         }
     }
@@ -928,6 +946,7 @@ function Get-HardwareAutoProfile($GpuInfo) {
         return [PSCustomObject]@{
             Preset        = "maxfps"
             Compact8GbAmd = $false
+            Compact6Gb    = $false
             Note          = "Recommended for <=8 GB VRAM GPU: Max FPS (Series S) with Anti-Lag 2 OFF."
         }
     }
@@ -935,12 +954,14 @@ function Get-HardwareAutoProfile($GpuInfo) {
         return [PSCustomObject]@{
             Preset        = "maxsettings"
             Compact8GbAmd = $false
+            Compact6Gb    = $false
             Note          = "Recommended for 16+ GB VRAM GPU: Max Settings (1440p->4K Full RT), Anti-Lag 2 OFF."
         }
     }
     return [PSCustomObject]@{
         Preset        = "seriesx"
         Compact8GbAmd = $false
+        Compact6Gb    = $false
         Note          = "Recommended balanced profile: Standard Series X, Anti-Lag 2 OFF."
     }
 }
@@ -1707,6 +1728,7 @@ function Start-SelectedGame(
     }
     if ($p.streamBudgetMb -gt 0) { $argList += @("-StreamBudgetMb", "$($p.streamBudgetMb)") }
     if ($p.compact8GbAmd) { $argList += "-Compact8GbAmd" }
+    if ($p.PSObject.Properties['compact6Gb'] -and $p.compact6Gb) { $argList += "-Compact6Gb" }
 
     if ($PassThru) {
         return (Start-Process -FilePath "powershell.exe" -ArgumentList ($argList -join " ") -WorkingDirectory $rootDir -PassThru)
