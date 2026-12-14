@@ -1,24 +1,28 @@
 # ButterCreme FullNative Launcher & Unified Release Packager
 
-Dedicated repository for the portable **ButterCreme FullNative Launcher** (`v2.1.0`) and the single unified **Release Package Builder** (`Package-ButterCreme-Release.bat`).
+Dedicated repository ([github.com/edwardteach247/ButterCream-Launcher](https://github.com/edwardteach247/ButterCream-Launcher)) for the portable **ButterCreme FullNative Launcher** (`v2.2.0`) and the unified **Release Package Builder** (`Package-ButterCreme-Release.bat` / `Package-Launcher-Update.bat`).
+
+> **Auto-Updater Setup & Publishing Guide:** See **[AUTO-UPDATER-SETUP.md](AUTO-UPDATER-SETUP.md)** for step-by-step instructions on publishing launcher self-updates, verifying SHA-256 / optional ECDSA signatures, and local testing.
 
 ## Repository Layout
 
 ```text
 ButterCreme-Launcher\
-  Package-ButterCreme-Release.bat      # Unified packager entry point (CRLF)
-  Package-ButterCreme-Release.ps1      # Builds full GitHub Release upload folder
-  launcher\                            # Modular tiny portable launcher (~50 KB zipped)
+  AUTO-UPDATER-SETUP.md                # Step-by-step auto-updater & GitHub Release publishing guide
+  Package-ButterCreme-Release.bat      # Unified full game + launcher packager (CRLF)
+  Package-Launcher-Update.bat          # Fast standalone launcher-only auto-update packager (CRLF)
+  Package-ButterCreme-Release.ps1      # Builds GitHub Release upload folders (full or -LauncherOnly)
+  launcher\                            # Modular tiny portable launcher (~90 KB zipped)
     ButterCreme-FullNative-Launcher.bat
     Fix-NvidiaShaderHeap.cmd
     README-QUICKSTART.txt
     bin\
       launcher.bat                     # Launches WinForms GUI cleanly
-      launcher.ps1                     # Dark-theme GUI (Version picker, Normal/Diag, Self-Update, System Check, DLLs)
-      launcher-config.json             # Launcher version, gameRepo, and future launcherRepo remote
-      get-build.ps1                    # Zero-rate-limit GitHub Atom + manifest.json downloader & self-updater
-      apply-launcher-update.ps1        # Unlocked %TEMP% self-update helper
-      get-dlls.ps1                     # Official Microsoft/NVIDIA/AMD SDK DLL downloader
+      launcher.ps1                     # Dark-theme GUI (Version picker, Normal/Diag, Self-Update, System Check, Save Manager, Fix/Logs, DLLs)
+      launcher-config.json             # Launcher version, gameRepo, launcherRepo (edwardteach247/ButterCream-Launcher), optional manifestPublicKey
+      get-build.ps1                    # Zero-rate-limit GitHub Atom + manifest.json downloader, rollback & self-updater
+      apply-launcher-update.ps1        # Unlocked %TEMP% atomic self-update helper with rollback
+      get-dlls.ps1                     # Official Microsoft/NVIDIA/AMD SDK DLL downloader + local DLSS importer
       run-game.ps1                     # Launches Normal (bin\larp.exe) or Diagnostic (bin\larp-diag.exe)
     scripts\
       fix-nvidia-shader-heap.ps1
@@ -26,17 +30,17 @@ ButterCreme-Launcher\
 
 ## Packaging a Release (1 Command)
 
-Run from this repo or via the single workspace-root `Package-ButterCreme-Release.bat`:
+Run from this repo or via the workspace-root `Package-ButterCreme-Release.bat`:
 
 ```bat
 :: Package existing built release + diag binaries into ButterCreme-Release-Packages\<Tag>\
-Package-ButterCreme-Release.bat -Tag 1.0.1 -Notes "Initial launcher-managed release"
+Package-ButterCreme-Release.bat -Tag 1.5.0 -Notes "Release summary"
 
 :: Rebuild BOTH fat-LTO release & diag binaries first, then package
-Package-ButterCreme-Release.bat -Tag 1.0.1 -Build
+Package-ButterCreme-Release.bat -Tag 1.5.0 -Build
 
-:: Future: stamp remote ButterCreme-Launcher GitHub repo for standalone launcher self-updates
-Package-ButterCreme-Release.bat -Tag 1.0.2 -LauncherRepo edwardteach247/ButterCreme-Launcher
+:: Package ONLY a standalone launcher auto-update (~1 sec) for edwardteach247/ButterCream-Launcher Releases
+Package-Launcher-Update.bat -Tag v2.2.0 -Notes "Launcher update notes"
 ```
 
 ### Generated Release Upload Folder (`ButterCreme-Release-Packages\<Tag>\`)
