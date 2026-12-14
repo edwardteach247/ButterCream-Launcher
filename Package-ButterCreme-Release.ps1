@@ -227,9 +227,12 @@ function New-CleanZip([string]$SourceDir, [string]$DestZip) {
 
 function Patch-ProfilerScriptForRelease([string]$SrcPath, [string]$DestPath) {
     $text = [System.IO.File]::ReadAllText($SrcPath)
-    # 1. Strip hardcoded dev game path & local tracy path
+    # 1. Strip hardcoded dev game path & local tool paths (preserving valid array commas)
     $text = [regex]::Replace($text, '(?m)^\s*\$candidates\.Add\("C:\\projects[^"]*"\)\s*\r?\n', '')
+    $text = [regex]::Replace($text, '(?m),\s*\r?\n\s*"C:\\projects[^"]*"(?=\s*\r?\n\s*\))', '')
     $text = [regex]::Replace($text, '(?m)^\s*"C:\\projects[^"]*",?\s*\r?\n', '')
+    # Sanitize any dev-workspace hints in installer/error strings so portability audit stays clean
+    $text = [regex]::Replace($text, 'C:\\projects\\GTAVI CL\\tools\\', 'tools\')
 
     # 2. Check root game-dir.txt in addition to bin\game-dir.txt
     $text = $text.Replace(
