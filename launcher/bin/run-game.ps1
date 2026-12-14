@@ -353,7 +353,7 @@ if ($Preset -ne "ingame") {
         $tuningNotes.Add("StreamBudget=" + $StreamBudgetMb + "MB")
     }
 }
-if (-not [string]::IsNullOrWhiteSpace($OverlayTheme)) {
+if ($Preset -ne "ingame" -and -not [string]::IsNullOrWhiteSpace($OverlayTheme)) {
     $themeClean = $OverlayTheme.Trim().ToLowerInvariant()
     if ($themeClean -notin @("default", "ingame")) {
         $env:LARP_OVERLAY_THEME = $themeClean
