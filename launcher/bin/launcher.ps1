@@ -63,11 +63,15 @@ function Get-InstalledBuildState {
 
     $relMeta = $null
     $diagMeta = $null
+    $prevRelMeta = $null
+    $prevDiagMeta = $null
     if (Test-Path -LiteralPath $installedFile -PathType Leaf) {
         try {
             $ib = Get-Content -LiteralPath $installedFile -Raw | ConvertFrom-Json
             $relMeta = $ib.release
             $diagMeta = $ib.diag
+            if ($ib.PSObject.Properties['previousRelease']) { $prevRelMeta = $ib.previousRelease }
+            if ($ib.PSObject.Properties['previousDiag']) { $prevDiagMeta = $ib.previousDiag }
         } catch {}
     }
 
@@ -95,13 +99,15 @@ function Get-InstalledBuildState {
     }
 
     return [PSCustomObject]@{
-        HasNormal   = $hasNormal
-        HasDiag     = $hasDiag
-        HasProfiler = $hasProfiler
-        NormalMeta  = $relMeta
-        DiagMeta    = $diagMeta
-        NormalLabel = $normalLabel
-        DiagLabel   = $diagLabel
+        HasNormal      = $hasNormal
+        HasDiag        = $hasDiag
+        HasProfiler    = $hasProfiler
+        NormalMeta     = $relMeta
+        DiagMeta       = $diagMeta
+        PrevReleaseTag = if ($prevRelMeta -and $prevRelMeta.tag) { [string]$prevRelMeta.tag } else { "" }
+        PrevDiagTag    = if ($prevDiagMeta -and $prevDiagMeta.tag) { [string]$prevDiagMeta.tag } else { "" }
+        NormalLabel    = $normalLabel
+        DiagLabel      = $diagLabel
     }
 }
 
@@ -204,6 +210,10 @@ function Load-Prefs {
         enableMfgUnlocker  = $false
         autoMinimize       = $true
         carryOverAsk       = ""
+        savesDir           = ""
+        streamBudgetMb     = 0
+        compact8GbAmd      = $false
+        showPrereleases    = $false
     }
     if (Test-Path -LiteralPath $prefsFile -PathType Leaf) {
         try {
@@ -223,6 +233,10 @@ function Load-Prefs {
             if ($null -ne $parsed.enableMfgUnlocker) { $defaults.enableMfgUnlocker = [bool]$parsed.enableMfgUnlocker }
             if ($null -ne $parsed.autoMinimize) { $defaults.autoMinimize = [bool]$parsed.autoMinimize }
             if ($null -ne $parsed.carryOverAsk) { $defaults.carryOverAsk = [string]$parsed.carryOverAsk }
+            if ($null -ne $parsed.savesDir) { $defaults.savesDir = [string]$parsed.savesDir }
+            if ($null -ne $parsed.streamBudgetMb) { $defaults.streamBudgetMb = [Math]::Max(0, [int]$parsed.streamBudgetMb) }
+            if ($null -ne $parsed.compact8GbAmd) { $defaults.compact8GbAmd = [bool]$parsed.compact8GbAmd }
+            if ($null -ne $parsed.showPrereleases) { $defaults.showPrereleases = [bool]$parsed.showPrereleases }
         } catch {}
     }
     return $defaults
@@ -248,6 +262,10 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             enableMfgUnlocker  = [bool]$p.enableMfgUnlocker
             autoMinimize       = [bool]$p.autoMinimize
             carryOverAsk       = [string]$p.carryOverAsk
+            savesDir           = [string]$p.savesDir
+            streamBudgetMb     = [int]$p.streamBudgetMb
+            compact8GbAmd      = [bool]$p.compact8GbAmd
+            showPrereleases    = [bool]$p.showPrereleases
         }
         $json = $obj | ConvertTo-Json -Depth 3
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -748,6 +766,183 @@ function Invoke-TdrAction([ValidateSet("raise", "reset")][string]$Mode) {
     return $false
 }
 
+function Get-WinDevModeStatus {
+    $enabled = $false
+    try {
+        $val = (Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" -Name "AllowDevelopmentWithoutDevLicense" -ErrorAction SilentlyContinue).AllowDevelopmentWithoutDevLicense
+        if ($null -ne $val -and [int]$val -ne 0) { $enabled = $true }
+    } catch {}
+    return [PSCustomObject]@{
+        Enabled = $enabled
+        Status  = if ($enabled) { "OK" } else { "TIP" }
+        Value   = if ($enabled) { "Enabled (D3D12 SetBackgroundProcessingMode unlocked)" } else { "Disabled (D3D background threads may contend with CPU)" }
+        Note    = if ($enabled) { "Windows Developer Mode lets ButterCreme disable driver background recompilation threads." } else { "Enable Developer Mode (1-click Admin fix below, or Windows Settings > System > For developers) to stop background shader CPU contention." }
+    }
+}
+
+function Invoke-EnableWinDevMode {
+    $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
+    if ($toolExe) {
+        $psCmd = "& `"$toolExe`" windows-dev-mode; Write-Host ''; Start-Sleep -Milliseconds 1200"
+    } else {
+        $psCmd = "`$p = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'; if (-not (Test-Path `$p)) { New-Item -Path `$p -Force | Out-Null }; Set-ItemProperty -LiteralPath `$p -Name 'AllowDevelopmentWithoutDevLicense' -Type DWord -Value 1; Write-Host 'Windows Developer Mode enabled. Undo anytime in Windows Settings > System > For developers.' -ForegroundColor Green; Start-Sleep -Milliseconds 1200"
+    }
+    try {
+        $proc = Invoke-VerifiedAdminRun -TargetFilePath $(if ($toolExe) { $toolExe } else { "" }) -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$psCmd`"" -Wait
+        if ($proc) { return ($proc.ExitCode -eq 0) }
+    } catch {}
+    return $false
+}
+
+function Get-HighPerfGpuStatus {
+    $regPath = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
+    $targets = @()
+    if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $targets += $larpExe }
+    if (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $targets += $larpDiagExe }
+    if ($targets.Count -eq 0) {
+        return [PSCustomObject]@{ AllSet = $true; Status = "INFO"; Value = "No build installed yet"; Note = "High-Performance GPU preference will be registered automatically for bin\larp.exe & bin\larp-diag.exe." }
+    }
+    $missing = @()
+    foreach ($t in $targets) {
+        $cur = $null
+        try { $cur = (Get-ItemProperty -LiteralPath $regPath -Name $t -ErrorAction SilentlyContinue).$t } catch {}
+        if ($cur -ne "GpuPreference=2;") { $missing += ([System.IO.Path]::GetFileName($t)) }
+    }
+    $ok = ($missing.Count -eq 0)
+    return [PSCustomObject]@{
+        AllSet = $ok
+        Status = if ($ok) { "OK" } else { "TIP" }
+        Value  = if ($ok) { "Registered for " + (($targets | ForEach-Object { [System.IO.Path]::GetFileName($_) }) -join " + ") } else { "Not yet set for: " + ($missing -join ", ") }
+        Note   = if ($ok) { "Windows Graphics Settings pins ButterCreme binaries to your dedicated High-Performance GPU." } else { "Click 'Fix High-Perf GPU' (or leave checkbox enabled) to register both larp.exe & larp-diag.exe." }
+    }
+}
+
+function Set-HighPerfGpuBothExes {
+    try {
+        $regPath = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
+        if (-not (Test-Path -LiteralPath $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+        $count = 0
+        foreach ($cand in @($larpExe, $larpDiagExe)) {
+            if (Test-Path -LiteralPath $cand -PathType Leaf) {
+                Set-ItemProperty -LiteralPath $regPath -Name $cand -Value "GpuPreference=2;" -Type String
+                $count++
+            }
+        }
+        return ($count -gt 0)
+    } catch { return $false }
+}
+
+function Get-BatteryPowerStatus {
+    $onBattery = $false
+    $pct = 100
+    try {
+        $bat = @(Get-CimInstance -ClassName "Win32_Battery" -ErrorAction SilentlyContinue)
+        if ($bat.Count -gt 0) {
+            if ($bat[0].BatteryStatus -eq 1) { $onBattery = $true }
+            if ($null -ne $bat[0].EstimatedChargeRemaining) { $pct = [int]$bat[0].EstimatedChargeRemaining }
+        }
+    } catch {}
+    return [PSCustomObject]@{
+        OnBattery = $onBattery
+        Percent   = $pct
+        Status    = if ($onBattery) { "TIP" } else { "OK" }
+        Value     = if ($onBattery) { "Running on Battery ($pct%)" } else { "AC Power / Desktop" }
+        Note      = if ($onBattery) { "Plug in AC power! Gaming laptops heavily throttle GPU/CPU TDP on battery." } else { "No battery throttling detected." }
+    }
+}
+
+function Test-SafeDataDir([string]$PathToCheck) {
+    if ([string]::IsNullOrWhiteSpace($PathToCheck)) { return $false }
+    $norm = Normalize-FolderPath $PathToCheck
+    $leaf = [System.IO.Path]::GetFileName($norm)
+    if ($leaf -ieq "7952987A" -or $leaf -ieq "saves") { return $false }
+    return $true
+}
+
+function Import-F10SyncChanges {
+    $syncFile = Join-Path $rootDir "data\f10-sync.json"
+    if (-not (Test-Path -LiteralPath $syncFile -PathType Leaf)) { return 0 }
+    $applied = 0
+    try {
+        $j = Get-Content -LiteralPath $syncFile -Raw | ConvertFrom-Json
+        if ($j -and $j.changes -and $script:prefs) {
+            $ch = $j.changes
+            foreach ($prop in $ch.PSObject.Properties) {
+                $k = [string]$prop.Name
+                $v = [string]$prop.Value
+                switch ($k) {
+                    "resolution" {
+                        if ($v -eq "" -or $v -eq "default") { $script:prefs.resolution = "default"; $applied++ }
+                        elseif ($v -match '^\d+x\d+$') { $script:prefs.resolution = $v; $applied++ }
+                    }
+                    "fov_third_on_foot" {
+                        if ($v -match '^\d+$') { $script:prefs.fov = [int]$v; $applied++ }
+                    }
+                    "draw_scale" {
+                        if ($v -match '^(\d+)%?$') { $script:prefs.drawScale = [Math]::Max(50, [Math]::Min(200, [int]$Matches[1])); $applied++ }
+                    }
+                    "crowd_density" {
+                        if ($v -match '^(\d+)%?$') { $script:prefs.crowdDensity = [Math]::Max(0, [Math]::Min(150, [int]$Matches[1])); $applied++ }
+                    }
+                    "traffic_density" {
+                        if ($v -match '^(\d+)%?$') { $script:prefs.trafficDensity = [Math]::Max(0, [Math]::Min(150, [int]$Matches[1])); $applied++ }
+                    }
+                    "texture_cache" {
+                        if ($v -eq "" -or $v -eq "default" -or $v -eq "auto") { $script:prefs.keptMipsMb = "auto"; $applied++ }
+                        elseif ($v -match '^(\d+)') { $script:prefs.keptMipsMb = $Matches[1]; $applied++ }
+                    }
+                    "mfg_unlocker" {
+                        $script:prefs.enableMfgUnlocker = ($v -in @("1", "on", "true"))
+                        $applied++
+                    }
+                    "perf_overlay" {
+                        $on = ($v -in @("1", "on", "true"))
+                        $script:prefs.perfOverlay = $on
+                        if ($chkOverlay) { $chkOverlay.Checked = $on }
+                        $applied++
+                    }
+                }
+            }
+            if ($applied -gt 0) {
+                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $script:prefs.perfOverlay $script:prefs.setHighPerfGpu
+            }
+        }
+    } catch {}
+    Remove-Item -LiteralPath $syncFile -Force -ErrorAction SilentlyContinue
+    return $applied
+}
+
+function Get-HardwareAutoProfile($GpuInfo) {
+    $isAmd = ($GpuInfo -and -not $GpuInfo.IsNvidia -and $GpuInfo.Name -match 'AMD|Radeon')
+    $vram = if ($GpuInfo) { [double]$GpuInfo.VramGb } else { 0.0 }
+    if ($isAmd -and $vram -gt 0 -and $vram -le 8.5) {
+        return [PSCustomObject]@{
+            Preset        = "maxfps"
+            Compact8GbAmd = $true
+            Note          = "Recommended for <=8 GB AMD GPU: Compact 1080p FSR Performance, Reduced RT, Texture Drop 1, Anti-Lag 2 OFF."
+        }
+    }
+    if ($vram -gt 0 -and $vram -lt 10.0) {
+        return [PSCustomObject]@{
+            Preset        = "maxfps"
+            Compact8GbAmd = $false
+            Note          = "Recommended for <=8 GB VRAM GPU: Max FPS (Series S) with Anti-Lag 2 OFF."
+        }
+    }
+    if ($vram -ge 16.0) {
+        return [PSCustomObject]@{
+            Preset        = "maxsettings"
+            Compact8GbAmd = $false
+            Note          = "Recommended for 16+ GB VRAM GPU: Max Settings (1440p->4K Full RT), Anti-Lag 2 OFF."
+        }
+    }
+    return [PSCustomObject]@{
+        Preset        = "seriesx"
+        Compact8GbAmd = $false
+        Note          = "Recommended balanced profile: Standard Series X, Anti-Lag 2 OFF."
+    }
+}
+
 function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipelines) {
     $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
     if (-not $toolExe) { return $false }
@@ -978,7 +1173,43 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     if ($cacheStore.FreeGb -ge 0) { $storageText += " ($($cacheStore.FreeGb) GB free)" }
     if ($gameStore) { $storageText += " | Game $($gameStore.Drive) $($gameStore.Kind)" }
 
+    $devMode = Get-WinDevModeStatus
+    $highPerfGpu = Get-HighPerfGpuStatus
+    $batPower = Get-BatteryPowerStatus
+    $hdrActive = $false
+    try {
+        $monKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\VideoSettings"
+        if (Test-Path -LiteralPath $monKey) {
+            $vProp = Get-ItemProperty -LiteralPath $monKey -ErrorAction SilentlyContinue
+            if ($vProp -and $vProp.EnableHDRForPlayback -eq 1) { $hdrActive = $true }
+        }
+    } catch {}
+
     $perfItems = @(
+        [PSCustomObject]@{
+            Name   = "Windows Developer Mode (BG Shaders)"
+            Status = $devMode.Status
+            Value  = $devMode.Value
+            Note   = $devMode.Note
+        },
+        [PSCustomObject]@{
+            Name   = "High-Performance GPU Preference"
+            Status = $highPerfGpu.Status
+            Value  = $highPerfGpu.Value
+            Note   = $highPerfGpu.Note
+        },
+        [PSCustomObject]@{
+            Name   = "Power Source (AC / Battery)"
+            Status = $batPower.Status
+            Value  = $batPower.Value
+            Note   = $batPower.Note
+        },
+        [PSCustomObject]@{
+            Name   = "HDR & Driver VSync Override"
+            Status = "INFO"
+            Value  = if ($hdrActive) { "Windows HDR detected (enable HDR10 in F10 > Display)" } else { "SDR active (keep driver VSync = Application Controlled)" }
+            Note   = "Forced driver VSync or frame caps can conflict with frame generation pacing; keep Anti-Lag 2 OFF for best stability."
+        },
         [PSCustomObject]@{
             Name   = "Resizable BAR / AMD SAM"
             Status = if ($rebarState -eq "ON") { "OK" } elseif ($rebarState -eq "OFF") { "TIP" } else { "INFO" }
@@ -1059,9 +1290,11 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         ($(if ($buildNum -ge 26100) { "[OK] GPU_UPLOAD" } elseif ($buildNum -ge 22621) { "[OK] IoRing" } else { "[Win10]" })),
         ($(if ($hasAvx512) { "[ON] AVX-512" } else { "${threads}T CPU" }))
     )
+    if (-not $devMode.Enabled) { $perfBadgeParts += "[TIP] DevMode Off" }
+    if ($batPower.OnBattery) { $perfBadgeParts += "[WARN] Battery" }
     if ($xmpSlow) { $perfBadgeParts += "[SLOW] XMP Off" }
     if ($powerSaver) { $perfBadgeParts += "[TIP] Power Saver" }
-    if ($conflicts.HasAny) { $perfBadgeParts += "[TIP] Overlay/Remapper" }
+    if ($conflicts.HasAny) { $perfBadgeParts += "[TIP] Overlay" }
     if (-not $shaderAudit.IsClean) { $perfBadgeParts += "[WARN] Foreign Shaders" }
 
     return [PSCustomObject]@{
@@ -1070,8 +1303,8 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         ReqFailed      = $reqFailed
         PerfTips       = $perfTips
         AllReqsOk      = ($reqFailed.Count -eq 0)
-        ReqSummary     = "REQ:   " + ($reqBadgeParts -join "   ")
-        PerfSummary    = "BOOST: " + ($perfBadgeParts -join "   ")
+        ReqSummary     = "REQ:   " + ($reqBadgeParts -join "  ")
+        PerfSummary    = "BOOST: " + ($perfBadgeParts -join "  ")
         RebarState     = $rebarState
         CpuIsaOk       = $cpuIsaOk
         MissingIsa     = $missingIsa
@@ -1079,6 +1312,9 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         Tdr            = $tdr
         Conflicts      = $conflicts
         ShaderAudit    = $shaderAudit
+        DevMode        = $devMode
+        HighPerfGpu    = $highPerfGpu
+        Battery        = $batPower
     }
 }
 
@@ -1258,6 +1494,111 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
     }
 }
 
+function Find-LocalDlssGames([string]$ExtraRoot = "") {
+    $roots = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($ExtraRoot) -and (Test-Path -LiteralPath $ExtraRoot -PathType Container)) {
+        $roots.Add((Normalize-FolderPath $ExtraRoot))
+    } else {
+        # Discover Steam libraries via Registry + libraryfolders.vdf
+        $steamCandidates = New-Object System.Collections.Generic.List[string]
+        foreach ($rk in @("HKCU:\Software\Valve\Steam", "HKLM:\SOFTWARE\WOW6432Node\Valve\Steam", "HKLM:\SOFTWARE\Valve\Steam")) {
+            try {
+                $p = (Get-ItemProperty -LiteralPath $rk -ErrorAction SilentlyContinue).SteamPath
+                if (-not $p) { $p = (Get-ItemProperty -LiteralPath $rk -ErrorAction SilentlyContinue).InstallPath }
+                if ($p) {
+                    $norm = Normalize-FolderPath ($p -replace '/', '\')
+                    if ((Test-Path -LiteralPath $norm -PathType Container) -and -not $steamCandidates.Contains($norm)) {
+                        $steamCandidates.Add($norm)
+                    }
+                }
+            } catch {}
+        }
+        foreach ($sp in $steamCandidates) {
+            $common = Join-Path $sp "steamapps\common"
+            if ((Test-Path -LiteralPath $common -PathType Container) -and -not $roots.Contains($common)) { $roots.Add($common) }
+            $vdf = Join-Path $sp "steamapps\libraryfolders.vdf"
+            if (Test-Path -LiteralPath $vdf -PathType Leaf) {
+                try {
+                    $raw = Get-Content -LiteralPath $vdf -Raw -ErrorAction SilentlyContinue
+                    foreach ($m in [regex]::Matches($raw, '"path"\s+"([^"]+)"')) {
+                        $lib = Normalize-FolderPath ($m.Groups[1].Value -replace '\\\\', '\')
+                        $libCommon = Join-Path $lib "steamapps\common"
+                        if ((Test-Path -LiteralPath $libCommon -PathType Container) -and -not $roots.Contains($libCommon)) {
+                            $roots.Add($libCommon)
+                        }
+                    }
+                } catch {}
+            }
+        }
+    }
+
+    $targets = @("nvngx_dlss.dll", "nvngx_dlssd.dll", "nvngx_dlssg.dll")
+    $bestByName = @{}
+    $maxDepth = 6
+    $maxDirsVisited = 3000
+    $visited = 0
+
+    foreach ($r in $roots) {
+        $queue = New-Object System.Collections.Queue
+        $queue.Enqueue(@($r, 0))
+        while ($queue.Count -gt 0 -and $visited -lt $maxDirsVisited) {
+            $item = $queue.Dequeue()
+            $curDir = [string]$item[0]
+            $depth = [int]$item[1]
+            $visited++
+            try {
+                $di = New-Object System.IO.DirectoryInfo($curDir)
+                if (($di.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                foreach ($t in $targets) {
+                    $fp = Join-Path $curDir $t
+                    if (Test-Path -LiteralPath $fp -PathType Leaf) {
+                        try {
+                            $fi = Get-Item -LiteralPath $fp -ErrorAction Stop
+                            if (($fi.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                            $sig = Get-AuthenticodeSignature -LiteralPath $fp -ErrorAction SilentlyContinue
+                            if ($sig -and $sig.Status -eq 'Valid' -and $sig.SignerCertificate -and $sig.SignerCertificate.Subject -match 'NVIDIA') {
+                                $fvi = $fi.VersionInfo
+                                $ver = try { [version]"$($fvi.FileMajorPart).$($fvi.FileMinorPart).$($fvi.FileBuildPart).$($fvi.FilePrivatePart)" } catch { [version]"0.0.0.0" }
+                                if (-not $bestByName.ContainsKey($t) -or $ver -gt $bestByName[$t].Version) {
+                                    $bestByName[$t] = [PSCustomObject]@{
+                                        Name    = $t
+                                        Path    = $fp
+                                        Version = $ver
+                                        VerText = $ver.ToString()
+                                        SizeMb  = [math]::Round($fi.Length / 1MB, 1)
+                                    }
+                                }
+                            }
+                        } catch {}
+                    }
+                }
+                if ($depth -lt $maxDepth) {
+                    foreach ($sub in $di.GetDirectories()) {
+                        if (($sub.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                            $queue.Enqueue(@($sub.FullName, ($depth + 1)))
+                        }
+                    }
+                }
+            } catch {}
+        }
+    }
+    return $bestByName
+}
+
+function Import-LocalDlssDlls($FoundMap) {
+    $copied = New-Object System.Collections.Generic.List[string]
+    if (-not $FoundMap -or $FoundMap.Count -eq 0) { return @() }
+    foreach ($k in $FoundMap.Keys) {
+        $entry = $FoundMap[$k]
+        $dst = Join-Path $binDir $entry.Name
+        try {
+            Copy-Item -LiteralPath $entry.Path -Destination $dst -Force -ErrorAction Stop
+            $copied.Add("$($entry.Name) (v$($entry.VerText))")
+        } catch {}
+    }
+    return $copied.ToArray()
+}
+
 function Invoke-DllDownload([string[]]$PackIds) {
     if (-not $PackIds -or $PackIds.Count -eq 0) { return $true }
     $packArg = ($PackIds -join ",")
@@ -1359,6 +1700,11 @@ function Start-SelectedGame(
     if ($p.fov -ge 45 -and $p.fov -le 120) { $argList += @("-Fov", "$($p.fov)") }
     if ($p.ultimateEdition) { $argList += "-UltimateEdition" }
     if ($p.enableMfgUnlocker) { $argList += "-EnableMfgUnlocker" }
+    if (-not [string]::IsNullOrWhiteSpace($p.savesDir) -and (Test-SafeDataDir $p.savesDir)) {
+        $argList += @("-SavesDir", "`"$($p.savesDir)`"")
+    }
+    if ($p.streamBudgetMb -gt 0) { $argList += @("-StreamBudgetMb", "$($p.streamBudgetMb)") }
+    if ($p.compact8GbAmd) { $argList += "-Compact8GbAmd" }
 
     if ($PassThru) {
         return (Start-Process -FilePath "powershell.exe" -ArgumentList ($argList -join " ") -WorkingDirectory $rootDir -PassThru)
@@ -1700,18 +2046,43 @@ $gpuText = $script:gpuInfo.Name
 if ($script:gpuInfo.VramGb -gt 0) { $gpuText += (" (" + $script:gpuInfo.VramGb + " GB VRAM)") }
 $lblSub = New-Object System.Windows.Forms.Label
 $lblSub.UseMnemonic = $false
-$lblSub.Text = "Launcher v$($script:launcherCfg.launcherVersion)  |  Repo: $($script:launcherCfg.gameRepo)  |  GPU: $gpuText"
+$lblSub.AutoEllipsis = $true
+$lblSub.Text = "Launcher v$($script:launcherCfg.launcherVersion)  |  GPU: $gpuText"
 $lblSub.Font = $fontSubHdr
 $lblSub.ForeColor = $colMuted
 $lblSub.Location = New-Object System.Drawing.Point(26, 36)
-$lblSub.Size = New-Object System.Drawing.Size(586, 18)
+$lblSub.Size = New-Object System.Drawing.Size(398, 18)
 $form.Controls.Add($lblSub)
+
+$btnSaves = New-Object System.Windows.Forms.Button
+$btnSaves.Text = "Saves..."
+$btnSaves.Font = $fontSmall
+$btnSaves.Location = New-Object System.Drawing.Point(434, 14)
+$btnSaves.Size = New-Object System.Drawing.Size(76, 30)
+$btnSaves.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnSaves.FlatAppearance.BorderColor = $colBorder
+$btnSaves.BackColor = $colBtnSec
+$btnSaves.ForeColor = $colText
+$btnSaves.Cursor = [System.Windows.Forms.Cursors]::Hand
+$form.Controls.Add($btnSaves)
+
+$btnFixLogs = New-Object System.Windows.Forms.Button
+$btnFixLogs.Text = "Fix / Logs..."
+$btnFixLogs.Font = $fontSmall
+$btnFixLogs.Location = New-Object System.Drawing.Point(516, 14)
+$btnFixLogs.Size = New-Object System.Drawing.Size(98, 30)
+$btnFixLogs.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnFixLogs.FlatAppearance.BorderColor = $colBorder
+$btnFixLogs.BackColor = $colBtnSec
+$btnFixLogs.ForeColor = $colText
+$btnFixLogs.Cursor = [System.Windows.Forms.Cursors]::Hand
+$form.Controls.Add($btnFixLogs)
 
 $btnLauncherUpd = New-Object System.Windows.Forms.Button
 $btnLauncherUpd.Text = "Launcher Update..."
 $btnLauncherUpd.Font = $fontSmall
-$btnLauncherUpd.Location = New-Object System.Drawing.Point(622, 14)
-$btnLauncherUpd.Size = New-Object System.Drawing.Size(134, 30)
+$btnLauncherUpd.Location = New-Object System.Drawing.Point(620, 14)
+$btnLauncherUpd.Size = New-Object System.Drawing.Size(136, 30)
 $btnLauncherUpd.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnLauncherUpd.FlatAppearance.BorderColor = $colBorder
 $btnLauncherUpd.BackColor = $colBtnSec
@@ -1738,6 +2109,7 @@ $pnlSys.Controls.Add($lblSysReq)
 
 $lblSysPerf = New-Object System.Windows.Forms.Label
 $lblSysPerf.UseMnemonic = $false
+$lblSysPerf.AutoEllipsis = $true
 $lblSysPerf.Location = New-Object System.Drawing.Point(14, 29)
 $lblSysPerf.Size = New-Object System.Drawing.Size(574, 18)
 $lblSysPerf.Font = $fontSmall
@@ -2285,7 +2657,7 @@ function Show-SystemCheckDialog {
     $sdlg.Text = "System Requirements & Performance Check"
     $sdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $sdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $sdlg.ClientSize = New-Object System.Drawing.Size(700, 620)
+    $sdlg.ClientSize = New-Object System.Drawing.Size(700, 660)
     $sdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $sdlg.MaximizeBox = $false
     $sdlg.MinimizeBox = $false
@@ -2474,6 +2846,31 @@ function Show-SystemCheckDialog {
     $btnRmForeign.Cursor = [System.Windows.Forms.Cursors]::Hand
     $sdlg.Controls.Add($btnRmForeign)
 
+    # Quick-Fix Action Row 2 (Windows Dev Mode, High-Perf GPU for both exes)
+    $btnDevModeFix = New-Object System.Windows.Forms.Button
+    $btnDevModeFix.Text = "Enable Dev Mode (Admin)"
+    $btnDevModeFix.Font = $fontSmall
+    $btnDevModeFix.Location = New-Object System.Drawing.Point(20, 566)
+    $btnDevModeFix.Size = New-Object System.Drawing.Size(222, 32)
+    $btnDevModeFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnDevModeFix.FlatAppearance.BorderColor = $colBorder
+    $btnDevModeFix.BackColor = $colBtnSec
+    $btnDevModeFix.ForeColor = $colText
+    $btnDevModeFix.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $sdlg.Controls.Add($btnDevModeFix)
+
+    $btnHighPerfFix = New-Object System.Windows.Forms.Button
+    $btnHighPerfFix.Text = "Fix High-Perf GPU (Both Exes)"
+    $btnHighPerfFix.Font = $fontSmall
+    $btnHighPerfFix.Location = New-Object System.Drawing.Point(250, 566)
+    $btnHighPerfFix.Size = New-Object System.Drawing.Size(212, 32)
+    $btnHighPerfFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnHighPerfFix.FlatAppearance.BorderColor = $colBorder
+    $btnHighPerfFix.BackColor = $colBtnSec
+    $btnHighPerfFix.ForeColor = $colText
+    $btnHighPerfFix.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $sdlg.Controls.Add($btnHighPerfFix)
+
     $syncToolButtons = {
         $pf = $script:sysAudit.Pagefile
         if ($pf -and $pf.NeedsFix) {
@@ -2501,12 +2898,39 @@ function Show-SystemCheckDialog {
         }
         $tdrNow = $script:sysAudit.Tdr
         $btnTdrReset.Enabled = ($tdrNow -and $tdrNow.IsCustom)
+
+        $dmNow = Get-WinDevModeStatus
+        if ($dmNow -and -not $dmNow.Enabled) {
+            $btnDevModeFix.Text = "Enable Dev Mode (Admin)"
+            $btnDevModeFix.Enabled = $true
+            $btnDevModeFix.BackColor = $colWarnBg
+            $btnDevModeFix.ForeColor = $colWarnFg
+            $btnDevModeFix.FlatAppearance.BorderColor = $colWarnFg
+        } else {
+            $btnDevModeFix.Text = "Windows Dev Mode: ON"
+            $btnDevModeFix.Enabled = $false
+            $btnDevModeFix.BackColor = $colBtnSec
+            $btnDevModeFix.ForeColor = $colOkFg
+            $btnDevModeFix.FlatAppearance.BorderColor = $colBorder
+        }
+        $hpNow = Get-HighPerfGpuStatus
+        if ($hpNow -and -not $hpNow.AllSet) {
+            $btnHighPerfFix.Text = "Fix High-Perf GPU (Both Exes)"
+            $btnHighPerfFix.BackColor = $colWarnBg
+            $btnHighPerfFix.ForeColor = $colWarnFg
+            $btnHighPerfFix.FlatAppearance.BorderColor = $colWarnFg
+        } else {
+            $btnHighPerfFix.Text = "High-Perf GPU: Both Exes OK"
+            $btnHighPerfFix.BackColor = $colBtnSec
+            $btnHighPerfFix.ForeColor = $colOkFg
+            $btnHighPerfFix.FlatAppearance.BorderColor = $colBorder
+        }
     }
 
     $btnSysRefresh = New-Object System.Windows.Forms.Button
     $btnSysRefresh.Text = "Check Again"
     $btnSysRefresh.Font = $fontBtn
-    $btnSysRefresh.Location = New-Object System.Drawing.Point(20, 572)
+    $btnSysRefresh.Location = New-Object System.Drawing.Point(20, 610)
     $btnSysRefresh.Size = New-Object System.Drawing.Size(116, 34)
     $btnSysRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnSysRefresh.FlatAppearance.BorderColor = $colBorder
@@ -2518,7 +2942,7 @@ function Show-SystemCheckDialog {
     $btnSysCopy = New-Object System.Windows.Forms.Button
     $btnSysCopy.Text = "Copy Report"
     $btnSysCopy.Font = $fontBtn
-    $btnSysCopy.Location = New-Object System.Drawing.Point(146, 572)
+    $btnSysCopy.Location = New-Object System.Drawing.Point(146, 610)
     $btnSysCopy.Size = New-Object System.Drawing.Size(116, 34)
     $btnSysCopy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnSysCopy.FlatAppearance.BorderColor = $colAccent
@@ -2530,7 +2954,7 @@ function Show-SystemCheckDialog {
     $btnSysClose = New-Object System.Windows.Forms.Button
     $btnSysClose.Text = "Close"
     $btnSysClose.Font = $fontBtn
-    $btnSysClose.Location = New-Object System.Drawing.Point(574, 572)
+    $btnSysClose.Location = New-Object System.Drawing.Point(574, 610)
     $btnSysClose.Size = New-Object System.Drawing.Size(106, 34)
     $btnSysClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnSysClose.FlatAppearance.BorderColor = $colBorder
@@ -2587,6 +3011,27 @@ function Show-SystemCheckDialog {
             & $populateAudit
             & $syncToolButtons
             [System.Windows.Forms.MessageBox]::Show($sdlg, "Removed $removed foreign shader file(s).", "Cleanup Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        }
+    })
+
+    $btnDevModeFix.Add_Click({
+        $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Enable Windows Developer Mode (requires Admin UAC)?`r`n`r`nRequired for D3D12 stable GPU clocks and shader debug/dev features.", "Enable Windows Developer Mode", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+            if (Invoke-EnableWinDevMode) {
+                Update-SystemBar -Reprobe
+                & $populateAudit
+                & $syncToolButtons
+                [System.Windows.Forms.MessageBox]::Show($sdlg, "Windows Developer Mode enabled!", "Dev Mode Enabled", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            }
+        }
+    })
+
+    $btnHighPerfFix.Add_Click({
+        if (Set-HighPerfGpuBothExes) {
+            Update-SystemBar -Reprobe
+            & $populateAudit
+            & $syncToolButtons
+            [System.Windows.Forms.MessageBox]::Show($sdlg, "Registered both bin\larp.exe and bin\larp-diag.exe as High Performance GPU in Windows Graphics Settings.", "High-Perf GPU Registered", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
         }
     })
 
@@ -2706,7 +3151,7 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $dlg.Text = if ($TriggeredByLaunch) { "Missing Required Runtime DLLs" } else { "Runtime DLLs Manager" }
     $dlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $dlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $dlg.ClientSize = New-Object System.Drawing.Size(650, 496)
+    $dlg.ClientSize = New-Object System.Drawing.Size(650, 540)
     $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $dlg.MaximizeBox = $false
     $dlg.MinimizeBox = $false
@@ -2831,10 +3276,39 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $btnDlMfg.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pnlMfgOpt.Controls.Add($btnDlMfg)
 
+    # Local DLSS Game Importer row (NVIDIA Authenticode verified, Steam libraryfolders.vdf + custom folder)
+    $pnlDlssImp = New-Object System.Windows.Forms.Panel
+    $pnlDlssImp.Location = New-Object System.Drawing.Point(20, 438)
+    $pnlDlssImp.Size = New-Object System.Drawing.Size(610, 40)
+    $pnlDlssImp.BackColor = $colCard
+    $pnlDlssImp.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $dlg.Controls.Add($pnlDlssImp)
+
+    $lblDlssImp = New-Object System.Windows.Forms.Label
+    $lblDlssImp.UseMnemonic = $false
+    $lblDlssImp.Text = "Have DLSS games installed? Import NVIDIA-signed nvngx_dlss/dlssd/dlssg locally:"
+    $lblDlssImp.Font = $fontSmall
+    $lblDlssImp.ForeColor = $colMuted
+    $lblDlssImp.Location = New-Object System.Drawing.Point(10, 11)
+    $lblDlssImp.Size = New-Object System.Drawing.Size(392, 18)
+    $pnlDlssImp.Controls.Add($lblDlssImp)
+
+    $btnImpLocalDlss = New-Object System.Windows.Forms.Button
+    $btnImpLocalDlss.Text = "Import from Installed Games..."
+    $btnImpLocalDlss.Font = $fontSmall
+    $btnImpLocalDlss.Location = New-Object System.Drawing.Point(406, 5)
+    $btnImpLocalDlss.Size = New-Object System.Drawing.Size(194, 28)
+    $btnImpLocalDlss.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnImpLocalDlss.FlatAppearance.BorderColor = $colAccent
+    $btnImpLocalDlss.BackColor = $colBtnBlue
+    $btnImpLocalDlss.ForeColor = $colText
+    $btnImpLocalDlss.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pnlDlssImp.Controls.Add($btnImpLocalDlss)
+
     $btnOpenBin = New-Object System.Windows.Forms.Button
     $btnOpenBin.Text = "Open bin\ Folder"
     $btnOpenBin.Font = $fontSmall
-    $btnOpenBin.Location = New-Object System.Drawing.Point(20, 444)
+    $btnOpenBin.Location = New-Object System.Drawing.Point(20, 490)
     $btnOpenBin.Size = New-Object System.Drawing.Size(124, 34)
     $btnOpenBin.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnOpenBin.FlatAppearance.BorderColor = $colBorder
@@ -2846,7 +3320,7 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $btnRecheck = New-Object System.Windows.Forms.Button
     $btnRecheck.Text = "Check Again"
     $btnRecheck.Font = $fontBtn
-    $btnRecheck.Location = New-Object System.Drawing.Point(154, 444)
+    $btnRecheck.Location = New-Object System.Drawing.Point(154, 490)
     $btnRecheck.Size = New-Object System.Drawing.Size(114, 34)
     $btnRecheck.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnRecheck.FlatAppearance.BorderColor = $colBorder
@@ -2858,7 +3332,7 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $btnDlNow = New-Object System.Windows.Forms.Button
     $btnDlNow.Text = "Download from Public Sources"
     $btnDlNow.Font = $fontBtn
-    $btnDlNow.Location = New-Object System.Drawing.Point(278, 444)
+    $btnDlNow.Location = New-Object System.Drawing.Point(278, 490)
     $btnDlNow.Size = New-Object System.Drawing.Size(236, 34)
     $btnDlNow.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnDlNow.FlatAppearance.BorderSize = 0
@@ -2870,7 +3344,7 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $btnClose = New-Object System.Windows.Forms.Button
     $btnClose.Text = "Close"
     $btnClose.Font = $fontSmall
-    $btnClose.Location = New-Object System.Drawing.Point(524, 444)
+    $btnClose.Location = New-Object System.Drawing.Point(524, 490)
     $btnClose.Size = New-Object System.Drawing.Size(106, 34)
     $btnClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnClose.FlatAppearance.BorderColor = $colBorder
@@ -2893,6 +3367,46 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
             if ($ok) {
                 [System.Windows.Forms.MessageBox]::Show($dlg, "MFGUnlocker.dll downloaded and SHA-256 verified into bin\mfg\.", "MFG-Unlocker Installed", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
             }
+        }
+    })
+
+    $btnImpLocalDlss.Add_Click({
+        $modeAns = [System.Windows.Forms.MessageBox]::Show(
+            $dlg,
+            "Scan installed Steam game libraries for newest NVIDIA Authenticode-signed DLSS DLLs (nvngx_dlss.dll, nvngx_dlssd.dll, nvngx_dlssg.dll)?`r`n`r`nYes = Auto-scan Steam libraries`r`nNo  = Pick a custom folder to scan`r`nCancel = Abort",
+            "Import DLSS DLLs from Local Games",
+            [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
+            [System.Windows.Forms.MessageBoxIcon]::Question
+        )
+        if ($modeAns -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
+        $customRoot = ""
+        if ($modeAns -eq [System.Windows.Forms.DialogResult]::No) {
+            $fbd = New-Object System.Windows.Forms.FolderBrowserDialog
+            $fbd.Description = "Select a game library folder to scan for NVIDIA-signed DLSS DLLs"
+            $fbd.ShowNewFolderButton = $false
+            if ($fbd.ShowDialog($dlg) -ne [System.Windows.Forms.DialogResult]::OK) { $fbd.Dispose(); return }
+            $customRoot = $fbd.SelectedPath
+            $fbd.Dispose()
+        }
+        $btnImpLocalDlss.Enabled = $false
+        $btnImpLocalDlss.Text = "Scanning..."
+        [System.Windows.Forms.Application]::DoEvents()
+        try {
+            $found = Find-LocalDlssGames -ExtraRoot $customRoot
+            if (-not $found -or $found.Count -eq 0) {
+                [System.Windows.Forms.MessageBox]::Show($dlg, "No valid NVIDIA-signed DLSS DLLs were found in the scanned location(s).", "None Found", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            } else {
+                $summary = ($found.Values | ForEach-Object { "  - $($_.Name)  v$($_.VerText)  ($($_.SizeMb) MB)`r`n    $($_.Path)" }) -join "`r`n"
+                $cf = [System.Windows.Forms.MessageBox]::Show($dlg, "Found NVIDIA-signed DLSS DLL(s):`r`n`r`n$summary`r`n`r`nCopy these into bin\ now?", "Confirm Local DLSS Import", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                if ($cf -eq [System.Windows.Forms.DialogResult]::Yes) {
+                    $copied = Import-LocalDlssDlls $found
+                    [void](& $refreshDialog)
+                    [System.Windows.Forms.MessageBox]::Show($dlg, "Imported into bin\:`r`n  - " + ($copied -join "`r`n  - "), "DLSS Import Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                }
+            }
+        } finally {
+            $btnImpLocalDlss.Enabled = $true
+            $btnImpLocalDlss.Text = "Import from Installed Games..."
         }
     })
 
@@ -3014,6 +3528,16 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$CaptureTo = "") {
     $rbGh.AutoSize = $true
     $pSrc.Controls.Add($rbGh)
 
+    $chkPrereleases = New-Object System.Windows.Forms.CheckBox
+    $chkPrereleases.UseMnemonic = $false
+    $chkPrereleases.Text = "Include Prereleases"
+    $chkPrereleases.Font = $fontSmall
+    $chkPrereleases.ForeColor = $colMuted
+    $chkPrereleases.Location = New-Object System.Drawing.Point(490, 9)
+    $chkPrereleases.AutoSize = $true
+    $chkPrereleases.Checked = [bool]$script:prefs.showPrereleases
+    $pSrc.Controls.Add($chkPrereleases)
+
     $rbLoc = New-Object System.Windows.Forms.RadioButton
     $rbLoc.UseMnemonic = $false
     $rbLoc.Text = "Local Release Folder:"
@@ -3123,10 +3647,23 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$CaptureTo = "") {
     $lblCurInstalled = New-Object System.Windows.Forms.Label
     $lblCurInstalled.UseMnemonic = $false
     $lblCurInstalled.Location = New-Object System.Drawing.Point(12, 6)
-    $lblCurInstalled.Size = New-Object System.Drawing.Size(636, 34)
+    $lblCurInstalled.Size = New-Object System.Drawing.Size(462, 34)
     $lblCurInstalled.Font = $fontSmall
     $lblCurInstalled.ForeColor = $colMuted
     $pCur.Controls.Add($lblCurInstalled)
+
+    $btnRollback = New-Object System.Windows.Forms.Button
+    $btnRollback.Text = "Rollback (None)"
+    $btnRollback.Font = $fontSmall
+    $btnRollback.Location = New-Object System.Drawing.Point(480, 8)
+    $btnRollback.Size = New-Object System.Drawing.Size(168, 30)
+    $btnRollback.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRollback.FlatAppearance.BorderColor = $colBorder
+    $btnRollback.BackColor = $colBtnSec
+    $btnRollback.ForeColor = $colMuted
+    $btnRollback.Enabled = $false
+    $btnRollback.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pCur.Controls.Add($btnRollback)
 
     # Action Buttons
     $btnInstNormal = New-Object System.Windows.Forms.Button
@@ -3196,6 +3733,19 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$CaptureTo = "") {
     $refreshCurInstalled = {
         $bs = Update-BuildStatus
         $lblCurInstalled.Text = "Currently Installed:`r`n  Normal: $($bs.NormalLabel)   |   Diagnostic: $($bs.DiagLabel)"
+        if ($bs.PrevReleaseTag) {
+            $btnRollback.Text = "Rollback to $($bs.PrevReleaseTag)"
+            $btnRollback.Enabled = $true
+            $btnRollback.BackColor = $colWarnBg
+            $btnRollback.ForeColor = $colWarnFg
+            $btnRollback.FlatAppearance.BorderColor = $colWarnFg
+        } else {
+            $btnRollback.Text = "Rollback (None)"
+            $btnRollback.Enabled = $false
+            $btnRollback.BackColor = $colBtnSec
+            $btnRollback.ForeColor = $colMuted
+            $btnRollback.FlatAppearance.BorderColor = $colBorder
+        }
     }
 
     $getActiveLocal = {
@@ -3293,10 +3843,15 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$CaptureTo = "") {
             $btnInstDiag.Enabled = $false
             return
         }
-        $dlgState.Releases = @($listRes.releases)
+        $rawReleases = @($listRes.releases)
+        $incPre = $chkPrereleases.Checked
+        $filtered = @($rawReleases | Where-Object { $incPre -or -not ($_.PSObject.Properties['isPrerelease'] -and $_.isPrerelease -eq $true) })
+        if ($filtered.Count -eq 0 -and $rawReleases.Count -gt 0) { $filtered = $rawReleases }
+        $dlgState.Releases = $filtered
         foreach ($r in $dlgState.Releases) {
             $dt = if ($r.updated -and $r.updated.Length -ge 10) { $r.updated.Substring(0, 10) } else { "" }
-            $disp = if ($dt) { "$($r.tag)  ($dt)" } else { "$($r.tag)" }
+            $preTag = if ($r.PSObject.Properties['isPrerelease'] -and $r.isPrerelease -eq $true) { " [PRE]" } else { "" }
+            $disp = if ($dt) { "$($r.tag)$preTag  ($dt)" } else { "$($r.tag)$preTag" }
             [void]$cmbReleases.Items.Add($disp)
         }
         if ($cmbReleases.Items.Count -gt 0) {
@@ -3317,6 +3872,32 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$CaptureTo = "") {
     $cmbReleases.Add_SelectedIndexChanged({
         $t = & $getSelectedTag
         & $loadManifestForTag $t
+    })
+
+    $chkPrereleases.Add_CheckedChanged({
+        $script:prefs.showPrereleases = $chkPrereleases.Checked
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        & $loadReleaseList
+    })
+
+    $btnRollback.Add_Click({
+        $bs = Get-InstalledBuildState
+        if ([string]::IsNullOrWhiteSpace($bs.PrevReleaseTag)) { return }
+        $prevTag = $bs.PrevReleaseTag
+        $ans = [System.Windows.Forms.MessageBox]::Show($bdlg, "Rollback Normal build to previous version '$prevTag'?`r`n`r`nYour game folder, saves, shader cache, and DLLs will not be touched.", "Confirm 1-Click Rollback", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        $loc = & $getActiveLocal
+        $btnRollback.Enabled = $false
+        try {
+            $ok = Invoke-BuildInstallConsole -ChannelName "release" -TagName $prevTag -LocalSourceDir $loc
+            & $refreshCurInstalled
+            Update-NvidiaBadge
+            if ($ok) {
+                [System.Windows.Forms.MessageBox]::Show($bdlg, "Rolled back Normal build to $prevTag!", "Rollback Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            }
+        } finally {
+            & $refreshCurInstalled
+        }
     })
 
     $btnRefreshList.Add_Click({
@@ -4601,7 +5182,734 @@ function Show-AdvancedTuningDialog {
     $adlg.Dispose()
 }
 
-# Active game watcher timer (STA-safe auto-minimize & restore on game exit)
+function Show-SaveManagerDialog([string]$CaptureTo = "") {
+    $svdlg = New-Object System.Windows.Forms.Form
+    $svdlg.Text = "ButterCreme Save Manager & Backups"
+    $svdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $svdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $svdlg.ClientSize = New-Object System.Drawing.Size(700, 560)
+    $svdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $svdlg.MaximizeBox = $false
+    $svdlg.MinimizeBox = $false
+    $svdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $svdlg.BackColor = $colBg
+    $svdlg.ForeColor = $colText
+    Enable-DarkTitleBar $svdlg
+
+    $defaultSavesDir = Join-Path $rootDir "data\7952987A\saves"
+    $saveSetsRoot = Join-Path $rootDir "save-sets"
+    $backupsRoot = Join-Path $rootDir "backups"
+
+    $getActiveSavesDir = {
+        if ($script:prefs -and -not [string]::IsNullOrWhiteSpace($script:prefs.savesDir) -and (Test-SafeDataDir $script:prefs.savesDir)) {
+            return (Normalize-FolderPath $script:prefs.savesDir)
+        }
+        return $defaultSavesDir
+    }
+
+    $backupActiveSaves = {
+        $src = & $getActiveSavesDir
+        if (-not (Test-Path -LiteralPath $src -PathType Container)) { return "" }
+        $files = @(Get-ChildItem -LiteralPath $src -File -ErrorAction SilentlyContinue)
+        if ($files.Count -eq 0) { return "" }
+        $ts = Get-Date -Format "yyyyMMdd-HHmmss"
+        $dst = Join-Path $backupsRoot "saves-$ts"
+        New-Item -ItemType Directory -Path $dst -Force | Out-Null
+        Copy-Item -Path (Join-Path $src "*") -Destination $dst -Recurse -Force -ErrorAction SilentlyContinue
+        return $dst
+    }
+
+    $svTitle = New-Object System.Windows.Forms.Label
+    $svTitle.UseMnemonic = $false
+    $svTitle.Text = "Save Manager, Automatic Backups & Named Save Sets"
+    $svTitle.Font = $fontCardTit
+    $svTitle.ForeColor = $colText
+    $svTitle.Location = New-Object System.Drawing.Point(20, 12)
+    $svTitle.AutoSize = $true
+    $svdlg.Controls.Add($svTitle)
+
+    # Custom LARP_SAVES_DIR strip
+    $pDir = New-Object System.Windows.Forms.Panel
+    $pDir.Location = New-Object System.Drawing.Point(20, 42)
+    $pDir.Size = New-Object System.Drawing.Size(660, 62)
+    $pDir.BackColor = $colCard
+    $pDir.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $svdlg.Controls.Add($pDir)
+
+    $lblDirHdr = New-Object System.Windows.Forms.Label
+    $lblDirHdr.UseMnemonic = $false
+    $lblDirHdr.Text = "ACTIVE SAVES FOLDER (LARP_SAVES_DIR override optional):"
+    $lblDirHdr.Font = $fontCardTag
+    $lblDirHdr.ForeColor = $colAccent
+    $lblDirHdr.Location = New-Object System.Drawing.Point(12, 6)
+    $lblDirHdr.AutoSize = $true
+    $pDir.Controls.Add($lblDirHdr)
+
+    $txtSavesDir = New-Object System.Windows.Forms.TextBox
+    $txtSavesDir.Location = New-Object System.Drawing.Point(12, 27)
+    $txtSavesDir.Size = New-Object System.Drawing.Size(440, 24)
+    $txtSavesDir.ReadOnly = $true
+    $txtSavesDir.TabStop = $false
+    $txtSavesDir.Font = $fontSmall
+    $txtSavesDir.BackColor = $colInputBg
+    $txtSavesDir.ForeColor = $colText
+    $txtSavesDir.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pDir.Controls.Add($txtSavesDir)
+
+    $btnPickSaves = New-Object System.Windows.Forms.Button
+    $btnPickSaves.Text = "Change..."
+    $btnPickSaves.Font = $fontSmall
+    $btnPickSaves.Location = New-Object System.Drawing.Point(460, 26)
+    $btnPickSaves.Size = New-Object System.Drawing.Size(92, 25)
+    $btnPickSaves.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnPickSaves.FlatAppearance.BorderColor = $colBorder
+    $btnPickSaves.BackColor = $colBtnSec
+    $btnPickSaves.ForeColor = $colText
+    $btnPickSaves.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pDir.Controls.Add($btnPickSaves)
+
+    $btnResetSaves = New-Object System.Windows.Forms.Button
+    $btnResetSaves.Text = "Default"
+    $btnResetSaves.Font = $fontSmall
+    $btnResetSaves.Location = New-Object System.Drawing.Point(560, 26)
+    $btnResetSaves.Size = New-Object System.Drawing.Size(86, 25)
+    $btnResetSaves.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnResetSaves.FlatAppearance.BorderColor = $colBorder
+    $btnResetSaves.BackColor = $colBtnSec
+    $btnResetSaves.ForeColor = $colText
+    $btnResetSaves.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pDir.Controls.Add($btnResetSaves)
+
+    # Current Saves List
+    $lblCurSv = New-Object System.Windows.Forms.Label
+    $lblCurSv.UseMnemonic = $false
+    $lblCurSv.Text = "CURRENT SAVE SLOTS / FILES:"
+    $lblCurSv.Font = $fontCardTag
+    $lblCurSv.ForeColor = $colAccent
+    $lblCurSv.Location = New-Object System.Drawing.Point(20, 114)
+    $lblCurSv.AutoSize = $true
+    $svdlg.Controls.Add($lblCurSv)
+
+    $lstCurSaves = New-Object System.Windows.Forms.ListBox
+    $lstCurSaves.Location = New-Object System.Drawing.Point(20, 134)
+    $lstCurSaves.Size = New-Object System.Drawing.Size(660, 148)
+    $lstCurSaves.Font = New-Object System.Drawing.Font("Consolas", 9)
+    $lstCurSaves.BackColor = $colInputBg
+    $lstCurSaves.ForeColor = $colText
+    $lstCurSaves.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $svdlg.Controls.Add($lstCurSaves)
+
+    # Named Save Sets & Backups
+    $lblSets = New-Object System.Windows.Forms.Label
+    $lblSets.UseMnemonic = $false
+    $lblSets.Text = "NAMED SAVE SETS (save-sets\) & AUTOMATIC BACKUPS (backups\):"
+    $lblSets.Font = $fontCardTag
+    $lblSets.ForeColor = $colAccent
+    $lblSets.Location = New-Object System.Drawing.Point(20, 292)
+    $lblSets.AutoSize = $true
+    $svdlg.Controls.Add($lblSets)
+
+    $lstSets = New-Object System.Windows.Forms.ListBox
+    $lstSets.Location = New-Object System.Drawing.Point(20, 312)
+    $lstSets.Size = New-Object System.Drawing.Size(660, 132)
+    $lstSets.Font = New-Object System.Drawing.Font("Consolas", 9)
+    $lstSets.BackColor = $colInputBg
+    $lstSets.ForeColor = $colText
+    $lstSets.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $svdlg.Controls.Add($lstSets)
+
+    $lblSetName = New-Object System.Windows.Forms.Label
+    $lblSetName.UseMnemonic = $false
+    $lblSetName.Text = "New Set Name:"
+    $lblSetName.Font = $fontSmall
+    $lblSetName.ForeColor = $colMuted
+    $lblSetName.Location = New-Object System.Drawing.Point(20, 456)
+    $lblSetName.AutoSize = $true
+    $svdlg.Controls.Add($lblSetName)
+
+    $txtSetName = New-Object System.Windows.Forms.TextBox
+    $txtSetName.Location = New-Object System.Drawing.Point(116, 453)
+    $txtSetName.Size = New-Object System.Drawing.Size(210, 24)
+    $txtSetName.Font = $fontSmall
+    $txtSetName.BackColor = $colInputBg
+    $txtSetName.ForeColor = $colText
+    $txtSetName.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $txtSetName.Text = "save-set-" + (Get-Date -Format "yyyyMMdd")
+    $svdlg.Controls.Add($txtSetName)
+
+    $btnSaveSet = New-Object System.Windows.Forms.Button
+    $btnSaveSet.Text = "Save Current as Set"
+    $btnSaveSet.Font = $fontSmall
+    $btnSaveSet.Location = New-Object System.Drawing.Point(334, 451)
+    $btnSaveSet.Size = New-Object System.Drawing.Size(148, 28)
+    $btnSaveSet.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnSaveSet.FlatAppearance.BorderColor = $colAccent
+    $btnSaveSet.BackColor = $colBtnBlue
+    $btnSaveSet.ForeColor = $colText
+    $btnSaveSet.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $svdlg.Controls.Add($btnSaveSet)
+
+    $btnRestoreSet = New-Object System.Windows.Forms.Button
+    $btnRestoreSet.Text = "Restore Selected (Auto-Backup)"
+    $btnRestoreSet.Font = $fontSmall
+    $btnRestoreSet.Location = New-Object System.Drawing.Point(490, 451)
+    $btnRestoreSet.Size = New-Object System.Drawing.Size(190, 28)
+    $btnRestoreSet.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRestoreSet.FlatAppearance.BorderColor = $colWarnFg
+    $btnRestoreSet.BackColor = $colWarnBg
+    $btnRestoreSet.ForeColor = $colWarnFg
+    $btnRestoreSet.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $svdlg.Controls.Add($btnRestoreSet)
+
+    $btnBackupNow = New-Object System.Windows.Forms.Button
+    $btnBackupNow.Text = "Backup Now"
+    $btnBackupNow.Font = $fontBtn
+    $btnBackupNow.Location = New-Object System.Drawing.Point(20, 504)
+    $btnBackupNow.Size = New-Object System.Drawing.Size(128, 34)
+    $btnBackupNow.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnBackupNow.FlatAppearance.BorderColor = $colBorder
+    $btnBackupNow.BackColor = $colBtnSec
+    $btnBackupNow.ForeColor = $colText
+    $btnBackupNow.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $svdlg.Controls.Add($btnBackupNow)
+
+    $btnOpenSavesDir = New-Object System.Windows.Forms.Button
+    $btnOpenSavesDir.Text = "Open Saves Folder"
+    $btnOpenSavesDir.Font = $fontSmall
+    $btnOpenSavesDir.Location = New-Object System.Drawing.Point(158, 504)
+    $btnOpenSavesDir.Size = New-Object System.Drawing.Size(142, 34)
+    $btnOpenSavesDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnOpenSavesDir.FlatAppearance.BorderColor = $colBorder
+    $btnOpenSavesDir.BackColor = $colBtnSec
+    $btnOpenSavesDir.ForeColor = $colText
+    $btnOpenSavesDir.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $svdlg.Controls.Add($btnOpenSavesDir)
+
+    $btnSvClose = New-Object System.Windows.Forms.Button
+    $btnSvClose.Text = "Close"
+    $btnSvClose.Font = $fontBtn
+    $btnSvClose.Location = New-Object System.Drawing.Point(574, 504)
+    $btnSvClose.Size = New-Object System.Drawing.Size(106, 34)
+    $btnSvClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnSvClose.FlatAppearance.BorderColor = $colBorder
+    $btnSvClose.BackColor = $colBtnSec
+    $btnSvClose.ForeColor = $colText
+    $btnSvClose.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $svdlg.Controls.Add($btnSvClose)
+
+    $setEntries = New-Object System.Collections.Generic.List[object]
+    $refreshSavesUi = {
+        $activeDir = & $getActiveSavesDir
+        $txtSavesDir.Text = $activeDir
+        $lstCurSaves.Items.Clear()
+        if (Test-Path -LiteralPath $activeDir -PathType Container) {
+            $files = @(Get-ChildItem -LiteralPath $activeDir -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
+            if ($files.Count -eq 0) {
+                [void]$lstCurSaves.Items.Add("(No save files found in active saves folder yet)")
+            } else {
+                foreach ($f in $files) {
+                    $hdr = ""
+                    try {
+                        $fs = [System.IO.File]::OpenRead($f.FullName)
+                        try {
+                            $buf = New-Object byte[] 16
+                            $n = $fs.Read($buf, 0, 16)
+                            if ($n -ge 4) {
+                                $tag = [System.Text.Encoding]::ASCII.GetString($buf, 0, 4) -replace '[^\x20-\x7E]', '.'
+                                $hdr = " [$tag]"
+                            }
+                        } finally { $fs.Dispose() }
+                    } catch {}
+                    $kb = [math]::Round($f.Length / 1KB, 1)
+                    [void]$lstCurSaves.Items.Add(("{0,-34} {1,8} KB   {2}{3}" -f $f.Name, $kb, $f.LastWriteTime.ToString("yyyy-MM-dd HH:mm"), $hdr))
+                }
+            }
+        } else {
+            [void]$lstCurSaves.Items.Add("(Saves folder does not exist yet - will be created when the game saves)")
+        }
+
+        $lstSets.Items.Clear()
+        $setEntries.Clear()
+        foreach ($pair in @(@("SET", $saveSetsRoot), @("BACKUP", $backupsRoot))) {
+            $kind = $pair[0]; $base = $pair[1]
+            if (Test-Path -LiteralPath $base -PathType Container) {
+                foreach ($d in (Get-ChildItem -LiteralPath $base -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)) {
+                    $cnt = @(Get-ChildItem -LiteralPath $d.FullName -File -Recurse -ErrorAction SilentlyContinue).Count
+                    $setEntries.Add([PSCustomObject]@{ Kind = $kind; Name = $d.Name; Path = $d.FullName; Files = $cnt })
+                    [void]$lstSets.Items.Add(("[{0,-6}] {1,-32} ({2} file(s), {3})" -f $kind, $d.Name, $cnt, $d.LastWriteTime.ToString("yyyy-MM-dd HH:mm")))
+                }
+            }
+        }
+        if ($lstSets.Items.Count -eq 0) {
+            [void]$lstSets.Items.Add("(No named save sets or backups yet - click 'Backup Now' or 'Save Current as Set')")
+        }
+    }
+
+    $btnPickSaves.Add_Click({
+        $fbd = New-Object System.Windows.Forms.FolderBrowserDialog
+        $fbd.Description = "Select custom saves folder (LARP_SAVES_DIR)"
+        $fbd.ShowNewFolderButton = $true
+        $cur = & $getActiveSavesDir
+        if (Test-Path -LiteralPath $cur -PathType Container) { $fbd.SelectedPath = $cur }
+        if ($fbd.ShowDialog($svdlg) -eq [System.Windows.Forms.DialogResult]::OK) {
+            $cand = Normalize-FolderPath $fbd.SelectedPath
+            if (-not (Test-SafeDataDir $cand)) {
+                [System.Windows.Forms.MessageBox]::Show($svdlg, "Refused unsafe system/root folder: $cand`r`nPick a dedicated user folder instead.", "Unsafe Folder", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            } else {
+                $script:prefs.savesDir = $cand
+                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                & $refreshSavesUi
+            }
+        }
+        $fbd.Dispose()
+    })
+
+    $btnResetSaves.Add_Click({
+        $script:prefs.savesDir = ""
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        & $refreshSavesUi
+    })
+
+    $btnBackupNow.Add_Click({
+        $bk = & $backupActiveSaves
+        if ($bk) {
+            & $refreshSavesUi
+            [System.Windows.Forms.MessageBox]::Show($svdlg, "Saved automatic backup to:`r`n$bk", "Backup Created", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        } else {
+            [System.Windows.Forms.MessageBox]::Show($svdlg, "Active saves folder has no files to back up.", "Nothing to Back Up", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        }
+    })
+
+    $btnSaveSet.Add_Click({
+        $rawName = $txtSetName.Text.Trim()
+        $cleanName = ($rawName -replace '[^A-Za-z0-9_\- ]', '').Trim()
+        if ([string]::IsNullOrWhiteSpace($cleanName)) {
+            [System.Windows.Forms.MessageBox]::Show($svdlg, "Enter a valid name for the save set (letters, digits, dashes, underscores).", "Invalid Name", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        $src = & $getActiveSavesDir
+        if (-not (Test-Path -LiteralPath $src -PathType Container) -or @(Get-ChildItem -LiteralPath $src -File -ErrorAction SilentlyContinue).Count -eq 0) {
+            [System.Windows.Forms.MessageBox]::Show($svdlg, "No files in active saves folder to snapshot.", "No Saves", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            return
+        }
+        $dst = Join-Path $saveSetsRoot $cleanName
+        New-Item -ItemType Directory -Path $dst -Force | Out-Null
+        Copy-Item -Path (Join-Path $src "*") -Destination $dst -Recurse -Force -ErrorAction SilentlyContinue
+        & $refreshSavesUi
+        [System.Windows.Forms.MessageBox]::Show($svdlg, "Saved snapshot '$cleanName' into save-sets\.", "Save Set Created", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+    })
+
+    $btnRestoreSet.Add_Click({
+        if (Test-LarpProcessRunning) {
+            [System.Windows.Forms.MessageBox]::Show($svdlg, "Close running larp.exe before restoring saves.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        $idx = $lstSets.SelectedIndex
+        if ($idx -lt 0 -or $idx -ge $setEntries.Count) {
+            [System.Windows.Forms.MessageBox]::Show($svdlg, "Select a save set or backup from the list first.", "Nothing Selected", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            return
+        }
+        $chosen = $setEntries[$idx]
+        $ans = [System.Windows.Forms.MessageBox]::Show($svdlg, "Restore '$($chosen.Name)' ($($chosen.Files) file(s)) into your active saves folder?`r`n`r`nYour current saves will be backed up automatically to backups\saves-<timestamp> first.", "Confirm Save Restore", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        $bk = & $backupActiveSaves
+        $dst = & $getActiveSavesDir
+        New-Item -ItemType Directory -Path $dst -Force | Out-Null
+        Copy-Item -Path (Join-Path $chosen.Path "*") -Destination $dst -Recurse -Force -ErrorAction SilentlyContinue
+        & $refreshSavesUi
+        $bkNote = if ($bk) { "`r`nPrevious saves backed up to: $bk" } else { "" }
+        [System.Windows.Forms.MessageBox]::Show($svdlg, "Restored '$($chosen.Name)' successfully!$bkNote", "Restore Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+    })
+
+    $btnOpenSavesDir.Add_Click({
+        $d = & $getActiveSavesDir
+        New-Item -ItemType Directory -Path $d -Force | Out-Null
+        Start-Process explorer.exe -ArgumentList "`"$d`""
+    })
+    $btnSvClose.Add_Click({ $svdlg.Close() })
+
+    & $refreshSavesUi
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $svdlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($svdlg.Width, $svdlg.Height)
+            $svdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $svdlg.Width, $svdlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $svdlg.Close()
+        })
+    }
+    [void]$svdlg.ShowDialog($form)
+    $svdlg.Dispose()
+}
+
+function Show-FixProblemsDialog([string]$CaptureTo = "") {
+    $fdlg = New-Object System.Windows.Forms.Form
+    $fdlg.Text = "ButterCreme Fix Problems Wizard & Live Logs"
+    $fdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $fdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $fdlg.ClientSize = New-Object System.Drawing.Size(720, 580)
+    $fdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $fdlg.MaximizeBox = $false
+    $fdlg.MinimizeBox = $false
+    $fdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $fdlg.BackColor = $colBg
+    $fdlg.ForeColor = $colText
+    Enable-DarkTitleBar $fdlg
+
+    # Custom dark-themed tab header bar
+    $btnTabFix = New-Object System.Windows.Forms.Button
+    $btnTabFix.Text = "Fix Problems (Symptoms)"
+    $btnTabFix.Font = $fontBtn
+    $btnTabFix.Location = New-Object System.Drawing.Point(20, 14)
+    $btnTabFix.Size = New-Object System.Drawing.Size(210, 32)
+    $btnTabFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnTabFix.FlatAppearance.BorderColor = $colAccent
+    $btnTabFix.BackColor = $colBtnBlue
+    $btnTabFix.ForeColor = [System.Drawing.Color]::White
+    $btnTabFix.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $fdlg.Controls.Add($btnTabFix)
+
+    $btnTabLogs = New-Object System.Windows.Forms.Button
+    $btnTabLogs.Text = "Live Console / Logs"
+    $btnTabLogs.Font = $fontBtn
+    $btnTabLogs.Location = New-Object System.Drawing.Point(238, 14)
+    $btnTabLogs.Size = New-Object System.Drawing.Size(190, 32)
+    $btnTabLogs.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnTabLogs.FlatAppearance.BorderColor = $colBorder
+    $btnTabLogs.BackColor = $colBtnSec
+    $btnTabLogs.ForeColor = $colText
+    $btnTabLogs.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $fdlg.Controls.Add($btnTabLogs)
+
+    # Panel 1: Symptom Wizard
+    $pFix = New-Object System.Windows.Forms.Panel
+    $pFix.Location = New-Object System.Drawing.Point(20, 56)
+    $pFix.Size = New-Object System.Drawing.Size(680, 464)
+    $pFix.BackColor = $colBg
+    $fdlg.Controls.Add($pFix)
+
+    $symptoms = @(
+        @{ Title = "Crashes after loading / GPU Device Removed (0x887A0005)"; Desc = "Raise NVIDIA Shader Heap + Isolated Unlimited DXCache (or raise Windows TDR to 10s)."; Btn = "Fix GPU Heap / TDR"; Action = "gpu_heap" },
+        @{ Title = "Out of memory / Paging file too small (Error 1455)"; Desc = "Set Windows Pagefile on $($env:SystemDrive) to System Managed (requires Admin UAC + reboot)."; Btn = "Fix Pagefile (Admin)"; Action = "pagefile" },
+        @{ Title = "Black screen / Wrong GPU / Integrated graphics active"; Desc = "Register both larp.exe & larp-diag.exe as High-Perf GPU and enable Windows Dev Mode."; Btn = "Fix GPU + Dev Mode"; Action = "highperf_dev" },
+        @{ Title = "Visual glitches / Broken shadows / Stale shader cache"; Desc = "Remove unrecognized foreign shaders in bin\shader-replace\ or re-warm shaders offline."; Btn = "Audit & Clean Shaders"; Action = "clean_shaders" },
+        @{ Title = "Won't start / Missing DLLs / Crash during boot"; Desc = "Verify required SDK DLLs (D3D12 Agility, DXC, DLSS/FSR) or launch Safe Mode."; Btn = "Check Runtime DLLs"; Action = "dlls" }
+    )
+    $sy = 4
+    foreach ($sym in $symptoms) {
+        $card = New-Object System.Windows.Forms.Panel
+        $card.Location = New-Object System.Drawing.Point(0, $sy)
+        $card.Size = New-Object System.Drawing.Size(680, 82)
+        $card.BackColor = $colCard
+        $card.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+
+        $lt = New-Object System.Windows.Forms.Label
+        $lt.UseMnemonic = $false
+        $lt.Text = $sym.Title
+        $lt.Font = $fontBtn
+        $lt.ForeColor = $colText
+        $lt.Location = New-Object System.Drawing.Point(12, 10)
+        $lt.Size = New-Object System.Drawing.Size(478, 22)
+        $card.Controls.Add($lt)
+
+        $ld = New-Object System.Windows.Forms.Label
+        $ld.UseMnemonic = $false
+        $ld.Text = $sym.Desc
+        $ld.Font = $fontSmall
+        $ld.ForeColor = $colMuted
+        $ld.Location = New-Object System.Drawing.Point(12, 34)
+        $ld.Size = New-Object System.Drawing.Size(478, 38)
+        $card.Controls.Add($ld)
+
+        $ba = New-Object System.Windows.Forms.Button
+        $ba.UseMnemonic = $false
+        $ba.Text = $sym.Btn
+        $ba.Font = $fontSmall
+        $ba.Tag = $sym.Action
+        $ba.Location = New-Object System.Drawing.Point(500, 24)
+        $ba.Size = New-Object System.Drawing.Size(166, 32)
+        $ba.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $ba.FlatAppearance.BorderColor = $colAccent
+        $ba.BackColor = $colBtnBlue
+        $ba.ForeColor = $colText
+        $ba.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $ba.Add_Click({
+            param($s, $e)
+            switch ([string]$s.Tag) {
+                "gpu_heap" {
+                    if ($script:gpuInfo.IsNvidia) {
+                        $rec = $script:gpuInfo.RecHeapMb
+                        if ([System.Windows.Forms.MessageBox]::Show($fdlg, "Apply NVIDIA Shader Heap ($rec MiB) + Isolated DXCache (Admin UAC)?", "Fix GPU Heap", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question) -eq [System.Windows.Forms.DialogResult]::Yes) {
+                            [void](Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache)
+                            Update-NvidiaBadge; Update-SystemBar -Reprobe
+                        }
+                    } else {
+                        if ([System.Windows.Forms.MessageBox]::Show($fdlg, "Raise Windows GPU TDR timeout to 10s+ (Admin UAC + reboot)?", "Raise TDR", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question) -eq [System.Windows.Forms.DialogResult]::Yes) {
+                            [void](Invoke-TdrAction -Mode "raise")
+                            Update-SystemBar -Reprobe
+                        }
+                    }
+                }
+                "pagefile" {
+                    if ([System.Windows.Forms.MessageBox]::Show($fdlg, "Set Windows Pagefile to System Managed (Admin UAC + reboot)?", "Fix Pagefile", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question) -eq [System.Windows.Forms.DialogResult]::Yes) {
+                        if (Invoke-SetPagefileSystemManaged) {
+                            Update-SystemBar -Reprobe
+                            [System.Windows.Forms.MessageBox]::Show($fdlg, "Pagefile updated. Reboot Windows to apply.", "Done", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                        }
+                    }
+                }
+                "highperf_dev" {
+                    [void](Set-HighPerfGpuBothExes)
+                    $dm = Get-WinDevModeStatus
+                    if ($dm -and -not $dm.Enabled) {
+                        if ([System.Windows.Forms.MessageBox]::Show($fdlg, "High-Perf GPU registered for both exes.`r`n`r`nAlso enable Windows Developer Mode (Admin UAC)?", "Enable Dev Mode", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question) -eq [System.Windows.Forms.DialogResult]::Yes) {
+                            [void](Invoke-EnableWinDevMode)
+                        }
+                    } else {
+                        [System.Windows.Forms.MessageBox]::Show($fdlg, "Both larp.exe and larp-diag.exe registered for High-Perf GPU. Dev Mode is already ON.", "Done", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                    }
+                    Update-SystemBar -Reprobe
+                }
+                "clean_shaders" {
+                    $sa = Test-ShaderReplaceAudit
+                    if (-not $sa.IsClean) {
+                        if ([System.Windows.Forms.MessageBox]::Show($fdlg, "Found $($sa.ForeignCount) unrecognized foreign file(s) in bin\shader-replace\. Remove them?", "Foreign Shaders Found", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning) -eq [System.Windows.Forms.DialogResult]::Yes) {
+                            foreach ($fp in $sa.ForeignFiles) { try { Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue } catch {} }
+                            Update-SystemBar -Reprobe
+                            [System.Windows.Forms.MessageBox]::Show($fdlg, "Foreign shaders removed.", "Done", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                        }
+                    } else {
+                        [System.Windows.Forms.MessageBox]::Show($fdlg, "bin\shader-replace\ is clean (0 foreign files). You can run 'Pre-Compile...' on the main window to re-warm shaders.", "Shaders Clean", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                    }
+                }
+                "dlls" { [void](Show-RuntimeDllsDialog) }
+            }
+        })
+        $card.Controls.Add($ba)
+        $pFix.Controls.Add($card)
+        $sy += 90
+    }
+
+    # Panel 2: Live Console / Logs Viewer
+    $pLogs = New-Object System.Windows.Forms.Panel
+    $pLogs.Location = New-Object System.Drawing.Point(20, 56)
+    $pLogs.Size = New-Object System.Drawing.Size(680, 464)
+    $pLogs.BackColor = $colBg
+    $pLogs.Visible = $false
+    $fdlg.Controls.Add($pLogs)
+
+    $lblLogPath = New-Object System.Windows.Forms.Label
+    $lblLogPath.UseMnemonic = $false
+    $lblLogPath.Text = "Latest log file: (scanning...)"
+    $lblLogPath.Font = $fontSmall
+    $lblLogPath.ForeColor = $colMuted
+    $lblLogPath.Location = New-Object System.Drawing.Point(0, 4)
+    $lblLogPath.Size = New-Object System.Drawing.Size(510, 20)
+    $pLogs.Controls.Add($lblLogPath)
+
+    $chkAutoTail = New-Object System.Windows.Forms.CheckBox
+    $chkAutoTail.UseMnemonic = $false
+    $chkAutoTail.Text = "Auto-Refresh (2s)"
+    $chkAutoTail.Font = $fontSmall
+    $chkAutoTail.ForeColor = $colText
+    $chkAutoTail.Location = New-Object System.Drawing.Point(520, 3)
+    $chkAutoTail.AutoSize = $true
+    $chkAutoTail.Checked = $true
+    $pLogs.Controls.Add($chkAutoTail)
+
+    $txtLogTail = New-Object System.Windows.Forms.TextBox
+    $txtLogTail.Location = New-Object System.Drawing.Point(0, 28)
+    $txtLogTail.Size = New-Object System.Drawing.Size(680, 392)
+    $txtLogTail.Multiline = $true
+    $txtLogTail.ReadOnly = $true
+    $txtLogTail.WordWrap = $false
+    $txtLogTail.ScrollBars = [System.Windows.Forms.ScrollBars]::Both
+    $txtLogTail.Font = New-Object System.Drawing.Font("Consolas", 8.5)
+    $txtLogTail.BackColor = $colInputBg
+    $txtLogTail.ForeColor = $colText
+    $txtLogTail.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pLogs.Controls.Add($txtLogTail)
+
+    $btnLogRefresh = New-Object System.Windows.Forms.Button
+    $btnLogRefresh.Text = "Refresh Now"
+    $btnLogRefresh.Font = $fontSmall
+    $btnLogRefresh.Location = New-Object System.Drawing.Point(0, 428)
+    $btnLogRefresh.Size = New-Object System.Drawing.Size(112, 30)
+    $btnLogRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnLogRefresh.FlatAppearance.BorderColor = $colBorder
+    $btnLogRefresh.BackColor = $colBtnSec
+    $btnLogRefresh.ForeColor = $colText
+    $pLogs.Controls.Add($btnLogRefresh)
+
+    $btnLogCopy = New-Object System.Windows.Forms.Button
+    $btnLogCopy.Text = "Copy Log Tail"
+    $btnLogCopy.Font = $fontSmall
+    $btnLogCopy.Location = New-Object System.Drawing.Point(120, 428)
+    $btnLogCopy.Size = New-Object System.Drawing.Size(116, 30)
+    $btnLogCopy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnLogCopy.FlatAppearance.BorderColor = $colAccent
+    $btnLogCopy.BackColor = $colBtnBlue
+    $btnLogCopy.ForeColor = $colText
+    $pLogs.Controls.Add($btnLogCopy)
+
+    $btnLogOpenDir = New-Object System.Windows.Forms.Button
+    $btnLogOpenDir.Text = "Open Logs Folder"
+    $btnLogOpenDir.Font = $fontSmall
+    $btnLogOpenDir.Location = New-Object System.Drawing.Point(244, 428)
+    $btnLogOpenDir.Size = New-Object System.Drawing.Size(134, 30)
+    $btnLogOpenDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnLogOpenDir.FlatAppearance.BorderColor = $colBorder
+    $btnLogOpenDir.BackColor = $colBtnSec
+    $btnLogOpenDir.ForeColor = $colText
+    $pLogs.Controls.Add($btnLogOpenDir)
+
+    $loadLatestLog = {
+        $searchDirs = @($rootDir, $binDir, (Join-Path $rootDir "logs"), (Join-Path $rootDir "data\7952987A"))
+        $cands = New-Object System.Collections.Generic.List[object]
+        foreach ($sd in $searchDirs) {
+            if (Test-Path -LiteralPath $sd -PathType Container) {
+                foreach ($f in (Get-ChildItem -LiteralPath $sd -Filter "*.log" -File -ErrorAction SilentlyContinue)) {
+                    $cands.Add($f)
+                }
+            }
+        }
+        $latest = $cands | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if (-not $latest) {
+            $lblLogPath.Text = "No .log files found yet in launcher/bin/logs directories."
+            $txtLogTail.Text = "Launch the game or run a diagnostic capture to generate runtime logs."
+            return
+        }
+        $lblLogPath.Text = "Log: $($latest.FullName)  ($([math]::Round($latest.Length / 1KB, 1)) KB)"
+        try {
+            $lines = @(Get-Content -LiteralPath $latest.FullName -Tail 140 -ErrorAction Stop)
+            $txtLogTail.Text = ($lines -join "`r`n")
+            $txtLogTail.SelectionStart = $txtLogTail.Text.Length
+            $txtLogTail.ScrollToCaret()
+        } catch {
+            $txtLogTail.Text = "Could not read log: $($_.Exception.Message)"
+        }
+    }
+
+    $logTimer = New-Object System.Windows.Forms.Timer
+    $logTimer.Interval = 2000
+    $logTimer.Add_Tick({
+        if ($pLogs.Visible -and $chkAutoTail.Checked) { & $loadLatestLog }
+    })
+
+    $btnTabFix.Add_Click({
+        $pFix.Visible = $true; $pLogs.Visible = $false
+        $btnTabFix.BackColor = $colBtnBlue; $btnTabFix.ForeColor = [System.Drawing.Color]::White; $btnTabFix.FlatAppearance.BorderColor = $colAccent
+        $btnTabLogs.BackColor = $colBtnSec; $btnTabLogs.ForeColor = $colText; $btnTabLogs.FlatAppearance.BorderColor = $colBorder
+    })
+    $btnTabLogs.Add_Click({
+        $pFix.Visible = $false; $pLogs.Visible = $true
+        $btnTabLogs.BackColor = $colBtnBlue; $btnTabLogs.ForeColor = [System.Drawing.Color]::White; $btnTabLogs.FlatAppearance.BorderColor = $colAccent
+        $btnTabFix.BackColor = $colBtnSec; $btnTabFix.ForeColor = $colText; $btnTabFix.FlatAppearance.BorderColor = $colBorder
+        & $loadLatestLog
+    })
+    $btnLogRefresh.Add_Click({ & $loadLatestLog })
+    $btnLogCopy.Add_Click({
+        try { [System.Windows.Forms.Clipboard]::SetText($txtLogTail.Text) } catch {}
+    })
+    $btnLogOpenDir.Add_Click({
+        $ld = Join-Path $rootDir "logs"
+        if (-not (Test-Path -LiteralPath $ld -PathType Container)) { $ld = $rootDir }
+        Start-Process explorer.exe -ArgumentList "`"$ld`""
+    })
+
+    $btnFixClose = New-Object System.Windows.Forms.Button
+    $btnFixClose.Text = "Close"
+    $btnFixClose.Font = $fontBtn
+    $btnFixClose.Location = New-Object System.Drawing.Point(594, 532)
+    $btnFixClose.Size = New-Object System.Drawing.Size(106, 34)
+    $btnFixClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnFixClose.FlatAppearance.BorderColor = $colBorder
+    $btnFixClose.BackColor = $colBtnSec
+    $btnFixClose.ForeColor = $colText
+    $btnFixClose.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnFixClose.Add_Click({ $fdlg.Close() })
+    $fdlg.Controls.Add($btnFixClose)
+
+    $fdlg.Add_FormClosed({ $logTimer.Stop(); $logTimer.Dispose() })
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $fdlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($fdlg.Width, $fdlg.Height)
+            $fdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $fdlg.Width, $fdlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $fdlg.Close()
+        })
+    } else {
+        $logTimer.Start()
+    }
+    [void]$fdlg.ShowDialog($form)
+    $fdlg.Dispose()
+}
+
+# Non-blocking background System Audit starter (8s timeout; synchronous in -SelfTest / -CaptureDir)
+$script:auditAsyncPs = $null
+$script:auditAsyncHandle = $null
+$script:auditAsyncWatch = $null
+$script:auditAsyncTimer = $null
+
+function Start-SystemAuditAsync {
+    if ($SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) {
+        Update-SystemBar -Reprobe
+        return
+    }
+    $lblSysReq.Text = "Checking hardware & Windows readiness in background..."
+    $lblSysReq.ForeColor = $colMuted
+    $lblSysPerf.Text = "Probing GPU, ReBAR, Pagefile, TDR, Dev Mode, and storage..."
+    $lblSysPerf.ForeColor = $colMuted
+
+    try {
+        $ps = [powershell]::Create()
+        [void]$ps.AddScript({
+            $out = @{}
+            try { $out.Os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue } catch {}
+            try { $out.Cs = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue } catch {}
+            return $out
+        })
+        $script:auditAsyncPs = $ps
+        $script:auditAsyncHandle = $ps.BeginInvoke()
+        $script:auditAsyncWatch = [System.Diagnostics.Stopwatch]::StartNew()
+        $script:auditAsyncTimer = New-Object System.Windows.Forms.Timer
+        $script:auditAsyncTimer.Interval = 120
+        $script:auditAsyncTimer.Add_Tick({
+            try {
+                $done = ($null -eq $script:auditAsyncHandle) -or $script:auditAsyncHandle.IsCompleted
+                $timedOut = ($script:auditAsyncWatch -and $script:auditAsyncWatch.ElapsedMilliseconds -ge 8000)
+                if ($done -or $timedOut) {
+                    $script:auditAsyncTimer.Stop()
+                    if ($script:auditAsyncPs) {
+                        try {
+                            if ($done) { [void]$script:auditAsyncPs.EndInvoke($script:auditAsyncHandle) }
+                            else { $script:auditAsyncPs.Stop() }
+                        } catch {}
+                        try { $script:auditAsyncPs.Dispose() } catch {}
+                    }
+                    $script:auditAsyncPs = $null
+                    $script:auditAsyncHandle = $null
+                    if (-not $form.IsDisposed) {
+                        Update-SystemBar -Reprobe
+                    }
+                }
+            } catch {
+                if ($script:auditAsyncTimer) { $script:auditAsyncTimer.Stop() }
+                if (-not $form.IsDisposed) { Update-SystemBar -Reprobe }
+            }
+        })
+        $script:auditAsyncTimer.Start()
+    } catch {
+        Update-SystemBar -Reprobe
+    }
+}
+
+# Active game watcher timer (STA-safe auto-minimize, live CLOSE GAME toggle & F10 sync on exit)
 $script:watchedGameProc = $null
 $script:gameWatchTimer = New-Object System.Windows.Forms.Timer
 $script:gameWatchTimer.Interval = 500
@@ -4617,6 +5925,7 @@ $script:gameWatchTimer.Add_Tick({
                 $form.WindowState = [System.Windows.Forms.FormWindowState]::Normal
             }
             $form.Activate()
+            [void](Import-F10SyncChanges)
             Update-NvidiaBadge
             Update-SystemBar -Reprobe
             [void](Update-BuildStatus)
@@ -4624,8 +5933,10 @@ $script:gameWatchTimer.Add_Tick({
         }
     } catch {
         $script:gameWatchTimer.Stop()
+        $script:watchedGameProc = $null
         $btnLaunch.Enabled = $true
         $btnLaunch.Text = "LAUNCH GAME"
+        $btnLaunch.BackColor = $colLaunch
     }
 })
 
@@ -4634,9 +5945,9 @@ function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePa
         $proc = Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $GamePath -PerfOverlay $OverlayFlag -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel $SelectedChannel -PassThru
         if ($proc) {
             $script:watchedGameProc = $proc
-            $btnLaunch.Enabled = $false
-            $btnLaunch.Text = "GAME RUNNING..."
-            $btnLaunch.BackColor = $colBtnSec
+            $btnLaunch.Enabled = $true
+            $btnLaunch.Text = "CLOSE GAME"
+            $btnLaunch.BackColor = [System.Drawing.Color]::FromArgb(153, 27, 27)
             $form.WindowState = [System.Windows.Forms.FormWindowState]::Minimized
             $script:gameWatchTimer.Start()
             return
@@ -4693,6 +6004,8 @@ foreach ($k in $script:pipeMap.Keys) {
 }
 
 $btnSysCheck.Add_Click({ Show-SystemCheckDialog })
+$btnSaves.Add_Click({ Show-SaveManagerDialog })
+$btnFixLogs.Add_Click({ Show-FixProblemsDialog })
 $btnLauncherUpd.Add_Click({ Show-LauncherUpdateDialog })
 $btnVersions.Add_Click({
     Show-BuildsDialog
@@ -4751,26 +6064,75 @@ $btnNvFix.Add_Click({
 
 $btnDesktop.Add_Click({
     try {
+        $modeAns = [System.Windows.Forms.MessageBox]::Show(
+            $form,
+            "Choose Desktop Shortcut type:`r`n`r`nYes = ButterCreme FullNative Launcher (opens this window)`r`nNo  = Direct-Play Shortcut (launches '$($script:selectedPreset)' preset directly)`r`nCancel = Abort",
+            "Create Desktop Shortcut",
+            [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
+            [System.Windows.Forms.MessageBoxIcon]::Question
+        )
+        if ($modeAns -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
         $desktop = [Environment]::GetFolderPath("Desktop")
-        $lnkPath = Join-Path $desktop "ButterCreme FullNative Launcher.lnk"
         $wsh = New-Object -ComObject WScript.Shell
-        $sc = $wsh.CreateShortcut($lnkPath)
-        $sc.TargetPath = Join-Path $binDir "launcher.bat"
-        $sc.WorkingDirectory = $rootDir
-        $sc.WindowStyle = 7
-        $sc.IconLocation = "%SystemRoot%\System32\shell32.dll,137"
-        $sc.Description = "ButterCreme FullNative Launcher"
-        $sc.Save()
+        if ($modeAns -eq [System.Windows.Forms.DialogResult]::No) {
+            $lnkPath = Join-Path $desktop "Play ButterCreme FullNative ($($script:selectedPreset)).lnk"
+            $sc = $wsh.CreateShortcut($lnkPath)
+            $sc.TargetPath = "powershell.exe"
+            $sc.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $binDir 'launcher.ps1')`" -Preset $($script:selectedPreset) -PipelineMode $($script:selectedPipelineMode)"
+            $sc.WorkingDirectory = $rootDir
+            $sc.WindowStyle = 7
+            $sc.IconLocation = "%SystemRoot%\System32\shell32.dll,137"
+            $sc.Description = "ButterCreme FullNative Direct Play ($($script:selectedPreset))"
+            $sc.Save()
+        } else {
+            $lnkPath = Join-Path $desktop "ButterCreme FullNative Launcher.lnk"
+            $sc = $wsh.CreateShortcut($lnkPath)
+            $sc.TargetPath = Join-Path $binDir "launcher.bat"
+            $sc.WorkingDirectory = $rootDir
+            $sc.WindowStyle = 7
+            $sc.IconLocation = "%SystemRoot%\System32\shell32.dll,137"
+            $sc.Description = "ButterCreme FullNative Launcher"
+            $sc.Save()
+        }
         [System.Windows.Forms.MessageBox]::Show($form, "Desktop shortcut created:`r`n$lnkPath", "Shortcut Created", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
     } catch {
         [System.Windows.Forms.MessageBox]::Show($form, "Could not create Desktop shortcut: $($_.Exception.Message)", "Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
     }
 })
 
-$btnLaunch.Add_MouseEnter({ $btnLaunch.BackColor = $colLaunchHov })
-$btnLaunch.Add_MouseLeave({ $btnLaunch.BackColor = $colLaunch })
+$btnLaunch.Add_MouseEnter({
+    if ($script:watchedGameProc -and -not $script:watchedGameProc.HasExited) {
+        $btnLaunch.BackColor = [System.Drawing.Color]::FromArgb(185, 28, 28)
+    } else {
+        $btnLaunch.BackColor = $colLaunchHov
+    }
+})
+$btnLaunch.Add_MouseLeave({
+    if ($script:watchedGameProc -and -not $script:watchedGameProc.HasExited) {
+        $btnLaunch.BackColor = [System.Drawing.Color]::FromArgb(153, 27, 27)
+    } else {
+        $btnLaunch.BackColor = $colLaunch
+    }
+})
 
 $btnLaunch.Add_Click({
+    # Live CLOSE GAME toggle while the game is running
+    if ($script:watchedGameProc -and -not $script:watchedGameProc.HasExited) {
+        $stopAns = [System.Windows.Forms.MessageBox]::Show(
+            $form,
+            "ButterCreme FullNative is currently running. Force-close the game process now?",
+            "Close Running Game",
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Warning
+        )
+        if ($stopAns -eq [System.Windows.Forms.DialogResult]::Yes) {
+            try {
+                Get-Process -Name "larp","larp-diag" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+                if (-not $script:watchedGameProc.HasExited) { $script:watchedGameProc.Kill() }
+            } catch {}
+        }
+        return
+    }
     $bStateNow = Update-BuildStatus
     if (-not $bStateNow.HasNormal) {
         $dlAns = [System.Windows.Forms.MessageBox]::Show(
@@ -4838,10 +6200,72 @@ $btnLaunch.Add_Click({
         }
     }
 
+    # Pre-launch Guard 1: Series S >1080p warning (maxfps uses Series S 1080p memory targets)
+    if ($script:selectedPreset -eq "maxfps" -and $script:prefs.resolution -match '^(\d+)x(\d+)$') {
+        $resH = [int]$Matches[2]
+        if ($resH -gt 1080) {
+            $ssAns = [System.Windows.Forms.MessageBox]::Show(
+                $form,
+                "Series S Resolution Guard: You selected Max FPS (Series S) with a custom resolution of $($script:prefs.resolution) (>1080p).`r`n`r`nSeries S pools are tuned for <=1080p; running above 1080p can cause UI/render target issues.`r`n  Yes = Switch resolution to 1920x1080 and launch`r`n  No  = Keep $($script:prefs.resolution) and launch anyway`r`n  Cancel = Go back",
+                "Series S >1080p Guard",
+                [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
+                [System.Windows.Forms.MessageBoxIcon]::Warning
+            )
+            if ($ssAns -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
+            if ($ssAns -eq [System.Windows.Forms.DialogResult]::Yes) {
+                $script:prefs.resolution = "1920x1080"
+                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+            }
+        }
+    }
+
+    # Pre-launch Guard 2: Low manual stream-budget warning on 10+ GB VRAM GPUs
+    if ($script:gpuInfo.VramGb -ge 10.0 -and $script:prefs.streamBudgetMb -gt 0) {
+        $autoBudgetMb = [int]([math]::Round($script:gpuInfo.VramGb * 1024 * 0.70))
+        if ($script:prefs.streamBudgetMb -lt ($autoBudgetMb * 0.60) -and ($autoBudgetMb - $script:prefs.streamBudgetMb) -ge 1536) {
+            $sbAns = [System.Windows.Forms.MessageBox]::Show(
+                $form,
+                "Low Stream Budget Warning: Your custom stream budget ($($script:prefs.streamBudgetMb) MiB) is much lower than auto (~$autoBudgetMb MiB for $($script:gpuInfo.VramGb) GB VRAM), which can cause blurry textures.`r`n`r`n  Yes = Use Auto stream budget (recommended)`r`n  No  = Keep $($script:prefs.streamBudgetMb) MiB and launch",
+                "Low Stream Budget",
+                [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
+                [System.Windows.Forms.MessageBoxIcon]::Warning
+            )
+            if ($sbAns -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
+            if ($sbAns -eq [System.Windows.Forms.DialogResult]::Yes) {
+                $script:prefs.streamBudgetMb = 0
+                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+            }
+        }
+    }
+
+    # Pre-launch Guard 3: <=8 GB AMD GPU compact preset offer (Anti-Lag 2 OFF)
+    $hwProf = Get-HardwareAutoProfile $script:gpuInfo
+    if ($hwProf.Compact8GbAmd -and -not $script:prefs.compact8GbAmd) {
+        $amdAns = [System.Windows.Forms.MessageBox]::Show(
+            $form,
+            "<=8 GB AMD GPU Detected ($($script:gpuInfo.Name), $($script:gpuInfo.VramGb) GB VRAM).`r`n`r`nEnable Compact 8 GB AMD Preset (1080p FSR Performance, Reduced RT, Texture Drop 1, Anti-Lag 2 OFF) to prevent VRAM OOM crashes?`r`n  Yes = Enable Compact 8 GB AMD Preset & launch`r`n  No  = Launch without compact preset",
+            "8 GB AMD GPU Preset Offer",
+            [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
+            [System.Windows.Forms.MessageBoxIcon]::Information
+        )
+        if ($amdAns -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
+        if ($amdAns -eq [System.Windows.Forms.DialogResult]::Yes) {
+            $script:prefs.compact8GbAmd = $true
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        }
+    }
+
     Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $status.Path -OverlayFlag $chkOverlay.Checked
 })
 
 $form.AcceptButton = $btnLaunch
+
+# Two-way F10 sync whenever launcher regains focus
+$form.Add_Activated({
+    if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir)) {
+        [void](Import-F10SyncChanges)
+    }
+})
 
 # Apply double-buffering to main container panels for flicker-free repainting
 foreach ($pnl in @($pnlSys, $pnlBuild, $pnlGame, $pnlDlls, $pnlPipe, $pnlOpts)) {
@@ -4852,10 +6276,10 @@ foreach ($pnl in @($pnlSys, $pnlBuild, $pnlGame, $pnlDlls, $pnlPipe, $pnlOpts)) 
 Update-PresetCards $script:selectedPreset
 Update-PipelineCards $script:selectedPipelineMode
 Update-NvidiaBadge
-Update-SystemBar
 $initBuild = Update-BuildStatus
 $initStatus = Update-GameFolderStatus
 $initDlls = Update-DllStatus
+Start-SystemAuditAsync
 $form.Add_Shown({
     if (-not $initBuild.HasNormal) {
         [void]$btnVersions.Focus()
@@ -4892,6 +6316,8 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         Show-BuildsDialog -CaptureTo (Join-Path $CaptureDir "02-builds.png")
         Show-DiagnosticsDialog -CaptureTo (Join-Path $CaptureDir "03-diagnostics.png")
         Show-LauncherUpdateDialog -CaptureTo (Join-Path $CaptureDir "04-selfupdate.png")
+        Show-SaveManagerDialog -CaptureTo (Join-Path $CaptureDir "05-saves.png")
+        Show-FixProblemsDialog -CaptureTo (Join-Path $CaptureDir "06-fixlogs.png")
         $form.Close()
     })
 } elseif ($SelfTest) {

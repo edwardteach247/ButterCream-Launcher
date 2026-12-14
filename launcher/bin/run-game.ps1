@@ -23,6 +23,10 @@ param(
     [int]$CrowdDensity = 100,
     [int]$TrafficDensity = 100,
     [int]$Fov = 0,
+    [string]$SavesDir = "",
+    [int]$StreamBudgetMb = 0,
+    [switch]$Compact8GbAmd,
+    [switch]$NoLauncherSync,
     [switch]$UltimateEdition,
     [switch]$EnableMfgUnlocker,
 
@@ -124,9 +128,12 @@ if ($SetHighPerfGpu) {
         if (-not (Test-Path -LiteralPath $regPath)) {
             New-Item -Path $regPath -Force | Out-Null
         }
-        $currentVal = (Get-ItemProperty -LiteralPath $regPath -Name $larpExe -ErrorAction SilentlyContinue).$larpExe
-        if ($currentVal -ne "GpuPreference=2;") {
-            Set-ItemProperty -LiteralPath $regPath -Name $larpExe -Value "GpuPreference=2;" -Type String
+        foreach ($candExe in @((Join-Path $binDir "larp.exe"), (Join-Path $binDir "larp-diag.exe"))) {
+            if (-not (Test-Path -LiteralPath $candExe -PathType Leaf)) { continue }
+            $currentVal = (Get-ItemProperty -LiteralPath $regPath -Name $candExe -ErrorAction SilentlyContinue).$candExe
+            if ($currentVal -ne "GpuPreference=2;") {
+                Set-ItemProperty -LiteralPath $regPath -Name $candExe -Value "GpuPreference=2;" -Type String
+            }
         }
     } catch {}
 }
@@ -176,7 +183,11 @@ foreach ($varName in @(
     "LARP_MFG_UNLOCKER_DLL",
     "LARP_GAME_LANGUAGE",
     "LARP_MOUSE_THREAD",
-    "LARP_PAD_MERGE"
+    "LARP_PAD_MERGE",
+    "LARP_ANTILAG2",
+    "LARP_SAVES_DIR",
+    "LARP_LAUNCHER_SYNC",
+    "LARP_F10_SYNC_PATH"
 )) {
     [Environment]::SetEnvironmentVariable($varName, $null, "Process")
 }
@@ -186,6 +197,24 @@ $env:LARP_GAME_DIR = $cleanGameDir
 $env:LARP_DATA_DIR = $dataDir
 $env:LARP_CACHE_DIR = $cacheDir
 $env:LARP_SHADER_REPLACE = Join-Path $binDir "shader-replace"
+
+# Two-way Launcher <-> F10 sync (`f10-sync.json`, 14-minixs / 16-darlinglucia):
+# Delete any stale sync file before launch so only edits from this session are imported on exit.
+$f10SyncPath = Join-Path $dataDir "f10-sync.json"
+if (Test-Path -LiteralPath $f10SyncPath -PathType Leaf) {
+    Remove-Item -LiteralPath $f10SyncPath -Force -ErrorAction SilentlyContinue
+}
+if (-not $NoLauncherSync) {
+    $env:LARP_LAUNCHER_SYNC = "1"
+    $env:LARP_F10_SYNC_PATH = $f10SyncPath
+}
+
+if (-not [string]::IsNullOrWhiteSpace($SavesDir)) {
+    $cleanSaves = $SavesDir.Trim().Trim('"').TrimEnd('\', '/')
+    if ($cleanSaves -and (Test-Path -LiteralPath $cleanSaves -PathType Container)) {
+        $env:LARP_SAVES_DIR = $cleanSaves
+    }
+}
 
 $fsrDir = Join-Path $binDir "fsr"
 if (Test-Path -LiteralPath (Join-Path $fsrDir "amd_fidelityfx_loader_dx12.dll") -PathType Leaf) {
@@ -277,6 +306,19 @@ if ($Fov -ge 45 -and $Fov -le 120) {
 if ($UltimateEdition) {
     $env:LARP_OWNED = "9PN4LLBR8RCH"
     $tuningNotes.Add("UltimateEdition=ON")
+}
+if ($Compact8GbAmd) {
+    # Compact <=8 GB AMD GPU safe profile (`08-victory-xmem` / `17-revive`: Anti-Lag 2 stays OFF).
+    $env:LARP_RESOLUTION = "1920x1080"
+    $env:LARP_UPSCALER_SCALE = "0.5"
+    $env:LARP_RAY_TRACING = "reduced"
+    $env:LARP_TEXTURE_DETAIL = "1"
+    [Environment]::SetEnvironmentVariable("LARP_ANTILAG2", $null, "Process")
+    $tuningNotes.Add("Compact8GB-AMD=ON (Anti-Lag 2 OFF)")
+}
+if ($StreamBudgetMb -gt 0) {
+    $ExtraArgs = @("--stream-budget", "$StreamBudgetMb") + @($ExtraArgs)
+    $tuningNotes.Add("StreamBudget=" + $StreamBudgetMb + "MB")
 }
 if ($EnableMfgUnlocker) {
     $mfgDll = Join-Path $binDir "mfg\MFGUnlocker.dll"
