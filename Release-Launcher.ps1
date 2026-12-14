@@ -98,7 +98,7 @@ function Normalize-SemVer([string]$Raw) {
         $clean = $clean.Substring(1)
     }
     if ($clean -notmatch '^(\d+)\.(\d+)\.(\d+)$') {
-        throw "Invalid SemVer '$Raw' — expected MAJOR.MINOR.PATCH (e.g. 2.2.0 or v2.2.1)."
+        throw "Invalid SemVer '$Raw' - expected MAJOR.MINOR.PATCH (e.g. 2.2.0 or v2.2.1)."
     }
     return $clean
 }
@@ -151,7 +151,7 @@ function Build-LauncherReleaseNotesMarkdown(
 ) {
     $sb = New-Object System.Text.StringBuilder
 
-    [void]$sb.AppendLine('> **Heads up:** ButterCreme is a **performance-focused** repo, not a visual-accuracy repo — expect graphical glitches in-game.')
+    [void]$sb.AppendLine('> **Heads up:** ButterCreme is a **performance-focused** repo, not a visual-accuracy repo - expect graphical glitches in-game.')
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine(('## What''s New in Launcher {0}' -f $ReleaseTag))
     [void]$sb.AppendLine('')
@@ -194,13 +194,14 @@ function Set-LauncherVersionInFiles([string]$NewVer) {
         [void]$changed.Add("launcher\bin\launcher-config.json")
     }
 
-    # 2. Fallback default strings in launcher.ps1 and get-build.ps1
+    # 2. Fallback default strings in launcher.ps1 and get-build.ps1 (ALWAYS preserve UTF-8 BOM for PS 5.1 safety!)
+    $utf8Bom = New-Object System.Text.UTF8Encoding($true)
     foreach ($scriptPath in @($launcherPs1, $getBuildPs1)) {
         if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) { continue }
         $txt = [System.IO.File]::ReadAllText($scriptPath)
         $updated = [regex]::Replace($txt, '(launcherVersion\s*=\s*")\d+\.\d+\.\d+(")', ('${1}' + $NewVer + '${2}'), 1)
         if ($updated -ne $txt) {
-            [System.IO.File]::WriteAllText($scriptPath, $updated, $utf8NoBom)
+            [System.IO.File]::WriteAllText($scriptPath, $updated, $utf8Bom)
             [void]$changed.Add($scriptPath.Substring($repoRoot.Length + 1))
         }
     }
@@ -235,7 +236,7 @@ try {
         $tagExistsLocal = (Test-LocalGitTag $candTag) -or (Test-LocalGitTag $curVer)
         $relExistsRemote = Test-GitHubReleaseExists $ghExe $LauncherRepo $candTag
         if (-not $tagExistsLocal -and -not $relExistsRemote) {
-            # Current configured version (e.g. 2.2.0) has not been released yet — ship it!
+            # Current configured version (e.g. 2.2.0) has not been released yet - ship it!
             $targetVer = $curVer
         } else {
             $nextVer = Step-SemVer $curVer $Bump
@@ -284,10 +285,10 @@ try {
     if ($highlightList.Count -gt 0) {
         Write-Host "  Highlights  : $($highlightList -join ' | ')" -ForegroundColor Gray
     }
-    Write-Host "  Credits     : $(if ($creditList.Count -gt 0) { $creditList -join ', ' } else { '(none — pass -Credits if porting from other repos in this tag)' })" -ForegroundColor Gray
+    Write-Host "  Credits     : $(if ($creditList.Count -gt 0) { $creditList -join ', ' } else { '(none - pass -Credits if porting from other repos in this tag)' })" -ForegroundColor Gray
     Write-Host "  Output Dir  : $releaseOutDir" -ForegroundColor Gray
     Write-Host "  GitHub Repo : $LauncherRepo  (publish: $(if ($SkipPublish) { 'SKIPPED' } else { 'YES (--latest, non-prerelease)' }))" -ForegroundColor White
-    Write-Host "  GitHub CLI  : $(if ($ghExe) { $ghExe } else { '(NOT FOUND — install GitHub CLI or pass -SkipPublish)' })" -ForegroundColor $(if ($ghExe -or $SkipPublish) { "Gray" } else { "Yellow" })
+    Write-Host "  GitHub CLI  : $(if ($ghExe) { $ghExe } else { '(NOT FOUND - install GitHub CLI or pass -SkipPublish)' })" -ForegroundColor $(if ($ghExe -or $SkipPublish) { "Gray" } else { "Yellow" })
     Write-Host ""
 
     if ($DryRun) {
@@ -317,8 +318,19 @@ try {
         exit 0
     }
 
-    # [1/6] AST syntax check + GUI SelfTest
-    Write-Host "[1/6] Checking PowerShell 5.1 AST syntax across all launcher scripts..." -ForegroundColor Cyan
+    # [1/6] Synchronize / bump launcherVersion FIRST so AST + SelfTest validate the exact files we ship!
+    if ($versionNeedsBump) {
+        Write-Host "[1/6] Updating launcherVersion to $targetVer..." -ForegroundColor Cyan
+        $touched = Set-LauncherVersionInFiles $targetVer
+        foreach ($tf in $touched) {
+            Write-Host "  Updated: $tf" -ForegroundColor Gray
+        }
+    } else {
+        Write-Host "[1/6] launcherVersion already set to $targetVer." -ForegroundColor Green
+    }
+
+    # [2/6] AST syntax check + GUI SelfTest AFTER version bump (ensures exact shipped bytes parse cleanly in PS 5.1)
+    Write-Host "[2/6] Checking PowerShell 5.1 AST syntax across all launcher scripts..." -ForegroundColor Cyan
     $psFiles = @(Get-ChildItem -LiteralPath $repoRoot -Recurse -Filter "*.ps1" -File | Where-Object { $_.FullName -notmatch '\\\.git\\' })
     foreach ($pf in $psFiles) {
         $tok = $null; $errs = $null
@@ -331,25 +343,14 @@ try {
     Write-Host "  [OK] $($psFiles.Count) PowerShell script(s) parsed with 0 syntax errors." -ForegroundColor Green
 
     if (-not $SkipSelfTest) {
-        Write-Host "[1b/6] Running launcher.ps1 -SelfTest..." -ForegroundColor Cyan
-        $stOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcherPs1 -SelfTest 2>&1
+        Write-Host "[2b/6] Running launcher.ps1 -SelfTest (on exact v$targetVer files)..." -ForegroundColor Cyan
+        $stOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File $launcherPs1 -SelfTest 2>&1
         $stExit = $LASTEXITCODE
         $stText = ($stOut | Out-String).Trim()
         if ($stExit -ne 0 -or $stText -notmatch 'GUI_SELFTEST_OK') {
             throw "launcher.ps1 -SelfTest failed (exit $stExit): $stText"
         }
         Write-Host "  [OK] $stText" -ForegroundColor Green
-    }
-
-    # [2/6] Synchronize / bump launcherVersion if needed
-    if ($versionNeedsBump) {
-        Write-Host "[2/6] Updating launcherVersion to $targetVer..." -ForegroundColor Cyan
-        $touched = Set-LauncherVersionInFiles $targetVer
-        foreach ($tf in $touched) {
-            Write-Host "  Updated: $tf" -ForegroundColor Gray
-        }
-    } else {
-        Write-Host "[2/6] launcherVersion already set to $targetVer." -ForegroundColor Green
     }
 
     # [3/6] Commit + annotated tag
@@ -361,7 +362,7 @@ try {
             Write-Host "[3a/6] Committing launcher changes ($($dirtyNow.Count) path(s))..." -ForegroundColor Cyan
             & git -c safe.directory=* -C $repoRoot add -A
             if ($LASTEXITCODE -ne 0) { throw "git add failed (exit $LASTEXITCODE)." }
-            & git -c safe.directory=* -C $repoRoot commit -m ("release(launcher): $targetTag — $summaryNotes")
+            & git -c safe.directory=* -C $repoRoot commit -m ("release(launcher): $targetTag - $summaryNotes")
             if ($LASTEXITCODE -ne 0) { throw "git commit failed (exit $LASTEXITCODE)." }
         } else {
             Write-Host "[3a/6] Working tree already clean." -ForegroundColor Green
@@ -397,7 +398,7 @@ try {
         throw "Package-ButterCreme-Release.ps1 -LauncherOnly failed (exit $LASTEXITCODE)."
     }
 
-    Write-Host "[4b/6] Verifying packaged manifest via get-build.ps1 -Action check-launcher-update..." -ForegroundColor Cyan
+    Write-Host "[4b/6] Verifying packaged manifest & unpacked launcher SelfTest..." -ForegroundColor Cyan
     $chkRaw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $getBuildPs1 -Action check-launcher-update -LocalSource $releaseOutDir 2>&1
     if ($LASTEXITCODE -ne 0) {
         throw "Local check-launcher-update verification failed: $chkRaw"
@@ -405,6 +406,16 @@ try {
     $chkText = ($chkRaw | Out-String)
     if ($chkText -notmatch [regex]::Escape($targetVer)) {
         throw "Local check-launcher-update did not report version $targetVer`: $chkText"
+    }
+    if (-not $SkipSelfTest) {
+        $unpackedLauncherPs1 = Join-Path $releaseOutDir "launcher-unpacked\bin\launcher.ps1"
+        $upOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File $unpackedLauncherPs1 -SelfTest 2>&1
+        $upExit = $LASTEXITCODE
+        $upText = ($upOut | Out-String).Trim()
+        if ($upExit -ne 0 -or $upText -notmatch 'GUI_SELFTEST_OK') {
+            throw "Packaged launcher-unpacked\bin\launcher.ps1 -SelfTest FAILED (exit $upExit): $upText"
+        }
+        Write-Host "  [OK] Packaged SelfTest: $upText" -ForegroundColor Green
     }
     Write-Host "  [OK] Local auto-updater manifest check passed for v$targetVer." -ForegroundColor Green
 
