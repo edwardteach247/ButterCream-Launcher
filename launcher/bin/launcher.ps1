@@ -30,7 +30,7 @@ $versionFile = Join-Path $binDir "version.txt"
 
 function Load-LauncherConfig {
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.3.0"
+        launcherVersion     = "2.3.1"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -5906,15 +5906,24 @@ function Show-LauncherUpdateDialog([string]$LocalSourceOverride = "", [string]$C
     $btnUCheck.Add_Click({ & $runUpdCheck })
 
     $btnUApply.Add_Click({
+        $btnUApply.Enabled = $false
+        $btnUApply.Text = "Downloading & Verifying..."
+        $txtUpdStatus.Text = "Downloading and verifying launcher update from GitHub... Please wait."
+        [System.Windows.Forms.Application]::DoEvents()
         $uArgs = @("-Action", "update-launcher", "-WaitPid", "$PID", "-Relaunch")
         if (-not [string]::IsNullOrWhiteSpace($uState.LocalSrc)) { $uArgs += @("-LocalSource", $uState.LocalSrc) }
         $res = Invoke-BuildJson $uArgs
         if ($res -and $res.ok -and $res.updated) {
-            [System.Windows.Forms.MessageBox]::Show($udlg, "Launcher update (v$($res.fromVersion) -> v$($res.toVersion)) downloaded and verified.`r`n`r`nThe launcher will now restart automatically.", "Updating Launcher", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            [System.Windows.Forms.MessageBox]::Show($udlg, "Launcher update (v$($res.fromVersion) -> v$($res.toVersion)) downloaded and verified.`r`n`r`nClick OK to close this window and restart into v$($res.toVersion).", "Updating Launcher", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
             $udlg.Close()
             $form.Close()
+            [System.Windows.Forms.Application]::Exit()
+            [Environment]::Exit(0)
         } else {
-            $errMsg = if ($res -and $res.error) { $res.error } else { "Update failed." }
+            $btnUApply.Enabled = $true
+            $btnUApply.Text = "Update & Restart Launcher"
+            $errMsg = if ($res -and $res.error) { $res.error } else { "Update failed (no response from get-build.ps1)." }
+            $txtUpdStatus.Text = "Update error: $errMsg"
             [System.Windows.Forms.MessageBox]::Show($udlg, $errMsg, "Update Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
         }
     })
