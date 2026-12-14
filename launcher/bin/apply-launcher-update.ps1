@@ -133,6 +133,7 @@ try {
         "bin\get-dlls.ps1",
         "bin\apply-launcher-update.ps1",
         "bin\launcher-config.json",
+        "bin\vram-estimates.json",
         "scripts\fix-nvidia-shader-heap.ps1"
     )
 

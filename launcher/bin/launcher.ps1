@@ -10,7 +10,8 @@ param(
     [switch]$Text,
     [switch]$NoLaunch,
     [switch]$SelfTest,
-    [string]$CaptureDir = ""
+    [string]$CaptureDir = "",
+    [double]$MockVramGb = 0.0
 )
 
 $ErrorActionPreference = "Stop"
@@ -23,6 +24,7 @@ $runGameScript = Join-Path $binDir "run-game.ps1"
 $getDllsScript = Join-Path $binDir "get-dlls.ps1"
 $getBuildScript = Join-Path $binDir "get-build.ps1"
 $configFile = Join-Path $binDir "launcher-config.json"
+$vramModelFile = Join-Path $binDir "vram-estimates.json"
 $installedFile = Join-Path $binDir "installed-builds.json"
 $gameDirFile = Join-Path $rootDir "game-dir.txt"
 $prefsFile = Join-Path $rootDir "launcher-prefs.json"
@@ -30,7 +32,7 @@ $versionFile = Join-Path $binDir "version.txt"
 
 function Load-LauncherConfig {
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.3.2"
+        launcherVersion     = "2.4.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -1591,6 +1593,25 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     }
 }
 
+function Convert-RegVramToBytes($RawVal) {
+    if ($null -eq $RawVal) { return 0.0 }
+    try {
+        if ($RawVal -is [byte[]]) {
+            if ($RawVal.Length -ge 8) { return [double][System.BitConverter]::ToUInt64($RawVal, 0) }
+            if ($RawVal.Length -ge 4) { return [double][System.BitConverter]::ToUInt32($RawVal, 0) }
+            return 0.0
+        }
+        $n = [double]$RawVal
+        if ($n -lt 0) {
+            # Handle signed 32-bit overflow from legacy DWORD/WMI properties
+            $n = [double]([uint32]([int64]$RawVal -band 0xFFFFFFFF))
+        }
+        return $n
+    } catch {
+        return 0.0
+    }
+}
+
 function Get-GpuSummary {
     $isNvidia = $false
     $gpuName = "Detecting GPU..."
@@ -1623,18 +1644,39 @@ function Get-GpuSummary {
             $adapters = @(Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue |
                 Where-Object { $_.DriverDesc -and $_.DriverDesc -notmatch 'Microsoft Basic|Parsec|Virtual' })
             $best = $adapters | Sort-Object {
-                $b = 0.0
-                if ($_.'HardwareInformation.qwMemorySize') { $b = [double]$_.'HardwareInformation.qwMemorySize' }
+                $b = Convert-RegVramToBytes $_.'HardwareInformation.qwMemorySize'
+                if ($b -le 0) { $b = Convert-RegVramToBytes $_.'HardwareInformation.MemorySize' }
                 $b
             } -Descending | Select-Object -First 1
             if ($best) {
                 $gpuName = $best.DriverDesc.Trim()
                 if ($gpuName -match 'NVIDIA') { $isNvidia = $true }
-                if ($best.'HardwareInformation.qwMemorySize') {
-                    $vramGb = [math]::Round(([double]$best.'HardwareInformation.qwMemorySize') / 1GB, 1)
+                $bytes = Convert-RegVramToBytes $best.'HardwareInformation.qwMemorySize'
+                if ($bytes -le 0) { $bytes = Convert-RegVramToBytes $best.'HardwareInformation.MemorySize' }
+                if ($bytes -gt 0) {
+                    $vramGb = [math]::Round(($bytes / 1GB), 1)
                 }
             }
         } catch {}
+    }
+
+    if ($vramGb -le 0) {
+        try {
+            $wmiGpus = @(Get-CimInstance -ClassName Win32_VideoController -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -and $_.Name -notmatch 'Microsoft Basic|Parsec|Virtual' })
+            $bestWmi = $wmiGpus | Sort-Object { Convert-RegVramToBytes $_.AdapterRAM } -Descending | Select-Object -First 1
+            if ($bestWmi) {
+                if ($gpuName -eq "Detecting GPU...") { $gpuName = $bestWmi.Name.Trim() }
+                if ($gpuName -match 'NVIDIA') { $isNvidia = $true }
+                $wBytes = Convert-RegVramToBytes $bestWmi.AdapterRAM
+                if ($wBytes -gt 0) { $vramGb = [math]::Round(($wBytes / 1GB), 1) }
+            }
+        } catch {}
+    }
+
+    if ($MockVramGb -gt 0) {
+        $vramGb = [math]::Round($MockVramGb, 1)
+        $gpuName = "$gpuName [Simulated $vramGb GB]"
     }
 
     $recHeapMb = if ($vramGb -gt 0 -and $vramGb -lt 11.5) { 1024 } else { 2048 }
@@ -1677,6 +1719,424 @@ function Get-GpuSummary {
         HeapOk          = $heapOk
         HeapLabel       = $heapLabel
         DxCacheIsolated = $dxCacheIsolated
+    }
+}
+
+# ==============================================================================
+# Composite VRAM Budget Estimator (calibrated from Tour-Explosion runs + engine pools)
+# Edit bin\vram-estimates.json (see docs\VRAM-ESTIMATES-METHODOLOGY.md) to recalibrate.
+# ==============================================================================
+$script:vramModelCache = $null
+
+function Get-VramEstimateModel {
+    if ($null -ne $script:vramModelCache) { return $script:vramModelCache }
+    $fallbackJson = @'
+{
+  "schemaVersion": 1,
+  "calibratedAgainstBuild": "ButterCreme FullNative 2.1.0 (commit 88d0ef7)",
+  "calibratedDate": "2026-12-14",
+  "osReserveMb": 700,
+  "thresholds": { "safeRatio": 0.82, "warnRatio": 0.96, "popupGuardRatio": 0.98 },
+  "consoleBaseMb": { "series-s": 6360, "series-x": 7445 },
+  "defaultResolution": { "series-s": "1920x1080", "series-x": "3840x2160" },
+  "defaultUpscalerScale": { "series-s": 0.6667, "series-x": 0.58 },
+  "pixelModel": { "fixedFrameOverheadMb": 260, "outputMbPerMp": 72, "renderMbPerMp": 310 },
+  "upscalerModeScales": { "native": 1.0, "ultra quality": 0.77, "quality": 0.6667, "balanced": 0.58, "performance": 0.5, "ultra performance": 0.333 },
+  "upscalerOverheadMb": { "off": 0, "default": 90, "dlss": 90, "fsr": 90, "xess": 95, "dlss-rr": 280, "dittosr": 120 },
+  "rayTracingDeltaMb": { "off": -450, "reduced": -200, "default": 0, "full": 250, "reflectionFullExtraMb": 320, "distantShadowsOffMb": -80, "minimizeMemoryMb": -250 },
+  "textureDetailDeltaMb": { "default": 0, "full": 0, "1": -950, "1 level down": -950, "2": -1550, "2 levels down": -1550 },
+  "keptMipsDeltaMb": { "auto": 0, "default": 0, "256": -150, "256mb": -150, "512": 100, "512mb": 100, "1024": 450, "1gb": 450, "2048": 1200, "2gb": 1200, "4096": 2600, "4gb": 2600, "-1": 1800, "no cap": 1800 },
+  "graphicsTierDeltaMb": { "maxSettingsPresetMb": 2150, "inGameUltraTierMb": 1500 },
+  "untestedQualityDeltaMb": { "low": -120, "medium": -50, "default": 0, "high": 0, "ultra": 160 },
+  "frameGenDeltaMb": { "off": 0, "default": 0, "2x": 400, "3x": 550, "4x": 700, "mfgUnlockerExtraMb": 350 },
+  "densityPerPctMb": { "drawScale": 8.0, "crowdDensity": 3.0, "trafficDensity": 4.0 },
+  "streamBudgetModel": { "seriesSDefaultMb": 3000, "seriesXDefaultMb": 3800, "scaleFactor": 0.75, "minSaveMb": -2200, "maxAddMb": 1800 },
+  "smallGpuAutoTrimMb": { "under95GbNormal": -600, "under95GbMaxSettings": -350, "under70GbNormal": -1000, "under70GbMaxSettings": -500 }
+}
+'@
+    $model = $fallbackJson | ConvertFrom-Json
+    if ($vramModelFile -and (Test-Path -LiteralPath $vramModelFile -PathType Leaf)) {
+        try {
+            $loaded = Get-Content -LiteralPath $vramModelFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($loaded -and $loaded.consoleBaseMb -and $loaded.pixelModel) {
+                $model = $loaded
+            }
+        } catch {}
+    }
+    $script:vramModelCache = $model
+    return $model
+}
+
+function Get-ModelLookupNumber($Obj, [string]$Key, [double]$DefaultVal = 0.0) {
+    if ($null -eq $Obj -or [string]::IsNullOrWhiteSpace($Key)) { return $DefaultVal }
+    $kLow = $Key.Trim().ToLowerInvariant()
+    foreach ($p in $Obj.PSObject.Properties) {
+        if ($p.Name.ToLowerInvariant() -eq $kLow) {
+            try { return [double]$p.Value } catch { return $DefaultVal }
+        }
+    }
+    return $DefaultVal
+}
+
+function Parse-ResolutionSpec([string]$ResText, [string]$FallbackRes = "1920x1080") {
+    $use = if (-not [string]::IsNullOrWhiteSpace($ResText) -and $ResText.Trim().ToLowerInvariant() -ne "default") { $ResText.Trim() } else { $FallbackRes }
+    if ($use -match '^(\d+)\s*[xX]\s*(\d+)$') {
+        $w = [int]$Matches[1]; $h = [int]$Matches[2]
+        return [PSCustomObject]@{ Width = $w; Height = $h; Mp = ([double]$w * [double]$h) / 1000000.0; Label = "${w}x${h}" }
+    }
+    return [PSCustomObject]@{ Width = 1920; Height = 1080; Mp = 2.0736; Label = "1920x1080" }
+}
+
+function Get-FriendlyPresetName([string]$PresetId) {
+    switch ($PresetId) {
+        "maxfps"      { return "Max FPS" }
+        "balanced"    { return "Balanced (1440p)" }
+        "seriess"     { return "Standard Series S" }
+        "seriesx"     { return "Standard Series X" }
+        "maxsettings" { return "Max Settings (1440p->4K)" }
+        "ingame"      { return "In-Game Menu Selections" }
+        default       { return $PresetId }
+    }
+}
+
+function Get-LiveInGameSelectionMap {
+    $map = @{}
+    if ($script:inGameControls -and $script:inGameControls.Count -gt 0) {
+        foreach ($ctl in $script:inGameControls) {
+            $v = if ($ctl.Combo -and $null -ne $ctl.Combo.SelectedItem) { [string]$ctl.Combo.SelectedItem } else { [string]$ctl.Default }
+            $map[$ctl.Key] = $v.Trim().ToLowerInvariant()
+        }
+        return $map
+    }
+    $sMap = Get-SettingsIniMap
+    $mMap = Get-MenuStyleIniMap
+    foreach ($k in $mMap.Values.Keys) { $map[$k] = ([string]$mMap.Values[$k]).Trim().ToLowerInvariant() }
+    foreach ($k in $sMap.Picture.Keys) { $map[$k] = ([string]$sMap.Picture[$k]).Trim().ToLowerInvariant() }
+    foreach ($k in $sMap.Untested.Keys) { $map[$k] = ([string]$sMap.Untested[$k]).Trim().ToLowerInvariant() }
+    return $map
+}
+
+function Get-LivePresetOverridesObj {
+    $p = $script:prefs
+    $res = if ($cmbAdvRes -and $null -ne $cmbAdvRes.SelectedItem) { [string]$cmbAdvRes.SelectedItem } elseif ($p) { [string]$p.resolution } else { "default" }
+    $mips = if ($cmbAdvMips -and $null -ne $cmbAdvMips.SelectedItem) { [string]$cmbAdvMips.SelectedItem } elseif ($p) { [string]$p.keptMipsMb } else { "auto" }
+    $draw = if ($numAdvDraw) { [int]$numAdvDraw.Value } elseif ($p) { [int]$p.drawScale } else { 100 }
+    $crowd = if ($numAdvCrowd) { [int]$numAdvCrowd.Value } elseif ($p) { [int]$p.crowdDensity } else { 100 }
+    $traffic = if ($numAdvTraffic) { [int]$numAdvTraffic.Value } elseif ($p) { [int]$p.trafficDensity } else { 100 }
+    $stream = if ($numAdvStream) { [int]$numAdvStream.Value } elseif ($p) { [int]$p.streamBudgetMb } else { 0 }
+    $mfg = if ($chkAdvMfg) { [bool]$chkAdvMfg.Checked } elseif ($p) { [bool]$p.enableMfgUnlocker } else { $false }
+    $c8 = if ($p -and $p.PSObject.Properties['compact8GbAmd']) { [bool]$p.compact8GbAmd } else { $false }
+    $c6 = if ($p -and $p.PSObject.Properties['compact6Gb']) { [bool]$p.compact6Gb } else { $false }
+    return [PSCustomObject]@{
+        resolution        = $res
+        keptMipsMb        = $mips
+        drawScale         = $draw
+        crowdDensity      = $crowd
+        trafficDensity    = $traffic
+        streamBudgetMb    = $stream
+        enableMfgUnlocker = $mfg
+        compact8GbAmd     = $c8
+        compact6Gb        = $c6
+    }
+}
+
+function Get-PresetVramEstimate {
+    param(
+        [Parameter(Mandatory = $true)][string]$PresetId,
+        [double]$GpuVramGb = 0.0,
+        [object]$OverridesObj = $null,
+        [hashtable]$InGameMap = $null,
+        [switch]$SkipRecLookup
+    )
+    $m = Get-VramEstimateModel
+    $ov = if ($null -ne $OverridesObj) { $OverridesObj } else { Get-LivePresetOverridesObj }
+    $ig = if ($null -ne $InGameMap) { $InGameMap } else { Get-LiveInGameSelectionMap }
+    $parts = New-Object System.Collections.Generic.List[object]
+
+    $console = "series-x"
+    $resStr = "default"
+    $upscaler = "default"
+    $scale = 0.58
+    $rtMode = "default"
+    $reflFull = $false
+    $distRtOff = $false
+    $texDetail = "default"
+    $keptMips = "auto"
+    $isMaxPreset = $false
+    $isInGameUltra = $false
+    $fgMode = "off"
+    $drawPct = 100
+    $crowdPct = 100
+    $trafficPct = 100
+    $streamBudgetMb = 0
+    $compact6 = $false
+    $untestedDeltaMb = 0.0
+
+    switch ($PresetId) {
+        "maxfps" {
+            $console = "series-s"
+            $resStr = "1280x720"
+            $upscaler = "dlss"
+            $scale = 0.333
+        }
+        "balanced" {
+            $console = "series-x"
+            $resStr = "2560x1440"
+            $upscaler = "dlss"
+            $scale = 0.58
+        }
+        "seriess" {
+            $console = "series-s"
+            $resStr = [string]$m.defaultResolution.'series-s'
+            $upscaler = "default"
+            $scale = [double]$m.defaultUpscalerScale.'series-s'
+        }
+        "seriesx" {
+            $console = "series-x"
+            $resStr = [string]$m.defaultResolution.'series-x'
+            $upscaler = "default"
+            $scale = [double]$m.defaultUpscalerScale.'series-x'
+        }
+        "maxsettings" {
+            $console = "series-x"
+            $resStr = "3840x2160"
+            $upscaler = "dlss"
+            $scale = 0.6667
+            $rtMode = "full"
+            $texDetail = "full"
+            $isMaxPreset = $true
+        }
+        "ingame" {
+            $console = if ($ig.ContainsKey("console") -and $ig["console"] -eq "series-s") { "series-s" } else { "series-x" }
+            $defRes = if ($console -eq "series-s") { [string]$m.defaultResolution.'series-s' } else { [string]$m.defaultResolution.'series-x' }
+            $resStr = if ($ig.ContainsKey("resolution") -and $ig["resolution"] -ne "default") { $ig["resolution"] } else { $defRes }
+            $upscaler = if ($ig.ContainsKey("upscaler")) { $ig["upscaler"] } else { "default" }
+            $defScale = if ($console -eq "series-s") { [double]$m.defaultUpscalerScale.'series-s' } else { [double]$m.defaultUpscalerScale.'series-x' }
+            $uMode = if ($ig.ContainsKey("upscaler_mode")) { $ig["upscaler_mode"] } else { "default" }
+            if ($upscaler -eq "off") {
+                $scale = 1.0
+            } elseif ($uMode -and $uMode -ne "default") {
+                $scale = Get-ModelLookupNumber $m.upscalerModeScales $uMode $defScale
+            } else {
+                $scale = $defScale
+            }
+            if ($ig.ContainsKey("graphics") -and $ig["graphics"] -eq "ultra") { $isInGameUltra = $true }
+            if ($ig.ContainsKey("ray_tracing")) { $rtMode = $ig["ray_tracing"] }
+            if ($ig.ContainsKey("reflection_resolution") -and $ig["reflection_resolution"] -eq "full") { $reflFull = $true }
+            if ($ig.ContainsKey("distant_rt_shadows") -and $ig["distant_rt_shadows"] -eq "off") { $distRtOff = $true }
+            if ($ig.ContainsKey("texture_detail")) { $texDetail = $ig["texture_detail"] }
+            if ($ig.ContainsKey("texture_cache")) { $keptMips = $ig["texture_cache"] }
+            if ($ig.ContainsKey("frame_generation")) { $fgMode = $ig["frame_generation"] }
+            if ($ig.ContainsKey("draw_scale") -and $ig["draw_scale"] -match '^(\d+)%?$') { $drawPct = [int]$Matches[1] }
+            if ($ig.ContainsKey("crowd_density") -and $ig["crowd_density"] -match '^(\d+)%?$') { $crowdPct = [int]$Matches[1] }
+            if ($ig.ContainsKey("traffic_density") -and $ig["traffic_density"] -match '^(\d+)%?$') { $trafficPct = [int]$Matches[1] }
+            foreach ($uKey in @("directional_shadow_quality", "global_illumination_quality", "reflection_quality", "volumetrics_quality")) {
+                if ($ig.ContainsKey($uKey)) {
+                    $untestedDeltaMb += Get-ModelLookupNumber $m.untestedQualityDeltaMb $ig[$uKey] 0.0
+                }
+            }
+        }
+    }
+
+    # Apply Tab 3 Preset Overrides for non-ingame presets (exact run-game.ps1 order)
+    if ($PresetId -ne "ingame" -and $ov) {
+        if (-not [string]::IsNullOrWhiteSpace($ov.resolution) -and $ov.resolution.ToLowerInvariant() -ne "default") {
+            $resStr = $ov.resolution
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ov.keptMipsMb)) { $keptMips = $ov.keptMipsMb }
+        $drawPct = [int]$ov.drawScale
+        $crowdPct = [int]$ov.crowdDensity
+        $trafficPct = [int]$ov.trafficDensity
+        $streamBudgetMb = [int]$ov.streamBudgetMb
+        if ($ov.compact8GbAmd) {
+            $resStr = "1920x1080"
+            $scale = 0.5
+            $rtMode = "reduced"
+            $texDetail = "1"
+            $isMaxPreset = $false
+        }
+        if ($ov.compact6Gb) { $compact6 = $true }
+    }
+
+    # 1. Console base memory pool (streamed geo/textures + BVH + shader/driver heaps)
+    $baseMb = if ($console -eq "series-s") { [double]$m.consoleBaseMb.'series-s' } else { [double]$m.consoleBaseMb.'series-x' }
+    $conFriendly = if ($console -eq "series-s") { "Series S" } else { "Series X" }
+    $parts.Add([PSCustomObject]@{ Name = "Console Base ($conFriendly)"; Mb = [int][math]::Round($baseMb); Detail = "Title pools, BVH, streamed baseline & D3D12 heaps" })
+
+    # 2. Output + internal render target buffers + upscaler scratch
+    $defResFallback = if ($console -eq "series-s") { [string]$m.defaultResolution.'series-s' } else { [string]$m.defaultResolution.'series-x' }
+    $resObj = Parse-ResolutionSpec $resStr $defResFallback
+    $renderW = [int][math]::Round($resObj.Width * $scale)
+    $renderH = [int][math]::Round($resObj.Height * $scale)
+    $renderMp = $resObj.Mp * $scale * $scale
+    $pixelMb = [double]$m.pixelModel.fixedFrameOverheadMb + ($resObj.Mp * [double]$m.pixelModel.outputMbPerMp) + ($renderMp * [double]$m.pixelModel.renderMbPerMp)
+    $upsMb = Get-ModelLookupNumber $m.upscalerOverheadMb $upscaler 90.0
+    $rtTargetsTotal = $pixelMb + $upsMb
+    $parts.Add([PSCustomObject]@{ Name = "Render Targets & Upscaler"; Mb = [int][math]::Round($rtTargetsTotal); Detail = "$($resObj.Label) out (${renderW}x${renderH} render, scale $([math]::Round($scale, 2))x, $upscaler)" })
+
+    $gameMb = $baseMb + $rtTargetsTotal
+
+    # 3. Graphics Tier (Max Settings / In-Game Ultra) + Ray Tracing
+    if ($isMaxPreset) {
+        $maxExtra = [double]$m.graphicsTierDeltaMb.maxSettingsPresetMb
+        $gameMb += $maxExtra
+        $parts.Add([PSCustomObject]@{ Name = "Max Settings (Full RT + Ultra)"; Mb = [int][math]::Round($maxExtra); Detail = "LARP_MAX_SETTINGS=1: full RT refl/shadows, ultra tex LOD/shadows/volumetrics" })
+    } else {
+        if ($isInGameUltra) {
+            $uExtra = [double]$m.graphicsTierDeltaMb.inGameUltraTierMb
+            $gameMb += $uExtra
+            $parts.Add([PSCustomObject]@{ Name = "Graphics Tier (Ultra)"; Mb = [int][math]::Round($uExtra); Detail = "In-Game F10 ultra preset pools" })
+        }
+        $rtMb = Get-ModelLookupNumber $m.rayTracingDeltaMb $rtMode 0.0
+        if ($reflFull) { $rtMb += [double]$m.rayTracingDeltaMb.reflectionFullExtraMb }
+        if ($distRtOff) { $rtMb += [double]$m.rayTracingDeltaMb.distantShadowsOffMb }
+        if ($rtMb -ne 0) {
+            $gameMb += $rtMb
+            $parts.Add([PSCustomObject]@{ Name = "Ray Tracing ($rtMode)"; Mb = [int][math]::Round($rtMb); Detail = "RT shadows/GI/reflections" + $(if ($reflFull) { " + Full-Res Refl" } else { "" }) })
+        }
+        if ($untestedDeltaMb -ne 0) {
+            $gameMb += $untestedDeltaMb
+            $parts.Add([PSCustomObject]@{ Name = "Quality Knobs (F10)"; Mb = [int][math]::Round($untestedDeltaMb); Detail = "Shadows / GI / Reflections / Volumetrics quality overrides" })
+        }
+    }
+
+    # 4. Texture Detail & Texture Cache (Kept Mips)
+    $texMb = Get-ModelLookupNumber $m.textureDetailDeltaMb $texDetail 0.0
+    if ($texMb -ne 0) {
+        $gameMb += $texMb
+        $parts.Add([PSCustomObject]@{ Name = "Texture Detail ($texDetail)"; Mb = [int][math]::Round($texMb); Detail = "Mip-level reduction on streamed nearest textures" })
+    }
+    $mipsMb = Get-ModelLookupNumber $m.keptMipsDeltaMb $keptMips 0.0
+    if ($mipsMb -ne 0) {
+        $gameMb += $mipsMb
+        $parts.Add([PSCustomObject]@{ Name = "Texture Cache ($keptMips)"; Mb = [int][math]::Round($mipsMb); Detail = "LARP_KEPT_MIPS_MB kept-mip cache ceiling" })
+    }
+
+    # 5. Frame Generation / MFG-Unlocker
+    $fgMb = Get-ModelLookupNumber $m.frameGenDeltaMb $fgMode 0.0
+    if ($fgMb -eq 0 -and $ov -and $ov.enableMfgUnlocker) {
+        $fgMb = [double]$m.frameGenDeltaMb.mfgUnlockerExtraMb
+        $parts.Add([PSCustomObject]@{ Name = "Frame Gen (MFG-Unlocker)"; Mb = [int][math]::Round($fgMb); Detail = "Interpolated backbuffers + optical flow scratch" })
+    } elseif ($fgMb -ne 0) {
+        $fgScale = [math]::Max(0.75, [math]::Min(1.6, ($resObj.Mp / 3.6864)))
+        $fgMb = $fgMb * $fgScale
+        $parts.Add([PSCustomObject]@{ Name = "Frame Generation ($fgMode)"; Mb = [int][math]::Round($fgMb); Detail = "DLSS-G / FSR FG / XeSS FG buffers at $($resObj.Label)" })
+    }
+    $gameMb += $fgMb
+
+    # 6. Draw Distance / Crowd / Traffic Density
+    $densMb = (($drawPct - 100) * [double]$m.densityPerPctMb.drawScale) + (($crowdPct - 100) * [double]$m.densityPerPctMb.crowdDensity) + (($trafficPct - 100) * [double]$m.densityPerPctMb.trafficDensity)
+    if ([math]::Abs($densMb) -ge 15) {
+        $gameMb += $densMb
+        $parts.Add([PSCustomObject]@{ Name = "World Density / Draw"; Mb = [int][math]::Round($densMb); Detail = "Draw $drawPct% | Crowd $crowdPct% | Traffic $trafficPct%" })
+    }
+
+    # 7. Explicit Stream Budget OR Automatic <10 GB Small-GPU Trim (pager.rs + rt.rs)
+    if ($streamBudgetMb -gt 0) {
+        $defStream = if ($console -eq "series-s") { [double]$m.streamBudgetModel.seriesSDefaultMb } else { [double]$m.streamBudgetModel.seriesXDefaultMb }
+        $sDelta = ($streamBudgetMb - $defStream) * [double]$m.streamBudgetModel.scaleFactor
+        $sDelta = [math]::Max([double]$m.streamBudgetModel.minSaveMb, [math]::Min([double]$m.streamBudgetModel.maxAddMb, $sDelta))
+        if ([math]::Abs($sDelta) -ge 20) {
+            $gameMb += $sDelta
+            $parts.Add([PSCustomObject]@{ Name = "Stream Budget (${streamBudgetMb} MiB)"; Mb = [int][math]::Round($sDelta); Detail = "Explicit --stream-budget vs ${defStream} MiB default" })
+        }
+    } elseif ($GpuVramGb -gt 0 -and $GpuVramGb -lt 9.5) {
+        $autoTrim = if ($GpuVramGb -lt 7.0) {
+            if ($isMaxPreset) { [double]$m.smallGpuAutoTrimMb.under70GbMaxSettings } else { [double]$m.smallGpuAutoTrimMb.under70GbNormal }
+        } else {
+            if ($isMaxPreset) { [double]$m.smallGpuAutoTrimMb.under95GbMaxSettings } else { [double]$m.smallGpuAutoTrimMb.under95GbNormal }
+        }
+        $gameMb += $autoTrim
+        $parts.Add([PSCustomObject]@{ Name = "Auto <10 GB GPU Trim"; Mb = [int][math]::Round($autoTrim); Detail = "Engine auto stream-budget + RT MINIMIZE_MEMORY on $GpuVramGb GB card" })
+    }
+
+    if ($compact6 -and ($GpuVramGb -le 0 -or $GpuVramGb -ge 9.5)) {
+        $c6Mb = [double]$m.rayTracingDeltaMb.minimizeMemoryMb
+        $gameMb += $c6Mb
+        $parts.Add([PSCustomObject]@{ Name = "Compact 6 GB (RT MinMem)"; Mb = [int][math]::Round($c6Mb); Detail = "LARP_RT_MINIMIZE_MEMORY=1 on non-TLAS BLASes" })
+    }
+
+    $gameMb = [math]::Max(3200.0, $gameMb)
+    $osMb = [double]$m.osReserveMb
+    $totalMb = $gameMb + $osMb
+    $parts.Add([PSCustomObject]@{ Name = "Windows Desktop / DWM"; Mb = [int][math]::Round($osMb); Detail = "Typical Win11 OS & driver VRAM reserve (~0.7 GB)" })
+
+    $gameGb = [math]::Round(($gameMb / 1024.0), 1)
+    $osGb = [math]::Round(($osMb / 1024.0), 1)
+    $totalGb = [math]::Round(($totalMb / 1024.0), 1)
+
+    $ratio = 0.0; $pct = 0; $overGb = 0.0; $sev = "unknown"
+    if ($GpuVramGb -gt 0) {
+        $ratio = ($totalMb / 1024.0) / $GpuVramGb
+        $pct = [int][math]::Round($ratio * 100.0)
+        $overGb = [math]::Round((($totalMb / 1024.0) - $GpuVramGb), 1)
+        if ($ratio -gt [double]$m.thresholds.warnRatio) {
+            $sev = "over"
+        } elseif ($ratio -gt [double]$m.thresholds.safeRatio) {
+            $sev = "warn"
+        } else {
+            $sev = "ok"
+        }
+    }
+
+    $recPreset = "maxfps"; $recGb = 0.0
+    if (-not $SkipRecLookup -and $GpuVramGb -gt 0) {
+        $cleanOv = [PSCustomObject]@{
+            resolution = "default"; keptMipsMb = "auto"; drawScale = 100; crowdDensity = 100; trafficDensity = 100
+            streamBudgetMb = 0; enableMfgUnlocker = $false; compact8GbAmd = $false; compact6Gb = $false
+        }
+        $picked = $null
+        foreach ($cand in @("maxsettings", "seriesx", "balanced", "seriess", "maxfps")) {
+            $ce = Get-PresetVramEstimate -PresetId $cand -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
+            if ($ce.Ratio -le [double]$m.thresholds.safeRatio) { $picked = $ce; break }
+        }
+        if (-not $picked) {
+            foreach ($cand in @("seriesx", "balanced", "seriess", "maxfps")) {
+                $ce = Get-PresetVramEstimate -PresetId $cand -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
+                if ($ce.Ratio -le [double]$m.thresholds.warnRatio) { $picked = $ce; break }
+            }
+        }
+        if (-not $picked) {
+            $picked = Get-PresetVramEstimate -PresetId "maxfps" -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
+        }
+        $recPreset = $picked.PresetId
+        $recGb = $picked.TotalGb
+    }
+
+    $rtTag = if ($isMaxPreset) { "Full RT + Ultra" } elseif ($rtMode -eq "default") { "Default RT" } else { "RT: $rtMode" }
+    $summaryLine = "Game ~$gameGb GB + OS ~$osGb GB  |  $conFriendly, $($resObj.Label) ($([math]::Round($scale, 2))x), $rtTag"
+
+    $statusLine = switch ($sev) {
+        "ok"      { "[OK] ~$totalGb / $GpuVramGb GB ($pct%) - Good VRAM headroom" }
+        "warn"    { "[TIGHT] ~$totalGb / $GpuVramGb GB ($pct%) - Close to limit; close browsers" }
+        "over"    {
+            $ovTxt = if ($overGb -gt 0) { "+$overGb GB over" } else { "at VRAM cliff" }
+            "[OVER VRAM] ~$totalGb / $GpuVramGb GB ($pct%, $ovTxt) - Heavy stutter likely!"
+        }
+        default   { "[EST] ~$totalGb GB total (GPU VRAM size not detected)" }
+    }
+
+    return [PSCustomObject]@{
+        PresetId            = $PresetId
+        GameMb              = [int][math]::Round($gameMb)
+        OsMb                = [int][math]::Round($osMb)
+        TotalMb             = [int][math]::Round($totalMb)
+        GameGb              = $gameGb
+        OsGb                = $osGb
+        TotalGb             = $totalGb
+        GpuVramGb           = $GpuVramGb
+        Ratio               = $ratio
+        Pct                 = $pct
+        OverflowGb          = $overGb
+        Severity            = $sev
+        SummaryLine         = $summaryLine
+        StatusLine          = $statusLine
+        RecommendedPreset   = $recPreset
+        RecommendedFriendly = (Get-FriendlyPresetName $recPreset)
+        RecommendedTotalGb  = $recGb
+        Components          = $parts
+        CalibratedAgainst   = [string]$m.calibratedAgainstBuild
+        CalibratedDate      = [string]$m.calibratedDate
     }
 }
 
@@ -2221,8 +2681,8 @@ $form = New-Object System.Windows.Forms.Form
 $form.Text = "ButterCreme FullNative Launcher"
 $form.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
 $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-$form.ClientSize = New-Object System.Drawing.Size(1040, 676)
-$form.MinimumSize = New-Object System.Drawing.Size(1040, 676)
+$form.ClientSize = New-Object System.Drawing.Size(1040, 732)
+$form.MinimumSize = New-Object System.Drawing.Size(1040, 732)
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
 $form.MaximizeBox = $false
 $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
@@ -3060,6 +3520,18 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $tLbl.Tag = $pDef.Id
     $card.Controls.Add($tLbl)
 
+    $vramLbl = New-Object System.Windows.Forms.Label
+    $vramLbl.UseMnemonic = $false
+    $vramLbl.Text = ""
+    $vramLbl.Font = $fontCardTag
+    $vramLbl.ForeColor = $colMuted
+    $vramLbl.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+    $vramLbl.Location = New-Object System.Drawing.Point(342, 8)
+    $vramLbl.Size = New-Object System.Drawing.Size(140, 16)
+    $vramLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $vramLbl.Tag = $pDef.Id
+    $card.Controls.Add($vramLbl)
+
     $tagLbl = New-Object System.Windows.Forms.Label
     $tagLbl.UseMnemonic = $false
     $tagLbl.AutoEllipsis = $true
@@ -3084,7 +3556,7 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $card.Controls.Add($dLbl)
 
     $pnlPresets.Controls.Add($card)
-    $script:cardMap[$pDef.Id] = [PSCustomObject]@{ Panel = $card; Radio = $rb; Title = $tLbl; Tag = $tagLbl }
+    $script:cardMap[$pDef.Id] = [PSCustomObject]@{ Panel = $card; Radio = $rb; Title = $tLbl; Tag = $tagLbl; Vram = $vramLbl }
 }
 
 # SHADER PIPELINE COMPILATION CARD
@@ -3745,10 +4217,195 @@ $btnAdvCarry.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlAdvTools.Controls.Add($btnAdvCarry)
 
 # ==============================================================================
+# Persistent Live VRAM Budget Meter (visible across all tabs right above Launch)
+# ==============================================================================
+$script:lastVramEst = $null
+
+$pnlVramBar = New-Object System.Windows.Forms.Panel
+$pnlVramBar.Location = New-Object System.Drawing.Point(20, 602)
+$pnlVramBar.Size = New-Object System.Drawing.Size(1000, 52)
+$pnlVramBar.BackColor = $colCard
+$pnlVramBar.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+Set-DoubleBuffered $pnlVramBar
+$form.Controls.Add($pnlVramBar)
+
+$lblVramTitle = New-Object System.Windows.Forms.Label
+$lblVramTitle.UseMnemonic = $false
+$lblVramTitle.Text = "ESTIMATED VRAM"
+$lblVramTitle.Font = $fontCardTag
+$lblVramTitle.ForeColor = $colAccent
+$lblVramTitle.Location = New-Object System.Drawing.Point(12, 5)
+$lblVramTitle.AutoSize = $true
+$pnlVramBar.Controls.Add($lblVramTitle)
+
+$lblVramMeta = New-Object System.Windows.Forms.Label
+$lblVramMeta.UseMnemonic = $false
+$lblVramMeta.AutoEllipsis = $true
+$lblVramMeta.Text = "Calculating VRAM estimate..."
+$lblVramMeta.Font = $fontSmall
+$lblVramMeta.ForeColor = $colMuted
+$lblVramMeta.Location = New-Object System.Drawing.Point(126, 5)
+$lblVramMeta.Size = New-Object System.Drawing.Size(418, 16)
+$pnlVramBar.Controls.Add($lblVramMeta)
+
+$lblVramStatus = New-Object System.Windows.Forms.Label
+$lblVramStatus.UseMnemonic = $false
+$lblVramStatus.AutoEllipsis = $true
+$lblVramStatus.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+$lblVramStatus.Text = ""
+$lblVramStatus.Font = $fontCardTag
+$lblVramStatus.ForeColor = $colOkFg
+$lblVramStatus.Location = New-Object System.Drawing.Point(548, 5)
+$lblVramStatus.Size = New-Object System.Drawing.Size(438, 16)
+$pnlVramBar.Controls.Add($lblVramStatus)
+
+$picVramMeter = New-Object System.Windows.Forms.Panel
+$picVramMeter.Location = New-Object System.Drawing.Point(12, 26)
+$picVramMeter.Size = New-Object System.Drawing.Size(814, 18)
+$picVramMeter.BackColor = $colBtnSec
+$picVramMeter.Cursor = [System.Windows.Forms.Cursors]::Hand
+Set-DoubleBuffered $picVramMeter
+$pnlVramBar.Controls.Add($picVramMeter)
+
+$btnVramAction = New-Object System.Windows.Forms.Button
+$btnVramAction.UseMnemonic = $false
+$btnVramAction.Text = "VRAM Breakdown..."
+$btnVramAction.Font = $fontSmall
+$btnVramAction.Location = New-Object System.Drawing.Point(834, 23)
+$btnVramAction.Size = New-Object System.Drawing.Size(152, 23)
+$btnVramAction.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnVramAction.FlatAppearance.BorderColor = $colBorder
+$btnVramAction.BackColor = $colBtnSec
+$btnVramAction.ForeColor = $colText
+$btnVramAction.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlVramBar.Controls.Add($btnVramAction)
+
+$picVramMeter.Add_Paint({
+    param($s, $ev)
+    $g = $ev.Graphics
+    $w = $s.ClientSize.Width
+    $h = $s.ClientSize.Height
+    if ($w -le 4 -or $h -le 4) { return }
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+
+    $bTrack = New-Object System.Drawing.SolidBrush($colBtnSec)
+    $pBorder = New-Object System.Drawing.Pen($colBorderHi, 1)
+    try {
+        $g.FillRectangle($bTrack, 0, 0, $w, $h)
+        $est = $script:lastVramEst
+        if ($est) {
+            $gpuGb = [double]$est.GpuVramGb
+            $osGb  = [double]$est.OsMb / 1024.0
+            $gameGb = [double]$est.GameMb / 1024.0
+            $totGb = [double]$est.TotalMb / 1024.0
+
+            $scaleMaxGb = if ($gpuGb -gt 0) {
+                if ($totGb -gt $gpuGb) { $totGb * 1.04 } else { $gpuGb }
+            } else {
+                [Math]::Max(16.0, ($totGb * 1.15))
+            }
+            $innerW = $w - 2
+            $innerH = $h - 2
+            $osPx = [int][Math]::Max(0, [Math]::Min($innerW, [Math]::Round(($osGb / $scaleMaxGb) * $innerW)))
+            $totPx = [int][Math]::Max($osPx, [Math]::Min($innerW, [Math]::Round(($totGb / $scaleMaxGb) * $innerW)))
+            $gamePx = [Math]::Max(0, ($totPx - $osPx))
+            $limitPx = if ($gpuGb -gt 0) { [int][Math]::Max(1, [Math]::Min($innerW, [Math]::Round(($gpuGb / $scaleMaxGb) * $innerW))) } else { -1 }
+
+            # Segment 1: Windows Desktop / DWM reserve
+            if ($osPx -gt 0) {
+                $bOs = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(90, 70, 58))
+                try { $g.FillRectangle($bOs, 1, 1, $osPx, $innerH) } finally { $bOs.Dispose() }
+            }
+
+            # Segment 2: Game VRAM fill (gradient by severity; overflow past limit gets hazard stripes)
+            if ($gamePx -gt 0) {
+                if ($est.Severity -eq "over" -and $limitPx -gt $osPx -and $totPx -gt $limitPx) {
+                    $fitW = $limitPx - $osPx
+                    if ($fitW -gt 0) {
+                        $rFit = New-Object System.Drawing.Rectangle((1 + $osPx), 1, $fitW, $innerH)
+                        $bFit = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rFit, $colAccent, $colAccent2, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal)
+                        try { $g.FillRectangle($bFit, $rFit) } finally { $bFit.Dispose() }
+                    }
+                    $ovW = $totPx - $limitPx
+                    if ($ovW -gt 0) {
+                        $rOv = New-Object System.Drawing.Rectangle((1 + $limitPx), 1, $ovW, $innerH)
+                        $bOv = New-Object System.Drawing.Drawing2D.HatchBrush(
+                            [System.Drawing.Drawing2D.HatchStyle]::BackwardDiagonal,
+                            [System.Drawing.Color]::FromArgb(130, 26, 44),
+                            [System.Drawing.Color]::FromArgb(214, 72, 92)
+                        )
+                        try { $g.FillRectangle($bOv, $rOv) } finally { $bOv.Dispose() }
+                    }
+                } else {
+                    $c1 = $colOkFg; $c2 = [System.Drawing.Color]::FromArgb(45, 196, 128)
+                    if ($est.Severity -eq "warn") {
+                        $c1 = $colAccent; $c2 = $colWarnFg
+                    } elseif ($est.Severity -eq "over") {
+                        $c1 = $colAccent2; $c2 = $colErrFg
+                    } elseif ($est.Severity -eq "unknown") {
+                        $c1 = $colAccent; $c2 = $colAccent2
+                    }
+                    $rGame = New-Object System.Drawing.Rectangle((1 + $osPx), 1, $gamePx, $innerH)
+                    $bGame = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rGame, $c1, $c2, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal)
+                    try { $g.FillRectangle($bGame, $rGame) } finally { $bGame.Dispose() }
+                }
+            }
+
+            # Separator between OS & Game segments
+            if ($osPx -gt 2 -and $osPx -lt ($innerW - 2)) {
+                $pSep = New-Object System.Drawing.Pen($colBg, 1)
+                try { $g.DrawLine($pSep, (1 + $osPx), 1, (1 + $osPx), ($h - 2)) } finally { $pSep.Dispose() }
+            }
+
+            # GPU limit marker (or 90% headroom tick when under limit)
+            if ($gpuGb -gt 0) {
+                if ($totGb -gt $gpuGb -and $limitPx -gt 2 -and $limitPx -lt ($innerW - 2)) {
+                    $pLim = New-Object System.Drawing.Pen($colText, 2)
+                    try { $g.DrawLine($pLim, (1 + $limitPx), 1, (1 + $limitPx), ($h - 2)) } finally { $pLim.Dispose() }
+                } else {
+                    $safe90X = [int][Math]::Round(0.90 * $innerW)
+                    $pTick = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(140, 203, 185, 166), 1)
+                    $pTick.DashStyle = [System.Drawing.Drawing2D.DashStyle]::Dot
+                    try { $g.DrawLine($pTick, (1 + $safe90X), 2, (1 + $safe90X), ($h - 3)) } finally { $pTick.Dispose() }
+                }
+            }
+
+            # Crisp micro-labels inside bar segments (high-contrast Espresso ink on light fills)
+            $barFont = New-Object System.Drawing.Font("Segoe UI", 7.5, [System.Drawing.FontStyle]::Bold)
+            $bInkDark = New-Object System.Drawing.SolidBrush($colAccentFg)
+            $bInkLite = New-Object System.Drawing.SolidBrush($colText)
+            try {
+                if ($osPx -ge 26) {
+                    $g.DrawString("OS", $barFont, $bInkLite, 4, 2)
+                }
+                if ($gamePx -ge 104) {
+                    $lblInside = "~$($est.GameGb) GB Game"
+                    $g.DrawString($lblInside, $barFont, $bInkDark, (6 + $osPx), 2)
+                }
+                if ($est.Severity -eq "over" -and $gpuGb -gt 0 -and ($totPx - $limitPx) -ge 88) {
+                    $ovLbl = "+$($est.OverflowGb) GB OVER"
+                    $ovSz = $g.MeasureString($ovLbl, $barFont)
+                    $bPill = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(185, 24, 14, 16))
+                    try {
+                        $g.FillRectangle($bPill, (5 + $limitPx), 2, ([int]$ovSz.Width + 4), ($innerH - 2))
+                    } finally { $bPill.Dispose() }
+                    $g.DrawString($ovLbl, $barFont, $bInkLite, (7 + $limitPx), 2)
+                }
+            } finally {
+                $bInkLite.Dispose(); $bInkDark.Dispose(); $barFont.Dispose()
+            }
+        }
+        $g.DrawRectangle($pBorder, 0, 0, ($w - 1), ($h - 1))
+    } finally {
+        $pBorder.Dispose(); $bTrack.Dispose()
+    }
+})
+
+# ==============================================================================
 # Persistent Bottom Action Footer (Live Readiness + Keys + Launch CTA)
 # ==============================================================================
 $pnlFootLine = New-Object System.Windows.Forms.Panel
-$pnlFootLine.Location = New-Object System.Drawing.Point(20, 602)
+$pnlFootLine.Location = New-Object System.Drawing.Point(20, 660)
 $pnlFootLine.Size = New-Object System.Drawing.Size(1000, 1)
 $pnlFootLine.BackColor = $colBorder
 $form.Controls.Add($pnlFootLine)
@@ -3756,7 +4413,7 @@ $form.Controls.Add($pnlFootLine)
 $lblFooterStatus = New-Object System.Windows.Forms.Label
 $lblFooterStatus.UseMnemonic = $false
 $lblFooterStatus.AutoEllipsis = $true
-$lblFooterStatus.Location = New-Object System.Drawing.Point(20, 610)
+$lblFooterStatus.Location = New-Object System.Drawing.Point(20, 668)
 $lblFooterStatus.Size = New-Object System.Drawing.Size(620, 20)
 $lblFooterStatus.Font = $fontBtn
 $lblFooterStatus.ForeColor = $colAccent
@@ -3767,14 +4424,14 @@ $lblKeys.UseMnemonic = $false
 $lblKeys.Text = "In-Game Keys:  F9 = Perf Overlay   |   F10 = Settings Menu   |   F7 = First Person`r`nPre-compile: Wait for the top shader bar to hit 100% before pressing inputs."
 $lblKeys.Font = $fontSmall
 $lblKeys.ForeColor = $colMuted
-$lblKeys.Location = New-Object System.Drawing.Point(20, 632)
+$lblKeys.Location = New-Object System.Drawing.Point(20, 690)
 $lblKeys.Size = New-Object System.Drawing.Size(620, 34)
 $form.Controls.Add($lblKeys)
 
 $btnLaunchDiag = New-Object System.Windows.Forms.Button
 $btnLaunchDiag.Text = "LAUNCH DIAG"
 $btnLaunchDiag.Font = $fontBtn
-$btnLaunchDiag.Location = New-Object System.Drawing.Point(650, 612)
+$btnLaunchDiag.Location = New-Object System.Drawing.Point(650, 670)
 $btnLaunchDiag.Size = New-Object System.Drawing.Size(124, 48)
 $btnLaunchDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnLaunchDiag.FlatAppearance.BorderColor = $colWarnFg
@@ -3787,7 +4444,7 @@ $form.Controls.Add($btnLaunchDiag)
 $btnLaunch = New-Object System.Windows.Forms.Button
 $btnLaunch.Text = "LAUNCH GAME"
 $btnLaunch.Font = $fontLaunch
-$btnLaunch.Location = New-Object System.Drawing.Point(784, 612)
+$btnLaunch.Location = New-Object System.Drawing.Point(784, 670)
 $btnLaunch.Size = New-Object System.Drawing.Size(236, 48)
 $btnLaunch.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnLaunch.FlatAppearance.BorderSize = 0
@@ -3830,7 +4487,237 @@ function Select-LauncherTab([ValidateSet("setup", "play", "advanced")][string]$T
     if ($TabId -eq "advanced") {
         Reload-InGameSettingsControls
         Sync-AdvOverridesFromPrefs
+        if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
     }
+}
+
+$script:suppressVramEvents = $false
+
+function Update-VramBudgetUi {
+    if (-not $pnlVramBar) { return }
+    $gpuGb = if ($script:gpuInfo) { [double]$script:gpuInfo.VramGb } else { 0.0 }
+    $ov = Get-LivePresetOverridesObj
+    $ig = Get-LiveInGameSelectionMap
+
+    # Update all 6 preset card VRAM pills at once so the user can compare every preset at a glance
+    if ($script:cardMap) {
+        foreach ($pidKey in $script:cardMap.Keys) {
+            $cEntry = $script:cardMap[$pidKey]
+            if (-not $cEntry.PSObject.Properties['Vram'] -or -not $cEntry.Vram) { continue }
+            $ce = Get-PresetVramEstimate -PresetId $pidKey -GpuVramGb $gpuGb -OverridesObj $ov -InGameMap $ig -SkipRecLookup
+            $badgeTxt = switch ($ce.Severity) {
+                "ok"      { "~$($ce.TotalGb) GB [OK]" }
+                "warn"    { "~$($ce.TotalGb) GB [TIGHT]" }
+                "over"    { "~$($ce.TotalGb) GB [OVER]" }
+                default   { "~$($ce.TotalGb) GB est" }
+            }
+            $badgeCol = switch ($ce.Severity) {
+                "ok"      { $colOkFg }
+                "warn"    { $colWarnFg }
+                "over"    { $colErrFg }
+                default   { $colMuted }
+            }
+            $cEntry.Vram.Text = $badgeTxt
+            $cEntry.Vram.ForeColor = $badgeCol
+        }
+    }
+
+    $est = Get-PresetVramEstimate -PresetId $script:selectedPreset -GpuVramGb $gpuGb -OverridesObj $ov -InGameMap $ig
+    $script:lastVramEst = $est
+
+    $lblVramMeta.Text = $est.SummaryLine
+    $lblVramStatus.Text = $est.StatusLine
+    switch ($est.Severity) {
+        "ok" {
+            $pnlVramBar.BackColor = $colCard
+            $lblVramTitle.ForeColor = $colAccent
+            $lblVramStatus.ForeColor = $colOkFg
+            $btnVramAction.Text = "VRAM Breakdown..."
+            $btnVramAction.BackColor = $colBtnSec
+            $btnVramAction.ForeColor = $colText
+            $btnVramAction.FlatAppearance.BorderColor = $colBorder
+        }
+        "warn" {
+            $pnlVramBar.BackColor = $colWarnCard
+            $lblVramTitle.ForeColor = $colWarnFg
+            $lblVramStatus.ForeColor = $colWarnFg
+            $btnVramAction.Text = "VRAM Breakdown..."
+            $btnVramAction.BackColor = $colWarnBg
+            $btnVramAction.ForeColor = $colWarnFg
+            $btnVramAction.FlatAppearance.BorderColor = $colWarnFg
+        }
+        "over" {
+            $pnlVramBar.BackColor = $colErrCard
+            $lblVramTitle.ForeColor = $colErrFg
+            $lblVramStatus.ForeColor = $colErrFg
+            $btnVramAction.Text = "Fit $gpuGb GB GPU ->"
+            $btnVramAction.BackColor = $colBtnBlue
+            $btnVramAction.ForeColor = $colAccent
+            $btnVramAction.FlatAppearance.BorderColor = $colErrFg
+        }
+        default {
+            $pnlVramBar.BackColor = $colCard
+            $lblVramTitle.ForeColor = $colAccent
+            $lblVramStatus.ForeColor = $colMuted
+            $btnVramAction.Text = "VRAM Breakdown..."
+            $btnVramAction.BackColor = $colBtnSec
+            $btnVramAction.ForeColor = $colText
+            $btnVramAction.FlatAppearance.BorderColor = $colBorder
+        }
+    }
+    $lblVramTitle.BackColor = $pnlVramBar.BackColor
+    $lblVramMeta.BackColor = $pnlVramBar.BackColor
+    $lblVramStatus.BackColor = $pnlVramBar.BackColor
+    if ($picVramMeter) { $picVramMeter.Invalidate() }
+    if (Get-Command Update-SetupReadinessState -ErrorAction SilentlyContinue) { Update-SetupReadinessState }
+}
+
+function Show-VramBreakdownDialog {
+    $est = $script:lastVramEst
+    if (-not $est) {
+        Update-VramBudgetUi
+        $est = $script:lastVramEst
+    }
+    $vdlg = New-Object System.Windows.Forms.Form
+    $vdlg.Text = "Estimated VRAM Breakdown"
+    $vdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $vdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $vdlg.ClientSize = New-Object System.Drawing.Size(620, 456)
+    $vdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $vdlg.MaximizeBox = $false
+    $vdlg.MinimizeBox = $false
+    $vdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $vdlg.BackColor = $colBg
+    $vdlg.ForeColor = $colText
+    Enable-DarkTitleBar $vdlg
+    Set-DoubleBuffered $vdlg
+
+    $vTit = New-Object System.Windows.Forms.Label
+    $vTit.UseMnemonic = $false
+    $vTit.Text = "VRAM Estimate: $(Get-FriendlyPresetName $est.PresetId)"
+    $vTit.Font = $fontCardTit
+    $vTit.ForeColor = $colAccent
+    $vTit.Location = New-Object System.Drawing.Point(18, 14)
+    $vTit.AutoSize = $true
+    $vdlg.Controls.Add($vTit)
+
+    $vSub = New-Object System.Windows.Forms.Label
+    $vSub.UseMnemonic = $false
+    $vSub.Text = $est.StatusLine
+    $vSub.Font = $fontBtn
+    $vSub.ForeColor = if ($est.Severity -eq "over") { $colErrFg } elseif ($est.Severity -eq "warn") { $colWarnFg } elseif ($est.Severity -eq "ok") { $colOkFg } else { $colMuted }
+    $vSub.Location = New-Object System.Drawing.Point(18, 38)
+    $vSub.Size = New-Object System.Drawing.Size(584, 20)
+    $vdlg.Controls.Add($vSub)
+
+    $vBox = New-Object System.Windows.Forms.Panel
+    $vBox.Location = New-Object System.Drawing.Point(18, 66)
+    $vBox.Size = New-Object System.Drawing.Size(584, 256)
+    $vBox.BackColor = $colCard
+    $vBox.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $vBox.AutoScroll = $true
+    Set-DoubleBuffered $vBox
+    $vdlg.Controls.Add($vBox)
+
+    $ry = 8
+    foreach ($comp in $est.Components) {
+        $row = New-Object System.Windows.Forms.Panel
+        $row.Location = New-Object System.Drawing.Point(8, $ry)
+        $row.Size = New-Object System.Drawing.Size(548, 34)
+        $row.BackColor = $colInputBg
+
+        $cName = New-Object System.Windows.Forms.Label
+        $cName.UseMnemonic = $false
+        $cName.Text = $comp.Name
+        $cName.Font = $fontBtn
+        $cName.ForeColor = $colText
+        $cName.Location = New-Object System.Drawing.Point(8, 2)
+        $cName.Size = New-Object System.Drawing.Size(420, 16)
+        $row.Controls.Add($cName)
+
+        $cDet = New-Object System.Windows.Forms.Label
+        $cDet.UseMnemonic = $false
+        $cDet.AutoEllipsis = $true
+        $cDet.Text = $comp.Detail
+        $cDet.Font = $fontSmall
+        $cDet.ForeColor = $colMuted
+        $cDet.Location = New-Object System.Drawing.Point(8, 17)
+        $cDet.Size = New-Object System.Drawing.Size(420, 15)
+        $row.Controls.Add($cDet)
+
+        $mbVal = [int]$comp.Mb
+        $sign = if ($mbVal -gt 0 -and $ry -gt 8) { "+" } else { "" }
+        $cVal = New-Object System.Windows.Forms.Label
+        $cVal.UseMnemonic = $false
+        $cVal.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+        $cVal.Text = "$sign$mbVal MiB"
+        $cVal.Font = $fontBtn
+        $cVal.ForeColor = if ($mbVal -lt 0) { $colOkFg } elseif ($mbVal -ge 1500 -and $ry -gt 8) { $colErrFg } else { $colAccent }
+        $cVal.Location = New-Object System.Drawing.Point(434, 7)
+        $cVal.Size = New-Object System.Drawing.Size(106, 18)
+        $row.Controls.Add($cVal)
+
+        $vBox.Controls.Add($row)
+        $ry += 38
+    }
+
+    $vNote = New-Object System.Windows.Forms.Label
+    $vNote.UseMnemonic = $false
+    $vNote.Text = "Composite estimate calibrated against $($est.CalibratedAgainst) ($($est.CalibratedDate)) Tour-Explosion runs (bin\vram-estimates.json). Real peak VRAM varies by city scene, browser/overlay usage, and driver heap."
+    $vNote.Font = $fontSmall
+    $vNote.ForeColor = $colMuted
+    $vNote.Location = New-Object System.Drawing.Point(18, 330)
+    $vNote.Size = New-Object System.Drawing.Size(584, 34)
+    $vdlg.Controls.Add($vNote)
+
+    $vTip = New-Object System.Windows.Forms.Label
+    $vTip.UseMnemonic = $false
+    $vTip.Text = if ($est.GpuVramGb -gt 0 -and $est.Severity -ne "ok") {
+        "Tip: Recommended fit for your $($est.GpuVramGb) GB GPU is '$($est.RecommendedFriendly)' (~$($est.RecommendedTotalGb) GB), or drop Texture Detail (-1 level saves ~0.9 GB) / Ray Tracing in Tab 3."
+    } else {
+        "Tip: You can customize Texture Detail, Ray Tracing, Resolution, and Stream Budget in Tab 3 and watch the VRAM bar update live."
+    }
+    $vTip.Font = $fontSmall
+    $vTip.ForeColor = if ($est.Severity -eq "over") { $colWarnFg } else { $colOkFg }
+    $vTip.Location = New-Object System.Drawing.Point(18, 368)
+    $vTip.Size = New-Object System.Drawing.Size(584, 34)
+    $vdlg.Controls.Add($vTip)
+
+    if ($est.GpuVramGb -gt 0 -and $est.Severity -eq "over" -and $est.RecommendedPreset -ne $script:selectedPreset) {
+        $btnUseRec = New-Object System.Windows.Forms.Button
+        $btnUseRec.UseMnemonic = $false
+        $btnUseRec.Text = "Switch to $($est.RecommendedFriendly) (~$($est.RecommendedTotalGb) GB)"
+        $btnUseRec.Font = $fontBtn
+        $btnUseRec.Location = New-Object System.Drawing.Point(18, 412)
+        $btnUseRec.Size = New-Object System.Drawing.Size(340, 30)
+        $btnUseRec.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnUseRec.FlatAppearance.BorderSize = 0
+        $btnUseRec.BackColor = $colLaunch
+        $btnUseRec.ForeColor = $colAccentFg
+        $btnUseRec.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnUseRec.Add_Click({
+            Update-PresetCards $est.RecommendedPreset
+            $vdlg.Close()
+        })
+        $vdlg.Controls.Add($btnUseRec)
+    }
+
+    $btnVClose = New-Object System.Windows.Forms.Button
+    $btnVClose.Text = "Close"
+    $btnVClose.Font = $fontBtn
+    $btnVClose.Location = New-Object System.Drawing.Point(502, 412)
+    $btnVClose.Size = New-Object System.Drawing.Size(100, 30)
+    $btnVClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnVClose.FlatAppearance.BorderColor = $colBorder
+    $btnVClose.BackColor = $colBtnSec
+    $btnVClose.ForeColor = $colText
+    $btnVClose.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnVClose.Add_Click({ $vdlg.Close() })
+    $vdlg.Controls.Add($btnVClose)
+    $vdlg.CancelButton = $btnVClose
+
+    [void]$vdlg.ShowDialog($form)
+    $vdlg.Dispose()
 }
 
 function Update-SetupReadinessState {
@@ -3878,62 +4765,78 @@ function Update-SetupReadinessState {
         default       { $script:selectedPreset }
     }
     $pipeFriendly = if ($script:selectedPipelineMode -eq "fast") { "Fast Mode" } else { "Pre-compile" }
+    $vWarnPrefix = ""
+    if ($script:lastVramEst -and $script:lastVramEst.Severity -eq "over" -and $script:lastVramEst.GpuVramGb -gt 0) {
+        $ovStr = if ($script:lastVramEst.OverflowGb -gt 0) { "+$($script:lastVramEst.OverflowGb) GB" } else { "at cliff" }
+        $vWarnPrefix = "[!] OVER VRAM ($ovStr)  |  "
+    }
     if ($allReady) {
-        $lblFooterStatus.Text = "Ready  |  Preset: $presetFriendly  |  Shaders: $pipeFriendly"
-        $lblFooterStatus.ForeColor = $colOkFg
+        $lblFooterStatus.Text = "${vWarnPrefix}Ready  |  Preset: $presetFriendly  |  Shaders: $pipeFriendly"
+        $lblFooterStatus.ForeColor = if ($vWarnPrefix) { $colErrFg } else { $colOkFg }
     } else {
-        $lblFooterStatus.Text = "Setup incomplete ($($missing -join ', '))  |  Preset: $presetFriendly"
-        $lblFooterStatus.ForeColor = $colWarnFg
+        $missDisp = if ($vWarnPrefix) { "Setup incomplete" } else { "Setup incomplete ($($missing -join ', '))" }
+        $lblFooterStatus.Text = "${vWarnPrefix}${missDisp}  |  Preset: $presetFriendly"
+        $lblFooterStatus.ForeColor = if ($vWarnPrefix) { $colErrFg } else { $colWarnFg }
     }
 }
 
 function Sync-AdvOverridesFromPrefs {
-    $ri = [Array]::IndexOf($script:advResItems, [string]$script:prefs.resolution)
-    $cmbAdvRes.SelectedIndex = if ($ri -ge 0) { $ri } else { 0 }
-    $mi = [Array]::IndexOf($script:advMipsItems, [string]$script:prefs.keptMipsMb)
-    $cmbAdvMips.SelectedIndex = if ($mi -ge 0) { $mi } else { 0 }
-    $curTk = if ($script:prefs.PSObject.Properties['overlayTheme'] -and $script:prefs.overlayTheme) { [string]$script:prefs.overlayTheme } else { "buttercreme" }
-    $ti = [Array]::IndexOf($script:advThemeKeys, $curTk)
-    $cmbAdvTheme.SelectedIndex = if ($ti -ge 0) { $ti } else { 0 }
-    $numAdvDraw.Value = [Math]::Max(50, [Math]::Min(200, [int]$script:prefs.drawScale))
-    $numAdvCrowd.Value = [Math]::Max(0, [Math]::Min(150, [int]$script:prefs.crowdDensity))
-    $numAdvTraffic.Value = [Math]::Max(0, [Math]::Min(150, [int]$script:prefs.trafficDensity))
-    $numAdvStream.Value = [Math]::Max(0, [Math]::Min(16384, [int]$script:prefs.streamBudgetMb))
-    $chkAdvUltimate.Checked = [bool]$script:prefs.ultimateEdition
-    $chkAdvMfg.Checked = [bool]$script:prefs.enableMfgUnlocker
-    $chkAdvAutoMin.Checked = [bool]$script:prefs.autoMinimize
-    $chkAdvBypassSetup.Checked = [bool]$script:prefs.bypassSetupTab
+    $script:suppressVramEvents = $true
+    try {
+        $ri = [Array]::IndexOf($script:advResItems, [string]$script:prefs.resolution)
+        $cmbAdvRes.SelectedIndex = if ($ri -ge 0) { $ri } else { 0 }
+        $mi = [Array]::IndexOf($script:advMipsItems, [string]$script:prefs.keptMipsMb)
+        $cmbAdvMips.SelectedIndex = if ($mi -ge 0) { $mi } else { 0 }
+        $curTk = if ($script:prefs.PSObject.Properties['overlayTheme'] -and $script:prefs.overlayTheme) { [string]$script:prefs.overlayTheme } else { "buttercreme" }
+        $ti = [Array]::IndexOf($script:advThemeKeys, $curTk)
+        $cmbAdvTheme.SelectedIndex = if ($ti -ge 0) { $ti } else { 0 }
+        $numAdvDraw.Value = [Math]::Max(50, [Math]::Min(200, [int]$script:prefs.drawScale))
+        $numAdvCrowd.Value = [Math]::Max(0, [Math]::Min(150, [int]$script:prefs.crowdDensity))
+        $numAdvTraffic.Value = [Math]::Max(0, [Math]::Min(150, [int]$script:prefs.trafficDensity))
+        $numAdvStream.Value = [Math]::Max(0, [Math]::Min(16384, [int]$script:prefs.streamBudgetMb))
+        $chkAdvUltimate.Checked = [bool]$script:prefs.ultimateEdition
+        $chkAdvMfg.Checked = [bool]$script:prefs.enableMfgUnlocker
+        $chkAdvAutoMin.Checked = [bool]$script:prefs.autoMinimize
+        $chkAdvBypassSetup.Checked = [bool]$script:prefs.bypassSetupTab
+    } finally {
+        $script:suppressVramEvents = $false
+    }
 }
 
 function Reload-InGameSettingsControls {
-    $sMap = Get-SettingsIniMap
-    $mMap = Get-MenuStyleIniMap
-    $lblIniStatus.Text = if ($sMap.Exists) {
-        "Loaded settings.ini" + $(if ($mMap.Exists) { " & menu_style.ini" } else { "" }) + " (changes apply before boot)"
-    } else {
-        "No settings.ini yet - defaults shown; click 'Save In-Game Settings' to create it."
-    }
-    foreach ($ctl in $script:inGameControls) {
-        $rawVal = $null
-        if ($ctl.Store -eq "menu") {
-            if ($mMap.Values.ContainsKey($ctl.Key)) { $rawVal = $mMap.Values[$ctl.Key] }
-        } elseif ($ctl.Store -eq "untested") {
-            if ($sMap.Untested.ContainsKey($ctl.Key)) { $rawVal = $sMap.Untested[$ctl.Key] }
+    $script:suppressVramEvents = $true
+    try {
+        $sMap = Get-SettingsIniMap
+        $mMap = Get-MenuStyleIniMap
+        $lblIniStatus.Text = if ($sMap.Exists) {
+            "Loaded settings.ini" + $(if ($mMap.Exists) { " & menu_style.ini" } else { "" }) + " (changes apply before boot)"
         } else {
-            if ($sMap.Picture.ContainsKey($ctl.Key)) { $rawVal = $sMap.Picture[$ctl.Key] }
+            "No settings.ini yet - defaults shown; click 'Save In-Game Settings' to create it."
         }
-        $want = if (-not [string]::IsNullOrWhiteSpace($rawVal)) { $rawVal.Trim() } else { $ctl.Default }
-        $pickIdx = -1
-        for ($i = 0; $i -lt $ctl.Combo.Items.Count; $i++) {
-            if (([string]$ctl.Combo.Items[$i]).Equals($want, [System.StringComparison]::OrdinalIgnoreCase)) {
-                $pickIdx = $i; break
+        foreach ($ctl in $script:inGameControls) {
+            $rawVal = $null
+            if ($ctl.Store -eq "menu") {
+                if ($mMap.Values.ContainsKey($ctl.Key)) { $rawVal = $mMap.Values[$ctl.Key] }
+            } elseif ($ctl.Store -eq "untested") {
+                if ($sMap.Untested.ContainsKey($ctl.Key)) { $rawVal = $sMap.Untested[$ctl.Key] }
+            } else {
+                if ($sMap.Picture.ContainsKey($ctl.Key)) { $rawVal = $sMap.Picture[$ctl.Key] }
             }
+            $want = if (-not [string]::IsNullOrWhiteSpace($rawVal)) { $rawVal.Trim() } else { $ctl.Default }
+            $pickIdx = -1
+            for ($i = 0; $i -lt $ctl.Combo.Items.Count; $i++) {
+                if (([string]$ctl.Combo.Items[$i]).Equals($want, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $pickIdx = $i; break
+                }
+            }
+            if ($pickIdx -lt 0 -and -not [string]::IsNullOrWhiteSpace($rawVal)) {
+                [void]$ctl.Combo.Items.Add($want)
+                $pickIdx = $ctl.Combo.Items.Count - 1
+            }
+            $ctl.Combo.SelectedIndex = if ($pickIdx -ge 0) { $pickIdx } else { 0 }
         }
-        if ($pickIdx -lt 0 -and -not [string]::IsNullOrWhiteSpace($rawVal)) {
-            [void]$ctl.Combo.Items.Add($want)
-            $pickIdx = $ctl.Combo.Items.Count - 1
-        }
-        $ctl.Combo.SelectedIndex = if ($pickIdx -ge 0) { $pickIdx } else { 0 }
+    } finally {
+        $script:suppressVramEvents = $false
     }
 }
 
@@ -4019,6 +4922,7 @@ function Update-PresetCards([string]$ChosenId) {
     if ($pnlPresets.IsHandleCreated) {
         try { $pnlPresets.ScrollControlIntoView($script:cardMap[$ChosenId].Panel) } catch {}
     }
+    if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
     if (Get-Command Update-SetupReadinessState -ErrorAction SilentlyContinue) { Update-SetupReadinessState }
 }
 
@@ -4082,6 +4986,7 @@ function Update-SystemBar([switch]$Reprobe) {
         $btnSysCheck.FlatAppearance.BorderColor = $colBorder
     }
     Update-InlineSystemList
+    if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
     Update-SetupReadinessState
 }
 
@@ -8116,26 +9021,81 @@ $chkAdvUltimate.Add_Click({
 $chkAdvMfg.Add_Click({
     $script:prefs.enableMfgUnlocker = $chkAdvMfg.Checked
     Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    Update-VramBudgetUi
+})
+
+# Wire live VRAM bar updates when user tweaks any Tab 3 In-Game setting or Preset Override
+$onInGameSettingChanged = {
+    if ($script:suppressVramEvents) { return }
+    Update-VramBudgetUi
+    if ($script:selectedPreset -ne "ingame") {
+        $igGpu = if ($script:gpuInfo) { [double]$script:gpuInfo.VramGb } else { 0.0 }
+        $igEst = Get-PresetVramEstimate -PresetId "ingame" -GpuVramGb $igGpu -SkipRecLookup
+        $lblIniStatus.Text = "Pre-boot F10 est: ~$($igEst.TotalGb) GB" + $(if ($igGpu -gt 0) { " / $igGpu GB" } else { "" }) + " (click 'Save & Use In-Game Preset' to activate)"
+        $lblIniStatus.ForeColor = if ($igEst.Severity -eq "over") { $colErrFg } elseif ($igEst.Severity -eq "warn") { $colWarnFg } else { $colOkFg }
+    }
+}
+foreach ($igCtl in $script:inGameControls) {
+    $igCtl.Combo.Add_SelectedIndexChanged($onInGameSettingChanged)
+}
+
+$onAdvOverrideChanged = {
+    if ($script:suppressVramEvents) { return }
+    Update-VramBudgetUi
+}
+$cmbAdvRes.Add_SelectedIndexChanged($onAdvOverrideChanged)
+$cmbAdvMips.Add_SelectedIndexChanged($onAdvOverrideChanged)
+$numAdvDraw.Add_ValueChanged($onAdvOverrideChanged)
+$numAdvCrowd.Add_ValueChanged($onAdvOverrideChanged)
+$numAdvTraffic.Add_ValueChanged($onAdvOverrideChanged)
+$numAdvStream.Add_ValueChanged($onAdvOverrideChanged)
+
+$picVramMeter.Add_Click({ Show-VramBreakdownDialog })
+$btnVramAction.Add_Click({
+    $est = $script:lastVramEst
+    if ($est -and $est.Severity -eq "over" -and $est.GpuVramGb -gt 0 -and $est.RecommendedPreset -ne $script:selectedPreset) {
+        Update-PresetCards $est.RecommendedPreset
+        if ($script:lastVramEst -and $script:lastVramEst.Severity -eq "over") {
+            $script:prefs.resolution = "default"
+            $script:prefs.keptMipsMb = "auto"
+            $script:prefs.drawScale = 100
+            Sync-AdvOverridesFromPrefs
+            Update-VramBudgetUi
+        }
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        Select-LauncherTab "play" -UserClicked
+    } else {
+        Show-VramBreakdownDialog
+    }
 })
 
 $btnIniReload.Add_Click({
     $lblIniStatus.ForeColor = $colMuted
     Reload-InGameSettingsControls
+    Update-VramBudgetUi
 })
 $btnSaveInGame.Add_Click({
     Save-InGameSettingsFromControls
+    Update-VramBudgetUi
 })
 $btnSaveUseInGame.Add_Click({
     Save-InGameSettingsFromControls -SwitchToInGamePreset
+    Update-VramBudgetUi
 })
 $btnResetInGame.Add_Click({
-    foreach ($ctl in $script:inGameControls) {
-        $idx = 0
-        for ($i = 0; $i -lt $ctl.Combo.Items.Count; $i++) {
-            if (([string]$ctl.Combo.Items[$i]).Equals($ctl.Default, [System.StringComparison]::OrdinalIgnoreCase)) { $idx = $i; break }
+    $script:suppressVramEvents = $true
+    try {
+        foreach ($ctl in $script:inGameControls) {
+            $idx = 0
+            for ($i = 0; $i -lt $ctl.Combo.Items.Count; $i++) {
+                if (([string]$ctl.Combo.Items[$i]).Equals($ctl.Default, [System.StringComparison]::OrdinalIgnoreCase)) { $idx = $i; break }
+            }
+            $ctl.Combo.SelectedIndex = $idx
         }
-        $ctl.Combo.SelectedIndex = $idx
+    } finally {
+        $script:suppressVramEvents = $false
     }
+    Update-VramBudgetUi
     $lblIniStatus.Text = "Reset fields to defaults (click 'Save In-Game Settings' to write to disk)."
     $lblIniStatus.ForeColor = $colWarnFg
 })
@@ -8150,6 +9110,7 @@ $btnApplyAdvOv.Add_Click({
     $script:prefs.trafficDensity = [int]$numAdvTraffic.Value
     $script:prefs.streamBudgetMb = [int]$numAdvStream.Value
     Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    Update-VramBudgetUi
     $lblAdvSaved.Text = "Saved at " + (Get-Date -Format "HH:mm:ss")
 })
 $btnResetAdvOv.Add_Click({
@@ -8162,6 +9123,7 @@ $btnResetAdvOv.Add_Click({
     $script:prefs.streamBudgetMb = 0
     Sync-AdvOverridesFromPrefs
     Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    Update-VramBudgetUi
     $lblAdvSaved.Text = "Reset to defaults!"
 })
 
@@ -8464,6 +9426,41 @@ $btnLaunch.Add_Click({
         }
     }
 
+    # Pre-launch Guard 4: Estimated VRAM overflow warning (prevents unintentional 12 GB on 8 GB stutter)
+    if ($script:gpuInfo.VramGb -gt 0) {
+        $vModel = Get-VramEstimateModel
+        $vCheck = Get-PresetVramEstimate -PresetId $script:selectedPreset -GpuVramGb $script:gpuInfo.VramGb
+        if ($vCheck.Ratio -gt [double]$vModel.thresholds.popupGuardRatio) {
+            $ovDeltaTxt = if ($vCheck.OverflowGb -gt 0) { "+$($vCheck.OverflowGb) GB over" } else { "at the limit of" }
+            $canAutoSwitch = ($vCheck.RecommendedPreset -ne $script:selectedPreset)
+            if ($canAutoSwitch) {
+                $vMsg = "VRAM Budget Warning: '$(Get-FriendlyPresetName $script:selectedPreset)' is estimated at ~$($vCheck.TotalGb) GB (Game ~$($vCheck.GameGb) GB + OS ~$($vCheck.OsGb) GB), which is $ovDeltaTxt your GPU's $($script:gpuInfo.VramGb) GB VRAM.`r`n`r`nExceeding dedicated VRAM spills textures into slow system RAM and causes severe stuttering and low FPS.`r`n`r`n  Yes = Switch to '$($vCheck.RecommendedFriendly)' (~$($vCheck.RecommendedTotalGb) GB) & launch`r`n  No  = Launch anyway with current settings`r`n  Cancel = Go back to Launcher"
+                $vAns = [System.Windows.Forms.MessageBox]::Show(
+                    $form,
+                    $vMsg,
+                    "VRAM Budget Exceeded",
+                    [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
+                    [System.Windows.Forms.MessageBoxIcon]::Warning
+                )
+                if ($vAns -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
+                if ($vAns -eq [System.Windows.Forms.DialogResult]::Yes) {
+                    Update-PresetCards $vCheck.RecommendedPreset
+                    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                }
+            } else {
+                $vMsg = "VRAM Budget Warning: Your current settings are estimated at ~$($vCheck.TotalGb) GB vs $($script:gpuInfo.VramGb) GB GPU VRAM ($ovDeltaTxt).`r`n`r`nConsider lowering Texture Detail (-1 or -2 levels), Ray Tracing, or Resolution in Tab 3 to avoid stutter.`r`n`r`nLaunch anyway?"
+                $vAns = [System.Windows.Forms.MessageBox]::Show(
+                    $form,
+                    $vMsg,
+                    "VRAM Budget Exceeded",
+                    [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                    [System.Windows.Forms.MessageBoxIcon]::Warning
+                )
+                if ($vAns -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+            }
+        }
+    }
+
     $script:prefs.setupSeen = $true
     Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $status.Path -OverlayFlag $chkOverlay.Checked
@@ -8484,6 +9481,8 @@ foreach ($pnl in @($pnlSys, $pnlBuild, $pnlGame, $pnlDlls, $pnlMig, $pnlSetupFoo
 }
 
 # Initialize visual state
+Reload-InGameSettingsControls
+Sync-AdvOverridesFromPrefs
 Update-PresetCards $script:selectedPreset
 Update-PipelineCards $script:selectedPipelineMode
 Update-NvidiaBadge
@@ -8491,8 +9490,7 @@ $initBuild = Update-BuildStatus
 $initStatus = Update-GameFolderStatus
 $initDlls = Update-DllStatus
 Update-SystemBar
-Reload-InGameSettingsControls
-Sync-AdvOverridesFromPrefs
+Update-VramBudgetUi
 
 # Smart startup tab routing:
 # - First time opening the launcher (setupSeen == false) OR any required check fails -> Tab 1 (Setup & Requirements)
@@ -8549,15 +9547,23 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         $bmp1.Save((Join-Path $CaptureDir "01-tab-setup.png"), [System.Drawing.Imaging.ImageFormat]::Png)
         $bmp1.Dispose()
 
-        # Capture Tab 2: Play & Settings (all 6 presets visible)
+        # Capture Tab 2: Play & Settings (Max FPS / balanced view + Max Settings overflow view)
         Select-LauncherTab "play"
-        Update-PresetCards "seriesx"
+        Update-PresetCards "maxfps"
         [System.Windows.Forms.Application]::DoEvents()
         Start-Sleep -Milliseconds 150
         $bmp2 = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
         $form.DrawToBitmap($bmp2, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
-        $bmp2.Save((Join-Path $CaptureDir "02-tab-play.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp2.Save((Join-Path $CaptureDir "02-tab-play-maxfps.png"), [System.Drawing.Imaging.ImageFormat]::Png)
         $bmp2.Dispose()
+
+        Update-PresetCards "maxsettings"
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 150
+        $bmp2b = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+        $form.DrawToBitmap($bmp2b, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+        $bmp2b.Save((Join-Path $CaptureDir "02b-tab-play-maxsettings.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp2b.Dispose()
 
         # Capture Tab 3: Advanced & In-Game Settings
         Select-LauncherTab "advanced"
@@ -8575,7 +9581,8 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
     })
 } elseif ($SelfTest) {
     $form.Add_Shown({
-        Write-Host "GUI_SELFTEST_OK: Launcher=v$($script:launcherCfg.launcherVersion) Tab=$($script:activeTab) Ready=$($script:setupAllReady) Bypass=$($script:prefs.bypassSetupTab) Normal=$($initBuild.HasNormal) Diag=$($initBuild.HasDiag) Preset=$($script:selectedPreset) PipelineMode=$($script:selectedPipelineMode) DllsReady=$($initDlls.AllRequiredOk) Size=$($form.ClientSize.Width)x$($form.ClientSize.Height)"
+        $vEstStr = if ($script:lastVramEst) { "$($script:lastVramEst.TotalGb)/$($script:lastVramEst.GpuVramGb)GB($($script:lastVramEst.Severity))" } else { "none" }
+        Write-Host "GUI_SELFTEST_OK: Launcher=v$($script:launcherCfg.launcherVersion) Tab=$($script:activeTab) Ready=$($script:setupAllReady) Bypass=$($script:prefs.bypassSetupTab) Normal=$($initBuild.HasNormal) Diag=$($initBuild.HasDiag) Preset=$($script:selectedPreset) PipelineMode=$($script:selectedPipelineMode) DllsReady=$($initDlls.AllRequiredOk) EstVram=$vEstStr Size=$($form.ClientSize.Width)x$($form.ClientSize.Height)"
         $form.Close()
     })
 }
