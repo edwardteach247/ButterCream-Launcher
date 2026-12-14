@@ -19,9 +19,12 @@ Dedicated repository ([github.com/edwardteach247/ButterCream-Launcher](https://g
 
 ```text
 ButterCreme-Launcher\
+  AGENTS.md                            # Agent mandate: always run Release-Launcher.cmd after launcher updates
   AUTO-UPDATER-SETUP.md                # Step-by-step auto-updater & GitHub Release publishing guide
+  Release-Launcher.cmd                 # 1-command launcher verify + version bump + tag + package + push + gh release (CRLF)
+  Release-Launcher.ps1                 # Automated launcher release pipeline for edwardteach247/ButterCream-Launcher
   Package-ButterCreme-Release.bat      # Unified full game + launcher packager (CRLF)
-  Package-Launcher-Update.bat          # Fast standalone launcher-only auto-update packager (CRLF)
+  Package-Launcher-Update.bat          # Fast local-only standalone launcher packager (CRLF)
   Package-ButterCreme-Release.ps1      # Builds GitHub Release upload folders (full or -LauncherOnly)
   launcher\                            # Modular tiny portable launcher (~90 KB zipped)
     ButterCreme-FullNative-Launcher.bat
@@ -50,7 +53,10 @@ Package-ButterCreme-Release.bat -Tag 1.5.0 -Notes "Release summary"
 :: Rebuild fat-LTO release binary first, then package (add -IncludeDiag / -IncludeSymbols only if explicitly needed)
 Package-ButterCreme-Release.bat -Tag 1.5.0 -Build
 
-:: Package ONLY a standalone launcher auto-update (~1 sec) for edwardteach247/ButterCream-Launcher Releases
+:: Publish a standalone launcher update (AST check + SelfTest + SemVer bump + tag + package + push + gh release --latest)
+Release-Launcher.cmd -Highlights "User-facing change 1; Fix 2"
+
+:: Local-only standalone launcher package (~1 sec, no git tag/push)
 Package-Launcher-Update.bat -Tag v2.2.0 -Notes "Launcher update notes"
 ```
 

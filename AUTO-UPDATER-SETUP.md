@@ -23,11 +23,26 @@ To make the auto-updater live for users on `https://github.com/edwardteach247/Bu
 
 ---
 
-## 2. How to Publish a Launcher Update (Every Future Release)
+## 2. How to Publish a Launcher Update (1 Command — Recommended)
 
-Whenever you change files under `launcher\` and want existing users to auto-update:
+Whenever you change files under `launcher\` and want existing users to auto-update, run **`Release-Launcher.cmd`** from `<WORKSPACE>\ButterCreme-Launcher\`:
 
-### Step A — Bump `launcherVersion`
+```powershell
+# Auto-bumps SemVer if current version is already released, AST-checks all scripts,
+# runs launcher.ps1 -SelfTest, commits, tags vX.Y.Z, packages ButterCreme-Launcher.zip + launcher-manifest.json,
+# pushes main --follow-tags, and publishes the --latest GitHub Release via gh:
+.\Release-Launcher.cmd -Highlights "Summary of UI/QoL change 1; Fix 2"
+
+# Minor bump (e.g. 2.2.0 -> 2.3.0) or explicit version:
+.\Release-Launcher.cmd -Bump minor -Highlights "New feature" -Credits "repo/author"
+
+# Preview without modifying anything:
+.\Release-Launcher.cmd -Highlights "Preview" -DryRun
+```
+
+*(Need to do it manually instead of via `Release-Launcher.cmd`? Follow Steps A–D below.)*
+
+### Manual Fallback — Step A: Bump `launcherVersion`
 Edit `launcher\bin\launcher-config.json` and increment `launcherVersion` using Semantic Versioning (`MAJOR.MINOR.PATCH`), for example `"2.2.0"` -> `"2.2.1"` or `"2.3.0"`:
 
 ```json
