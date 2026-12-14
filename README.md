@@ -11,7 +11,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-6EE7A8?labelColor=1B1512&style=for-the-badge" alt="GPL-3.0" /></a>
 </p>
 
-Dedicated repository ([github.com/edwardteach247/ButterCream-Launcher](https://github.com/edwardteach247/ButterCream-Launcher)) for the portable **ButterCreme FullNative Launcher** (`v2.2.0`) and the unified **Release Package Builder** (`Package-ButterCreme-Release.bat` / `Package-Launcher-Update.bat`).
+Dedicated repository ([github.com/edwardteach247/ButterCream-Launcher](https://github.com/edwardteach247/ButterCream-Launcher)) for the portable **ButterCreme FullNative Launcher** (`v2.3.0`) and the unified **Release Package Builder** (`Package-ButterCreme-Release.bat` / `Release-Launcher.cmd`).
 
 > **Auto-Updater Setup & Publishing Guide:** See **[AUTO-UPDATER-SETUP.md](AUTO-UPDATER-SETUP.md)** for step-by-step instructions on publishing launcher self-updates, verifying SHA-256 / optional ECDSA signatures, and local testing.
 
@@ -72,6 +72,13 @@ Package-Launcher-Update.bat -Tag v2.2.0 -Notes "Launcher update notes"
 | `launcher-unpacked\` | Ready-to-run unpacked copy of the tiny launcher for instant local testing. |
 | *(Opt-in `-IncludeDiag`)* `buttercreme-diag.zip` | Diagnostic fat-LTO build (`bin\larp-diag.exe`) + `Collect-Perf-Trace.cmd` + `scripts\profile\` (**skipped by default** to keep GitHub tags slim). |
 | *(Opt-in `-IncludeSymbols`)* `buttercreme-symbols-*.zip` | Dev-only `larp.pdb` symbol archives (**skipped by default** to keep GitHub tags slim). |
+
+## What's New in Launcher v2.3.0
+
+- **Widescreen 16:10 Multi-Tab Layout (`1040×676`):** Eliminates cramped vertical scrolling on `1920×1200` / 16:10 laptops by organizing the launcher into three spacious ButterCreme-themed tabs: **1. Setup & Requirements** (auto-opens on first run or whenever any required check fails, with a checkbox to bypass directly to Play), **2. Play & Settings** (all 6 graphics presets visible simultaneously in a 2×3 grid + shader pipeline mode + quick options), and **3. Advanced & In-Game Settings**.
+- **Pre-Boot In-Game Menu Settings Editor (`Tab 3`):** Directly read and edit your saved F10 menu choices (`data\7952987A\settings.ini` `[picture]` / `[untested]` and `menu_style.ini` — console profile, display mode, resolution, HDR, upscaler/mode/sharpening, FPS cap/pacing, frame gen, Reflex/Anti-Lag 2, ray tracing, shadows/GI/reflections/volumetrics, FOV, crowd/traffic/draw scale, HUD, overlay theme, prompts) before booting, alongside launcher preset overrides and power tools.
+- **Cross-Repo Save Auto-Discovery & Recursive Subfolder Scanner:** Automatically scans default save paths across ButterCreme, LARP, Victory, ReVictory (`save-profiles`), Darner, VictoryX / ReVIve, Leonida (mandy/kuma), Whiskey, Lowtide, and sibling installs, and recursively scans subfolders (up to depth 4) when browsing to another ButterCreme launcher or repo folder. Fixed Save Manager & backups to recursively parse real XGameSave `7952987A\saves` containers (`ASAV` slots) and copy paired `storage\`.
+- **Fixed Offline `Precompile Shaders` Button:** Removed the bogus positional `game_scarlett_master.exe` argument so `larp.exe precompile --used-only --progress` / `--progress` runs cleanly via `LARP_GAME_DIR` / `LARP_CACHE_DIR` / `LARP_DATA_DIR`.
 
 ## What's New in Launcher v2.2.0
 

@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [ValidateSet("", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ingame")]
     [string]$Preset = "",
@@ -30,7 +30,7 @@ $versionFile = Join-Path $binDir "version.txt"
 
 function Load-LauncherConfig {
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.2.0"
+        launcherVersion     = "2.3.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -217,6 +217,8 @@ function Load-Prefs {
         compact8GbAmd      = $false
         showPrereleases    = $false
         overlayTheme       = "buttercreme"
+        bypassSetupTab     = $false
+        setupSeen          = $false
     }
     if (Test-Path -LiteralPath $prefsFile -PathType Leaf) {
         try {
@@ -241,6 +243,8 @@ function Load-Prefs {
             if ($null -ne $parsed.compact8GbAmd) { $defaults.compact8GbAmd = [bool]$parsed.compact8GbAmd }
             if ($null -ne $parsed.showPrereleases) { $defaults.showPrereleases = [bool]$parsed.showPrereleases }
             if ($parsed.overlayTheme -in @("buttercreme", "velvet", "midnight", "obsidian", "frosting", "ingame")) { $defaults.overlayTheme = [string]$parsed.overlayTheme }
+            if ($null -ne $parsed.bypassSetupTab) { $defaults.bypassSetupTab = [bool]$parsed.bypassSetupTab }
+            if ($null -ne $parsed.setupSeen) { $defaults.setupSeen = [bool]$parsed.setupSeen }
         } catch {}
     }
     return $defaults
@@ -251,6 +255,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $p = if ($script:prefs) { $script:prefs } else { Load-Prefs }
         $curLocal = if ($null -ne $LocalReleaseSource) { $LocalReleaseSource } else { [string]$p.localReleaseSource }
         $curTheme = if ($p.PSObject.Properties['overlayTheme'] -and $p.overlayTheme) { [string]$p.overlayTheme } else { "buttercreme" }
+        $curBypass = if ($p.PSObject.Properties['bypassSetupTab']) { [bool]$p.bypassSetupTab } else { $false }
+        $curSeen = if ($p.PSObject.Properties['setupSeen']) { [bool]$p.setupSeen } else { $false }
         $obj = [PSCustomObject]@{
             preset             = $SelectedPreset
             pipelineMode       = $SelectedPipelineMode
@@ -272,6 +278,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             compact8GbAmd      = [bool]$p.compact8GbAmd
             showPrereleases    = [bool]$p.showPrereleases
             overlayTheme       = $curTheme
+            bypassSetupTab     = $curBypass
+            setupSeen          = $curSeen
         }
         $json = $obj | ConvertTo-Json -Depth 3
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -321,6 +329,205 @@ function Set-IniKeyAtomic([string]$Key, [string]$Value) {
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($tmp, (($lines -join "`r`n") + "`r`n"), $utf8NoBom)
     Move-Item -LiteralPath $tmp -Destination $iniPath -Force
+}
+
+function Get-SettingsIniMap {
+    $iniDir = Join-Path $rootDir "data\7952987A"
+    $iniPath = Join-Path $iniDir "settings.ini"
+    $pic = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $unt = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $exists = Test-Path -LiteralPath $iniPath -PathType Leaf
+    if ($exists) {
+        $sec = "picture"
+        foreach ($raw in (Get-Content -LiteralPath $iniPath -ErrorAction SilentlyContinue)) {
+            $ln = $raw.Trim()
+            if ([string]::IsNullOrWhiteSpace($ln) -or $ln.StartsWith("#") -or $ln.StartsWith(";")) { continue }
+            if ($ln -match '^\[([^\]]+)\]$') {
+                $sec = $Matches[1].Trim().ToLowerInvariant()
+                continue
+            }
+            if ($ln -match '^([^=]+?)\s*=\s*(.*)$') {
+                $k = $Matches[1].Trim()
+                $v = $Matches[2].Trim()
+                if ($sec -eq "untested") { $unt[$k] = $v }
+                elseif ($sec -eq "picture") { $pic[$k] = $v }
+            }
+        }
+    }
+    return [PSCustomObject]@{
+        Exists   = $exists
+        Path     = $iniPath
+        Picture  = $pic
+        Untested = $unt
+    }
+}
+
+function Save-SettingsIniSections([hashtable]$PictureUpdates, [hashtable]$UntestedUpdates) {
+    $iniDir = Join-Path $rootDir "data\7952987A"
+    $iniPath = Join-Path $iniDir "settings.ini"
+    if (-not (Test-Path -LiteralPath $iniDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $iniDir -Force | Out-Null
+    }
+    Backup-SettingsIniOnce
+
+    $existingLines = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $iniPath -PathType Leaf) {
+        foreach ($ln in (Get-Content -LiteralPath $iniPath -ErrorAction SilentlyContinue)) {
+            $existingLines.Add($ln)
+        }
+    }
+
+    # Build lookup maps (case-insensitive) for sections being edited
+    $sectionUpdates = @{
+        "picture"  = (New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::OrdinalIgnoreCase))
+        "untested" = (New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::OrdinalIgnoreCase))
+    }
+    if ($PictureUpdates) {
+        foreach ($k in $PictureUpdates.Keys) { $sectionUpdates["picture"][[string]$k] = [string]$PictureUpdates[$k] }
+    }
+    if ($UntestedUpdates) {
+        foreach ($k in $UntestedUpdates.Keys) { $sectionUpdates["untested"][[string]$k] = [string]$UntestedUpdates[$k] }
+    }
+
+    $written = @{
+        "picture"  = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase))
+        "untested" = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase))
+    }
+
+    $outLines = New-Object System.Collections.Generic.List[string]
+    $curSec = ""
+    $flushSection = {
+        param([string]$SecName)
+        if ($SecName -and $sectionUpdates.ContainsKey($SecName)) {
+            $map = $sectionUpdates[$SecName]
+            $doneSet = $written[$SecName]
+            foreach ($kv in $map.GetEnumerator()) {
+                if (-not $doneSet.Contains($kv.Key)) {
+                    $valTrim = $kv.Value.Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($valTrim) -and -not $valTrim.Equals("default", [System.StringComparison]::OrdinalIgnoreCase)) {
+                        $outLines.Add("$($kv.Key) = $valTrim")
+                    }
+                    [void]$doneSet.Add($kv.Key)
+                }
+            }
+        }
+    }
+
+    $seenSections = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($raw in $existingLines) {
+        $tr = $raw.Trim()
+        if ($tr -match '^\[([^\]]+)\]$') {
+            & $flushSection $curSec
+            $curSec = $Matches[1].Trim().ToLowerInvariant()
+            [void]$seenSections.Add($curSec)
+            $outLines.Add($raw)
+            continue
+        }
+        if ($curSec -and $sectionUpdates.ContainsKey($curSec) -and $tr -match '^([^#;=][^=]*?)\s*=\s*(.*)$') {
+            $k = $Matches[1].Trim()
+            if ($sectionUpdates[$curSec].ContainsKey($k)) {
+                $newVal = $sectionUpdates[$curSec][$k].Trim()
+                [void]$written[$curSec].Add($k)
+                if ([string]::IsNullOrWhiteSpace($newVal) -or $newVal.Equals("default", [System.StringComparison]::OrdinalIgnoreCase)) {
+                    # Omit default key so runtime uses stock title/layer default cleanly
+                    continue
+                }
+                $outLines.Add("$k = $newVal")
+                continue
+            }
+        }
+        $outLines.Add($raw)
+    }
+    & $flushSection $curSec
+
+    foreach ($secName in @("picture", "untested")) {
+        if (-not $seenSections.Contains($secName)) {
+            $pending = New-Object System.Collections.Generic.List[string]
+            foreach ($kv in $sectionUpdates[$secName].GetEnumerator()) {
+                $valTrim = $kv.Value.Trim()
+                if (-not [string]::IsNullOrWhiteSpace($valTrim) -and -not $valTrim.Equals("default", [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $pending.Add("$($kv.Key) = $valTrim")
+                }
+            }
+            if ($pending.Count -gt 0) {
+                if ($outLines.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($outLines[$outLines.Count - 1])) {
+                    $outLines.Add("")
+                }
+                $outLines.Add("[$secName]")
+                foreach ($pl in $pending) { $outLines.Add($pl) }
+            }
+        }
+    }
+
+    $tmp = $iniPath + ".tmp"
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $textOut = if ($outLines.Count -gt 0) { ($outLines -join "`r`n") + "`r`n" } else { "[picture]`r`n" }
+    [System.IO.File]::WriteAllText($tmp, $textOut, $utf8NoBom)
+    Move-Item -LiteralPath $tmp -Destination $iniPath -Force
+}
+
+function Get-MenuStyleIniMap {
+    $msPath = Join-Path $rootDir "data\7952987A\menu_style.ini"
+    $vals = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $exists = Test-Path -LiteralPath $msPath -PathType Leaf
+    if ($exists) {
+        foreach ($raw in (Get-Content -LiteralPath $msPath -ErrorAction SilentlyContinue)) {
+            $ln = $raw.Trim()
+            if ([string]::IsNullOrWhiteSpace($ln) -or $ln.StartsWith("#") -or $ln.StartsWith(";")) { continue }
+            if ($ln -match '^([^=]+?)\s*=\s*(.*)$') {
+                $vals[$Matches[1].Trim()] = $Matches[2].Trim()
+            }
+        }
+    }
+    return [PSCustomObject]@{
+        Exists = $exists
+        Path   = $msPath
+        Values = $vals
+    }
+}
+
+function Save-MenuStyleIniValues([hashtable]$Updates) {
+    $iniDir = Join-Path $rootDir "data\7952987A"
+    $msPath = Join-Path $iniDir "menu_style.ini"
+    if (-not (Test-Path -LiteralPath $iniDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $iniDir -Force | Out-Null
+    }
+    $upd = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    if ($Updates) {
+        foreach ($k in $Updates.Keys) { $upd[[string]$k] = [string]$Updates[$k] }
+    }
+    $done = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $outLines = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $msPath -PathType Leaf) {
+        foreach ($raw in (Get-Content -LiteralPath $msPath -ErrorAction SilentlyContinue)) {
+            $tr = $raw.Trim()
+            if ($tr -match '^([^#;=][^=]*?)\s*=\s*(.*)$') {
+                $k = $Matches[1].Trim()
+                if ($upd.ContainsKey($k)) {
+                    $v = $upd[$k].Trim()
+                    [void]$done.Add($k)
+                    if (-not [string]::IsNullOrWhiteSpace($v) -and -not $v.Equals("default", [System.StringComparison]::OrdinalIgnoreCase)) {
+                        $outLines.Add("$k = $v")
+                    }
+                    continue
+                }
+            }
+            $outLines.Add($raw)
+        }
+    }
+    foreach ($kv in $upd.GetEnumerator()) {
+        if (-not $done.Contains($kv.Key)) {
+            $v = $kv.Value.Trim()
+            if (-not [string]::IsNullOrWhiteSpace($v) -and -not $v.Equals("default", [System.StringComparison]::OrdinalIgnoreCase)) {
+                $outLines.Add("$($kv.Key) = $v")
+            }
+        }
+    }
+    $tmp = $msPath + ".tmp"
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $textOut = if ($outLines.Count -gt 0) { ($outLines -join "`r`n") + "`r`n" } else { "" }
+    [System.IO.File]::WriteAllText($tmp, $textOut, $utf8NoBom)
+    Move-Item -LiteralPath $tmp -Destination $msPath -Force
 }
 
 function Get-AgilitySdkMinor([string]$DllPath) {
@@ -863,8 +1070,23 @@ function Get-BatteryPowerStatus {
 function Test-SafeDataDir([string]$PathToCheck) {
     if ([string]::IsNullOrWhiteSpace($PathToCheck)) { return $false }
     $norm = Normalize-FolderPath $PathToCheck
-    $leaf = [System.IO.Path]::GetFileName($norm)
-    if ($leaf -ieq "7952987A" -or $leaf -ieq "saves") { return $false }
+    try {
+        $full = [System.IO.Path]::GetFullPath($norm).TrimEnd('\', '/')
+    } catch { return $false }
+    # Reject drive roots (e.g. C:\), system roots, and bare user profile root
+    if ($full -match '^[A-Za-z]:$' -or $full.Length -lt 4) { return $false }
+    $blocked = @(
+        $env:SystemRoot,
+        $env:ProgramFiles,
+        ${env:ProgramFiles(x86)},
+        $env:USERPROFILE,
+        $env:LOCALAPPDATA,
+        $env:APPDATA
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.TrimEnd('\', '/') }
+    foreach ($b in $blocked) {
+        if ($full.Equals($b, [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+        if ($env:SystemRoot -and $full.StartsWith(($env:SystemRoot.TrimEnd('\', '/') + "\"), [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
     return $true
 }
 
@@ -981,25 +1203,41 @@ function Get-HardwareAutoProfile($GpuInfo) {
 function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipelines) {
     $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
     if (-not $toolExe) { return $false }
-    $gameExe = Join-Path (Normalize-FolderPath $SelectedGameDir) "game_scarlett_master.exe"
-    $modeFlag = if ($AllPipelines) { "--progress" } else { "--used-only --progress" }
+    $cleanGame = Normalize-FolderPath $SelectedGameDir
+    $preArgsList = if ($AllPipelines) { "'precompile', '--progress'" } else { "'precompile', '--used-only', '--progress'" }
+    $modeLabel = if ($AllPipelines) { "All recorded pipelines (--progress)" } else { "Used graphics + all compute (--used-only --progress)" }
     $dataDir = Join-Path $rootDir "data"
     $cacheDir = Join-Path $rootDir "cache"
     $srDir = Join-Path $binDir "shader-replace"
     $dxcPath = Join-Path $binDir "dxcompiler.dll"
     $psCmd = @"
-`$env:LARP_GAME_DIR = '$($SelectedGameDir.Replace("'", "''"))'
+`$ErrorActionPreference = 'Continue'
+New-Item -ItemType Directory -Path '$($dataDir.Replace("'", "''"))', '$($cacheDir.Replace("'", "''"))' -Force | Out-Null
+`$env:PATH = '$($binDir.Replace("'", "''"));' + `$env:PATH
+`$env:LARP_GAME_DIR = '$($cleanGame.Replace("'", "''"))'
 `$env:LARP_DATA_DIR = '$($dataDir.Replace("'", "''"))'
 `$env:LARP_CACHE_DIR = '$($cacheDir.Replace("'", "''"))'
 `$env:LARP_SHADER_REPLACE = '$($srDir.Replace("'", "''"))'
 if (Test-Path -LiteralPath '$($dxcPath.Replace("'", "''"))') { `$env:LARP_DXC_DLL = '$($dxcPath.Replace("'", "''"))' }
-Write-Host '=== ButterCreme FullNative Offline Pipeline Precompiler ===' -ForegroundColor Cyan
-& '$($toolExe.Replace("'", "''"))' precompile '$($gameExe.Replace("'", "''"))' $modeFlag
+Write-Host '=== ButterCreme FullNative Offline Pipeline Precompiler ===' -ForegroundColor Yellow
+Write-Host '  Mode  : $modeLabel' -ForegroundColor Gray
+Write-Host '  Game  : $($cleanGame.Replace("'", "''"))' -ForegroundColor Gray
+Write-Host '  Cache : $($cacheDir.Replace("'", "''"))' -ForegroundColor Gray
 Write-Host ''
-Read-Host 'Precompilation finished. Press Enter to close'
+`$preArgs = @($preArgsList)
+& '$($toolExe.Replace("'", "''"))' @preArgs
+`$rc = `$LASTEXITCODE
+Write-Host ''
+if (`$rc -eq 0) {
+    Write-Host 'Precompilation completed (exit 0).' -ForegroundColor Green
+} else {
+    Write-Host "Precompilation exited with code `$rc." -ForegroundColor Yellow
+    Write-Host 'Tip: If it says "no recorded pipeline catalog", launch the game once first so ButterCreme records its pipeline catalog — then offline precompile works anytime.' -ForegroundColor Gray
+}
+Read-Host 'Press Enter to close'
 "@
     $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
-    Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", $enc) -WorkingDirectory $rootDir | Out-Null
+    Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", $enc) -WorkingDirectory $binDir | Out-Null
     return $true
 }
 
@@ -1730,9 +1968,6 @@ function Start-SelectedGame(
     if ($SetHighPerfGpu) { $argList += "-SetHighPerfGpu" }
     if ($SelectedPreset -eq "ingame") {
         $argList += "-NoLauncherSync"
-        if ($themeChoice -and $themeChoice -notin @("default", "ingame")) {
-            $argList += @("-OverlayTheme", "`"$themeChoice`"")
-        }
     } else {
         if ($p.resolution -and $p.resolution -ne "default") { $argList += @("-Resolution", "`"$($p.resolution)`"") }
         if ($p.keptMipsMb -and $p.keptMipsMb -ne "auto") { $argList += @("-KeptMipsMb", "`"$($p.keptMipsMb)`"") }
@@ -1986,8 +2221,8 @@ $form = New-Object System.Windows.Forms.Form
 $form.Text = "ButterCreme FullNative Launcher"
 $form.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
 $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-$form.ClientSize = New-Object System.Drawing.Size(780, 874)
-$form.MinimumSize = New-Object System.Drawing.Size(780, 874)
+$form.ClientSize = New-Object System.Drawing.Size(1040, 676)
+$form.MinimumSize = New-Object System.Drawing.Size(1040, 676)
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
 $form.MaximizeBox = $false
 $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
@@ -2151,7 +2386,7 @@ function Ensure-FormDecorBitmap([int]$W, [int]$H) {
             [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal
         )
         try { $g.FillRectangle($barBrush, $barRect) } finally { $barBrush.Dispose() }
-        Draw-ButterCremeCupcake $g 24 10 36
+        Draw-ButterCremeCupcake $g 20 11 36
     } finally {
         $g.Dispose()
     }
@@ -2184,13 +2419,13 @@ $form.Add_FormClosed({
     }
 })
 
-# Header (shifted right beside the 36x36 GDI+ Cupcake badge at X=24, Y=10)
+# Header (shifted right beside the 36x36 GDI+ Cupcake badge at X=20, Y=11)
 $lblTitle = New-Object System.Windows.Forms.Label
 $lblTitle.UseMnemonic = $false
 $lblTitle.Text = "ButterCreme FullNative"
 $lblTitle.Font = $fontHeader
 $lblTitle.ForeColor = $colAccent
-$lblTitle.Location = New-Object System.Drawing.Point(68, 8)
+$lblTitle.Location = New-Object System.Drawing.Point(66, 8)
 $lblTitle.AutoSize = $true
 $form.Controls.Add($lblTitle)
 
@@ -2202,15 +2437,27 @@ $lblSub.AutoEllipsis = $true
 $lblSub.Text = "Launcher v$($script:launcherCfg.launcherVersion)  |  GPU: $gpuText"
 $lblSub.Font = $fontSubHdr
 $lblSub.ForeColor = $colMuted
-$lblSub.Location = New-Object System.Drawing.Point(70, 36)
-$lblSub.Size = New-Object System.Drawing.Size(356, 18)
+$lblSub.Location = New-Object System.Drawing.Point(68, 36)
+$lblSub.Size = New-Object System.Drawing.Size(486, 18)
 $form.Controls.Add($lblSub)
+
+$btnImportTop = New-Object System.Windows.Forms.Button
+$btnImportTop.Text = "Import Saves..."
+$btnImportTop.Font = $fontSmall
+$btnImportTop.Location = New-Object System.Drawing.Point(562, 14)
+$btnImportTop.Size = New-Object System.Drawing.Size(116, 30)
+$btnImportTop.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnImportTop.FlatAppearance.BorderColor = $colBorder
+$btnImportTop.BackColor = $colBtnSec
+$btnImportTop.ForeColor = $colText
+$btnImportTop.Cursor = [System.Windows.Forms.Cursors]::Hand
+$form.Controls.Add($btnImportTop)
 
 $btnSaves = New-Object System.Windows.Forms.Button
 $btnSaves.Text = "Saves..."
 $btnSaves.Font = $fontSmall
-$btnSaves.Location = New-Object System.Drawing.Point(434, 14)
-$btnSaves.Size = New-Object System.Drawing.Size(76, 30)
+$btnSaves.Location = New-Object System.Drawing.Point(684, 14)
+$btnSaves.Size = New-Object System.Drawing.Size(80, 30)
 $btnSaves.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSaves.FlatAppearance.BorderColor = $colBorder
 $btnSaves.BackColor = $colBtnSec
@@ -2221,8 +2468,8 @@ $form.Controls.Add($btnSaves)
 $btnFixLogs = New-Object System.Windows.Forms.Button
 $btnFixLogs.Text = "Fix / Logs..."
 $btnFixLogs.Font = $fontSmall
-$btnFixLogs.Location = New-Object System.Drawing.Point(516, 14)
-$btnFixLogs.Size = New-Object System.Drawing.Size(98, 30)
+$btnFixLogs.Location = New-Object System.Drawing.Point(770, 14)
+$btnFixLogs.Size = New-Object System.Drawing.Size(100, 30)
 $btnFixLogs.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnFixLogs.FlatAppearance.BorderColor = $colBorder
 $btnFixLogs.BackColor = $colBtnSec
@@ -2233,8 +2480,8 @@ $form.Controls.Add($btnFixLogs)
 $btnLauncherUpd = New-Object System.Windows.Forms.Button
 $btnLauncherUpd.Text = "Launcher Update..."
 $btnLauncherUpd.Font = $fontSmall
-$btnLauncherUpd.Location = New-Object System.Drawing.Point(620, 14)
-$btnLauncherUpd.Size = New-Object System.Drawing.Size(136, 30)
+$btnLauncherUpd.Location = New-Object System.Drawing.Point(876, 14)
+$btnLauncherUpd.Size = New-Object System.Drawing.Size(144, 30)
 $btnLauncherUpd.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnLauncherUpd.FlatAppearance.BorderColor = $colBorder
 $btnLauncherUpd.BackColor = $colBtnSec
@@ -2243,72 +2490,124 @@ $btnLauncherUpd.Cursor = [System.Windows.Forms.Cursors]::Hand
 $form.Controls.Add($btnLauncherUpd)
 
 # ==============================================================================
-# SYSTEM READINESS AT A GLANCE (Requirements + ReBAR / Performance Boosts)
+# Widescreen 3-Tab Navigation Strip (Setup | Play & Settings | Advanced & F10)
 # ==============================================================================
-$pnlSys = New-Object System.Windows.Forms.Panel
-$pnlSys.Location = New-Object System.Drawing.Point(24, 58)
-$pnlSys.Size = New-Object System.Drawing.Size(732, 54)
-$pnlSys.BackColor = $colCard
-$pnlSys.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-$form.Controls.Add($pnlSys)
+$pnlTabBar = New-Object System.Windows.Forms.Panel
+$pnlTabBar.Location = New-Object System.Drawing.Point(20, 62)
+$pnlTabBar.Size = New-Object System.Drawing.Size(1000, 36)
+$pnlTabBar.BackColor = $colBg
+Set-DoubleBuffered $pnlTabBar
+$form.Controls.Add($pnlTabBar)
 
-$lblSysReq = New-Object System.Windows.Forms.Label
-$lblSysReq.UseMnemonic = $false
-$lblSysReq.Location = New-Object System.Drawing.Point(14, 7)
-$lblSysReq.Size = New-Object System.Drawing.Size(574, 18)
-$lblSysReq.Font = $fontCardTag
-$pnlSys.Controls.Add($lblSysReq)
+$btnTabSetup = New-Object System.Windows.Forms.Button
+$btnTabSetup.UseMnemonic = $false
+$btnTabSetup.Text = "1. Setup & Requirements"
+$btnTabSetup.Font = $fontBtn
+$btnTabSetup.Location = New-Object System.Drawing.Point(0, 0)
+$btnTabSetup.Size = New-Object System.Drawing.Size(240, 34)
+$btnTabSetup.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnTabSetup.FlatAppearance.BorderSize = 1
+$btnTabSetup.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlTabBar.Controls.Add($btnTabSetup)
 
-$lblSysPerf = New-Object System.Windows.Forms.Label
-$lblSysPerf.UseMnemonic = $false
-$lblSysPerf.AutoEllipsis = $true
-$lblSysPerf.Location = New-Object System.Drawing.Point(14, 29)
-$lblSysPerf.Size = New-Object System.Drawing.Size(574, 18)
-$lblSysPerf.Font = $fontSmall
-$pnlSys.Controls.Add($lblSysPerf)
+$btnTabPlay = New-Object System.Windows.Forms.Button
+$btnTabPlay.UseMnemonic = $false
+$btnTabPlay.Text = "2. Play & Settings"
+$btnTabPlay.Font = $fontBtn
+$btnTabPlay.Location = New-Object System.Drawing.Point(246, 0)
+$btnTabPlay.Size = New-Object System.Drawing.Size(184, 34)
+$btnTabPlay.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnTabPlay.FlatAppearance.BorderSize = 1
+$btnTabPlay.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlTabBar.Controls.Add($btnTabPlay)
 
-$btnSysCheck = New-Object System.Windows.Forms.Button
-$btnSysCheck.Text = "System Check..."
-$btnSysCheck.Font = $fontBtn
-$btnSysCheck.Location = New-Object System.Drawing.Point(598, 12)
-$btnSysCheck.Size = New-Object System.Drawing.Size(120, 30)
-$btnSysCheck.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnSysCheck.FlatAppearance.BorderColor = $colBorder
-$btnSysCheck.BackColor = $colBtnSec
-$btnSysCheck.ForeColor = $colText
-$btnSysCheck.Cursor = [System.Windows.Forms.Cursors]::Hand
-$pnlSys.Controls.Add($btnSysCheck)
+$btnTabAdv = New-Object System.Windows.Forms.Button
+$btnTabAdv.UseMnemonic = $false
+$btnTabAdv.Text = "3. Advanced & In-Game Settings"
+$btnTabAdv.Font = $fontBtn
+$btnTabAdv.Location = New-Object System.Drawing.Point(436, 0)
+$btnTabAdv.Size = New-Object System.Drawing.Size(246, 34)
+$btnTabAdv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnTabAdv.FlatAppearance.BorderSize = 1
+$btnTabAdv.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlTabBar.Controls.Add($btnTabAdv)
+
+$lblReadyPill = New-Object System.Windows.Forms.Label
+$lblReadyPill.UseMnemonic = $false
+$lblReadyPill.AutoEllipsis = $true
+$lblReadyPill.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+$lblReadyPill.Location = New-Object System.Drawing.Point(688, 6)
+$lblReadyPill.Size = New-Object System.Drawing.Size(312, 22)
+$lblReadyPill.Font = $fontCardTag
+$lblReadyPill.ForeColor = $colMuted
+$pnlTabBar.Controls.Add($lblReadyPill)
+
+$pnlTabLine = New-Object System.Windows.Forms.Panel
+$pnlTabLine.Location = New-Object System.Drawing.Point(0, 34)
+$pnlTabLine.Size = New-Object System.Drawing.Size(1000, 2)
+$pnlTabLine.BackColor = $colBorder
+$pnlTabBar.Controls.Add($pnlTabLine)
+
+# 3 Main Tab Content Containers
+$tabSetup = New-Object System.Windows.Forms.Panel
+$tabSetup.Location = New-Object System.Drawing.Point(20, 104)
+$tabSetup.Size = New-Object System.Drawing.Size(1000, 492)
+$tabSetup.BackColor = $colBg
+Set-DoubleBuffered $tabSetup
+$form.Controls.Add($tabSetup)
+
+$tabPlay = New-Object System.Windows.Forms.Panel
+$tabPlay.Location = New-Object System.Drawing.Point(20, 104)
+$tabPlay.Size = New-Object System.Drawing.Size(1000, 492)
+$tabPlay.BackColor = $colBg
+$tabPlay.Visible = $false
+Set-DoubleBuffered $tabPlay
+$form.Controls.Add($tabPlay)
+
+$tabAdv = New-Object System.Windows.Forms.Panel
+$tabAdv.Location = New-Object System.Drawing.Point(20, 104)
+$tabAdv.Size = New-Object System.Drawing.Size(1000, 492)
+$tabAdv.BackColor = $colBg
+$tabAdv.Visible = $false
+Set-DoubleBuffered $tabAdv
+$form.Controls.Add($tabAdv)
+
+$script:activeTab = "setup"
 
 # ==============================================================================
-# STEP 1: Game Build & Release Version (Normal / Diagnostic)
+# TAB 1: SETUP & REQUIREMENTS (Steps 1-3 + System Audit + Cross-Repo Saves)
 # ==============================================================================
+
+# STEP 1: Game Build & Release Version (Left Col Top)
 $pnlBuild = New-Object System.Windows.Forms.Panel
-$pnlBuild.Location = New-Object System.Drawing.Point(24, 118)
-$pnlBuild.Size = New-Object System.Drawing.Size(732, 86)
+$pnlBuild.Location = New-Object System.Drawing.Point(0, 4)
+$pnlBuild.Size = New-Object System.Drawing.Size(492, 132)
 $pnlBuild.BackColor = $colCard
 $pnlBuild.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-$form.Controls.Add($pnlBuild)
+$tabSetup.Controls.Add($pnlBuild)
 
 $lblBuildHeader = New-Object System.Windows.Forms.Label
 $lblBuildHeader.UseMnemonic = $false
-$lblBuildHeader.Text = "STEP 1: GAME BUILD & RELEASE VERSION (NORMAL / DIAGNOSTIC)"
+$lblBuildHeader.Text = "STEP 1: GAME BUILD & RELEASE VERSION"
 $lblBuildHeader.Font = $fontSecTitle
 $lblBuildHeader.ForeColor = $colAccent
-$lblBuildHeader.Location = New-Object System.Drawing.Point(14, 6)
+$lblBuildHeader.Location = New-Object System.Drawing.Point(14, 8)
 $lblBuildHeader.AutoSize = $true
 $pnlBuild.Controls.Add($lblBuildHeader)
 
 $lblBuildNormal = New-Object System.Windows.Forms.Label
 $lblBuildNormal.UseMnemonic = $false
-$lblBuildNormal.Location = New-Object System.Drawing.Point(14, 27)
-$lblBuildNormal.Size = New-Object System.Drawing.Size(404, 20)
+$lblBuildNormal.AutoEllipsis = $true
+$lblBuildNormal.Location = New-Object System.Drawing.Point(14, 31)
+$lblBuildNormal.Size = New-Object System.Drawing.Size(464, 20)
 $lblBuildNormal.Font = $fontBtn
 $pnlBuild.Controls.Add($lblBuildNormal)
 
 $lblBuildDiag = New-Object System.Windows.Forms.Label
 $lblBuildDiag.UseMnemonic = $false
-$lblBuildDiag.Location = New-Object System.Drawing.Point(14, 49)
-$lblBuildDiag.Size = New-Object System.Drawing.Size(404, 28)
+$lblBuildDiag.AutoEllipsis = $true
+$lblBuildDiag.Location = New-Object System.Drawing.Point(14, 54)
+$lblBuildDiag.Size = New-Object System.Drawing.Size(464, 24)
 $lblBuildDiag.Font = $fontSmall
 $pnlBuild.Controls.Add($lblBuildDiag)
 
@@ -2316,8 +2615,8 @@ $btnVersions = New-Object System.Windows.Forms.Button
 $btnVersions.UseMnemonic = $false
 $btnVersions.Text = "Versions & Download..."
 $btnVersions.Font = $fontBtn
-$btnVersions.Location = New-Object System.Drawing.Point(426, 36)
-$btnVersions.Size = New-Object System.Drawing.Size(166, 32)
+$btnVersions.Location = New-Object System.Drawing.Point(14, 88)
+$btnVersions.Size = New-Object System.Drawing.Size(188, 32)
 $btnVersions.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnVersions.FlatAppearance.BorderColor = $colAccent
 $btnVersions.BackColor = $colBtnBlue
@@ -2328,8 +2627,8 @@ $pnlBuild.Controls.Add($btnVersions)
 $btnDiag = New-Object System.Windows.Forms.Button
 $btnDiag.Text = "Diagnostics..."
 $btnDiag.Font = $fontBtn
-$btnDiag.Location = New-Object System.Drawing.Point(598, 36)
-$btnDiag.Size = New-Object System.Drawing.Size(120, 32)
+$btnDiag.Location = New-Object System.Drawing.Point(210, 88)
+$btnDiag.Size = New-Object System.Drawing.Size(124, 32)
 $btnDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnDiag.FlatAppearance.BorderColor = $colBorder
 $btnDiag.BackColor = $colBtnSec
@@ -2337,22 +2636,32 @@ $btnDiag.ForeColor = $colText
 $btnDiag.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlBuild.Controls.Add($btnDiag)
 
-# ==============================================================================
-# STEP 2: Game Files Folder Panel (Required)
-# ==============================================================================
+$btnSetupCarry = New-Object System.Windows.Forms.Button
+$btnSetupCarry.Text = "Carry Over..."
+$btnSetupCarry.Font = $fontSmall
+$btnSetupCarry.Location = New-Object System.Drawing.Point(342, 88)
+$btnSetupCarry.Size = New-Object System.Drawing.Size(136, 32)
+$btnSetupCarry.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnSetupCarry.FlatAppearance.BorderColor = $colBorder
+$btnSetupCarry.BackColor = $colBtnSec
+$btnSetupCarry.ForeColor = $colText
+$btnSetupCarry.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlBuild.Controls.Add($btnSetupCarry)
+
+# STEP 2: Game Files Folder (Left Col Middle)
 $pnlGame = New-Object System.Windows.Forms.Panel
-$pnlGame.Location = New-Object System.Drawing.Point(24, 210)
-$pnlGame.Size = New-Object System.Drawing.Size(732, 100)
+$pnlGame.Location = New-Object System.Drawing.Point(0, 144)
+$pnlGame.Size = New-Object System.Drawing.Size(492, 134)
 $pnlGame.BackColor = $colCard
 $pnlGame.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-$form.Controls.Add($pnlGame)
+$tabSetup.Controls.Add($pnlGame)
 
 $lblGameHeader = New-Object System.Windows.Forms.Label
 $lblGameHeader.UseMnemonic = $false
-$lblGameHeader.Text = "STEP 2: POINT TO YOUR GAME FILES FOLDER (REQUIRED)"
+$lblGameHeader.Text = "STEP 2: v1.0.2.1 game files (REQUIRED)"
 $lblGameHeader.Font = $fontSecTitle
 $lblGameHeader.ForeColor = $colAccent
-$lblGameHeader.Location = New-Object System.Drawing.Point(14, 6)
+$lblGameHeader.Location = New-Object System.Drawing.Point(14, 8)
 $lblGameHeader.AutoSize = $true
 $pnlGame.Controls.Add($lblGameHeader)
 
@@ -2361,13 +2670,13 @@ $lblGameHint.UseMnemonic = $false
 $lblGameHint.Text = "Select your unpacked the v1.0.2.1 game folder containing game_scarlett_master.exe & data\ttdb\graphics\ttdb_graphics.ttpf."
 $lblGameHint.Font = $fontSmall
 $lblGameHint.ForeColor = $colMuted
-$lblGameHint.Location = New-Object System.Drawing.Point(14, 25)
-$lblGameHint.Size = New-Object System.Drawing.Size(704, 18)
+$lblGameHint.Location = New-Object System.Drawing.Point(14, 28)
+$lblGameHint.Size = New-Object System.Drawing.Size(464, 28)
 $pnlGame.Controls.Add($lblGameHint)
 
 $txtGameDir = New-Object System.Windows.Forms.TextBox
-$txtGameDir.Location = New-Object System.Drawing.Point(14, 47)
-$txtGameDir.Size = New-Object System.Drawing.Size(576, 25)
+$txtGameDir.Location = New-Object System.Drawing.Point(14, 60)
+$txtGameDir.Size = New-Object System.Drawing.Size(338, 25)
 $txtGameDir.Font = $fontBody
 $txtGameDir.BackColor = $colInputBg
 $txtGameDir.ForeColor = $colText
@@ -2378,8 +2687,8 @@ $pnlGame.Controls.Add($txtGameDir)
 $btnBrowse = New-Object System.Windows.Forms.Button
 $btnBrowse.Text = "Browse Folder..."
 $btnBrowse.Font = $fontBtn
-$btnBrowse.Location = New-Object System.Drawing.Point(598, 45)
-$btnBrowse.Size = New-Object System.Drawing.Size(120, 28)
+$btnBrowse.Location = New-Object System.Drawing.Point(360, 58)
+$btnBrowse.Size = New-Object System.Drawing.Size(118, 28)
 $btnBrowse.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnBrowse.FlatAppearance.BorderColor = $colAccent
 $btnBrowse.BackColor = $colBtnBlue
@@ -2389,42 +2698,40 @@ $pnlGame.Controls.Add($btnBrowse)
 
 $lblGameStatus = New-Object System.Windows.Forms.Label
 $lblGameStatus.UseMnemonic = $false
-$lblGameStatus.Location = New-Object System.Drawing.Point(14, 77)
-$lblGameStatus.Size = New-Object System.Drawing.Size(704, 18)
+$lblGameStatus.Location = New-Object System.Drawing.Point(14, 92)
+$lblGameStatus.Size = New-Object System.Drawing.Size(464, 34)
 $lblGameStatus.Font = $fontSmall
 $pnlGame.Controls.Add($lblGameStatus)
 
-# ==============================================================================
-# STEP 3: Runtime DLLs Card (Check Again + Official Public Download)
-# ==============================================================================
+# STEP 3: Runtime DLLs Card (Left Col Bottom)
 $pnlDlls = New-Object System.Windows.Forms.Panel
-$pnlDlls.Location = New-Object System.Drawing.Point(24, 316)
-$pnlDlls.Size = New-Object System.Drawing.Size(732, 72)
+$pnlDlls.Location = New-Object System.Drawing.Point(0, 286)
+$pnlDlls.Size = New-Object System.Drawing.Size(492, 148)
 $pnlDlls.BackColor = $colCard
 $pnlDlls.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-$form.Controls.Add($pnlDlls)
+$tabSetup.Controls.Add($pnlDlls)
 
 $lblDllHeader = New-Object System.Windows.Forms.Label
 $lblDllHeader.UseMnemonic = $false
-$lblDllHeader.Text = "STEP 3: RUNTIME DLLs (D3D12 AGILITY SDK, DXC OPTIMIZER, DLSS / FSR)"
+$lblDllHeader.Text = "STEP 3: RUNTIME DLLs (AGILITY SDK, DXC, DLSS / FSR)"
 $lblDllHeader.Font = $fontSecTitle
 $lblDllHeader.ForeColor = $colAccent
-$lblDllHeader.Location = New-Object System.Drawing.Point(14, 6)
+$lblDllHeader.Location = New-Object System.Drawing.Point(14, 8)
 $lblDllHeader.AutoSize = $true
 $pnlDlls.Controls.Add($lblDllHeader)
 
 $lblDllSummary = New-Object System.Windows.Forms.Label
 $lblDllSummary.UseMnemonic = $false
-$lblDllSummary.Location = New-Object System.Drawing.Point(14, 25)
-$lblDllSummary.Size = New-Object System.Drawing.Size(466, 42)
+$lblDllSummary.Location = New-Object System.Drawing.Point(14, 30)
+$lblDllSummary.Size = New-Object System.Drawing.Size(464, 62)
 $lblDllSummary.Font = $fontSmall
 $pnlDlls.Controls.Add($lblDllSummary)
 
 $btnCheckDlls = New-Object System.Windows.Forms.Button
 $btnCheckDlls.Text = "Check Again"
 $btnCheckDlls.Font = $fontBtn
-$btnCheckDlls.Location = New-Object System.Drawing.Point(488, 32)
-$btnCheckDlls.Size = New-Object System.Drawing.Size(96, 30)
+$btnCheckDlls.Location = New-Object System.Drawing.Point(14, 102)
+$btnCheckDlls.Size = New-Object System.Drawing.Size(116, 32)
 $btnCheckDlls.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnCheckDlls.FlatAppearance.BorderColor = $colBorder
 $btnCheckDlls.BackColor = $colBtnSec
@@ -2433,10 +2740,10 @@ $btnCheckDlls.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlDlls.Controls.Add($btnCheckDlls)
 
 $btnGetDlls = New-Object System.Windows.Forms.Button
-$btnGetDlls.Text = "Download DLLs..."
+$btnGetDlls.Text = "Download / Manage DLLs..."
 $btnGetDlls.Font = $fontBtn
-$btnGetDlls.Location = New-Object System.Drawing.Point(592, 32)
-$btnGetDlls.Size = New-Object System.Drawing.Size(126, 30)
+$btnGetDlls.Location = New-Object System.Drawing.Point(138, 102)
+$btnGetDlls.Size = New-Object System.Drawing.Size(192, 32)
 $btnGetDlls.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnGetDlls.FlatAppearance.BorderColor = $colAccent
 $btnGetDlls.BackColor = $colBtnBlue
@@ -2444,33 +2751,227 @@ $btnGetDlls.ForeColor = $colText
 $btnGetDlls.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlDlls.Controls.Add($btnGetDlls)
 
+$btnOpenBinMain = New-Object System.Windows.Forms.Button
+$btnOpenBinMain.Text = "Open bin\ Folder"
+$btnOpenBinMain.Font = $fontSmall
+$btnOpenBinMain.Location = New-Object System.Drawing.Point(338, 102)
+$btnOpenBinMain.Size = New-Object System.Drawing.Size(140, 32)
+$btnOpenBinMain.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnOpenBinMain.FlatAppearance.BorderColor = $colBorder
+$btnOpenBinMain.BackColor = $colBtnSec
+$btnOpenBinMain.ForeColor = $colText
+$btnOpenBinMain.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlDlls.Controls.Add($btnOpenBinMain)
+
+# SYSTEM READINESS & PERFORMANCE BOOSTS (Right Col Top)
+$pnlSys = New-Object System.Windows.Forms.Panel
+$pnlSys.Location = New-Object System.Drawing.Point(508, 4)
+$pnlSys.Size = New-Object System.Drawing.Size(492, 308)
+$pnlSys.BackColor = $colCard
+$pnlSys.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+$tabSetup.Controls.Add($pnlSys)
+
+$lblSysHdr = New-Object System.Windows.Forms.Label
+$lblSysHdr.UseMnemonic = $false
+$lblSysHdr.Text = "SYSTEM REQUIREMENTS & PERFORMANCE CHECKS"
+$lblSysHdr.Font = $fontSecTitle
+$lblSysHdr.ForeColor = $colAccent
+$lblSysHdr.Location = New-Object System.Drawing.Point(14, 8)
+$lblSysHdr.AutoSize = $true
+$pnlSys.Controls.Add($lblSysHdr)
+
+$lblSysReq = New-Object System.Windows.Forms.Label
+$lblSysReq.UseMnemonic = $false
+$lblSysReq.AutoEllipsis = $true
+$lblSysReq.Location = New-Object System.Drawing.Point(14, 28)
+$lblSysReq.Size = New-Object System.Drawing.Size(464, 18)
+$lblSysReq.Font = $fontCardTag
+$pnlSys.Controls.Add($lblSysReq)
+
+$lblSysPerf = New-Object System.Windows.Forms.Label
+$lblSysPerf.UseMnemonic = $false
+$lblSysPerf.AutoEllipsis = $true
+$lblSysPerf.Location = New-Object System.Drawing.Point(14, 48)
+$lblSysPerf.Size = New-Object System.Drawing.Size(464, 18)
+$lblSysPerf.Font = $fontSmall
+$pnlSys.Controls.Add($lblSysPerf)
+
+$pnlSysList = New-Object System.Windows.Forms.Panel
+$pnlSysList.Location = New-Object System.Drawing.Point(12, 70)
+$pnlSysList.Size = New-Object System.Drawing.Size(468, 190)
+$pnlSysList.BackColor = $colInputBg
+$pnlSysList.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+$pnlSysList.AutoScroll = $true
+$pnlSysList.HorizontalScroll.Enabled = $false
+$pnlSysList.HorizontalScroll.Visible = $false
+Set-DoubleBuffered $pnlSysList
+$pnlSys.Controls.Add($pnlSysList)
+
+$btnSysCheck = New-Object System.Windows.Forms.Button
+$btnSysCheck.UseMnemonic = $false
+$btnSysCheck.Text = "System Check & 1-Click Fixes..."
+$btnSysCheck.Font = $fontBtn
+$btnSysCheck.Location = New-Object System.Drawing.Point(14, 268)
+$btnSysCheck.Size = New-Object System.Drawing.Size(218, 30)
+$btnSysCheck.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnSysCheck.FlatAppearance.BorderColor = $colBorder
+$btnSysCheck.BackColor = $colBtnSec
+$btnSysCheck.ForeColor = $colText
+$btnSysCheck.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlSys.Controls.Add($btnSysCheck)
+
+$btnSysNvQuick = New-Object System.Windows.Forms.Button
+$btnSysNvQuick.Text = "Fix NVIDIA Heap"
+$btnSysNvQuick.Font = $fontSmall
+$btnSysNvQuick.Location = New-Object System.Drawing.Point(240, 268)
+$btnSysNvQuick.Size = New-Object System.Drawing.Size(134, 30)
+$btnSysNvQuick.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnSysNvQuick.FlatAppearance.BorderColor = $colBorder
+$btnSysNvQuick.BackColor = $colBtnSec
+$btnSysNvQuick.ForeColor = $colText
+$btnSysNvQuick.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlSys.Controls.Add($btnSysNvQuick)
+
+$btnSysRefreshInline = New-Object System.Windows.Forms.Button
+$btnSysRefreshInline.Text = "Refresh"
+$btnSysRefreshInline.Font = $fontSmall
+$btnSysRefreshInline.Location = New-Object System.Drawing.Point(382, 268)
+$btnSysRefreshInline.Size = New-Object System.Drawing.Size(96, 30)
+$btnSysRefreshInline.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnSysRefreshInline.FlatAppearance.BorderColor = $colBorder
+$btnSysRefreshInline.BackColor = $colBtnSec
+$btnSysRefreshInline.ForeColor = $colText
+$btnSysRefreshInline.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlSys.Controls.Add($btnSysRefreshInline)
+
+# CROSS-REPO SAVE MIGRATION CARD (Right Col Bottom)
+$pnlMig = New-Object System.Windows.Forms.Panel
+$pnlMig.Location = New-Object System.Drawing.Point(508, 320)
+$pnlMig.Size = New-Object System.Drawing.Size(492, 114)
+$pnlMig.BackColor = $colCard
+$pnlMig.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+$tabSetup.Controls.Add($pnlMig)
+
+$lblMigHdr = New-Object System.Windows.Forms.Label
+$lblMigHdr.UseMnemonic = $false
+$lblMigHdr.Text = "PORTING SAVES FROM ANOTHER LAUNCHER OR REPO?"
+$lblMigHdr.Font = $fontSecTitle
+$lblMigHdr.ForeColor = $colAccent
+$lblMigHdr.Location = New-Object System.Drawing.Point(14, 8)
+$lblMigHdr.AutoSize = $true
+$pnlMig.Controls.Add($lblMigHdr)
+
+$lblMigDesc = New-Object System.Windows.Forms.Label
+$lblMigDesc.UseMnemonic = $false
+$lblMigDesc.Text = "Auto-checks ButterCreme, LARP, Victory, ReVictory, Darner, VictoryX, Leonida, Whiskey & subfolders for existing game saves."
+$lblMigDesc.Font = $fontSmall
+$lblMigDesc.ForeColor = $colMuted
+$lblMigDesc.Location = New-Object System.Drawing.Point(14, 27)
+$lblMigDesc.Size = New-Object System.Drawing.Size(464, 30)
+$pnlMig.Controls.Add($lblMigDesc)
+
+$lblMigStatus = New-Object System.Windows.Forms.Label
+$lblMigStatus.UseMnemonic = $false
+$lblMigStatus.AutoEllipsis = $true
+$lblMigStatus.Text = "Saves live in .\data\7952987A\saves\ (auto-backed up on launch)."
+$lblMigStatus.Font = $fontSmall
+$lblMigStatus.ForeColor = $colText
+$lblMigStatus.Location = New-Object System.Drawing.Point(14, 58)
+$lblMigStatus.Size = New-Object System.Drawing.Size(464, 18)
+$pnlMig.Controls.Add($lblMigStatus)
+
+$btnMigImport = New-Object System.Windows.Forms.Button
+$btnMigImport.Text = "Import Saves / Carry Over..."
+$btnMigImport.Font = $fontBtn
+$btnMigImport.Location = New-Object System.Drawing.Point(14, 79)
+$btnMigImport.Size = New-Object System.Drawing.Size(222, 27)
+$btnMigImport.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnMigImport.FlatAppearance.BorderColor = $colAccent
+$btnMigImport.BackColor = $colBtnBlue
+$btnMigImport.ForeColor = $colText
+$btnMigImport.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlMig.Controls.Add($btnMigImport)
+
+$btnMigSaves = New-Object System.Windows.Forms.Button
+$btnMigSaves.Text = "Open Save Manager..."
+$btnMigSaves.Font = $fontSmall
+$btnMigSaves.Location = New-Object System.Drawing.Point(244, 79)
+$btnMigSaves.Size = New-Object System.Drawing.Size(172, 27)
+$btnMigSaves.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnMigSaves.FlatAppearance.BorderColor = $colBorder
+$btnMigSaves.BackColor = $colBtnSec
+$btnMigSaves.ForeColor = $colText
+$btnMigSaves.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlMig.Controls.Add($btnMigSaves)
+
+# BOTTOM SETUP ROUTING STRIP (Bypass Checkbox + Continue to Play CTA)
+$pnlSetupFoot = New-Object System.Windows.Forms.Panel
+$pnlSetupFoot.Location = New-Object System.Drawing.Point(0, 444)
+$pnlSetupFoot.Size = New-Object System.Drawing.Size(1000, 44)
+$pnlSetupFoot.BackColor = $colCard
+$pnlSetupFoot.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+$tabSetup.Controls.Add($pnlSetupFoot)
+
+$chkBypassSetup = New-Object System.Windows.Forms.CheckBox
+$chkBypassSetup.UseMnemonic = $false
+$chkBypassSetup.Text = "Always open directly to Play & Settings (bypass Setup check on startup)"
+$chkBypassSetup.Font = $fontBody
+$chkBypassSetup.ForeColor = $colText
+$chkBypassSetup.Location = New-Object System.Drawing.Point(14, 12)
+$chkBypassSetup.AutoSize = $true
+$chkBypassSetup.Checked = [bool]$prefs.bypassSetupTab
+$pnlSetupFoot.Controls.Add($chkBypassSetup)
+
+$lblSetupReadyMsg = New-Object System.Windows.Forms.Label
+$lblSetupReadyMsg.UseMnemonic = $false
+$lblSetupReadyMsg.AutoEllipsis = $true
+$lblSetupReadyMsg.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+$lblSetupReadyMsg.Location = New-Object System.Drawing.Point(476, 12)
+$lblSetupReadyMsg.Size = New-Object System.Drawing.Size(306, 20)
+$lblSetupReadyMsg.Font = $fontSmall
+$lblSetupReadyMsg.ForeColor = $colMuted
+$pnlSetupFoot.Controls.Add($lblSetupReadyMsg)
+
+$btnGoPlay = New-Object System.Windows.Forms.Button
+$btnGoPlay.UseMnemonic = $false
+$btnGoPlay.Text = "Continue to Play & Settings ->"
+$btnGoPlay.Font = $fontBtn
+$btnGoPlay.Location = New-Object System.Drawing.Point(790, 7)
+$btnGoPlay.Size = New-Object System.Drawing.Size(198, 29)
+$btnGoPlay.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnGoPlay.FlatAppearance.BorderColor = $colAccent
+$btnGoPlay.BackColor = $colBtnBlue
+$btnGoPlay.ForeColor = $colText
+$btnGoPlay.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlSetupFoot.Controls.Add($btnGoPlay)
+
 # ==============================================================================
-# STEP 4: Scrollable Graphics Preset Cards (6 Presets incl. Unlocked F10 Mode)
+# TAB 2: PLAY & SETTINGS (6-Preset Widescreen 2x3 Grid + Shaders + Options)
 # ==============================================================================
 $lblPresetHeader = New-Object System.Windows.Forms.Label
 $lblPresetHeader.UseMnemonic = $false
-$lblPresetHeader.Text = "STEP 4: SELECT GRAPHICS PRESET"
+$lblPresetHeader.Text = "GRAPHICS & PERFORMANCE PRESET"
 $lblPresetHeader.Font = $fontSecTitle
 $lblPresetHeader.ForeColor = $colAccent
-$lblPresetHeader.Location = New-Object System.Drawing.Point(24, 394)
+$lblPresetHeader.Location = New-Object System.Drawing.Point(0, 4)
 $lblPresetHeader.AutoSize = $true
-$form.Controls.Add($lblPresetHeader)
+$tabPlay.Controls.Add($lblPresetHeader)
 
 $lblPresetScrollHint = New-Object System.Windows.Forms.Label
 $lblPresetScrollHint.UseMnemonic = $false
-$lblPresetScrollHint.Text = "Scroll for all 6 presets"
+$lblPresetScrollHint.Text = "Tip: Pick 'Use In-Game Menu Selections' to customize every F10 option in Tab 3 before boot"
 $lblPresetScrollHint.Font = $fontSmall
 $lblPresetScrollHint.ForeColor = $colMuted
 $lblPresetScrollHint.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-$lblPresetScrollHint.Location = New-Object System.Drawing.Point(566, 395)
-$lblPresetScrollHint.Size = New-Object System.Drawing.Size(190, 16)
-$form.Controls.Add($lblPresetScrollHint)
+$lblPresetScrollHint.Location = New-Object System.Drawing.Point(450, 5)
+$lblPresetScrollHint.Size = New-Object System.Drawing.Size(550, 16)
+$tabPlay.Controls.Add($lblPresetScrollHint)
 
 $savedSettingsIniPath = Join-Path $rootDir "data\7952987A\settings.ini"
 $ingameDesc = if (Test-Path -LiteralPath $savedSettingsIniPath -PathType Leaf) {
-    "Uses your saved F10 settings & console profile (settings.ini found). Reboot via F10 -> System -> Restart anytime."
+    "Uses your saved F10 settings & console profile (settings.ini found). Edit before boot in Tab 3 or live in F10."
 } else {
-    "Starts on Series X defaults with every F10 option unlocked; press F10 in-game to customize anything & restart — all choices are remembered."
+    "Starts with every F10 option unlocked — edit settings before boot in Tab 3 or press F10 in-game (all choices persist)."
 }
 
 $presetDefs = @(
@@ -2484,13 +2985,13 @@ $presetDefs = @(
         Id    = "balanced"
         Title = "Balanced (1440p)"
         Tag   = "SERIES X  |  1440p BALANCED (0.58x DLSS/FSR)  |  60 FPS CAP"
-        Desc  = "Series X visuals at 2560x1440 with 0.58x Balanced DLSS/FSR upscaling and a smooth 60 FPS cap (matches Play-ButterCreme-Balanced)."
+        Desc  = "Series X visuals at 2560x1440 with 0.58x Balanced DLSS/FSR upscaling and a smooth 60 FPS cap."
     },
     [PSCustomObject]@{
         Id    = "seriess"
         Title = "Standard Series S"
-        Tag   = "SERIES S  |  STANDARD CONSOLE PROFILE (1080p)  |  AUTO DLSS / FSR"
-        Desc  = "Standard Xbox Series S profile with lighter RT/GI/shadow budgets and unlocked resolution/upscaler defaults. Great for 8-10 GB GPUs."
+        Tag   = "SERIES S  |  1080p CONSOLE PROFILE  |  AUTO DLSS / FSR"
+        Desc  = "Standard Xbox Series S profile with lighter RT/GI/shadow budgets and unlocked upscaler defaults. Great for 8-10 GB GPUs."
     },
     [PSCustomObject]@{
         Id    = "seriesx"
@@ -2500,49 +3001,40 @@ $presetDefs = @(
     },
     [PSCustomObject]@{
         Id    = "maxsettings"
-        Title = "Max Settings (1440p Upscaled to 4K)"
-        Tag   = "SERIES X  |  2560x1440 -> 3840x2160 4K (0.667x QUALITY)  |  FULL RT & ULTRA"
+        Title = "Max Settings (1440p -> 4K)"
+        Tag   = "SERIES X  |  2560x1440 -> 4K (0.667x QUALITY)  |  FULL RT & ULTRA"
         Desc  = "Renders internally at 2560x1440 and upscales to 4K (3840x2160) via DLSS/FSR Quality with Full Ray Tracing & Ultra Everything."
     },
     [PSCustomObject]@{
         Id    = "ingame"
         Title = "Use In-Game Menu Selections"
-        Tag   = "UNLOCKED F10 MENU  |  REMEMBERS ALL IN-GAME CHOICES & REBOOTS"
+        Tag   = "UNLOCKED F10 MENU  |  EDIT PRE-BOOT IN TAB 3 OR IN-GAME F10"
         Desc  = $ingameDesc
     }
 )
 
 $pnlPresets = New-Object System.Windows.Forms.Panel
-$pnlPresets.Location = New-Object System.Drawing.Point(24, 414)
-$pnlPresets.Size = New-Object System.Drawing.Size(732, 218)
+$pnlPresets.Location = New-Object System.Drawing.Point(0, 24)
+$pnlPresets.Size = New-Object System.Drawing.Size(1000, 270)
 $pnlPresets.BackColor = $colBg
-$pnlPresets.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-$pnlPresets.AutoScroll = $true
-$pnlPresets.HorizontalScroll.Enabled = $false
-$pnlPresets.HorizontalScroll.Visible = $false
+$pnlPresets.BorderStyle = [System.Windows.Forms.BorderStyle]::None
 Set-DoubleBuffered $pnlPresets
-$form.Controls.Add($pnlPresets)
-
-$onPresetWheel = {
-    param($s, $e)
-    try {
-        $step = -([int]($e.Delta / 120) * 44)
-        $maxV = [Math]::Max(0, $pnlPresets.VerticalScroll.Maximum - $pnlPresets.VerticalScroll.LargeChange + 1)
-        $nextV = [Math]::Max(0, [Math]::Min($maxV, $pnlPresets.VerticalScroll.Value + $step))
-        $pnlPresets.AutoScrollPosition = New-Object System.Drawing.Point(0, $nextV)
-    } catch {}
-}
-$pnlPresets.Add_MouseWheel($onPresetWheel)
+$tabPlay.Controls.Add($pnlPresets)
 
 $script:selectedPreset = $prefs.preset
 $script:selectedPipelineMode = if (-not [string]::IsNullOrWhiteSpace($PipelineMode)) { $PipelineMode } else { $prefs.pipelineMode }
 $script:cardMap = @{}
 
-$cardY = 4
-foreach ($pDef in $presetDefs) {
+for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
+    $pDef = $presetDefs[$pi]
+    $colIdx = $pi % 2
+    $rowIdx = [int][Math]::Floor($pi / 2)
+    $cx = if ($colIdx -eq 0) { 0 } else { 508 }
+    $cy = $rowIdx * 92
+
     $card = New-Object System.Windows.Forms.Panel
-    $card.Location = New-Object System.Drawing.Point(6, $cardY)
-    $card.Size = New-Object System.Drawing.Size(698, 68)
+    $card.Location = New-Object System.Drawing.Point($cx, $cy)
+    $card.Size = New-Object System.Drawing.Size(492, 84)
     $card.BackColor = $colCard
     $card.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $card.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -2550,7 +3042,7 @@ foreach ($pDef in $presetDefs) {
     Set-DoubleBuffered $card
 
     $rb = New-Object System.Windows.Forms.RadioButton
-    $rb.Location = New-Object System.Drawing.Point(12, 8)
+    $rb.Location = New-Object System.Drawing.Point(12, 10)
     $rb.Size = New-Object System.Drawing.Size(20, 20)
     $rb.Text = ""
     $rb.TabStop = $true
@@ -2562,7 +3054,7 @@ foreach ($pDef in $presetDefs) {
     $tLbl.Text = $pDef.Title
     $tLbl.Font = $fontCardTit
     $tLbl.ForeColor = $colText
-    $tLbl.Location = New-Object System.Drawing.Point(36, 3)
+    $tLbl.Location = New-Object System.Drawing.Point(36, 7)
     $tLbl.AutoSize = $true
     $tLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $tLbl.Tag = $pDef.Id
@@ -2570,11 +3062,12 @@ foreach ($pDef in $presetDefs) {
 
     $tagLbl = New-Object System.Windows.Forms.Label
     $tagLbl.UseMnemonic = $false
+    $tagLbl.AutoEllipsis = $true
     $tagLbl.Text = $pDef.Tag
     $tagLbl.Font = $fontCardTag
     $tagLbl.ForeColor = $colAccent
-    $tagLbl.Location = New-Object System.Drawing.Point(36, 22)
-    $tagLbl.Size = New-Object System.Drawing.Size(648, 15)
+    $tagLbl.Location = New-Object System.Drawing.Point(36, 27)
+    $tagLbl.Size = New-Object System.Drawing.Size(446, 16)
     $tagLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $tagLbl.Tag = $pDef.Id
     $card.Controls.Add($tagLbl)
@@ -2584,47 +3077,41 @@ foreach ($pDef in $presetDefs) {
     $dLbl.Text = $pDef.Desc
     $dLbl.Font = $fontSmall
     $dLbl.ForeColor = $colMuted
-    $dLbl.Location = New-Object System.Drawing.Point(36, 37)
-    $dLbl.Size = New-Object System.Drawing.Size(648, 29)
+    $dLbl.Location = New-Object System.Drawing.Point(36, 45)
+    $dLbl.Size = New-Object System.Drawing.Size(446, 34)
     $dLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $dLbl.Tag = $pDef.Id
     $card.Controls.Add($dLbl)
 
-    $card.Add_MouseWheel($onPresetWheel)
-    foreach ($ctrl in $card.Controls) { $ctrl.Add_MouseWheel($onPresetWheel) }
-
     $pnlPresets.Controls.Add($card)
     $script:cardMap[$pDef.Id] = [PSCustomObject]@{ Panel = $card; Radio = $rb; Title = $tLbl; Tag = $tagLbl }
-    $cardY += 72
 }
 
-# ==============================================================================
-# STEP 5: Shader Pipeline Compilation Mode (Pre-compile at boot vs Fast Mode)
-# ==============================================================================
+# SHADER PIPELINE COMPILATION CARD
 $pnlPipe = New-Object System.Windows.Forms.Panel
-$pnlPipe.Location = New-Object System.Drawing.Point(24, 638)
-$pnlPipe.Size = New-Object System.Drawing.Size(732, 90)
+$pnlPipe.Location = New-Object System.Drawing.Point(0, 302)
+$pnlPipe.Size = New-Object System.Drawing.Size(1000, 102)
 $pnlPipe.BackColor = $colCard
 $pnlPipe.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-$form.Controls.Add($pnlPipe)
+$tabPlay.Controls.Add($pnlPipe)
 
 $lblPipeHeader = New-Object System.Windows.Forms.Label
 $lblPipeHeader.UseMnemonic = $false
-$lblPipeHeader.Text = "STEP 5: SHADER PIPELINE COMPILATION"
+$lblPipeHeader.Text = "SHADER PIPELINE COMPILATION"
 $lblPipeHeader.Font = $fontSecTitle
 $lblPipeHeader.ForeColor = $colAccent
-$lblPipeHeader.Location = New-Object System.Drawing.Point(14, 6)
+$lblPipeHeader.Location = New-Object System.Drawing.Point(14, 8)
 $lblPipeHeader.AutoSize = $true
 $pnlPipe.Controls.Add($lblPipeHeader)
 
 $btnPrecompile = New-Object System.Windows.Forms.Button
 $btnPrecompile.Text = "Precompile Shaders..."
 $btnPrecompile.Font = $fontSmall
-$btnPrecompile.Location = New-Object System.Drawing.Point(568, 3)
-$btnPrecompile.Size = New-Object System.Drawing.Size(150, 21)
+$btnPrecompile.Location = New-Object System.Drawing.Point(796, 5)
+$btnPrecompile.Size = New-Object System.Drawing.Size(190, 24)
 $btnPrecompile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnPrecompile.FlatAppearance.BorderColor = $colBorder
-$btnPrecompile.BackColor = $colBtnSec
+$btnPrecompile.FlatAppearance.BorderColor = $colAccent
+$btnPrecompile.BackColor = $colBtnBlue
 $btnPrecompile.ForeColor = $colText
 $btnPrecompile.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlPipe.Controls.Add($btnPrecompile)
@@ -2638,7 +3125,7 @@ $pipeDefs = @(
     },
     [PSCustomObject]@{
         Id    = "fast"
-        X     = 370
+        X     = 508
         Title = "Fast Mode"
         Desc  = "Boots much faster, but will stutter as shaders are compiled in-game."
     }
@@ -2646,15 +3133,15 @@ $pipeDefs = @(
 $script:pipeMap = @{}
 foreach ($pm in $pipeDefs) {
     $sub = New-Object System.Windows.Forms.Panel
-    $sub.Location = New-Object System.Drawing.Point($pm.X, 26)
-    $sub.Size = New-Object System.Drawing.Size(348, 56)
+    $sub.Location = New-Object System.Drawing.Point($pm.X, 32)
+    $sub.Size = New-Object System.Drawing.Size(478, 60)
     $sub.BackColor = $colInputBg
     $sub.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $sub.Cursor = [System.Windows.Forms.Cursors]::Hand
     $sub.Tag = $pm.Id
 
     $prb = New-Object System.Windows.Forms.RadioButton
-    $prb.Location = New-Object System.Drawing.Point(10, 7)
+    $prb.Location = New-Object System.Drawing.Point(12, 9)
     $prb.Size = New-Object System.Drawing.Size(18, 18)
     $prb.Text = ""
     $prb.TabStop = $true
@@ -2666,8 +3153,8 @@ foreach ($pm in $pipeDefs) {
     $pt.Text = $pm.Title
     $pt.Font = $fontBtn
     $pt.ForeColor = $colText
-    $pt.Location = New-Object System.Drawing.Point(32, 5)
-    $pt.Size = New-Object System.Drawing.Size(308, 18)
+    $pt.Location = New-Object System.Drawing.Point(34, 7)
+    $pt.Size = New-Object System.Drawing.Size(434, 18)
     $pt.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pt.Tag = $pm.Id
     $sub.Controls.Add($pt)
@@ -2677,8 +3164,8 @@ foreach ($pm in $pipeDefs) {
     $pd.Text = $pm.Desc
     $pd.Font = $fontSmall
     $pd.ForeColor = $colMuted
-    $pd.Location = New-Object System.Drawing.Point(32, 23)
-    $pd.Size = New-Object System.Drawing.Size(308, 30)
+    $pd.Location = New-Object System.Drawing.Point(34, 27)
+    $pd.Size = New-Object System.Drawing.Size(434, 28)
     $pd.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pd.Tag = $pm.Id
     $sub.Controls.Add($pd)
@@ -2687,57 +3174,67 @@ foreach ($pm in $pipeDefs) {
     $script:pipeMap[$pm.Id] = [PSCustomObject]@{ Panel = $sub; Radio = $prb; Title = $pt; Desc = $pd }
 }
 
-# ==============================================================================
-# Fresh-PC Options Row
-# ==============================================================================
+# QUICK LAUNCH OPTIONS ROW (Tab 2 Bottom)
 $pnlOpts = New-Object System.Windows.Forms.Panel
-$pnlOpts.Location = New-Object System.Drawing.Point(24, 734)
-$pnlOpts.Size = New-Object System.Drawing.Size(732, 60)
+$pnlOpts.Location = New-Object System.Drawing.Point(0, 412)
+$pnlOpts.Size = New-Object System.Drawing.Size(1000, 76)
 $pnlOpts.BackColor = $colCard
 $pnlOpts.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-$form.Controls.Add($pnlOpts)
+$tabPlay.Controls.Add($pnlOpts)
 
 $chkOverlay = New-Object System.Windows.Forms.CheckBox
 $chkOverlay.UseMnemonic = $false
 $chkOverlay.Text = "Show Performance Overlay (F9)"
 $chkOverlay.Font = $fontBody
 $chkOverlay.ForeColor = $colText
-$chkOverlay.Location = New-Object System.Drawing.Point(14, 7)
+$chkOverlay.Location = New-Object System.Drawing.Point(14, 10)
 $chkOverlay.AutoSize = $true
 $chkOverlay.Checked = $prefs.perfOverlay
 $pnlOpts.Controls.Add($chkOverlay)
 
 $chkHighPerf = New-Object System.Windows.Forms.CheckBox
 $chkHighPerf.UseMnemonic = $false
-$chkHighPerf.Text = "Auto-force High-Performance GPU (recommended for laptops)"
+$chkHighPerf.Text = "Auto-force High-Performance GPU (laptops)"
 $chkHighPerf.Font = $fontBody
 $chkHighPerf.ForeColor = $colText
-$chkHighPerf.Location = New-Object System.Drawing.Point(270, 7)
+$chkHighPerf.Location = New-Object System.Drawing.Point(276, 10)
 $chkHighPerf.AutoSize = $true
 $chkHighPerf.Checked = $prefs.setHighPerfGpu
 $pnlOpts.Controls.Add($chkHighPerf)
 
+$chkAutoMinPlay = New-Object System.Windows.Forms.CheckBox
+$chkAutoMinPlay.UseMnemonic = $false
+$chkAutoMinPlay.Text = "Auto-minimize launcher while game runs"
+$chkAutoMinPlay.Font = $fontBody
+$chkAutoMinPlay.ForeColor = $colText
+$chkAutoMinPlay.Location = New-Object System.Drawing.Point(626, 10)
+$chkAutoMinPlay.AutoSize = $true
+$chkAutoMinPlay.Checked = [bool]$prefs.autoMinimize
+$pnlOpts.Controls.Add($chkAutoMinPlay)
+
 $lblNvStatus = New-Object System.Windows.Forms.Label
 $lblNvStatus.UseMnemonic = $false
-$lblNvStatus.Location = New-Object System.Drawing.Point(14, 34)
-$lblNvStatus.Size = New-Object System.Drawing.Size(276, 20)
+$lblNvStatus.AutoEllipsis = $true
+$lblNvStatus.Location = New-Object System.Drawing.Point(14, 44)
+$lblNvStatus.Size = New-Object System.Drawing.Size(296, 20)
 $lblNvStatus.Font = $fontSmall
 $pnlOpts.Controls.Add($lblNvStatus)
 
 $btnNvFix = New-Object System.Windows.Forms.Button
 $btnNvFix.Text = "Fix NVIDIA Heap"
 $btnNvFix.Font = $fontSmall
-$btnNvFix.Location = New-Object System.Drawing.Point(296, 30)
-$btnNvFix.Size = New-Object System.Drawing.Size(134, 24)
+$btnNvFix.Location = New-Object System.Drawing.Point(316, 40)
+$btnNvFix.Size = New-Object System.Drawing.Size(134, 26)
 $btnNvFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnNvFix.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlOpts.Controls.Add($btnNvFix)
 
 $btnAdvanced = New-Object System.Windows.Forms.Button
-$btnAdvanced.Text = "Advanced / Tuning..."
+$btnAdvanced.UseMnemonic = $false
+$btnAdvanced.Text = "Edit In-Game Settings ->"
 $btnAdvanced.Font = $fontSmall
-$btnAdvanced.Location = New-Object System.Drawing.Point(438, 30)
-$btnAdvanced.Size = New-Object System.Drawing.Size(144, 24)
+$btnAdvanced.Location = New-Object System.Drawing.Point(512, 40)
+$btnAdvanced.Size = New-Object System.Drawing.Size(184, 26)
 $btnAdvanced.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvanced.FlatAppearance.BorderColor = $colAccent
 $btnAdvanced.BackColor = $colBtnBlue
@@ -2748,8 +3245,8 @@ $pnlOpts.Controls.Add($btnAdvanced)
 $btnDesktop = New-Object System.Windows.Forms.Button
 $btnDesktop.Text = "Desktop Shortcut"
 $btnDesktop.Font = $fontSmall
-$btnDesktop.Location = New-Object System.Drawing.Point(590, 30)
-$btnDesktop.Size = New-Object System.Drawing.Size(128, 24)
+$btnDesktop.Location = New-Object System.Drawing.Point(704, 40)
+$btnDesktop.Size = New-Object System.Drawing.Size(142, 26)
 $btnDesktop.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnDesktop.FlatAppearance.BorderColor = $colBorder
 $btnDesktop.BackColor = $colBtnSec
@@ -2757,29 +3254,747 @@ $btnDesktop.ForeColor = $colText
 $btnDesktop.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlOpts.Controls.Add($btnDesktop)
 
+$btnOpenRoot = New-Object System.Windows.Forms.Button
+$btnOpenRoot.Text = "Open Folder"
+$btnOpenRoot.Font = $fontSmall
+$btnOpenRoot.Location = New-Object System.Drawing.Point(854, 40)
+$btnOpenRoot.Size = New-Object System.Drawing.Size(132, 26)
+$btnOpenRoot.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnOpenRoot.FlatAppearance.BorderColor = $colBorder
+$btnOpenRoot.BackColor = $colBtnSec
+$btnOpenRoot.ForeColor = $colText
+$btnOpenRoot.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlOpts.Controls.Add($btnOpenRoot)
+
 # ==============================================================================
-# Bottom Action Bar
+# TAB 3: ADVANCED & PRE-BOOT IN-GAME MENU SETTINGS (settings.ini + Overrides)
 # ==============================================================================
+$pnlInGame = New-Object System.Windows.Forms.Panel
+$pnlInGame.Location = New-Object System.Drawing.Point(0, 4)
+$pnlInGame.Size = New-Object System.Drawing.Size(556, 484)
+$pnlInGame.BackColor = $colCard
+$pnlInGame.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+Set-DoubleBuffered $pnlInGame
+$tabAdv.Controls.Add($pnlInGame)
+
+$lblInGameHdr = New-Object System.Windows.Forms.Label
+$lblInGameHdr.UseMnemonic = $false
+$lblInGameHdr.Text = "IN-GAME MENU SETTINGS (PRE-BOOT F10 / settings.ini)"
+$lblInGameHdr.Font = $fontSecTitle
+$lblInGameHdr.ForeColor = $colAccent
+$lblInGameHdr.Location = New-Object System.Drawing.Point(14, 8)
+$lblInGameHdr.AutoSize = $true
+$pnlInGame.Controls.Add($lblInGameHdr)
+
+$lblIniStatus = New-Object System.Windows.Forms.Label
+$lblIniStatus.UseMnemonic = $false
+$lblIniStatus.AutoEllipsis = $true
+$lblIniStatus.Location = New-Object System.Drawing.Point(14, 27)
+$lblIniStatus.Size = New-Object System.Drawing.Size(436, 16)
+$lblIniStatus.Font = $fontSmall
+$lblIniStatus.ForeColor = $colMuted
+$pnlInGame.Controls.Add($lblIniStatus)
+
+$btnIniReload = New-Object System.Windows.Forms.Button
+$btnIniReload.Text = "Reload"
+$btnIniReload.Font = $fontSmall
+$btnIniReload.Location = New-Object System.Drawing.Point(460, 8)
+$btnIniReload.Size = New-Object System.Drawing.Size(84, 26)
+$btnIniReload.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnIniReload.FlatAppearance.BorderColor = $colBorder
+$btnIniReload.BackColor = $colBtnSec
+$btnIniReload.ForeColor = $colText
+$btnIniReload.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlInGame.Controls.Add($btnIniReload)
+
+$pnlInGameScroll = New-Object System.Windows.Forms.Panel
+$pnlInGameScroll.Location = New-Object System.Drawing.Point(10, 48)
+$pnlInGameScroll.Size = New-Object System.Drawing.Size(536, 386)
+$pnlInGameScroll.BackColor = $colBg
+$pnlInGameScroll.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+$pnlInGameScroll.AutoScroll = $true
+$pnlInGameScroll.HorizontalScroll.Enabled = $false
+$pnlInGameScroll.HorizontalScroll.Visible = $false
+Set-DoubleBuffered $pnlInGameScroll
+$pnlInGame.Controls.Add($pnlInGameScroll)
+
+$onInGameWheel = {
+    param($s, $e)
+    try {
+        if ($s -is [System.Windows.Forms.ComboBox] -and $s.DroppedDown) { return }
+        $step = -([int]($e.Delta / 120) * 44)
+        $maxV = [Math]::Max(0, $pnlInGameScroll.VerticalScroll.Maximum - $pnlInGameScroll.VerticalScroll.LargeChange + 1)
+        $nextV = [Math]::Max(0, [Math]::Min($maxV, $pnlInGameScroll.VerticalScroll.Value + $step))
+        $pnlInGameScroll.AutoScrollPosition = New-Object System.Drawing.Point(0, $nextV)
+    } catch {}
+}
+$pnlInGameScroll.Add_MouseWheel($onInGameWheel)
+
+# Full pre-boot F10 settings catalog (exact Rust settings.ini [picture]/[untested] & menu_style.ini keys)
+$inGameSections = @(
+    [PSCustomObject]@{
+        Title = "CONSOLE & DISPLAY"
+        Items = @(
+            @{ Store = "menu";    Key = "console";       Label = "Console Profile";  Default = "series-x";   Opts = @("series-x", "series-s") },
+            @{ Store = "menu";    Key = "display_mode";  Label = "Display Mode";     Default = "windowed";   Opts = @("windowed", "borderless") },
+            @{ Store = "picture"; Key = "resolution";    Label = "Resolution";       Default = "default";    Opts = @("default", "1280x720", "1280x800", "1664x936", "1680x1050", "1920x1080", "1920x1200", "2560x1440", "2560x1600", "2880x1800", "3440x1440", "3840x2160", "3840x2400") },
+            @{ Store = "picture"; Key = "monitor";       Label = "Monitor";          Default = "default";    Opts = @("default", "primary", "1", "2", "3", "4") },
+            @{ Store = "picture"; Key = "hdr";           Label = "HDR Output";       Default = "default";    Opts = @("default", "off", "on") },
+            @{ Store = "picture"; Key = "hdr_tonemap";   Label = "HDR Tonemap";      Default = "default";    Opts = @("default", "off", "game", "renodrt", "aces", "dice", "reinhard") }
+        )
+    },
+    [PSCustomObject]@{
+        Title = "UPSCALING, FRAMES & LATENCY"
+        Items = @(
+            @{ Store = "picture"; Key = "upscaler";            Label = "Upscaler";        Default = "default"; Opts = @("default", "off", "dlss", "fsr", "xess", "dlss-rr", "dittosr") },
+            @{ Store = "picture"; Key = "upscaler_mode";       Label = "Upscaler Mode";   Default = "default"; Opts = @("default", "native", "ultra quality", "quality", "balanced", "performance", "ultra performance") },
+            @{ Store = "picture"; Key = "upscaler_sharpening"; Label = "Sharpening";      Default = "default"; Opts = @("default", "off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1") },
+            @{ Store = "picture"; Key = "frame_rate";          Label = "Frame Rate";      Default = "default"; Opts = @("default", "30", "40", "60", "72", "90", "120", "144", "165", "240", "uncapped") },
+            @{ Store = "picture"; Key = "frame_cap";           Label = "Frame Cap";       Default = "default"; Opts = @("default", "off", "auto", "60", "90", "120", "144", "165", "240") },
+            @{ Store = "picture"; Key = "frame_pacing";        Label = "Frame Pacing";    Default = "default"; Opts = @("default", "cap", "smooth") },
+            @{ Store = "picture"; Key = "frame_generation";    Label = "Frame Gen";       Default = "default"; Opts = @("default", "off", "2x", "3x", "4x") },
+            @{ Store = "picture"; Key = "frame_generator";     Label = "Frame Generator"; Default = "default"; Opts = @("default", "dlss", "fsr", "xess", "mvfg") },
+            @{ Store = "picture"; Key = "reflex";              Label = "NVIDIA Reflex";   Default = "default"; Opts = @("default", "off", "on", "boost") },
+            @{ Store = "picture"; Key = "anti_lag2";           Label = "AMD Anti-Lag 2";  Default = "default"; Opts = @("default", "off", "on") }
+        )
+    },
+    [PSCustomObject]@{
+        Title = "GRAPHICS QUALITY & RAY TRACING"
+        Items = @(
+            @{ Store = "picture";  Key = "graphics";                    Label = "Graphics Tier";    Default = "default"; Opts = @("default", "ultra") },
+            @{ Store = "picture";  Key = "ray_tracing";                 Label = "Ray Tracing";      Default = "default"; Opts = @("default", "off", "reduced", "full") },
+            @{ Store = "picture";  Key = "reflection_resolution";       Label = "Refl. Resolution"; Default = "default"; Opts = @("default", "half", "full") },
+            @{ Store = "picture";  Key = "distant_rt_shadows";          Label = "Distant RT Shdw";  Default = "default"; Opts = @("default", "off", "on") },
+            @{ Store = "picture";  Key = "texture_detail";              Label = "Texture Detail";   Default = "default"; Opts = @("default", "full", "1 level down", "2 levels down") },
+            @{ Store = "picture";  Key = "texture_cache";               Label = "Texture Cache";    Default = "default"; Opts = @("default", "256mb", "512mb", "1gb", "2gb", "4gb", "no cap") },
+            @{ Store = "untested"; Key = "directional_shadow_quality";  Label = "Shadows Quality";  Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
+            @{ Store = "untested"; Key = "global_illumination_quality"; Label = "Global Illum.";    Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
+            @{ Store = "untested"; Key = "reflection_quality";          Label = "Refl. Quality";    Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
+            @{ Store = "untested"; Key = "volumetrics_quality";         Label = "Volumetrics";      Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") }
+        )
+    },
+    [PSCustomObject]@{
+        Title = "CAMERA, WORLD DENSITY & HUD / THEME"
+        Items = @(
+            @{ Store = "picture"; Key = "first_person";      Label = "First Person";    Default = "default";     Opts = @("default", "off", "on") },
+            @{ Store = "picture"; Key = "motion_blur";       Label = "Motion Blur";     Default = "default";     Opts = @("default", "off", "on") },
+            @{ Store = "picture"; Key = "fov_third_on_foot"; Label = "FOV 3rd Foot";    Default = "default";     Opts = @("default", "80", "85", "90", "95", "100", "105", "110", "115", "120") },
+            @{ Store = "picture"; Key = "fov_third_vehicle"; Label = "FOV 3rd Veh.";    Default = "default";     Opts = @("default", "80", "85", "90", "95", "100", "105", "110", "115", "120") },
+            @{ Store = "picture"; Key = "fov_first_on_foot"; Label = "FOV 1st Foot";    Default = "default";     Opts = @("default", "80", "85", "90", "95", "100", "105", "110", "115", "120") },
+            @{ Store = "picture"; Key = "fov_first_vehicle"; Label = "FOV 1st Veh.";    Default = "default";     Opts = @("default", "80", "85", "90", "95", "100", "105", "110", "115", "120") },
+            @{ Store = "picture"; Key = "draw_scale";        Label = "Draw Distance";   Default = "default";     Opts = @("default", "50%", "60%", "70%", "80%", "90%", "100%", "125%", "150%") },
+            @{ Store = "picture"; Key = "crowd_density";     Label = "Crowd Density";   Default = "default";     Opts = @("default", "0%", "10%", "25%", "40%", "50%", "65%", "75%", "85%", "100%", "125%", "150%") },
+            @{ Store = "picture"; Key = "traffic_density";   Label = "Traffic Density"; Default = "default";     Opts = @("default", "0%", "10%", "25%", "40%", "50%", "65%", "75%", "85%", "100%", "125%", "150%") },
+            @{ Store = "picture"; Key = "hud_placement";     Label = "HUD Placement";   Default = "default";     Opts = @("default", "centered", "screen edges") },
+            @{ Store = "picture"; Key = "hud_scale";         Label = "HUD Scale";       Default = "default";     Opts = @("default", "50%", "75%", "100%", "125%", "150%") },
+            @{ Store = "menu";    Key = "overlay_theme";     Label = "Overlay Theme";   Default = "buttercreme"; Opts = @("buttercreme", "velvet", "midnight", "obsidian", "frosting") },
+            @{ Store = "menu";    Key = "panel_style";       Label = "F9 Panel Style";  Default = "sleek";       Opts = @("sleek", "classic") },
+            @{ Store = "menu";    Key = "panel_corner";      Label = "F9 Corner";       Default = "top-left";    Opts = @("top-left", "top-right", "bottom-left", "bottom-right") },
+            @{ Store = "menu";    Key = "prompts";           Label = "Button Prompts";  Default = "auto";        Opts = @("auto", "xbox", "playstation", "nintendo", "keys") }
+        )
+    }
+)
+
+$script:inGameControls = New-Object System.Collections.Generic.List[object]
+$igY = 8
+foreach ($sec in $inGameSections) {
+    $sh = New-Object System.Windows.Forms.Label
+    $sh.UseMnemonic = $false
+    $sh.Text = $sec.Title
+    $sh.Font = $fontCardTag
+    $sh.ForeColor = $colAccent2
+    $sh.Location = New-Object System.Drawing.Point(10, $igY)
+    $sh.AutoSize = $true
+    $sh.Add_MouseWheel($onInGameWheel)
+    $pnlInGameScroll.Controls.Add($sh)
+    $igY += 20
+
+    for ($ii = 0; $ii -lt $sec.Items.Count; $ii++) {
+        $it = $sec.Items[$ii]
+        $cIdx = $ii % 2
+        $rx = if ($cIdx -eq 0) { 10 } else { 264 }
+
+        $lb = New-Object System.Windows.Forms.Label
+        $lb.UseMnemonic = $false
+        $lb.AutoEllipsis = $true
+        $lb.Text = $it.Label + ":"
+        $lb.Font = $fontSmall
+        $lb.ForeColor = $colText
+        $lb.Location = New-Object System.Drawing.Point($rx, ($igY + 3))
+        $lb.Size = New-Object System.Drawing.Size(112, 18)
+        $lb.Add_MouseWheel($onInGameWheel)
+        $pnlInGameScroll.Controls.Add($lb)
+
+        $cb = New-Object System.Windows.Forms.ComboBox
+        $cb.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+        $cb.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $cb.Location = New-Object System.Drawing.Point(($rx + 114), $igY)
+        $cb.Size = New-Object System.Drawing.Size(130, 22)
+        $cb.Font = $fontSmall
+        $cb.BackColor = $colInputBg
+        $cb.ForeColor = $colText
+        foreach ($o in $it.Opts) { [void]$cb.Items.Add($o) }
+        $cb.SelectedIndex = 0
+        $pnlInGameScroll.Controls.Add($cb)
+
+        $script:inGameControls.Add([PSCustomObject]@{
+            Store   = $it.Store
+            Key     = $it.Key
+            Default = $it.Default
+            Opts    = $it.Opts
+            Combo   = $cb
+        })
+
+        if ($cIdx -eq 1 -or $ii -eq ($sec.Items.Count - 1)) {
+            $igY += 28
+        }
+    }
+    $igY += 8
+}
+
+$btnSaveInGame = New-Object System.Windows.Forms.Button
+$btnSaveInGame.UseMnemonic = $false
+$btnSaveInGame.Text = "Save In-Game Settings"
+$btnSaveInGame.Font = $fontBtn
+$btnSaveInGame.Location = New-Object System.Drawing.Point(10, 442)
+$btnSaveInGame.Size = New-Object System.Drawing.Size(178, 32)
+$btnSaveInGame.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnSaveInGame.FlatAppearance.BorderSize = 0
+$btnSaveInGame.BackColor = $colLaunch
+$btnSaveInGame.ForeColor = $colAccentFg
+$btnSaveInGame.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlInGame.Controls.Add($btnSaveInGame)
+
+$btnSaveUseInGame = New-Object System.Windows.Forms.Button
+$btnSaveUseInGame.UseMnemonic = $false
+$btnSaveUseInGame.Text = "Save & Use In-Game Preset"
+$btnSaveUseInGame.Font = $fontBtn
+$btnSaveUseInGame.Location = New-Object System.Drawing.Point(196, 442)
+$btnSaveUseInGame.Size = New-Object System.Drawing.Size(222, 32)
+$btnSaveUseInGame.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnSaveUseInGame.FlatAppearance.BorderColor = $colAccent
+$btnSaveUseInGame.BackColor = $colBtnBlue
+$btnSaveUseInGame.ForeColor = $colText
+$btnSaveUseInGame.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlInGame.Controls.Add($btnSaveUseInGame)
+
+$btnResetInGame = New-Object System.Windows.Forms.Button
+$btnResetInGame.Text = "Reset F10"
+$btnResetInGame.Font = $fontSmall
+$btnResetInGame.Location = New-Object System.Drawing.Point(426, 442)
+$btnResetInGame.Size = New-Object System.Drawing.Size(120, 32)
+$btnResetInGame.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnResetInGame.FlatAppearance.BorderColor = $colBorder
+$btnResetInGame.BackColor = $colBtnSec
+$btnResetInGame.ForeColor = $colText
+$btnResetInGame.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlInGame.Controls.Add($btnResetInGame)
+
+# Right Column Card A: Launcher Preset Overrides (applies to non-ingame presets)
+$pnlAdvOv = New-Object System.Windows.Forms.Panel
+$pnlAdvOv.Location = New-Object System.Drawing.Point(570, 4)
+$pnlAdvOv.Size = New-Object System.Drawing.Size(430, 224)
+$pnlAdvOv.BackColor = $colCard
+$pnlAdvOv.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+Set-DoubleBuffered $pnlAdvOv
+$tabAdv.Controls.Add($pnlAdvOv)
+
+$lblAdvOvHdr = New-Object System.Windows.Forms.Label
+$lblAdvOvHdr.UseMnemonic = $false
+$lblAdvOvHdr.Text = "PRESET OVERRIDES (NON-INGAME PRESETS)"
+$lblAdvOvHdr.Font = $fontSecTitle
+$lblAdvOvHdr.ForeColor = $colAccent
+$lblAdvOvHdr.Location = New-Object System.Drawing.Point(14, 8)
+$lblAdvOvHdr.AutoSize = $true
+$pnlAdvOv.Controls.Add($lblAdvOvHdr)
+
+$lblAdvRes = New-Object System.Windows.Forms.Label
+$lblAdvRes.Text = "Resolution (16:9 / 16:10):"; $lblAdvRes.Font = $fontSmall; $lblAdvRes.ForeColor = $colText
+$lblAdvRes.Location = New-Object System.Drawing.Point(14, 34); $lblAdvRes.Size = New-Object System.Drawing.Size(156, 20)
+$pnlAdvOv.Controls.Add($lblAdvRes)
+
+$cmbAdvRes = New-Object System.Windows.Forms.ComboBox
+$cmbAdvRes.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+$cmbAdvRes.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$cmbAdvRes.Location = New-Object System.Drawing.Point(174, 31); $cmbAdvRes.Size = New-Object System.Drawing.Size(240, 22)
+$cmbAdvRes.Font = $fontSmall; $cmbAdvRes.BackColor = $colInputBg; $cmbAdvRes.ForeColor = $colText
+$script:advResItems = @("default", "1280x720", "1664x936", "1920x1080", "2560x1440", "3840x2160", "3440x1440", "1280x800", "1680x1050", "1920x1200", "2560x1600", "2880x1800", "3840x2400")
+foreach ($ri in $script:advResItems) { [void]$cmbAdvRes.Items.Add($ri) }
+$pnlAdvOv.Controls.Add($cmbAdvRes)
+
+$lblAdvMips = New-Object System.Windows.Forms.Label
+$lblAdvMips.Text = "Kept Mips (MB):"; $lblAdvMips.Font = $fontSmall; $lblAdvMips.ForeColor = $colText
+$lblAdvMips.Location = New-Object System.Drawing.Point(14, 64); $lblAdvMips.Size = New-Object System.Drawing.Size(102, 20)
+$pnlAdvOv.Controls.Add($lblAdvMips)
+
+$cmbAdvMips = New-Object System.Windows.Forms.ComboBox
+$cmbAdvMips.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+$cmbAdvMips.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$cmbAdvMips.Location = New-Object System.Drawing.Point(118, 61); $cmbAdvMips.Size = New-Object System.Drawing.Size(92, 22)
+$cmbAdvMips.Font = $fontSmall; $cmbAdvMips.BackColor = $colInputBg; $cmbAdvMips.ForeColor = $colText
+$script:advMipsItems = @("auto", "256", "512", "1024", "2048", "4096", "-1")
+foreach ($mi in $script:advMipsItems) { [void]$cmbAdvMips.Items.Add($mi) }
+$pnlAdvOv.Controls.Add($cmbAdvMips)
+
+$lblAdvStream = New-Object System.Windows.Forms.Label
+$lblAdvStream.Text = "Stream MB (0=Auto):"; $lblAdvStream.Font = $fontSmall; $lblAdvStream.ForeColor = $colText
+$lblAdvStream.Location = New-Object System.Drawing.Point(220, 64); $lblAdvStream.Size = New-Object System.Drawing.Size(118, 20)
+$pnlAdvOv.Controls.Add($lblAdvStream)
+
+$numAdvStream = New-Object System.Windows.Forms.NumericUpDown
+$numAdvStream.Location = New-Object System.Drawing.Point(342, 61); $numAdvStream.Size = New-Object System.Drawing.Size(72, 22)
+$numAdvStream.Minimum = 0; $numAdvStream.Maximum = 16384; $numAdvStream.Increment = 256
+$numAdvStream.BackColor = $colInputBg; $numAdvStream.ForeColor = $colText
+$pnlAdvOv.Controls.Add($numAdvStream)
+
+$lblAdvTheme = New-Object System.Windows.Forms.Label
+$lblAdvTheme.Text = "Overlay Theme:"; $lblAdvTheme.Font = $fontSmall; $lblAdvTheme.ForeColor = $colText
+$lblAdvTheme.Location = New-Object System.Drawing.Point(14, 94); $lblAdvTheme.Size = New-Object System.Drawing.Size(102, 20)
+$pnlAdvOv.Controls.Add($lblAdvTheme)
+
+$cmbAdvTheme = New-Object System.Windows.Forms.ComboBox
+$cmbAdvTheme.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+$cmbAdvTheme.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$cmbAdvTheme.Location = New-Object System.Drawing.Point(118, 91); $cmbAdvTheme.Size = New-Object System.Drawing.Size(296, 22)
+$cmbAdvTheme.Font = $fontSmall; $cmbAdvTheme.BackColor = $colInputBg; $cmbAdvTheme.ForeColor = $colText
+$script:advThemeKeys = @("buttercreme", "velvet", "midnight", "obsidian", "frosting", "ingame")
+$script:advThemeLabels = @(
+    "ButterCreme (Espresso + Gold + Berry)",
+    "Red Velvet (Dark Cocoa + Berry + Gold)",
+    "Vice Night (Deep Night + Gold + Berry)",
+    "Obsidian (Minimal Charcoal + White)",
+    "Light Frosting (Warm Cream + Caramel)",
+    "In-Game F10 (Unlocked - use menu_style.ini)"
+)
+foreach ($tl in $script:advThemeLabels) { [void]$cmbAdvTheme.Items.Add($tl) }
+$pnlAdvOv.Controls.Add($cmbAdvTheme)
+
+$lblAdvDraw = New-Object System.Windows.Forms.Label
+$lblAdvDraw.Text = "Draw %:"; $lblAdvDraw.Font = $fontSmall; $lblAdvDraw.ForeColor = $colText
+$lblAdvDraw.Location = New-Object System.Drawing.Point(14, 126); $lblAdvDraw.Size = New-Object System.Drawing.Size(54, 20)
+$pnlAdvOv.Controls.Add($lblAdvDraw)
+
+$numAdvDraw = New-Object System.Windows.Forms.NumericUpDown
+$numAdvDraw.Location = New-Object System.Drawing.Point(70, 123); $numAdvDraw.Size = New-Object System.Drawing.Size(60, 22)
+$numAdvDraw.Minimum = 50; $numAdvDraw.Maximum = 200; $numAdvDraw.Increment = 5
+$numAdvDraw.BackColor = $colInputBg; $numAdvDraw.ForeColor = $colText
+$pnlAdvOv.Controls.Add($numAdvDraw)
+
+$lblAdvCrowd = New-Object System.Windows.Forms.Label
+$lblAdvCrowd.Text = "Crowd %:"; $lblAdvCrowd.Font = $fontSmall; $lblAdvCrowd.ForeColor = $colText
+$lblAdvCrowd.Location = New-Object System.Drawing.Point(142, 126); $lblAdvCrowd.Size = New-Object System.Drawing.Size(60, 20)
+$pnlAdvOv.Controls.Add($lblAdvCrowd)
+
+$numAdvCrowd = New-Object System.Windows.Forms.NumericUpDown
+$numAdvCrowd.Location = New-Object System.Drawing.Point(204, 123); $numAdvCrowd.Size = New-Object System.Drawing.Size(60, 22)
+$numAdvCrowd.Minimum = 0; $numAdvCrowd.Maximum = 150; $numAdvCrowd.Increment = 10
+$numAdvCrowd.BackColor = $colInputBg; $numAdvCrowd.ForeColor = $colText
+$pnlAdvOv.Controls.Add($numAdvCrowd)
+
+$lblAdvTraffic = New-Object System.Windows.Forms.Label
+$lblAdvTraffic.Text = "Traffic %:"; $lblAdvTraffic.Font = $fontSmall; $lblAdvTraffic.ForeColor = $colText
+$lblAdvTraffic.Location = New-Object System.Drawing.Point(274, 126); $lblAdvTraffic.Size = New-Object System.Drawing.Size(62, 20)
+$pnlAdvOv.Controls.Add($lblAdvTraffic)
+
+$numAdvTraffic = New-Object System.Windows.Forms.NumericUpDown
+$numAdvTraffic.Location = New-Object System.Drawing.Point(340, 123); $numAdvTraffic.Size = New-Object System.Drawing.Size(60, 22)
+$numAdvTraffic.Minimum = 0; $numAdvTraffic.Maximum = 150; $numAdvTraffic.Increment = 10
+$numAdvTraffic.BackColor = $colInputBg; $numAdvTraffic.ForeColor = $colText
+$pnlAdvOv.Controls.Add($numAdvTraffic)
+
+$lblAdvOvTip = New-Object System.Windows.Forms.Label
+$lblAdvOvTip.UseMnemonic = $false
+$lblAdvOvTip.Text = "Applies to Max FPS, Balanced, Series S/X & Max Settings presets."
+$lblAdvOvTip.Font = $fontSmall; $lblAdvOvTip.ForeColor = $colMuted
+$lblAdvOvTip.Location = New-Object System.Drawing.Point(14, 154); $lblAdvOvTip.Size = New-Object System.Drawing.Size(402, 18)
+$pnlAdvOv.Controls.Add($lblAdvOvTip)
+
+$btnApplyAdvOv = New-Object System.Windows.Forms.Button
+$btnApplyAdvOv.Text = "Save Overrides"
+$btnApplyAdvOv.Font = $fontBtn
+$btnApplyAdvOv.Location = New-Object System.Drawing.Point(14, 182); $btnApplyAdvOv.Size = New-Object System.Drawing.Size(136, 30)
+$btnApplyAdvOv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnApplyAdvOv.FlatAppearance.BorderSize = 0
+$btnApplyAdvOv.BackColor = $colLaunch; $btnApplyAdvOv.ForeColor = $colAccentFg
+$btnApplyAdvOv.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlAdvOv.Controls.Add($btnApplyAdvOv)
+
+$btnResetAdvOv = New-Object System.Windows.Forms.Button
+$btnResetAdvOv.Text = "Reset"
+$btnResetAdvOv.Font = $fontSmall
+$btnResetAdvOv.Location = New-Object System.Drawing.Point(158, 182); $btnResetAdvOv.Size = New-Object System.Drawing.Size(80, 30)
+$btnResetAdvOv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnResetAdvOv.FlatAppearance.BorderColor = $colBorder
+$btnResetAdvOv.BackColor = $colBtnSec; $btnResetAdvOv.ForeColor = $colText
+$btnResetAdvOv.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlAdvOv.Controls.Add($btnResetAdvOv)
+
+$lblAdvSaved = New-Object System.Windows.Forms.Label
+$lblAdvSaved.UseMnemonic = $false
+$lblAdvSaved.Location = New-Object System.Drawing.Point(248, 188); $lblAdvSaved.Size = New-Object System.Drawing.Size(168, 18)
+$lblAdvSaved.Font = $fontSmall; $lblAdvSaved.ForeColor = $colOkFg
+$pnlAdvOv.Controls.Add($lblAdvSaved)
+
+# Right Column Card B: Entitlements & Behavior
+$pnlAdvBeh = New-Object System.Windows.Forms.Panel
+$pnlAdvBeh.Location = New-Object System.Drawing.Point(570, 236)
+$pnlAdvBeh.Size = New-Object System.Drawing.Size(430, 128)
+$pnlAdvBeh.BackColor = $colCard
+$pnlAdvBeh.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+Set-DoubleBuffered $pnlAdvBeh
+$tabAdv.Controls.Add($pnlAdvBeh)
+
+$lblAdvBehHdr = New-Object System.Windows.Forms.Label
+$lblAdvBehHdr.UseMnemonic = $false
+$lblAdvBehHdr.Text = "ENTITLEMENTS & LAUNCHER BEHAVIOR"
+$lblAdvBehHdr.Font = $fontSecTitle
+$lblAdvBehHdr.ForeColor = $colAccent
+$lblAdvBehHdr.Location = New-Object System.Drawing.Point(14, 8)
+$lblAdvBehHdr.AutoSize = $true
+$pnlAdvBeh.Controls.Add($lblAdvBehHdr)
+
+$chkAdvUltimate = New-Object System.Windows.Forms.CheckBox
+$chkAdvUltimate.UseMnemonic = $false
+$chkAdvUltimate.Text = "Ultimate Edition Entitlement (LARP_OWNED)"
+$chkAdvUltimate.Font = $fontSmall; $chkAdvUltimate.ForeColor = $colText
+$chkAdvUltimate.Location = New-Object System.Drawing.Point(14, 30); $chkAdvUltimate.AutoSize = $true
+$chkAdvUltimate.Checked = [bool]$prefs.ultimateEdition
+$pnlAdvBeh.Controls.Add($chkAdvUltimate)
+
+$chkAdvMfg = New-Object System.Windows.Forms.CheckBox
+$chkAdvMfg.UseMnemonic = $false
+$chkAdvMfg.Text = "Enable opt-in MFG-Unlocker (bin\mfg\MFGUnlocker.dll)"
+$chkAdvMfg.Font = $fontSmall; $chkAdvMfg.ForeColor = $colText
+$chkAdvMfg.Location = New-Object System.Drawing.Point(14, 53); $chkAdvMfg.AutoSize = $true
+$chkAdvMfg.Checked = [bool]$prefs.enableMfgUnlocker
+$pnlAdvBeh.Controls.Add($chkAdvMfg)
+
+$chkAdvAutoMin = New-Object System.Windows.Forms.CheckBox
+$chkAdvAutoMin.UseMnemonic = $false
+$chkAdvAutoMin.Text = "Auto-minimize launcher while game runs"
+$chkAdvAutoMin.Font = $fontSmall; $chkAdvAutoMin.ForeColor = $colText
+$chkAdvAutoMin.Location = New-Object System.Drawing.Point(14, 76); $chkAdvAutoMin.AutoSize = $true
+$chkAdvAutoMin.Checked = [bool]$prefs.autoMinimize
+$pnlAdvBeh.Controls.Add($chkAdvAutoMin)
+
+$chkAdvBypassSetup = New-Object System.Windows.Forms.CheckBox
+$chkAdvBypassSetup.UseMnemonic = $false
+$chkAdvBypassSetup.Text = "Always open to Play & Settings (skip Setup tab)"
+$chkAdvBypassSetup.Font = $fontSmall; $chkAdvBypassSetup.ForeColor = $colText
+$chkAdvBypassSetup.Location = New-Object System.Drawing.Point(14, 99); $chkAdvBypassSetup.AutoSize = $true
+$chkAdvBypassSetup.Checked = [bool]$prefs.bypassSetupTab
+$pnlAdvBeh.Controls.Add($chkAdvBypassSetup)
+
+# Right Column Card C: Power Tools & Config Files
+$pnlAdvTools = New-Object System.Windows.Forms.Panel
+$pnlAdvTools.Location = New-Object System.Drawing.Point(570, 372)
+$pnlAdvTools.Size = New-Object System.Drawing.Size(430, 116)
+$pnlAdvTools.BackColor = $colCard
+$pnlAdvTools.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+Set-DoubleBuffered $pnlAdvTools
+$tabAdv.Controls.Add($pnlAdvTools)
+
+$lblAdvToolsHdr = New-Object System.Windows.Forms.Label
+$lblAdvToolsHdr.UseMnemonic = $false
+$lblAdvToolsHdr.Text = "POWER TOOLS & CONFIG FILES"
+$lblAdvToolsHdr.Font = $fontSecTitle
+$lblAdvToolsHdr.ForeColor = $colAccent
+$lblAdvToolsHdr.Location = New-Object System.Drawing.Point(14, 8)
+$lblAdvToolsHdr.AutoSize = $true
+$pnlAdvTools.Controls.Add($lblAdvToolsHdr)
+
+$btnAdvEditEnv = New-Object System.Windows.Forms.Button
+$btnAdvEditEnv.Text = "Edit user.env"
+$btnAdvEditEnv.Font = $fontSmall
+$btnAdvEditEnv.Location = New-Object System.Drawing.Point(14, 34); $btnAdvEditEnv.Size = New-Object System.Drawing.Size(196, 32)
+$btnAdvEditEnv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnAdvEditEnv.FlatAppearance.BorderColor = $colBorder
+$btnAdvEditEnv.BackColor = $colBtnSec; $btnAdvEditEnv.ForeColor = $colText
+$btnAdvEditEnv.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlAdvTools.Controls.Add($btnAdvEditEnv)
+
+$btnAdvOpenIni = New-Object System.Windows.Forms.Button
+$btnAdvOpenIni.Text = "Open settings.ini"
+$btnAdvOpenIni.Font = $fontSmall
+$btnAdvOpenIni.Location = New-Object System.Drawing.Point(220, 34); $btnAdvOpenIni.Size = New-Object System.Drawing.Size(196, 32)
+$btnAdvOpenIni.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnAdvOpenIni.FlatAppearance.BorderColor = $colBorder
+$btnAdvOpenIni.BackColor = $colBtnSec; $btnAdvOpenIni.ForeColor = $colText
+$btnAdvOpenIni.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlAdvTools.Controls.Add($btnAdvOpenIni)
+
+$btnAdvNvDx = New-Object System.Windows.Forms.Button
+$btnAdvNvDx.Text = "NVIDIA Heap + DXCache"
+$btnAdvNvDx.Font = $fontSmall
+$btnAdvNvDx.Location = New-Object System.Drawing.Point(14, 74); $btnAdvNvDx.Size = New-Object System.Drawing.Size(196, 32)
+$btnAdvNvDx.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnAdvNvDx.FlatAppearance.BorderColor = $colBorder
+$btnAdvNvDx.BackColor = $colBtnSec; $btnAdvNvDx.ForeColor = $colText
+$btnAdvNvDx.Enabled = $script:gpuInfo.IsNvidia
+$btnAdvNvDx.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlAdvTools.Controls.Add($btnAdvNvDx)
+
+$btnAdvCarry = New-Object System.Windows.Forms.Button
+$btnAdvCarry.Text = "Import Saves / Carry Over..."
+$btnAdvCarry.Font = $fontSmall
+$btnAdvCarry.Location = New-Object System.Drawing.Point(220, 74); $btnAdvCarry.Size = New-Object System.Drawing.Size(196, 32)
+$btnAdvCarry.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnAdvCarry.FlatAppearance.BorderColor = $colAccent
+$btnAdvCarry.BackColor = $colBtnBlue; $btnAdvCarry.ForeColor = $colText
+$btnAdvCarry.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlAdvTools.Controls.Add($btnAdvCarry)
+
+# ==============================================================================
+# Persistent Bottom Action Footer (Live Readiness + Keys + Launch CTA)
+# ==============================================================================
+$pnlFootLine = New-Object System.Windows.Forms.Panel
+$pnlFootLine.Location = New-Object System.Drawing.Point(20, 602)
+$pnlFootLine.Size = New-Object System.Drawing.Size(1000, 1)
+$pnlFootLine.BackColor = $colBorder
+$form.Controls.Add($pnlFootLine)
+
+$lblFooterStatus = New-Object System.Windows.Forms.Label
+$lblFooterStatus.UseMnemonic = $false
+$lblFooterStatus.AutoEllipsis = $true
+$lblFooterStatus.Location = New-Object System.Drawing.Point(20, 610)
+$lblFooterStatus.Size = New-Object System.Drawing.Size(620, 20)
+$lblFooterStatus.Font = $fontBtn
+$lblFooterStatus.ForeColor = $colAccent
+$form.Controls.Add($lblFooterStatus)
+
 $lblKeys = New-Object System.Windows.Forms.Label
 $lblKeys.UseMnemonic = $false
 $lblKeys.Text = "In-Game Keys:  F9 = Perf Overlay   |   F10 = Settings Menu   |   F7 = First Person`r`nPre-compile: Wait for the top shader bar to hit 100% before pressing inputs."
 $lblKeys.Font = $fontSmall
 $lblKeys.ForeColor = $colMuted
-$lblKeys.Location = New-Object System.Drawing.Point(24, 804)
-$lblKeys.Size = New-Object System.Drawing.Size(506, 44)
+$lblKeys.Location = New-Object System.Drawing.Point(20, 632)
+$lblKeys.Size = New-Object System.Drawing.Size(620, 34)
 $form.Controls.Add($lblKeys)
+
+$btnLaunchDiag = New-Object System.Windows.Forms.Button
+$btnLaunchDiag.Text = "LAUNCH DIAG"
+$btnLaunchDiag.Font = $fontBtn
+$btnLaunchDiag.Location = New-Object System.Drawing.Point(650, 612)
+$btnLaunchDiag.Size = New-Object System.Drawing.Size(124, 48)
+$btnLaunchDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnLaunchDiag.FlatAppearance.BorderColor = $colWarnFg
+$btnLaunchDiag.BackColor = $colWarnBg
+$btnLaunchDiag.ForeColor = $colWarnFg
+$btnLaunchDiag.Visible = $false
+$btnLaunchDiag.Cursor = [System.Windows.Forms.Cursors]::Hand
+$form.Controls.Add($btnLaunchDiag)
 
 $btnLaunch = New-Object System.Windows.Forms.Button
 $btnLaunch.Text = "LAUNCH GAME"
 $btnLaunch.Font = $fontLaunch
-$btnLaunch.Location = New-Object System.Drawing.Point(540, 802)
-$btnLaunch.Size = New-Object System.Drawing.Size(216, 48)
+$btnLaunch.Location = New-Object System.Drawing.Point(784, 612)
+$btnLaunch.Size = New-Object System.Drawing.Size(236, 48)
 $btnLaunch.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnLaunch.FlatAppearance.BorderSize = 0
 $btnLaunch.BackColor = $colLaunch
 $btnLaunch.ForeColor = $colAccentFg
 $btnLaunch.Cursor = [System.Windows.Forms.Cursors]::Hand
 $form.Controls.Add($btnLaunch)
+
+# ==============================================================================
+# Tab Switching, Readiness Sync & Pre-Boot In-Game Settings Helpers
+# ==============================================================================
+function Select-LauncherTab([ValidateSet("setup", "play", "advanced")][string]$TabId, [switch]$UserClicked) {
+    $script:activeTab = $TabId
+    if ($UserClicked -and $TabId -ne "setup" -and $script:prefs -and -not $script:prefs.setupSeen) {
+        $script:prefs.setupSeen = $true
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    }
+    Invoke-LockedRedraw $form {
+        $tabSetup.Visible = ($TabId -eq "setup")
+        $tabPlay.Visible  = ($TabId -eq "play")
+        $tabAdv.Visible   = ($TabId -eq "advanced")
+
+        foreach ($pair in @(
+            @{ Id = "setup";    Btn = $btnTabSetup },
+            @{ Id = "play";     Btn = $btnTabPlay },
+            @{ Id = "advanced"; Btn = $btnTabAdv }
+        )) {
+            $isAct = ($pair.Id -eq $TabId)
+            if ($isAct) {
+                $pair.Btn.BackColor = $colAccent
+                $pair.Btn.ForeColor = $colAccentFg
+                $pair.Btn.FlatAppearance.BorderColor = $colAccent
+            } else {
+                $pair.Btn.BackColor = $colBtnSec
+                $pair.Btn.ForeColor = $colMuted
+                $pair.Btn.FlatAppearance.BorderColor = $colBorder
+            }
+        }
+    }
+    if ($TabId -eq "advanced") {
+        Reload-InGameSettingsControls
+        Sync-AdvOverridesFromPrefs
+    }
+}
+
+function Update-SetupReadinessState {
+    $missing = New-Object System.Collections.Generic.List[string]
+    if (-not $script:buildState -or -not $script:buildState.HasNormal) { $missing.Add("Game Build") }
+    if (-not $script:gameFolderState -or -not $script:gameFolderState.Valid) { $missing.Add("Game Folder") }
+    if (-not $script:dllState -or -not $script:dllState.AllRequiredOk) { $missing.Add("Runtime DLLs") }
+    if ($script:sysAudit -and -not $script:sysAudit.AllReqsOk) { $missing.Add("System Req") }
+
+    $allReady = ($missing.Count -eq 0)
+    $script:setupAllReady = $allReady
+
+    $btnTabSetup.Text = if ($allReady) { "1. Setup & Requirements  [OK]" } else { "1. Setup & Requirements  [!]" }
+    if ($allReady) {
+        $lblReadyPill.Text = "[READY] All required setup checks passed"
+        $lblReadyPill.ForeColor = $colOkFg
+        $lblSetupReadyMsg.Text = "All required checks passed — ready to launch!"
+        $lblSetupReadyMsg.ForeColor = $colOkFg
+        $btnGoPlay.BackColor = $colLaunch
+        $btnGoPlay.ForeColor = $colAccentFg
+        $btnGoPlay.FlatAppearance.BorderColor = $colLaunch
+    } else {
+        $missStr = ($missing -join ", ")
+        $shortMiss = ($missing | ForEach-Object { $_ -replace '^Game ', '' -replace '^Runtime ', '' }) -join ", "
+        $lblReadyPill.Text = "Setup needed: $shortMiss"
+        $lblReadyPill.ForeColor = $colWarnFg
+        $lblSetupReadyMsg.Text = "Missing: $missStr"
+        $lblSetupReadyMsg.ForeColor = $colWarnFg
+        $btnGoPlay.BackColor = $colBtnSec
+        $btnGoPlay.ForeColor = $colText
+        $btnGoPlay.FlatAppearance.BorderColor = $colBorder
+    }
+
+    if ($btnLaunchDiag) {
+        $btnLaunchDiag.Visible = ($null -ne $script:buildState -and $script:buildState.HasDiag)
+    }
+
+    $presetFriendly = switch ($script:selectedPreset) {
+        "maxfps"      { "Max FPS" }
+        "balanced"    { "Balanced (1440p)" }
+        "seriess"     { "Standard Series S" }
+        "seriesx"     { "Standard Series X" }
+        "maxsettings" { "Max Settings (1440p->4K)" }
+        "ingame"      { "In-Game Menu Selections" }
+        default       { $script:selectedPreset }
+    }
+    $pipeFriendly = if ($script:selectedPipelineMode -eq "fast") { "Fast Mode" } else { "Pre-compile" }
+    if ($allReady) {
+        $lblFooterStatus.Text = "Ready  |  Preset: $presetFriendly  |  Shaders: $pipeFriendly"
+        $lblFooterStatus.ForeColor = $colOkFg
+    } else {
+        $lblFooterStatus.Text = "Setup incomplete ($($missing -join ', '))  |  Preset: $presetFriendly"
+        $lblFooterStatus.ForeColor = $colWarnFg
+    }
+}
+
+function Sync-AdvOverridesFromPrefs {
+    $ri = [Array]::IndexOf($script:advResItems, [string]$script:prefs.resolution)
+    $cmbAdvRes.SelectedIndex = if ($ri -ge 0) { $ri } else { 0 }
+    $mi = [Array]::IndexOf($script:advMipsItems, [string]$script:prefs.keptMipsMb)
+    $cmbAdvMips.SelectedIndex = if ($mi -ge 0) { $mi } else { 0 }
+    $curTk = if ($script:prefs.PSObject.Properties['overlayTheme'] -and $script:prefs.overlayTheme) { [string]$script:prefs.overlayTheme } else { "buttercreme" }
+    $ti = [Array]::IndexOf($script:advThemeKeys, $curTk)
+    $cmbAdvTheme.SelectedIndex = if ($ti -ge 0) { $ti } else { 0 }
+    $numAdvDraw.Value = [Math]::Max(50, [Math]::Min(200, [int]$script:prefs.drawScale))
+    $numAdvCrowd.Value = [Math]::Max(0, [Math]::Min(150, [int]$script:prefs.crowdDensity))
+    $numAdvTraffic.Value = [Math]::Max(0, [Math]::Min(150, [int]$script:prefs.trafficDensity))
+    $numAdvStream.Value = [Math]::Max(0, [Math]::Min(16384, [int]$script:prefs.streamBudgetMb))
+    $chkAdvUltimate.Checked = [bool]$script:prefs.ultimateEdition
+    $chkAdvMfg.Checked = [bool]$script:prefs.enableMfgUnlocker
+    $chkAdvAutoMin.Checked = [bool]$script:prefs.autoMinimize
+    $chkAdvBypassSetup.Checked = [bool]$script:prefs.bypassSetupTab
+}
+
+function Reload-InGameSettingsControls {
+    $sMap = Get-SettingsIniMap
+    $mMap = Get-MenuStyleIniMap
+    $lblIniStatus.Text = if ($sMap.Exists) {
+        "Loaded settings.ini" + $(if ($mMap.Exists) { " & menu_style.ini" } else { "" }) + " (changes apply before boot)"
+    } else {
+        "No settings.ini yet — defaults shown; click 'Save In-Game Settings' to create it."
+    }
+    foreach ($ctl in $script:inGameControls) {
+        $rawVal = $null
+        if ($ctl.Store -eq "menu") {
+            if ($mMap.Values.ContainsKey($ctl.Key)) { $rawVal = $mMap.Values[$ctl.Key] }
+        } elseif ($ctl.Store -eq "untested") {
+            if ($sMap.Untested.ContainsKey($ctl.Key)) { $rawVal = $sMap.Untested[$ctl.Key] }
+        } else {
+            if ($sMap.Picture.ContainsKey($ctl.Key)) { $rawVal = $sMap.Picture[$ctl.Key] }
+        }
+        $want = if (-not [string]::IsNullOrWhiteSpace($rawVal)) { $rawVal.Trim() } else { $ctl.Default }
+        $pickIdx = -1
+        for ($i = 0; $i -lt $ctl.Combo.Items.Count; $i++) {
+            if (([string]$ctl.Combo.Items[$i]).Equals($want, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $pickIdx = $i; break
+            }
+        }
+        if ($pickIdx -lt 0 -and -not [string]::IsNullOrWhiteSpace($rawVal)) {
+            [void]$ctl.Combo.Items.Add($want)
+            $pickIdx = $ctl.Combo.Items.Count - 1
+        }
+        $ctl.Combo.SelectedIndex = if ($pickIdx -ge 0) { $pickIdx } else { 0 }
+    }
+}
+
+function Save-InGameSettingsFromControls([switch]$SwitchToInGamePreset) {
+    $picUpd = @{}
+    $untUpd = @{}
+    $menuUpd = @{}
+    foreach ($ctl in $script:inGameControls) {
+        $val = [string]$ctl.Combo.SelectedItem
+        if ($ctl.Store -eq "menu") { $menuUpd[$ctl.Key] = $val }
+        elseif ($ctl.Store -eq "untested") { $untUpd[$ctl.Key] = $val }
+        else { $picUpd[$ctl.Key] = $val }
+    }
+    Save-SettingsIniSections -PictureUpdates $picUpd -UntestedUpdates $untUpd
+    Save-MenuStyleIniValues -Updates $menuUpd
+    if ($SwitchToInGamePreset) {
+        Update-PresetCards "ingame"
+        Save-Prefs "ingame" $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    }
+    $lblIniStatus.Text = "Saved to data\7952987A\settings.ini & menu_style.ini" + $(if ($SwitchToInGamePreset) { " (Preset set to In-Game Menu Selections!)" } else { "!" })
+    $lblIniStatus.ForeColor = $colOkFg
+}
+
+function Update-InlineSystemList {
+    if (-not $pnlSysList -or -not $script:sysAudit) { return }
+    Invoke-LockedRedraw $pnlSysList {
+        $pnlSysList.Controls.Clear()
+        $y = 4
+        $items = @()
+        foreach ($r in $script:sysAudit.ReqItems) { $items += $r }
+        foreach ($p in $script:sysAudit.PerfItems) { $items += $p }
+        foreach ($it in $items) {
+            $row = New-Object System.Windows.Forms.Panel
+            $row.Location = New-Object System.Drawing.Point(4, $y)
+            $row.Size = New-Object System.Drawing.Size(440, 22)
+            $row.BackColor = if ($it.Status -eq "FAIL") { $colErrCard } elseif ($it.Status -in @("WARN", "TIP")) { $colWarnCard } else { $colCard }
+
+            $bdg = New-Object System.Windows.Forms.Label
+            $bdg.UseMnemonic = $false
+            $bdg.Text = "[" + $it.Status + "]"
+            $bdg.Font = $fontCardTag
+            $bdg.ForeColor = if ($it.Status -in @("PASS", "OK")) { $colOkFg } elseif ($it.Status -in @("WARN", "TIP")) { $colWarnFg } elseif ($it.Status -eq "INFO") { $colMuted } else { $colErrFg }
+            $bdg.Location = New-Object System.Drawing.Point(6, 3)
+            $bdg.Size = New-Object System.Drawing.Size(52, 16)
+            $row.Controls.Add($bdg)
+
+            $txt = New-Object System.Windows.Forms.Label
+            $txt.UseMnemonic = $false
+            $txt.AutoEllipsis = $true
+            $txt.Text = "$($it.Name): $($it.Value)"
+            $txt.Font = $fontSmall
+            $txt.ForeColor = $colText
+            $txt.Location = New-Object System.Drawing.Point(60, 3)
+            $txt.Size = New-Object System.Drawing.Size(374, 16)
+            $row.Controls.Add($txt)
+
+            $pnlSysList.Controls.Add($row)
+            $y += 24
+        }
+    }
+}
 
 # ==============================================================================
 # UI State Helpers & Missing DLL Modal Dialog
@@ -2804,6 +4019,7 @@ function Update-PresetCards([string]$ChosenId) {
     if ($pnlPresets.IsHandleCreated) {
         try { $pnlPresets.ScrollControlIntoView($script:cardMap[$ChosenId].Panel) } catch {}
     }
+    if (Get-Command Update-SetupReadinessState -ErrorAction SilentlyContinue) { Update-SetupReadinessState }
 }
 
 function Update-PipelineCards([string]$ChosenMode) {
@@ -2833,6 +4049,7 @@ function Update-PipelineCards([string]$ChosenMode) {
     } else {
         $lblKeys.Text = "In-Game Keys:  F9 = Perf Overlay   |   F10 = Settings Menu   |   F7 = First Person`r`nPre-compile: Wait for the top shader bar to hit 100% before pressing inputs."
     }
+    if (Get-Command Update-SetupReadinessState -ErrorAction SilentlyContinue) { Update-SetupReadinessState }
 }
 
 function Update-SystemBar([switch]$Reprobe) {
@@ -2864,6 +4081,8 @@ function Update-SystemBar([switch]$Reprobe) {
         $btnSysCheck.ForeColor = $colText
         $btnSysCheck.FlatAppearance.BorderColor = $colBorder
     }
+    Update-InlineSystemList
+    Update-SetupReadinessState
 }
 
 function Show-SystemCheckDialog {
@@ -3286,23 +4505,31 @@ function Update-NvidiaBadge {
     $script:gpuInfo = Get-GpuSummary
     if ($script:gpuInfo.IsNvidia) {
         $btnNvFix.Visible = $true
+        if ($btnSysNvQuick) { $btnSysNvQuick.Visible = $true }
         if ($script:gpuInfo.HeapOk) {
             $lblNvStatus.Text = "NVIDIA: " + $script:gpuInfo.HeapLabel
             $lblNvStatus.ForeColor = $colOkFg
-            $btnNvFix.BackColor = $colBtnSec
-            $btnNvFix.ForeColor = $colText
-            $btnNvFix.FlatAppearance.BorderColor = $colBorder
+            foreach ($nb in @($btnNvFix, $btnSysNvQuick)) {
+                if (-not $nb) { continue }
+                $nb.BackColor = $colBtnSec
+                $nb.ForeColor = $colText
+                $nb.FlatAppearance.BorderColor = $colBorder
+            }
         } else {
             $lblNvStatus.Text = "NVIDIA: " + $script:gpuInfo.HeapLabel
             $lblNvStatus.ForeColor = $colWarnFg
-            $btnNvFix.BackColor = $colWarnBg
-            $btnNvFix.ForeColor = $colWarnFg
-            $btnNvFix.FlatAppearance.BorderColor = $colWarnFg
+            foreach ($nb in @($btnNvFix, $btnSysNvQuick)) {
+                if (-not $nb) { continue }
+                $nb.BackColor = $colWarnBg
+                $nb.ForeColor = $colWarnFg
+                $nb.FlatAppearance.BorderColor = $colWarnFg
+            }
         }
     } else {
         $lblNvStatus.Text = "GPU Ready: " + $script:gpuInfo.HeapLabel
         $lblNvStatus.ForeColor = $colOkFg
         $btnNvFix.Visible = $false
+        if ($btnSysNvQuick) { $btnSysNvQuick.Visible = $false }
     }
 }
 
@@ -3332,11 +4559,13 @@ function Update-DllStatus {
         $btnGetDlls.ForeColor = $colWarnFg
         $btnGetDlls.FlatAppearance.BorderColor = $colWarnFg
     }
+    Update-SetupReadinessState
     return $script:dllState
 }
 
 function Update-GameFolderStatus([switch]$Persist) {
     $res = Test-GameFolder $txtGameDir.Text
+    $script:gameFolderState = $res
     switch ($res.State) {
         "Ok" {
             $lblGameStatus.Text = "OK: " + $res.Message
@@ -3361,6 +4590,7 @@ function Update-GameFolderStatus([switch]$Persist) {
             $pnlGame.BackColor = $colErrCard
         }
     }
+    Update-SetupReadinessState
     return $res
 }
 
@@ -3703,6 +4933,7 @@ function Update-BuildStatus {
         $btnDiag.ForeColor = $colText
         $btnDiag.FlatAppearance.BorderColor = $colBorder
     }
+    Update-SetupReadinessState
     return $script:buildState
 }
 
@@ -4707,42 +5938,367 @@ function Show-LauncherUpdateDialog([string]$LocalSourceOverride = "", [string]$C
     $udlg.Dispose()
 }
 
-function Find-PriorInstalls {
-    $found = New-Object System.Collections.Generic.List[string]
-    $selfFull = [System.IO.Path]::GetFullPath($rootDir).TrimEnd('\', '/')
-    $parents = New-Object System.Collections.Generic.List[string]
-    $p1 = Split-Path -Parent $selfFull
-    if ($p1 -and (Test-Path -LiteralPath $p1 -PathType Container)) { $parents.Add($p1) }
-    $p2 = if ($p1) { Split-Path -Parent $p1 } else { $null }
-    if ($p2 -and (Test-Path -LiteralPath $p2 -PathType Container) -and -not $parents.Contains($p2)) { $parents.Add($p2) }
+function Get-SaveFolderStats([string]$SavesDirPath) {
+    $res = [PSCustomObject]@{
+        HasSaves    = $false
+        FileCount   = 0
+        SlotCount   = 0
+        TotalBytes  = [int64]0
+        LatestWrite = [datetime]::MinValue
+        Summary     = "empty"
+        Containers  = @()
+    }
+    if ([string]::IsNullOrWhiteSpace($SavesDirPath) -or -not (Test-Path -LiteralPath $SavesDirPath -PathType Container)) {
+        return $res
+    }
+    $files = @(Get-ChildItem -LiteralPath $SavesDirPath -Recurse -File -ErrorAction SilentlyContinue)
+    if ($files.Count -eq 0) { return $res }
 
-    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-    [void]$seen.Add($selfFull)
+    $totalBytes = [int64]0
+    $latest = [datetime]::MinValue
+    foreach ($f in $files) {
+        $totalBytes += $f.Length
+        if ($f.LastWriteTime -gt $latest) { $latest = $f.LastWriteTime }
+    }
 
-    foreach ($scanRoot in $parents) {
-        try {
-            foreach ($dir in (Get-ChildItem -LiteralPath $scanRoot -Directory -ErrorAction SilentlyContinue)) {
-                $cand = $dir.FullName.TrimEnd('\', '/')
-                if ($seen.Contains($cand)) { continue }
-                # Never treat the unpacked v1.0.2.1 game files as a prior launcher install
-                if ((Test-Path -LiteralPath (Join-Path $cand "game_scarlett_master.exe") -PathType Leaf) -or
-                    (Test-Path -LiteralPath (Join-Path $cand "shaders.rpf") -PathType Leaf)) {
-                    continue
-                }
-                $looksLikeInstall = (Test-Path -LiteralPath (Join-Path $cand "ButterCreme-FullNative-Launcher.bat") -PathType Leaf) -or
-                                    (Test-Path -LiteralPath (Join-Path $cand "bin\larp.exe") -PathType Leaf) -or
-                                    (Test-Path -LiteralPath (Join-Path $cand "larp-launcher.exe") -PathType Leaf)
-                $hasDataOrCache = (Test-Path -LiteralPath (Join-Path $cand "data") -PathType Container) -or
-                                  (Test-Path -LiteralPath (Join-Path $cand "cache") -PathType Container) -or
-                                  (Test-Path -LiteralPath (Join-Path $cand "game-dir.txt") -PathType Leaf)
-                if ($looksLikeInstall -and $hasDataOrCache) {
-                    [void]$seen.Add($cand)
-                    $found.Add($cand)
+    # Parse versioned XGameSave containers (<Container~Hash>\v<N>\{manifest, 0, 1}) or legacy containers
+    $containers = New-Object System.Collections.Generic.List[object]
+    $seenCont = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $slotCount = 0
+    $manifests = @($files | Where-Object { $_.Name -ieq "manifest" -or $_.Name -ieq ".display" -or $_.Name -ieq "0" })
+    foreach ($mf in $manifests) {
+        $vDir = $mf.Directory
+        if (-not $vDir) { continue }
+        $cDir = if ($vDir.Name -match '^v\d+$' -and $vDir.Parent) { $vDir.Parent } else { $vDir }
+        $cKey = $cDir.FullName
+        if ($seenCont.Contains($cKey)) { continue }
+        [void]$seenCont.Add($cKey)
+
+        $rawName = $cDir.Name
+        $cleanName = if ($rawName -match '^([^~]+)~[0-9a-fA-F]+$') { $Matches[1] } else { [System.Uri]::UnescapeDataString($rawName) }
+        $verTag = if ($vDir.Name -match '^v\d+$') { $vDir.Name } else { "" }
+        $cFiles = @(Get-ChildItem -LiteralPath $vDir.FullName -File -ErrorAction SilentlyContinue)
+        $cBytes = [int64]0
+        $cLatest = [datetime]::MinValue
+        $isAsav = $false
+        foreach ($cf in $cFiles) {
+            $cBytes += $cf.Length
+            if ($cf.LastWriteTime -gt $cLatest) { $cLatest = $cf.LastWriteTime }
+            if ($cf.Name -eq "0" -or $cf.Name -ieq "Save%20Game%20Data") {
+                try {
+                    $fs = [System.IO.File]::OpenRead($cf.FullName)
+                    try {
+                        $buf = New-Object byte[] 4
+                        if ($fs.Read($buf, 0, 4) -eq 4 -and [System.Text.Encoding]::ASCII.GetString($buf) -eq "ASAV") {
+                            $isAsav = $true
+                        }
+                    } finally { $fs.Dispose() }
+                } catch {}
+            }
+        }
+        $kind = if ($cleanName -match '^SARC0015$') { "Autosave" }
+                elseif ($cleanName -match '^SARC\d+$') { "Story Slot" }
+                elseif ($cleanName -match '^Player') { "Profile" }
+                elseif ($cleanName -match '^Settings') { "Settings" }
+                else { "Save Data" }
+        if ($cleanName -match '^SARC\d+$') { $slotCount++ }
+        $containers.Add([PSCustomObject]@{
+            Name        = $cleanName
+            Kind        = $kind
+            Version     = $verTag
+            IsAsav      = $isAsav
+            Bytes       = $cBytes
+            LatestWrite = $cLatest
+            Path        = $cDir.FullName
+        })
+    }
+
+    $res.HasSaves = $true
+    $res.FileCount = $files.Count
+    $res.SlotCount = $slotCount
+    $res.TotalBytes = $totalBytes
+    $res.LatestWrite = $latest
+    $res.Containers = @($containers | Sort-Object LatestWrite -Descending)
+    $szText = Format-ByteSize $totalBytes
+    $dtText = if ($latest -gt [datetime]::MinValue) { $latest.ToString("yyyy-MM-dd HH:mm") } else { "" }
+    $slotPart = if ($slotCount -gt 0) { "$slotCount story slot(s)" } elseif ($containers.Count -gt 0) { "$($containers.Count) container(s)" } else { "$($files.Count) file(s)" }
+    $res.Summary = "$slotPart, $szText" + $(if ($dtText) { ", $dtText" } else { "" })
+    return $res
+}
+
+function Test-LooksLikeDirectSavesDir([string]$DirPath) {
+    if (-not (Test-Path -LiteralPath $DirPath -PathType Container)) { return $false }
+    if (Test-Path -LiteralPath (Join-Path $DirPath "0009000000000001") -PathType Container) { return $true }
+    $children = @(Get-ChildItem -LiteralPath $DirPath -ErrorAction SilentlyContinue)
+    foreach ($c in $children) {
+        if ($c.PSIsContainer) {
+            if ($c.Name -match '^[0-9a-fA-F]{16}$' -or $c.Name -match '^SARC\d+~' -or $c.Name -match '^Player~' -or $c.Name -match '^00000000-0000-0000-0000-00007952987a$') {
+                return $true
+            }
+        } elseif ($c.Name -ieq "manifest" -or $c.Name -ieq ".display") {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Find-SaveSourcesInFolder(
+    [string]$FolderPath,
+    [string]$SourceHint = "Folder",
+    [int]$MaxDepth = 4,
+    [switch]$IncludeEmptyInstalls
+) {
+    $results = New-Object System.Collections.Generic.List[object]
+    $norm = Normalize-FolderPath $FolderPath
+    if ([string]::IsNullOrWhiteSpace($norm) -or -not (Test-Path -LiteralPath $norm -PathType Container)) {
+        return @()
+    }
+    $selfRoot = [System.IO.Path]::GetFullPath($rootDir).TrimEnd('\', '/')
+    $selfSaves = [System.IO.Path]::GetFullPath((Join-Path $rootDir "data\7952987A\saves")).TrimEnd('\', '/')
+    $seenKey = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+
+    $skipDirNames = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($sn in @(".git", "target", "node_modules", "cache", "shader-replace", "shaders", "logs", "D3D12", "dlss", "fsr", "mfg", "temp", "tmp", "assets", "locales", "crates", "third-party", "$RECYCLE.BIN", "System Volume Information")) {
+        [void]$skipDirNames.Add($sn)
+    }
+
+    $addCandidate = {
+        param([string]$Label, [string]$Kind, [string]$SavesDir, [string]$StorageDir, [string]$InstallRoot, [bool]$AllowEmpty)
+        $cleanSaves = if ($SavesDir) { [System.IO.Path]::GetFullPath($SavesDir).TrimEnd('\', '/') } else { "" }
+        $cleanInst = if ($InstallRoot) { [System.IO.Path]::GetFullPath($InstallRoot).TrimEnd('\', '/') } else { "" }
+        if ($cleanSaves -and $cleanSaves.Equals($selfSaves, [System.StringComparison]::OrdinalIgnoreCase)) { return }
+        if ($cleanInst -and $cleanInst.Equals($selfRoot, [System.StringComparison]::OrdinalIgnoreCase) -and -not $cleanSaves) { return }
+        $dedupKey = if ($cleanSaves) { "S:$cleanSaves" } else { "I:$cleanInst" }
+        if ($seenKey.Contains($dedupKey)) { return }
+
+        $stats = if ($cleanSaves) { Get-SaveFolderStats $cleanSaves } else { Get-SaveFolderStats "" }
+        if (-not $stats.HasSaves -and -not $AllowEmpty) { return }
+        [void]$seenKey.Add($dedupKey)
+
+        $cleanStorage = if ($StorageDir -and (Test-Path -LiteralPath $StorageDir -PathType Container)) {
+            [System.IO.Path]::GetFullPath($StorageDir).TrimEnd('\', '/')
+        } else { "" }
+        $dispPath = if ($cleanInst -and $Kind -eq "ButterCreme/LARP Install") { $cleanInst } elseif ($cleanSaves) { $cleanSaves } else { $cleanInst }
+        $infoPart = if ($stats.HasSaves) { $stats.Summary } else { "config/cache only" }
+        $results.Add([PSCustomObject]@{
+            Label       = $Label
+            Kind        = $Kind
+            SavesDir    = $cleanSaves
+            StorageDir  = $cleanStorage
+            InstallRoot = $cleanInst
+            HasSaves    = $stats.HasSaves
+            SlotCount   = $stats.SlotCount
+            FileCount   = $stats.FileCount
+            TotalBytes  = $stats.TotalBytes
+            LatestWrite = $stats.LatestWrite
+            Summary     = $infoPart
+            DisplayText = "[$Label] $dispPath  ($infoPart)"
+        })
+    }
+
+    # BFS queue: (Path, Depth)
+    $queue = New-Object 'System.Collections.Generic.Queue[object]'
+    $queue.Enqueue([PSCustomObject]@{ Path = [System.IO.Path]::GetFullPath($norm).TrimEnd('\', '/'); Depth = 0 })
+
+    while ($queue.Count -gt 0) {
+        $cur = $queue.Dequeue()
+        $dPath = $cur.Path
+        $depth = $cur.Depth
+
+        # Never treat the unpacked v1.0.2.1 game files root as a launcher install (still check <game_dir>\data\7952987A\saves)
+        $isGameDir = (Test-Path -LiteralPath (Join-Path $dPath "game_scarlett_master.exe") -PathType Leaf) -or
+                     (Test-Path -LiteralPath (Join-Path $dPath "shaders.rpf") -PathType Leaf)
+
+        # 1. Check if this folder is a full ButterCreme / LARP / Whiskey portable install root
+        if (-not $isGameDir -and -not $dPath.Equals($selfRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $looksInstall = (Test-Path -LiteralPath (Join-Path $dPath "ButterCreme-FullNative-Launcher.bat") -PathType Leaf) -or
+                            (Test-Path -LiteralPath (Join-Path $dPath "bin\larp.exe") -PathType Leaf) -or
+                            (Test-Path -LiteralPath (Join-Path $dPath "larp-launcher.exe") -PathType Leaf)
+            $instSaves = Join-Path $dPath "data\7952987A\saves"
+            $instStorage = Join-Path $dPath "data\7952987A\storage"
+            if ($looksInstall) {
+                $hasAnyData = (Test-Path -LiteralPath $instSaves -PathType Container) -or
+                              (Test-Path -LiteralPath (Join-Path $dPath "cache") -PathType Container) -or
+                              (Test-Path -LiteralPath (Join-Path $dPath "game-dir.txt") -PathType Leaf)
+                if ($hasAnyData) {
+                    $lbl = if ($SourceHint -and $SourceHint -ne "Folder") { $SourceHint } else { "ButterCreme / LARP" }
+                    & $addCandidate $lbl "ButterCreme/LARP Install" $(if (Test-Path -LiteralPath $instSaves -PathType Container) { $instSaves } else { "" }) $instStorage $dPath ($IncludeEmptyInstalls.IsPresent)
                 }
             }
-        } catch {}
+        }
+
+        # 2. Check standard XGameSave title root (<dir>\7952987A\saves) or direct title folder (<dir> == 7952987A)
+        $leafName = [System.IO.Path]::GetFileName($dPath)
+        if ($leafName -ieq "7952987A") {
+            $sv = Join-Path $dPath "saves"
+            $st = Join-Path $dPath "storage"
+            $parentRoot = Split-Path -Parent (Split-Path -Parent $dPath)
+            $parentIsInstall = $parentRoot -and (
+                (Test-Path -LiteralPath (Join-Path $parentRoot "ButterCreme-FullNative-Launcher.bat") -PathType Leaf) -or
+                (Test-Path -LiteralPath (Join-Path $parentRoot "bin\larp.exe") -PathType Leaf)
+            )
+            $instR = if ($parentIsInstall) { $parentRoot } else { "" }
+            if (Test-Path -LiteralPath $sv -PathType Container) {
+                & $addCandidate $SourceHint $(if ($parentIsInstall) { "ButterCreme/LARP Install" } else { "XGameSave" }) $sv $st $instR $false
+            }
+            # ReVIctory multi-profile saves (7952987A\save-profiles\<Name>)
+            $profRoot = Join-Path $dPath "save-profiles"
+            if (Test-Path -LiteralPath $profRoot -PathType Container) {
+                foreach ($pd in (Get-ChildItem -LiteralPath $profRoot -Directory -ErrorAction SilentlyContinue)) {
+                    & $addCandidate "$SourceHint ($($pd.Name))" "ReVictory Profile" $pd.FullName $st "" $false
+                }
+            }
+            continue
+        }
+
+        # 3. Check Lowtide-vi Spanish layout (<dir>\escrito\guardados)
+        $lowSv = Join-Path $dPath "escrito\guardados"
+        if (Test-Path -LiteralPath $lowSv -PathType Container) {
+            & $addCandidate "$SourceHint (Lowtide)" "Lowtide XGameSave" $lowSv (Join-Path $dPath "escrito\almacenamiento") "" $false
+            continue
+        }
+
+        # 4. Check if this folder itself is a direct saves folder (e.g., user picked saves\, a save-set, or a backup folder)
+        if ($depth -eq 0 -or $leafName -ieq "saves" -or $leafName -match '^(auto-|saves-)' -or (Split-Path -Leaf (Split-Path -Parent $dPath)) -ieq "save-sets") {
+            if (Test-LooksLikeDirectSavesDir $dPath) {
+                $parentDir = Split-Path -Parent $dPath
+                $sibStorage = if ($parentDir) { Join-Path $parentDir "storage" } else { "" }
+                $lbl2 = if ($leafName -match '^(auto-|saves-)') { "$SourceHint Backup ($leafName)" }
+                        elseif ((Split-Path -Leaf $parentDir) -ieq "save-sets") { "$SourceHint Save Set ($leafName)" }
+                        else { $SourceHint }
+                & $addCandidate $lbl2 "XGameSave Folder" $dPath $sibStorage "" $false
+                continue
+            }
+        }
+
+        # 5. Recurse into subfolders up to MaxDepth
+        if ($depth -lt $MaxDepth) {
+            if ($isGameDir) {
+                # Only peek inside <game_dir>\data if present (never walk giant game archives)
+                $gdData = Join-Path $dPath "data"
+                if (Test-Path -LiteralPath $gdData -PathType Container) {
+                    $queue.Enqueue([PSCustomObject]@{ Path = $gdData; Depth = $depth + 1 })
+                }
+                continue
+            }
+            foreach ($sub in (Get-ChildItem -LiteralPath $dPath -Directory -ErrorAction SilentlyContinue)) {
+                if ($skipDirNames.Contains($sub.Name)) { continue }
+                if ($sub.Name.StartsWith(".")) { continue }
+                if ($sub.FullName.TrimEnd('\', '/').Equals($selfRoot, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                $queue.Enqueue([PSCustomObject]@{ Path = $sub.FullName.TrimEnd('\', '/'); Depth = $depth + 1 })
+            }
+        }
     }
-    return $found.ToArray()
+
+    return @($results | Sort-Object @{ Expression = { if ($_.HasSaves) { 1 } else { 0 } }; Descending = $true }, @{ Expression = { $_.LatestWrite }; Descending = $true })
+}
+
+function Find-CrossRepoSaveSources([string]$CurrentGameDir = "") {
+    $all = New-Object System.Collections.Generic.List[object]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+
+    $mergeFound = {
+        param([array]$Items)
+        foreach ($it in $Items) {
+            if (-not $it) { continue }
+            $k = if ($it.SavesDir) { "S:" + $it.SavesDir } else { "I:" + $it.InstallRoot }
+            if ($seen.Contains($k)) { continue }
+            [void]$seen.Add($k)
+            $all.Add($it)
+        }
+    }
+
+    $localApp = $env:LOCALAPPDATA
+    $roamApp = $env:APPDATA
+    $userProf = $env:USERPROFILE
+    $localLow = if ($userProf) { Join-Path $userProf "AppData\LocalLow" } else { "" }
+
+    # 1. Known default save locations across ALL ButterCreme & OtherRepos forks
+    $knownRoots = @(
+        @{ Label = "LARP / ButterCreme AppData";  Path = $(if ($localApp) { Join-Path $localApp "larp\data" } else { "" }); Depth = 2 },
+        @{ Label = "Victory AppData";             Path = $(if ($localApp) { Join-Path $localApp "victory\data" } else { "" }); Depth = 2 },
+        @{ Label = "Victory LocalLow";            Path = $(if ($localLow) { Join-Path $localLow "victory\data" } else { "" }); Depth = 2 },
+        @{ Label = "Darner AppData";              Path = $(if ($localApp) { Join-Path $localApp "darner\data" } else { "" }); Depth = 2 },
+        @{ Label = "Darner LocalLow";             Path = $(if ($localLow) { Join-Path $localLow "darner\data" } else { "" }); Depth = 2 },
+        @{ Label = "ReVictory AppData";           Path = $(if ($localApp) { Join-Path $localApp "revictory\data" } else { "" }); Depth = 2 },
+        @{ Label = "VictoryX / ReVIve Launcher";  Path = $(if ($localApp) { Join-Path $localApp "VictoryX\game\data" } else { "" }); Depth = 2 },
+        @{ Label = "VictoryX Standalone";         Path = $(if ($localApp) { Join-Path $localApp "VictoryX\data" } else { "" }); Depth = 2 },
+        @{ Label = "Leonida / Mandy / Kuma";      Path = $(if ($localApp) { Join-Path $localApp "Leonida\d3d12\data" } else { "" }); Depth = 2 },
+        @{ Label = "Leonida Standalone";          Path = $(if ($localApp) { Join-Path $localApp "leonida\data" } else { "" }); Depth = 2 },
+        @{ Label = "Whiskey Launcher";            Path = $(if ($roamApp)  { Join-Path $roamApp  "app.whiskey.launcher\data" } else { "" }); Depth = 2 }
+    )
+    foreach ($kr in $knownRoots) {
+        if ($kr.Path -and (Test-Path -LiteralPath $kr.Path -PathType Container)) {
+            & $mergeFound (Find-SaveSourcesInFolder -FolderPath $kr.Path -SourceHint $kr.Label -MaxDepth $kr.Depth)
+        }
+    }
+
+    # 2. Environment variable roots if defined on user's machine
+    foreach ($evPair in @(
+        @{ Label = "Env LARP_SAVES_DIR";    Val = $env:LARP_SAVES_DIR },
+        @{ Label = "Env LARP_DATA_DIR";     Val = $env:LARP_DATA_DIR },
+        @{ Label = "Env VICTORY_DATA_DIR";  Val = $env:VICTORY_DATA_DIR },
+        @{ Label = "Env VICTORY_HOME";      Val = $env:VICTORY_HOME },
+        @{ Label = "Env DARNER_DATA_DIR";   Val = $env:DARNER_DATA_DIR },
+        @{ Label = "Env DARNER_HOME";       Val = $env:DARNER_HOME },
+        @{ Label = "Env VICTORYX_DATA_DIR"; Val = $env:VICTORYX_DATA_DIR },
+        @{ Label = "Env LEONIDA_DATA_DIR";  Val = $env:LEONIDA_DATA_DIR },
+        @{ Label = "Env LOWTIDE_LOCAL";     Val = $env:LOWTIDE_LOCAL }
+    )) {
+        if ($evPair.Val -and (Test-Path -LiteralPath $evPair.Val -PathType Container)) {
+            & $mergeFound (Find-SaveSourcesInFolder -FolderPath $evPair.Val -SourceHint $evPair.Label -MaxDepth 3)
+        }
+    }
+
+    # 3. Dynamic scan of %LOCALAPPDATA% for any fork/launcher folders (larp, buttercreme, victory, darner, whiskey, etc.)
+    if ($localApp -and (Test-Path -LiteralPath $localApp -PathType Container)) {
+        $forkRegex = '(?i)(larp|buttercreme|buttercream|victory|revictory|darner|whiskey|leonida|americas|mangrove|foxhound|lowtide|vodka|oceandrive)'
+        foreach ($d in (Get-ChildItem -LiteralPath $localApp -Directory -ErrorAction SilentlyContinue)) {
+            if ($d.Name -match $forkRegex) {
+                & $mergeFound (Find-SaveSourcesInFolder -FolderPath $d.FullName -SourceHint $d.Name -MaxDepth 3)
+            }
+        }
+    }
+
+    # 4. Sibling & parent folders near this launcher (checks subfolders for other ButterCreme launchers / repos)
+    $selfFull = [System.IO.Path]::GetFullPath($rootDir).TrimEnd('\', '/')
+    $p1 = Split-Path -Parent $selfFull
+    $p2 = if ($p1) { Split-Path -Parent $p1 } else { $null }
+    foreach ($parentRoot in @($p1, $p2)) {
+        if (-not $parentRoot -or -not (Test-Path -LiteralPath $parentRoot -PathType Container)) { continue }
+        # Skip scanning huge root drives (e.g. C:\ directly)
+        if ($parentRoot.TrimEnd('\', '/') -match '^[A-Za-z]:$') { continue }
+        foreach ($sib in (Get-ChildItem -LiteralPath $parentRoot -Directory -ErrorAction SilentlyContinue)) {
+            $sPath = $sib.FullName.TrimEnd('\', '/')
+            if ($sPath.Equals($selfFull, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ((Test-Path -LiteralPath (Join-Path $sPath "game_scarlett_master.exe") -PathType Leaf) -or
+                (Test-Path -LiteralPath (Join-Path $sPath "shaders.rpf") -PathType Leaf)) { continue }
+            $allowEmpty = ($parentRoot -eq $p1)
+            & $mergeFound (Find-SaveSourcesInFolder -FolderPath $sPath -SourceHint $sib.Name -MaxDepth 3 -IncludeEmptyInstalls:$allowEmpty)
+        }
+    }
+
+    # 5. Downloads folder (common place users extract larp-* / ButterCreme-* / Victory* zips)
+    $dlDir = if ($userProf) { Join-Path $userProf "Downloads" } else { "" }
+    if ($dlDir -and (Test-Path -LiteralPath $dlDir -PathType Container)) {
+        $dlRegex = '(?i)(larp|buttercreme|buttercream|victory|revictory|darner|whiskey|leonida)'
+        foreach ($d in (Get-ChildItem -LiteralPath $dlDir -Directory -ErrorAction SilentlyContinue)) {
+            if ($d.Name -match $dlRegex) {
+                & $mergeFound (Find-SaveSourcesInFolder -FolderPath $d.FullName -SourceHint ("Downloads\" + $d.Name) -MaxDepth 3)
+            }
+        }
+    }
+
+    # 6. Game directory data folder (used by some Whiskey portable setups)
+    if ($CurrentGameDir -and (Test-Path -LiteralPath (Join-Path $CurrentGameDir "data\7952987A\saves") -PathType Container)) {
+        & $mergeFound (Find-SaveSourcesInFolder -FolderPath (Join-Path $CurrentGameDir "data") -SourceHint "Game Folder" -MaxDepth 2)
+    }
+
+    return @($all | Sort-Object @{ Expression = { if ($_.HasSaves) { 1 } else { 0 } }; Descending = $true }, @{ Expression = { $_.LatestWrite }; Descending = $true })
+}
+
+function Find-PriorInstalls {
+    return @(Find-CrossRepoSaveSources -CurrentGameDir $(if ($txtGameDir) { $txtGameDir.Text } else { $initialDir }))
 }
 
 function Backup-CarryOverTarget([string]$TargetPath) {
@@ -4758,129 +6314,150 @@ function Backup-CarryOverTarget([string]$TargetPath) {
     Move-Item -LiteralPath $TargetPath -Destination $bak -Force
 }
 
-function Show-CarryOverDialog([string[]]$DiscoveredSources = @(), [switch]$FirstStartPrompt) {
+function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$FirstStartPrompt, [string]$CaptureTo = "") {
     if (Test-LarpProcessRunning) {
-        [System.Windows.Forms.MessageBox]::Show($form, "Please close running larp.exe / larp-diag.exe before carrying over files from another install.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        [System.Windows.Forms.MessageBox]::Show($form, "Please close running larp.exe / larp-diag.exe before importing saves or carrying over files.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         return
     }
     if (-not $DiscoveredSources -or $DiscoveredSources.Count -eq 0) {
         $DiscoveredSources = @(Find-PriorInstalls)
     }
 
+    $sourceList = New-Object System.Collections.Generic.List[object]
+    foreach ($ds in $DiscoveredSources) {
+        if ($ds -is [string]) {
+            foreach ($resolved in (Find-SaveSourcesInFolder -FolderPath $ds -SourceHint "Prior Folder" -MaxDepth 4 -IncludeEmptyInstalls)) {
+                $sourceList.Add($resolved)
+            }
+        } elseif ($ds) {
+            $sourceList.Add($ds)
+        }
+    }
+
     $cdlg = New-Object System.Windows.Forms.Form
-    $cdlg.Text = "Carry Over From Prior Install"
+    $cdlg.Text = "Import Saves & Carry Over From Other Repos / Prior Installs"
     $cdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $cdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $cdlg.ClientSize = New-Object System.Drawing.Size(640, 446)
+    $cdlg.ClientSize = New-Object System.Drawing.Size(740, 506)
     $cdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $cdlg.MaximizeBox = $false
     $cdlg.MinimizeBox = $false
     $cdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
     $cdlg.BackColor = $colBg
     $cdlg.ForeColor = $colText
+    if ($form.Icon) { $cdlg.Icon = $form.Icon }
     Enable-DarkTitleBar $cdlg
 
     $cTitle = New-Object System.Windows.Forms.Label
     $cTitle.UseMnemonic = $false
-    $cTitle.Text = "Carry Over Saves, Shader Cache & Config From a Prior Install"
+    $cTitle.Text = "Import game saves & Carry Over Prior Install"
     $cTitle.Font = $fontCardTit
-    $cTitle.ForeColor = $colText
+    $cTitle.ForeColor = $colAccent
     $cTitle.Location = New-Object System.Drawing.Point(20, 12)
     $cTitle.AutoSize = $true
     $cdlg.Controls.Add($cTitle)
 
     $cSub = New-Object System.Windows.Forms.Label
     $cSub.UseMnemonic = $false
-    $cSub.Text = "Any replaced target here is backed up to *.before-carry-over-<timestamp>. Nothing is deleted from your prior folder (except same-drive cache move if selected)."
+    $cSub.Text = "Automatically scans ButterCreme, LARP, Victory, ReVictory, Darner, VictoryX, Leonida, Whiskey & subfolders. Existing saves are backed up automatically before importing."
     $cSub.Font = $fontSmall
     $cSub.ForeColor = $colMuted
     $cSub.Location = New-Object System.Drawing.Point(20, 36)
-    $cSub.Size = New-Object System.Drawing.Size(600, 30)
+    $cSub.Size = New-Object System.Drawing.Size(700, 32)
     $cdlg.Controls.Add($cSub)
 
     $lblSrc = New-Object System.Windows.Forms.Label
     $lblSrc.UseMnemonic = $false
-    $lblSrc.Text = "Prior Install Folder:"
+    $lblSrc.Text = "Detected Save Locations & Prior Installs ($($sourceList.Count) found):"
     $lblSrc.Font = $fontBtn
     $lblSrc.ForeColor = $colAccent
     $lblSrc.Location = New-Object System.Drawing.Point(20, 74)
-    $lblSrc.AutoSize = $true
+    $lblSrc.Size = New-Object System.Drawing.Size(480, 18)
     $cdlg.Controls.Add($lblSrc)
 
     $cmbSrc = New-Object System.Windows.Forms.ComboBox
+    $cmbSrc.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
     $cmbSrc.Location = New-Object System.Drawing.Point(20, 96)
-    $cmbSrc.Size = New-Object System.Drawing.Size(496, 25)
+    $cmbSrc.Size = New-Object System.Drawing.Size(556, 25)
     $cmbSrc.Font = $fontSmall
     $cmbSrc.BackColor = $colInputBg
     $cmbSrc.ForeColor = $colText
     $cmbSrc.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    foreach ($s in $DiscoveredSources) { [void]$cmbSrc.Items.Add($s) }
-    if ($cmbSrc.Items.Count -gt 0) { $cmbSrc.SelectedIndex = 0 }
     $cdlg.Controls.Add($cmbSrc)
 
     $btnBrowseSrc = New-Object System.Windows.Forms.Button
-    $btnBrowseSrc.Text = "Browse..."
+    $btnBrowseSrc.UseMnemonic = $false
+    $btnBrowseSrc.Text = "Browse & Scan..."
     $btnBrowseSrc.Font = $fontSmall
-    $btnBrowseSrc.Location = New-Object System.Drawing.Point(524, 95)
-    $btnBrowseSrc.Size = New-Object System.Drawing.Size(96, 26)
+    $btnBrowseSrc.Location = New-Object System.Drawing.Point(584, 95)
+    $btnBrowseSrc.Size = New-Object System.Drawing.Size(136, 26)
     $btnBrowseSrc.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnBrowseSrc.FlatAppearance.BorderColor = $colBorder
-    $btnBrowseSrc.BackColor = $colBtnSec
+    $btnBrowseSrc.FlatAppearance.BorderColor = $colAccent
+    $btnBrowseSrc.BackColor = $colBtnBlue
     $btnBrowseSrc.ForeColor = $colText
     $btnBrowseSrc.Cursor = [System.Windows.Forms.Cursors]::Hand
     $cdlg.Controls.Add($btnBrowseSrc)
 
     $pnlItems = New-Object System.Windows.Forms.Panel
     $pnlItems.Location = New-Object System.Drawing.Point(20, 132)
-    $pnlItems.Size = New-Object System.Drawing.Size(600, 212)
+    $pnlItems.Size = New-Object System.Drawing.Size(700, 266)
     $pnlItems.BackColor = $colCard
     $pnlItems.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $cdlg.Controls.Add($pnlItems)
 
-    $chkData = New-Object System.Windows.Forms.CheckBox
-    $chkData.UseMnemonic = $false
-    $chkData.Location = New-Object System.Drawing.Point(14, 14)
-    $chkData.Size = New-Object System.Drawing.Size(572, 24)
-    $chkData.Font = $fontBtn
-    $chkData.ForeColor = $colText
-    $pnlItems.Controls.Add($chkData)
+    $chkSaves = New-Object System.Windows.Forms.CheckBox
+    $chkSaves.UseMnemonic = $false
+    $chkSaves.Location = New-Object System.Drawing.Point(14, 12)
+    $chkSaves.Size = New-Object System.Drawing.Size(672, 24)
+    $chkSaves.Font = $fontBtn
+    $chkSaves.ForeColor = $colText
+    $pnlItems.Controls.Add($chkSaves)
+
+    $chkSkipSettingsSlot = New-Object System.Windows.Forms.CheckBox
+    $chkSkipSettingsSlot.UseMnemonic = $false
+    $chkSkipSettingsSlot.Text = "Keep my current in-game SettingsProfileSettings slot (check this if importing someone else's save)"
+    $chkSkipSettingsSlot.Location = New-Object System.Drawing.Point(34, 38)
+    $chkSkipSettingsSlot.Size = New-Object System.Drawing.Size(650, 20)
+    $chkSkipSettingsSlot.Font = $fontSmall
+    $chkSkipSettingsSlot.ForeColor = $colMuted
+    $pnlItems.Controls.Add($chkSkipSettingsSlot)
 
     $chkCache = New-Object System.Windows.Forms.CheckBox
     $chkCache.UseMnemonic = $false
-    $chkCache.Location = New-Object System.Drawing.Point(14, 48)
-    $chkCache.Size = New-Object System.Drawing.Size(572, 24)
+    $chkCache.Location = New-Object System.Drawing.Point(14, 70)
+    $chkCache.Size = New-Object System.Drawing.Size(672, 24)
     $chkCache.Font = $fontBtn
     $chkCache.ForeColor = $colText
     $pnlItems.Controls.Add($chkCache)
 
     $chkControls = New-Object System.Windows.Forms.CheckBox
     $chkControls.UseMnemonic = $false
-    $chkControls.Location = New-Object System.Drawing.Point(14, 82)
-    $chkControls.Size = New-Object System.Drawing.Size(572, 24)
+    $chkControls.Location = New-Object System.Drawing.Point(14, 102)
+    $chkControls.Size = New-Object System.Drawing.Size(672, 24)
     $chkControls.Font = $fontBody
     $chkControls.ForeColor = $colText
     $pnlItems.Controls.Add($chkControls)
 
     $chkCfg = New-Object System.Windows.Forms.CheckBox
     $chkCfg.UseMnemonic = $false
-    $chkCfg.Location = New-Object System.Drawing.Point(14, 116)
-    $chkCfg.Size = New-Object System.Drawing.Size(572, 24)
+    $chkCfg.Location = New-Object System.Drawing.Point(14, 134)
+    $chkCfg.Size = New-Object System.Drawing.Size(672, 24)
     $chkCfg.Font = $fontBody
     $chkCfg.ForeColor = $colText
     $pnlItems.Controls.Add($chkCfg)
 
     $chkSdk = New-Object System.Windows.Forms.CheckBox
     $chkSdk.UseMnemonic = $false
-    $chkSdk.Location = New-Object System.Drawing.Point(14, 150)
-    $chkSdk.Size = New-Object System.Drawing.Size(572, 24)
+    $chkSdk.Location = New-Object System.Drawing.Point(14, 166)
+    $chkSdk.Size = New-Object System.Drawing.Size(672, 24)
     $chkSdk.Font = $fontBody
     $chkSdk.ForeColor = $colText
     $pnlItems.Controls.Add($chkSdk)
 
     $lblCarryNote = New-Object System.Windows.Forms.Label
     $lblCarryNote.UseMnemonic = $false
-    $lblCarryNote.Location = New-Object System.Drawing.Point(14, 182)
-    $lblCarryNote.Size = New-Object System.Drawing.Size(572, 20)
+    $lblCarryNote.Location = New-Object System.Drawing.Point(14, 198)
+    $lblCarryNote.Size = New-Object System.Drawing.Size(672, 58)
     $lblCarryNote.Font = $fontSmall
     $lblCarryNote.ForeColor = $colMuted
     $pnlItems.Controls.Add($lblCarryNote)
@@ -4890,16 +6467,28 @@ function Show-CarryOverDialog([string[]]$DiscoveredSources = @(), [switch]$First
     $chkDontAsk.Text = "Do not ask automatically on startup"
     $chkDontAsk.Font = $fontSmall
     $chkDontAsk.ForeColor = $colMuted
-    $chkDontAsk.Location = New-Object System.Drawing.Point(20, 356)
+    $chkDontAsk.Location = New-Object System.Drawing.Point(20, 410)
     $chkDontAsk.AutoSize = $true
     $chkDontAsk.Checked = ($script:prefs.carryOverAsk -eq "never")
     $chkDontAsk.Visible = $FirstStartPrompt
     $cdlg.Controls.Add($chkDontAsk)
 
+    $btnRescan = New-Object System.Windows.Forms.Button
+    $btnRescan.Text = "Rescan All Repos"
+    $btnRescan.Font = $fontSmall
+    $btnRescan.Location = New-Object System.Drawing.Point(20, 448)
+    $btnRescan.Size = New-Object System.Drawing.Size(142, 36)
+    $btnRescan.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRescan.FlatAppearance.BorderColor = $colBorder
+    $btnRescan.BackColor = $colBtnSec
+    $btnRescan.ForeColor = $colText
+    $btnRescan.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $cdlg.Controls.Add($btnRescan)
+
     $btnApplyCarry = New-Object System.Windows.Forms.Button
-    $btnApplyCarry.Text = "Carry Over Selected"
+    $btnApplyCarry.Text = "Import Selected"
     $btnApplyCarry.Font = $fontBtn
-    $btnApplyCarry.Location = New-Object System.Drawing.Point(20, 392)
+    $btnApplyCarry.Location = New-Object System.Drawing.Point(404, 448)
     $btnApplyCarry.Size = New-Object System.Drawing.Size(196, 36)
     $btnApplyCarry.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnApplyCarry.FlatAppearance.BorderSize = 0
@@ -4911,8 +6500,8 @@ function Show-CarryOverDialog([string[]]$DiscoveredSources = @(), [switch]$First
     $btnCarryClose = New-Object System.Windows.Forms.Button
     $btnCarryClose.Text = "Close"
     $btnCarryClose.Font = $fontBtn
-    $btnCarryClose.Location = New-Object System.Drawing.Point(520, 392)
-    $btnCarryClose.Size = New-Object System.Drawing.Size(100, 36)
+    $btnCarryClose.Location = New-Object System.Drawing.Point(612, 448)
+    $btnCarryClose.Size = New-Object System.Drawing.Size(108, 36)
     $btnCarryClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnCarryClose.FlatAppearance.BorderColor = $colBorder
     $btnCarryClose.BackColor = $colBtnSec
@@ -4920,169 +6509,279 @@ function Show-CarryOverDialog([string[]]$DiscoveredSources = @(), [switch]$First
     $btnCarryClose.Cursor = [System.Windows.Forms.Cursors]::Hand
     $cdlg.Controls.Add($btnCarryClose)
 
+    $script:activeCarryEntry = $null
+    $populateCombo = {
+        $cmbSrc.Items.Clear()
+        foreach ($s in $sourceList) {
+            [void]$cmbSrc.Items.Add($s.DisplayText)
+        }
+        $lblSrc.Text = "Detected Save Locations & Prior Installs ($($sourceList.Count) found):"
+        if ($cmbSrc.Items.Count -gt 0) { $cmbSrc.SelectedIndex = 0 }
+    }
+
     $inspectSource = {
-        $src = Normalize-FolderPath $cmbSrc.Text
-        $selfFull = [System.IO.Path]::GetFullPath($rootDir).TrimEnd('\', '/')
-        $valid = $false
-        $reason = "Select or browse to a prior ButterCreme / LARP folder."
-        if (-not [string]::IsNullOrWhiteSpace($src) -and (Test-Path -LiteralPath $src -PathType Container)) {
-            $srcFull = [System.IO.Path]::GetFullPath($src).TrimEnd('\', '/')
-            if ($srcFull.Equals($selfFull, [System.StringComparison]::OrdinalIgnoreCase)) {
-                $reason = "Cannot carry over from the current folder itself."
-            } elseif ((Test-Path -LiteralPath (Join-Path $srcFull "game_scarlett_master.exe") -PathType Leaf) -or
-                      (Test-Path -LiteralPath (Join-Path $srcFull "shaders.rpf") -PathType Leaf)) {
-                $reason = "That is your unpacked v1.0.2.1 game files, not a ButterCreme launcher folder."
-            } else {
-                $valid = $true
+        $entry = $null
+        if ($cmbSrc.SelectedIndex -ge 0 -and $cmbSrc.SelectedIndex -lt $sourceList.Count) {
+            $entry = $sourceList[$cmbSrc.SelectedIndex]
+        } else {
+            $typed = Normalize-FolderPath $cmbSrc.Text
+            if (-not [string]::IsNullOrWhiteSpace($typed) -and (Test-Path -LiteralPath $typed -PathType Container)) {
+                $scanned = @(Find-SaveSourcesInFolder -FolderPath $typed -SourceHint "Custom Folder" -MaxDepth 4 -IncludeEmptyInstalls)
+                if ($scanned.Count -gt 0) { $entry = $scanned[0] }
             }
         }
-        $btnApplyCarry.Enabled = $valid
-        if (-not $valid) {
-            $chkData.Text = "Saves & settings (data\)" ; $chkData.Checked = $false ; $chkData.Enabled = $false
+        $script:activeCarryEntry = $entry
+
+        if (-not $entry) {
+            $btnApplyCarry.Enabled = $false
+            $chkSaves.Text = "game saves (saves\ + storage\)  -  select a detected source or Browse & Scan a folder" ; $chkSaves.Checked = $false ; $chkSaves.Enabled = $false
+            $chkSkipSettingsSlot.Enabled = $false
             $chkCache.Text = "Shader & pipeline cache (cache\)" ; $chkCache.Checked = $false ; $chkCache.Enabled = $false
             $chkControls.Text = "Controls mapping (controls.ini)" ; $chkControls.Checked = $false ; $chkControls.Enabled = $false
-            $chkCfg.Text = "Config & overrides (game-dir.txt, user.env, user.ps1)" ; $chkCfg.Checked = $false ; $chkCfg.Enabled = $false
+            $chkCfg.Text = "Launcher config & overrides (game-dir.txt, user.env, user.ps1, settings.ini)" ; $chkCfg.Checked = $false ; $chkCfg.Enabled = $false
             $chkSdk.Text = "Existing SDK DLLs (bin\D3D12, dlss, fsr, dxcompiler)" ; $chkSdk.Checked = $false ; $chkSdk.Enabled = $false
-            $lblCarryNote.Text = $reason
+            $lblCarryNote.Text = "No prior saves selected yet. Click 'Browse & Scan...' and select ANY other ButterCreme launcher folder, repo folder, or saves folder — subfolders are scanned automatically."
             return
         }
 
-        $dBytes = Get-DirectorySizeBytes (Join-Path $src "data")
-        $chkData.Enabled = ($dBytes -gt 0)
-        $chkData.Checked = ($dBytes -gt 0)
-        $chkData.Text = "Saves & settings (data\)  -  " + $(if ($dBytes -gt 0) { Format-ByteSize $dBytes } else { "empty" })
+        $hasSaves = [bool]$entry.HasSaves
+        $chkSaves.Enabled = $hasSaves
+        $chkSaves.Checked = $hasSaves
+        $stPart = if ($entry.StorageDir) { " + storage\" } else { "" }
+        $chkSaves.Text = "game saves (7952987A\saves\$stPart)  -  " + $(if ($hasSaves) { $entry.Summary } else { "no save files found" })
+        $chkSkipSettingsSlot.Enabled = $hasSaves
 
-        $cBytes = Get-DirectorySizeBytes (Join-Path $src "cache")
-        $sameDrive = ([System.IO.Path]::GetPathRoot($src).Equals([System.IO.Path]::GetPathRoot($rootDir), [System.StringComparison]::OrdinalIgnoreCase))
-        $chkCache.Enabled = ($cBytes -gt 0)
-        $chkCache.Checked = ($cBytes -gt 0)
-        $cMode = if ($sameDrive) { "instant same-drive move" } else { "cross-drive atomic copy" }
-        $chkCache.Text = "Shader cache (cache\)  -  " + $(if ($cBytes -gt 0) { (Format-ByteSize $cBytes) + " ($cMode)" } else { "empty" })
+        $instRoot = [string]$entry.InstallRoot
+        $hasInst = (-not [string]::IsNullOrWhiteSpace($instRoot) -and (Test-Path -LiteralPath $instRoot -PathType Container))
 
-        $srcCtrl = Join-Path $src "controls.ini"
-        $dstCtrl = Join-Path $rootDir "controls.ini"
-        $hasCtrl = (Test-Path -LiteralPath $srcCtrl -PathType Leaf)
-        $ctrlDiff = $hasCtrl
-        if ($hasCtrl -and (Test-Path -LiteralPath $dstCtrl -PathType Leaf)) {
-            $h1 = (Get-FileHash -LiteralPath $srcCtrl -Algorithm SHA256).Hash
-            $h2 = (Get-FileHash -LiteralPath $dstCtrl -Algorithm SHA256).Hash
-            $ctrlDiff = ($h1 -ne $h2)
+        if ($hasInst) {
+            $cBytes = Get-DirectorySizeBytes (Join-Path $instRoot "cache")
+            $sameDrive = ([System.IO.Path]::GetPathRoot($instRoot).Equals([System.IO.Path]::GetPathRoot($rootDir), [System.StringComparison]::OrdinalIgnoreCase))
+            $chkCache.Enabled = ($cBytes -gt 0)
+            $chkCache.Checked = ($cBytes -gt 0)
+            $cMode = if ($sameDrive) { "instant same-drive move" } else { "cross-drive copy" }
+            $chkCache.Text = "Shader cache (cache\)  -  " + $(if ($cBytes -gt 0) { (Format-ByteSize $cBytes) + " ($cMode)" } else { "empty" })
+
+            $srcCtrl = Join-Path $instRoot "controls.ini"
+            $hasCtrl = (Test-Path -LiteralPath $srcCtrl -PathType Leaf)
+            $chkControls.Enabled = $hasCtrl
+            $chkControls.Checked = $hasCtrl
+            $chkControls.Text = "Controls mapping (controls.ini)  -  " + $(if ($hasCtrl) { "found" } else { "not found" })
+
+            $cfgList = @("game-dir.txt", "user.env", "user.ps1", "data\7952987A\settings.ini", "data\7952987A\menu_style.ini") | Where-Object { Test-Path -LiteralPath (Join-Path $instRoot $_) -PathType Leaf }
+            $chkCfg.Enabled = ($cfgList.Count -gt 0)
+            $chkCfg.Checked = ($cfgList.Count -gt 0)
+            $chkCfg.Text = "ButterCreme config & F10 settings  -  " + $(if ($cfgList.Count -gt 0) { ($cfgList | ForEach-Object { Split-Path -Leaf $_ }) -join ", " } else { "none found" })
+
+            $sdkItems = @()
+            if (Test-Path -LiteralPath (Join-Path $instRoot "bin\D3D12\D3D12Core.dll") -PathType Leaf) { $sdkItems += "D3D12" }
+            if (Test-Path -LiteralPath (Join-Path $instRoot "bin\dlss\nvngx_dlss.dll") -PathType Leaf) { $sdkItems += "DLSS" }
+            if (Test-Path -LiteralPath (Join-Path $instRoot "bin\fsr\amd_fidelityfx_loader_dx12.dll") -PathType Leaf) { $sdkItems += "FSR" }
+            if (Test-Path -LiteralPath (Join-Path $instRoot "bin\dxcompiler.dll") -PathType Leaf) { $sdkItems += "DXC" }
+            $chkSdk.Enabled = ($sdkItems.Count -gt 0)
+            $chkSdk.Checked = $false
+            $chkSdk.Text = "Copy existing SDK DLLs (optional)  -  " + $(if ($sdkItems.Count -gt 0) { $sdkItems -join ", " } else { "none found" })
+        } else {
+            $chkCache.Text = "Shader cache (available only for ButterCreme / LARP launcher folders)" ; $chkCache.Checked = $false ; $chkCache.Enabled = $false
+            $chkControls.Text = "Controls mapping (available only for ButterCreme / LARP launcher folders)" ; $chkControls.Checked = $false ; $chkControls.Enabled = $false
+            $chkCfg.Text = "Config & overrides (skipped automatically for external forks like Victory/Darner)" ; $chkCfg.Checked = $false ; $chkCfg.Enabled = $false
+            $chkSdk.Text = "SDK DLLs (available only for ButterCreme / LARP launcher folders)" ; $chkSdk.Checked = $false ; $chkSdk.Enabled = $false
         }
-        $chkControls.Enabled = $hasCtrl
-        $chkControls.Checked = $ctrlDiff
-        $chkControls.Text = "Controls mapping (controls.ini)  -  " + $(if (-not $hasCtrl) { "not found" } elseif ($ctrlDiff) { "differs / ready" } else { "identical" })
 
-        $cfgList = @("game-dir.txt", "user.env", "user.ps1") | Where-Object { Test-Path -LiteralPath (Join-Path $src $_) -PathType Leaf }
-        $chkCfg.Enabled = ($cfgList.Count -gt 0)
-        $chkCfg.Checked = ($cfgList.Count -gt 0)
-        $chkCfg.Text = "Config & overrides  -  " + $(if ($cfgList.Count -gt 0) { $cfgList -join ", " } else { "none found" })
-
-        $sdkItems = @()
-        if (Test-Path -LiteralPath (Join-Path $src "bin\D3D12\D3D12Core.dll") -PathType Leaf) { $sdkItems += "D3D12" }
-        if (Test-Path -LiteralPath (Join-Path $src "bin\dlss\nvngx_dlss.dll") -PathType Leaf) { $sdkItems += "DLSS" }
-        if (Test-Path -LiteralPath (Join-Path $src "bin\fsr\amd_fidelityfx_loader_dx12.dll") -PathType Leaf) { $sdkItems += "FSR" }
-        if (Test-Path -LiteralPath (Join-Path $src "bin\dxcompiler.dll") -PathType Leaf) { $sdkItems += "DXC" }
-        $chkSdk.Enabled = ($sdkItems.Count -gt 0)
-        $chkSdk.Checked = $false
-        $chkSdk.Text = "Copy existing SDK DLLs (optional)  -  " + $(if ($sdkItems.Count -gt 0) { $sdkItems -join ", " } else { "none found" })
-
-        $lblCarryNote.Text = "Ready to carry over from: $src"
+        $btnApplyCarry.Enabled = ($chkSaves.Enabled -or $chkCache.Enabled -or $chkControls.Enabled -or $chkCfg.Enabled -or $chkSdk.Enabled)
+        $srcShow = if ($entry.SavesDir) { $entry.SavesDir } else { $instRoot }
+        $lblCarryNote.Text = "Source ($($entry.Kind)): $srcShow`r`nCurrent saves in this launcher will be backed up to backups\before-import-<timestamp> before importing."
     }
 
     $btnBrowseSrc.Add_Click({
         $fbd = New-Object System.Windows.Forms.FolderBrowserDialog
-        $fbd.Description = "Select your prior ButterCreme / LARP install folder"
+        $fbd.Description = "Select ANY ButterCreme launcher, other repo folder (LARP/Victory/Darner/etc.), or parent folder — subfolders will be scanned automatically"
         $fbd.ShowNewFolderButton = $false
         if ($fbd.ShowDialog($cdlg) -eq [System.Windows.Forms.DialogResult]::OK) {
-            $cmbSrc.Text = $fbd.SelectedPath
-            & $inspectSource
+            $picked = $fbd.SelectedPath
+            $scanned = @(Find-SaveSourcesInFolder -FolderPath $picked -SourceHint (Split-Path -Leaf $picked) -MaxDepth 4 -IncludeEmptyInstalls)
+            if ($scanned.Count -eq 0) {
+                [System.Windows.Forms.MessageBox]::Show($cdlg, "No Game Save folders (7952987A\saves, XGameSave slots, or ButterCreme launcher installs) were found inside:`r`n$picked`r`n(scanned up to 4 subfolder levels).", "No Saves Found", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            } else {
+                $firstAddedIdx = -1
+                foreach ($sc in $scanned) {
+                    $dupIdx = -1
+                    for ($i = 0; $i -lt $sourceList.Count; $i++) {
+                        if (($sc.SavesDir -and $sourceList[$i].SavesDir -ieq $sc.SavesDir) -or (-not $sc.SavesDir -and $sourceList[$i].InstallRoot -ieq $sc.InstallRoot)) {
+                            $dupIdx = $i; break
+                        }
+                    }
+                    if ($dupIdx -lt 0) {
+                        $sourceList.Insert(0, $sc)
+                        if ($firstAddedIdx -lt 0) { $firstAddedIdx = 0 }
+                    } elseif ($firstAddedIdx -lt 0) {
+                        $firstAddedIdx = $dupIdx
+                    }
+                }
+                & $populateCombo
+                if ($firstAddedIdx -ge 0 -and $firstAddedIdx -lt $cmbSrc.Items.Count) {
+                    $cmbSrc.SelectedIndex = $firstAddedIdx
+                }
+                & $inspectSource
+            }
         }
         $fbd.Dispose()
     })
+
+    $btnRescan.Add_Click({
+        $btnRescan.Enabled = $false
+        $btnRescan.Text = "Scanning..."
+        [System.Windows.Forms.Application]::DoEvents()
+        try {
+            $sourceList.Clear()
+            foreach ($ds in (Find-PriorInstalls)) { $sourceList.Add($ds) }
+            & $populateCombo
+            & $inspectSource
+        } finally {
+            $btnRescan.Enabled = $true
+            $btnRescan.Text = "Rescan All Repos"
+        }
+    })
+
     $cmbSrc.Add_SelectedIndexChanged({ & $inspectSource })
-    $cmbSrc.Add_TextChanged({ & $inspectSource })
 
     $btnApplyCarry.Add_Click({
         if (Test-LarpProcessRunning) {
             [System.Windows.Forms.MessageBox]::Show($cdlg, "Close running larp.exe / larp-diag.exe first.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
             return
         }
-        $src = Normalize-FolderPath $cmbSrc.Text
+        $entry = $script:activeCarryEntry
+        if (-not $entry) { return }
         $done = New-Object System.Collections.Generic.List[string]
         try {
-            if ($chkData.Checked) {
-                $dstData = Join-Path $rootDir "data"
-                Backup-CarryOverTarget $dstData
-                Copy-Item -LiteralPath (Join-Path $src "data") -Destination $dstData -Recurse -Force
-                $done.Add("data\ (copied)")
-            }
-            if ($chkCache.Checked) {
-                $srcCache = Join-Path $src "cache"
-                $dstCache = Join-Path $rootDir "cache"
-                $sameDrive = ([System.IO.Path]::GetPathRoot($src).Equals([System.IO.Path]::GetPathRoot($rootDir), [System.StringComparison]::OrdinalIgnoreCase))
-                Backup-CarryOverTarget $dstCache
-                if ($sameDrive) {
-                    [System.IO.Directory]::Move($srcCache, $dstCache)
-                    $done.Add("cache\ (moved instantly)")
+            if ($chkSaves.Checked -and $entry.SavesDir -and (Test-Path -LiteralPath $entry.SavesDir -PathType Container)) {
+                $dstTitle = Join-Path $rootDir "data\7952987A"
+                $dstSaves = if ($script:prefs -and -not [string]::IsNullOrWhiteSpace($script:prefs.savesDir) -and (Test-SafeDataDir $script:prefs.savesDir)) {
+                    Normalize-FolderPath $script:prefs.savesDir
                 } else {
-                    $tmpCache = Join-Path $rootDir "cache.carrying"
-                    if (Test-Path -LiteralPath $tmpCache) { Remove-Item -LiteralPath $tmpCache -Recurse -Force }
-                    Copy-Item -LiteralPath $srcCache -Destination $tmpCache -Recurse -Force
-                    [System.IO.Directory]::Move($tmpCache, $dstCache)
-                    $done.Add("cache\ (copied atomically)")
+                    Join-Path $dstTitle "saves"
+                }
+                # Backup existing active saves into backups\before-import-<ts>
+                $existingStats = Get-SaveFolderStats $dstSaves
+                if ($existingStats.HasSaves) {
+                    $bkDir = Join-Path $rootDir ("backups\before-import-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+                    New-Item -ItemType Directory -Path $bkDir -Force | Out-Null
+                    Copy-Item -Path (Join-Path $dstSaves "*") -Destination $bkDir -Recurse -Force -ErrorAction SilentlyContinue
+                }
+                New-Item -ItemType Directory -Path $dstSaves -Force | Out-Null
+                if ($chkSkipSettingsSlot.Checked) {
+                    # Copy everything except SettingsProfileSettings* folders
+                    $srcRootNorm = $entry.SavesDir.TrimEnd('\', '/')
+                    Get-ChildItem -LiteralPath $srcRootNorm -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+                        $rel = $_.FullName.Substring($srcRootNorm.Length + 1)
+                        if ($rel -match '(?i)(^|\\)SettingsProfileSettings') { return }
+                        $outFile = Join-Path $dstSaves $rel
+                        $outPar = Split-Path -Parent $outFile
+                        if (-not (Test-Path -LiteralPath $outPar -PathType Container)) { New-Item -ItemType Directory -Path $outPar -Force | Out-Null }
+                        Copy-Item -LiteralPath $_.FullName -Destination $outFile -Force
+                    }
+                    $done.Add("saves\ (imported, kept local SettingsProfileSettings)")
+                } else {
+                    Copy-Item -Path (Join-Path $entry.SavesDir "*") -Destination $dstSaves -Recurse -Force
+                    $done.Add("saves\ ($($entry.Summary))")
+                }
+                if ($entry.StorageDir -and (Test-Path -LiteralPath $entry.StorageDir -PathType Container)) {
+                    $dstStorage = Join-Path $dstTitle "storage"
+                    if (Test-Path -LiteralPath $dstStorage -PathType Container) { Backup-CarryOverTarget $dstStorage }
+                    New-Item -ItemType Directory -Path $dstStorage -Force | Out-Null
+                    Copy-Item -Path (Join-Path $entry.StorageDir "*") -Destination $dstStorage -Recurse -Force -ErrorAction SilentlyContinue
+                    $done.Add("storage\ (persistent local storage)")
                 }
             }
-            if ($chkControls.Checked) {
-                $dstCtrl = Join-Path $rootDir "controls.ini"
-                Backup-CarryOverTarget $dstCtrl
-                Copy-Item -LiteralPath (Join-Path $src "controls.ini") -Destination $dstCtrl -Force
-                $done.Add("controls.ini")
-            }
-            if ($chkCfg.Checked) {
-                foreach ($cf in @("game-dir.txt", "user.env", "user.ps1")) {
-                    $sFile = Join-Path $src $cf
-                    if (Test-Path -LiteralPath $sFile -PathType Leaf) {
-                        $dFile = Join-Path $rootDir $cf
-                        Backup-CarryOverTarget $dFile
-                        Copy-Item -LiteralPath $sFile -Destination $dFile -Force
-                        $done.Add($cf)
+
+            $src = [string]$entry.InstallRoot
+            if ($src -and (Test-Path -LiteralPath $src -PathType Container)) {
+                if ($chkCache.Checked) {
+                    $srcCache = Join-Path $src "cache"
+                    $dstCache = Join-Path $rootDir "cache"
+                    $sameDrive = ([System.IO.Path]::GetPathRoot($src).Equals([System.IO.Path]::GetPathRoot($rootDir), [System.StringComparison]::OrdinalIgnoreCase))
+                    Backup-CarryOverTarget $dstCache
+                    if ($sameDrive) {
+                        [System.IO.Directory]::Move($srcCache, $dstCache)
+                        $done.Add("cache\ (moved instantly)")
+                    } else {
+                        $tmpCache = Join-Path $rootDir "cache.carrying"
+                        if (Test-Path -LiteralPath $tmpCache) { Remove-Item -LiteralPath $tmpCache -Recurse -Force }
+                        Copy-Item -LiteralPath $srcCache -Destination $tmpCache -Recurse -Force
+                        [System.IO.Directory]::Move($tmpCache, $dstCache)
+                        $done.Add("cache\ (copied atomically)")
                     }
                 }
-                $newGd = Get-SavedGameDir
-                if ($newGd) { $txtGameDir.Text = $newGd }
-            }
-            if ($chkSdk.Checked) {
-                foreach ($sub in @("bin\D3D12", "bin\dlss", "bin\fsr")) {
-                    $sDir = Join-Path $src $sub
-                    if (Test-Path -LiteralPath $sDir -PathType Container) {
-                        $dDir = Join-Path $rootDir $sub
-                        New-Item -ItemType Directory -Path $dDir -Force | Out-Null
-                        Copy-Item -Path (Join-Path $sDir "*") -Destination $dDir -Recurse -Force
-                        $done.Add($sub)
+                if ($chkControls.Checked) {
+                    $dstCtrl = Join-Path $rootDir "controls.ini"
+                    Backup-CarryOverTarget $dstCtrl
+                    Copy-Item -LiteralPath (Join-Path $src "controls.ini") -Destination $dstCtrl -Force
+                    $done.Add("controls.ini")
+                }
+                if ($chkCfg.Checked) {
+                    foreach ($cf in @("game-dir.txt", "user.env", "user.ps1", "data\7952987A\settings.ini", "data\7952987A\menu_style.ini")) {
+                        $sFile = Join-Path $src $cf
+                        if (Test-Path -LiteralPath $sFile -PathType Leaf) {
+                            $dFile = Join-Path $rootDir $cf
+                            $dPar = Split-Path -Parent $dFile
+                            if (-not (Test-Path -LiteralPath $dPar -PathType Container)) { New-Item -ItemType Directory -Path $dPar -Force | Out-Null }
+                            Backup-CarryOverTarget $dFile
+                            Copy-Item -LiteralPath $sFile -Destination $dFile -Force
+                            $done.Add((Split-Path -Leaf $cf))
+                        }
+                    }
+                    $newGd = Get-SavedGameDir
+                    if ($newGd) { $txtGameDir.Text = $newGd }
+                }
+                if ($chkSdk.Checked) {
+                    foreach ($sub in @("bin\D3D12", "bin\dlss", "bin\fsr")) {
+                        $sDir = Join-Path $src $sub
+                        if (Test-Path -LiteralPath $sDir -PathType Container) {
+                            $dDir = Join-Path $rootDir $sub
+                            New-Item -ItemType Directory -Path $dDir -Force | Out-Null
+                            Copy-Item -Path (Join-Path $sDir "*") -Destination $dDir -Recurse -Force
+                            $done.Add($sub)
+                        }
+                    }
+                    foreach ($f in @("bin\dxcompiler.dll", "bin\dxil.dll")) {
+                        $sF = Join-Path $src $f
+                        if (Test-Path -LiteralPath $sF -PathType Leaf) {
+                            Copy-Item -LiteralPath $sF -Destination (Join-Path $rootDir $f) -Force
+                            $done.Add($f)
+                        }
                     }
                 }
-                foreach ($f in @("bin\dxcompiler.dll", "bin\dxil.dll")) {
-                    $sF = Join-Path $src $f
-                    if (Test-Path -LiteralPath $sF -PathType Leaf) {
-                        Copy-Item -LiteralPath $sF -Destination (Join-Path $rootDir $f) -Force
-                        $done.Add($f)
-                    }
-                }
             }
+
             if ($done.Count -gt 0) {
                 [void](Update-GameFolderStatus)
                 [void](Update-DllStatus)
                 Update-SystemBar -Reprobe
-                [System.Windows.Forms.MessageBox]::Show($cdlg, ("Carried over successfully:`r`n  - " + ($done -join "`r`n  - ")), "Carry Over Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                if (Get-Command Reload-InGameSettingsControls -ErrorAction SilentlyContinue) { Reload-InGameSettingsControls }
+                [System.Windows.Forms.MessageBox]::Show($cdlg, ("Imported successfully:`r`n  - " + ($done -join "`r`n  - ")), "Import Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
                 $cdlg.Close()
             }
         } catch {
-            [System.Windows.Forms.MessageBox]::Show($cdlg, "Carry over failed: $($_.Exception.Message)", "Carry Over Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+            [System.Windows.Forms.MessageBox]::Show($cdlg, "Import failed: $($_.Exception.Message)", "Import Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
         }
     })
 
     $btnCarryClose.Add_Click({ $cdlg.Close() })
+    & $populateCombo
     & $inspectSource
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $cdlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($cdlg.Width, $cdlg.Height)
+            $cdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $cdlg.Width, $cdlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $cdlg.Close()
+        })
+    }
+
     [void]$cdlg.ShowDialog($form)
     if ($FirstStartPrompt -and $chkDontAsk.Checked) {
         $script:prefs.carryOverAsk = "never"
@@ -5489,7 +7188,7 @@ function Show-SaveManagerDialog([string]$CaptureTo = "") {
     $backupActiveSaves = {
         $src = & $getActiveSavesDir
         if (-not (Test-Path -LiteralPath $src -PathType Container)) { return "" }
-        $files = @(Get-ChildItem -LiteralPath $src -File -ErrorAction SilentlyContinue)
+        $files = @(Get-ChildItem -LiteralPath $src -Recurse -File -ErrorAction SilentlyContinue)
         if ($files.Count -eq 0) { return "" }
         $ts = Get-Date -Format "yyyyMMdd-HHmmss"
         $dst = Join-Path $backupsRoot "saves-$ts"
@@ -5655,14 +7354,26 @@ function Show-SaveManagerDialog([string]$CaptureTo = "") {
     $btnOpenSavesDir = New-Object System.Windows.Forms.Button
     $btnOpenSavesDir.Text = "Open Saves Folder"
     $btnOpenSavesDir.Font = $fontSmall
-    $btnOpenSavesDir.Location = New-Object System.Drawing.Point(158, 504)
-    $btnOpenSavesDir.Size = New-Object System.Drawing.Size(142, 34)
+    $btnOpenSavesDir.Location = New-Object System.Drawing.Point(156, 504)
+    $btnOpenSavesDir.Size = New-Object System.Drawing.Size(134, 34)
     $btnOpenSavesDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnOpenSavesDir.FlatAppearance.BorderColor = $colBorder
     $btnOpenSavesDir.BackColor = $colBtnSec
     $btnOpenSavesDir.ForeColor = $colText
     $btnOpenSavesDir.Cursor = [System.Windows.Forms.Cursors]::Hand
     $svdlg.Controls.Add($btnOpenSavesDir)
+
+    $btnImportOtherRepo = New-Object System.Windows.Forms.Button
+    $btnImportOtherRepo.Text = "Import From Other Repo / Folder..."
+    $btnImportOtherRepo.Font = $fontSmall
+    $btnImportOtherRepo.Location = New-Object System.Drawing.Point(298, 504)
+    $btnImportOtherRepo.Size = New-Object System.Drawing.Size(222, 34)
+    $btnImportOtherRepo.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnImportOtherRepo.FlatAppearance.BorderColor = $colAccent
+    $btnImportOtherRepo.BackColor = $colBtnBlue
+    $btnImportOtherRepo.ForeColor = $colText
+    $btnImportOtherRepo.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $svdlg.Controls.Add($btnImportOtherRepo)
 
     $btnSvClose = New-Object System.Windows.Forms.Button
     $btnSvClose.Text = "Close"
@@ -5682,29 +7393,26 @@ function Show-SaveManagerDialog([string]$CaptureTo = "") {
         $txtSavesDir.Text = $activeDir
         $lstCurSaves.Items.Clear()
         if (Test-Path -LiteralPath $activeDir -PathType Container) {
-            $files = @(Get-ChildItem -LiteralPath $activeDir -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
-            if ($files.Count -eq 0) {
-                [void]$lstCurSaves.Items.Add("(No save files found in active saves folder yet)")
+            $stats = Get-SaveFolderStats $activeDir
+            if (-not $stats.HasSaves) {
+                [void]$lstCurSaves.Items.Add("(No save files found yet — click 'Import From Other Repo / Folder...' to pull existing saves)")
+            } elseif ($stats.Containers.Count -gt 0) {
+                foreach ($c in $stats.Containers) {
+                    $kb = [math]::Round($c.Bytes / 1KB, 1)
+                    $vPart = if ($c.Version) { " ($($c.Version))" } else { "" }
+                    $asavTag = if ($c.IsAsav) { " [ASAV]" } else { "" }
+                    $dt = if ($c.LatestWrite -gt [datetime]::MinValue) { $c.LatestWrite.ToString("yyyy-MM-dd HH:mm") } else { "" }
+                    [void]$lstCurSaves.Items.Add(("{0,-26} {1,-11} {2,8} KB   {3}{4}" -f ($c.Name + $vPart), $c.Kind, $kb, $dt, $asavTag))
+                }
             } else {
+                $files = @(Get-ChildItem -LiteralPath $activeDir -Recurse -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 40)
                 foreach ($f in $files) {
-                    $hdr = ""
-                    try {
-                        $fs = [System.IO.File]::OpenRead($f.FullName)
-                        try {
-                            $buf = New-Object byte[] 16
-                            $n = $fs.Read($buf, 0, 16)
-                            if ($n -ge 4) {
-                                $tag = [System.Text.Encoding]::ASCII.GetString($buf, 0, 4) -replace '[^\x20-\x7E]', '.'
-                                $hdr = " [$tag]"
-                            }
-                        } finally { $fs.Dispose() }
-                    } catch {}
                     $kb = [math]::Round($f.Length / 1KB, 1)
-                    [void]$lstCurSaves.Items.Add(("{0,-34} {1,8} KB   {2}{3}" -f $f.Name, $kb, $f.LastWriteTime.ToString("yyyy-MM-dd HH:mm"), $hdr))
+                    [void]$lstCurSaves.Items.Add(("{0,-36} {1,8} KB   {2}" -f $f.Name, $kb, $f.LastWriteTime.ToString("yyyy-MM-dd HH:mm")))
                 }
             }
         } else {
-            [void]$lstCurSaves.Items.Add("(Saves folder does not exist yet - will be created when the game saves)")
+            [void]$lstCurSaves.Items.Add("(Saves folder does not exist yet — will be created when the game saves or when you import)")
         }
 
         $lstSets.Items.Clear()
@@ -5767,7 +7475,7 @@ function Show-SaveManagerDialog([string]$CaptureTo = "") {
             return
         }
         $src = & $getActiveSavesDir
-        if (-not (Test-Path -LiteralPath $src -PathType Container) -or @(Get-ChildItem -LiteralPath $src -File -ErrorAction SilentlyContinue).Count -eq 0) {
+        if (-not (Test-Path -LiteralPath $src -PathType Container) -or @(Get-ChildItem -LiteralPath $src -Recurse -File -ErrorAction SilentlyContinue).Count -eq 0) {
             [System.Windows.Forms.MessageBox]::Show($svdlg, "No files in active saves folder to snapshot.", "No Saves", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
             return
         }
@@ -5804,6 +7512,10 @@ function Show-SaveManagerDialog([string]$CaptureTo = "") {
         $d = & $getActiveSavesDir
         New-Item -ItemType Directory -Path $d -Force | Out-Null
         Start-Process explorer.exe -ArgumentList "`"$d`""
+    })
+    $btnImportOtherRepo.Add_Click({
+        Show-CarryOverDialog
+        & $refreshSavesUi
     })
     $btnSvClose.Add_Click({ $svdlg.Close() })
 
@@ -6346,6 +8058,149 @@ foreach ($k in $script:pipeMap.Keys) {
     $entry.Desc.Add_Click($onPipePick)
 }
 
+$btnTabSetup.Add_Click({ Select-LauncherTab "setup" -UserClicked })
+$btnTabPlay.Add_Click({ Select-LauncherTab "play" -UserClicked })
+$btnTabAdv.Add_Click({ Select-LauncherTab "advanced" -UserClicked })
+$btnGoPlay.Add_Click({ Select-LauncherTab "play" -UserClicked })
+
+$btnImportTop.Add_Click({ Show-CarryOverDialog })
+$btnSetupCarry.Add_Click({ Show-CarryOverDialog })
+$btnMigImport.Add_Click({ Show-CarryOverDialog })
+$btnMigSaves.Add_Click({ Show-SaveManagerDialog })
+$btnOpenBinMain.Add_Click({
+    New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+    Start-Process explorer.exe -ArgumentList "`"$binDir`""
+})
+$btnOpenRoot.Add_Click({
+    Start-Process explorer.exe -ArgumentList "`"$rootDir`""
+})
+$btnSysRefreshInline.Add_Click({
+    $script:gpuInfo = Get-GpuSummary
+    Update-NvidiaBadge
+    Update-SystemBar -Reprobe
+})
+
+$syncBypassChecked = {
+    param([bool]$Val)
+    $script:prefs.bypassSetupTab = $Val
+    if ($chkBypassSetup.Checked -ne $Val) { $chkBypassSetup.Checked = $Val }
+    if ($chkAdvBypassSetup.Checked -ne $Val) { $chkAdvBypassSetup.Checked = $Val }
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+}
+$chkBypassSetup.Add_Click({ & $syncBypassChecked $chkBypassSetup.Checked })
+$chkAdvBypassSetup.Add_Click({ & $syncBypassChecked $chkAdvBypassSetup.Checked })
+
+$syncAutoMinChecked = {
+    param([bool]$Val)
+    $script:prefs.autoMinimize = $Val
+    if ($chkAutoMinPlay.Checked -ne $Val) { $chkAutoMinPlay.Checked = $Val }
+    if ($chkAdvAutoMin.Checked -ne $Val) { $chkAdvAutoMin.Checked = $Val }
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+}
+$chkAutoMinPlay.Add_Click({ & $syncAutoMinChecked $chkAutoMinPlay.Checked })
+$chkAdvAutoMin.Add_Click({ & $syncAutoMinChecked $chkAdvAutoMin.Checked })
+
+$chkAdvUltimate.Add_Click({
+    $script:prefs.ultimateEdition = $chkAdvUltimate.Checked
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+})
+$chkAdvMfg.Add_Click({
+    $script:prefs.enableMfgUnlocker = $chkAdvMfg.Checked
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+})
+
+$btnIniReload.Add_Click({
+    $lblIniStatus.ForeColor = $colMuted
+    Reload-InGameSettingsControls
+})
+$btnSaveInGame.Add_Click({
+    Save-InGameSettingsFromControls
+})
+$btnSaveUseInGame.Add_Click({
+    Save-InGameSettingsFromControls -SwitchToInGamePreset
+})
+$btnResetInGame.Add_Click({
+    foreach ($ctl in $script:inGameControls) {
+        $idx = 0
+        for ($i = 0; $i -lt $ctl.Combo.Items.Count; $i++) {
+            if (([string]$ctl.Combo.Items[$i]).Equals($ctl.Default, [System.StringComparison]::OrdinalIgnoreCase)) { $idx = $i; break }
+        }
+        $ctl.Combo.SelectedIndex = $idx
+    }
+    $lblIniStatus.Text = "Reset fields to defaults (click 'Save In-Game Settings' to write to disk)."
+    $lblIniStatus.ForeColor = $colWarnFg
+})
+
+$btnApplyAdvOv.Add_Click({
+    $script:prefs.resolution = [string]$cmbAdvRes.SelectedItem
+    $script:prefs.keptMipsMb = [string]$cmbAdvMips.SelectedItem
+    $tIdx = if ($cmbAdvTheme.SelectedIndex -ge 0 -and $cmbAdvTheme.SelectedIndex -lt $script:advThemeKeys.Count) { $cmbAdvTheme.SelectedIndex } else { 0 }
+    $script:prefs.overlayTheme = $script:advThemeKeys[$tIdx]
+    $script:prefs.drawScale = [int]$numAdvDraw.Value
+    $script:prefs.crowdDensity = [int]$numAdvCrowd.Value
+    $script:prefs.trafficDensity = [int]$numAdvTraffic.Value
+    $script:prefs.streamBudgetMb = [int]$numAdvStream.Value
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    $lblAdvSaved.Text = "Saved at " + (Get-Date -Format "HH:mm:ss")
+})
+$btnResetAdvOv.Add_Click({
+    $script:prefs.resolution = "default"
+    $script:prefs.keptMipsMb = "auto"
+    $script:prefs.overlayTheme = "buttercreme"
+    $script:prefs.drawScale = 100
+    $script:prefs.crowdDensity = 100
+    $script:prefs.trafficDensity = 100
+    $script:prefs.streamBudgetMb = 0
+    Sync-AdvOverridesFromPrefs
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    $lblAdvSaved.Text = "Reset to defaults!"
+})
+
+$btnAdvEditEnv.Add_Click({
+    $ue = Join-Path $rootDir "user.env"
+    if (-not (Test-Path -LiteralPath $ue -PathType Leaf)) {
+        $tpl = @(
+            "# ButterCreme FullNative update-safe custom environment overrides",
+            "# Put comments on their own line (# or ;). Empty value unsets a preset var.",
+            "# Examples:",
+            "# LARP_GAME_LANGUAGE=en-US",
+            "# LARP_OVERLAY_THEME=buttercreme",
+            "# LARP_MOUSE_THREAD=1",
+            "# LARP_REFLEX="
+        ) -join "`r`n"
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($ue, $tpl + "`r`n", $utf8NoBom)
+    }
+    Start-Process notepad.exe -ArgumentList "`"$ue`""
+})
+$btnAdvOpenIni.Add_Click({
+    $iniDir = Join-Path $rootDir "data\7952987A"
+    $iniFile = Join-Path $iniDir "settings.ini"
+    if (-not (Test-Path -LiteralPath $iniFile -PathType Leaf)) {
+        New-Item -ItemType Directory -Path $iniDir -Force | Out-Null
+        [System.IO.File]::WriteAllText($iniFile, "[picture]`r`n", [System.Text.UTF8Encoding]::new($false))
+    }
+    Start-Process notepad.exe -ArgumentList "`"$iniFile`""
+})
+$btnAdvNvDx.Add_Click({
+    $rec = $script:gpuInfo.RecHeapMb
+    $ans = [System.Windows.Forms.MessageBox]::Show($form, "Apply NVIDIA Shader Heap ($rec MiB) AND isolated unlimited DXCache in .\cache\ (Admin UAC)?", "NVIDIA Profile + DXCache", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+        [void](Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache)
+        Update-NvidiaBadge
+        Update-SystemBar -Reprobe
+    }
+})
+$btnAdvCarry.Add_Click({ Show-CarryOverDialog })
+
+$btnLaunchDiag.Add_Click({
+    $gNow = Update-GameFolderStatus
+    if (-not $gNow.Valid) { Select-LauncherTab "setup"; [void]$btnBrowse.Focus(); return }
+    $dNow = Update-DllStatus
+    if (-not $dNow.AllRequiredOk) { Select-LauncherTab "setup"; [void](Show-RuntimeDllsDialog -TriggeredByLaunch); return }
+    Invoke-LaunchWithAutoMinimize -SelectedChannel "diag" -GamePath $gNow.Path -OverlayFlag $true
+})
+
 $btnSysCheck.Add_Click({ Show-SystemCheckDialog })
 $btnSaves.Add_Click({ Show-SaveManagerDialog })
 $btnFixLogs.Add_Click({ Show-FixProblemsDialog })
@@ -6356,7 +8211,7 @@ $btnVersions.Add_Click({
     Update-SystemBar -Reprobe
 })
 $btnDiag.Add_Click({ Show-DiagnosticsDialog })
-$btnAdvanced.Add_Click({ Show-AdvancedTuningDialog })
+$btnAdvanced.Add_Click({ Select-LauncherTab "advanced" -UserClicked })
 $btnPrecompile.Add_Click({
     if (Test-LarpProcessRunning) {
         [System.Windows.Forms.MessageBox]::Show($form, "Close running larp.exe / larp-diag.exe before precompiling shaders.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
@@ -6386,9 +8241,9 @@ $btnCheckDlls.Add_Click({
 })
 $btnGetDlls.Add_Click({ [void](Show-RuntimeDllsDialog) })
 
-$btnNvFix.Add_Click({
+$onNvFixClick = {
     if (-not (Test-Path -LiteralPath $larpExe -PathType Leaf) -and -not (Test-Path -LiteralPath $larpDiagExe -PathType Leaf)) {
-        [System.Windows.Forms.MessageBox]::Show($form, "Please download the Normal Game Build in Step 1 first before running the NVIDIA Shader Heap tool.", "Download Build First", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        [System.Windows.Forms.MessageBox]::Show($form, "Please download the Normal Game Build in Setup (Step 1) first before running the NVIDIA Shader Heap tool.", "Download Build First", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
         return
     }
     $rec = $script:gpuInfo.RecHeapMb
@@ -6403,7 +8258,9 @@ $btnNvFix.Add_Click({
         Update-NvidiaBadge
         Update-SystemBar -Reprobe
     }
-})
+}
+$btnNvFix.Add_Click($onNvFixClick)
+$btnSysNvQuick.Add_Click($onNvFixClick)
 
 $btnDesktop.Add_Click({
     try {
@@ -6598,6 +8455,8 @@ $btnLaunch.Add_Click({
         }
     }
 
+    $script:prefs.setupSeen = $true
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $status.Path -OverlayFlag $chkOverlay.Checked
 })
 
@@ -6611,7 +8470,7 @@ $form.Add_Activated({
 })
 
 # Apply double-buffering to main container panels for flicker-free repainting
-foreach ($pnl in @($pnlSys, $pnlBuild, $pnlGame, $pnlDlls, $pnlPipe, $pnlOpts)) {
+foreach ($pnl in @($pnlSys, $pnlBuild, $pnlGame, $pnlDlls, $pnlMig, $pnlSetupFoot, $pnlPipe, $pnlOpts, $pnlInGame, $pnlAdvOv, $pnlAdvBeh, $pnlAdvTools)) {
     Set-DoubleBuffered $pnl
 }
 
@@ -6622,31 +8481,47 @@ Update-NvidiaBadge
 $initBuild = Update-BuildStatus
 $initStatus = Update-GameFolderStatus
 $initDlls = Update-DllStatus
+Update-SystemBar
+Reload-InGameSettingsControls
+Sync-AdvOverridesFromPrefs
+
+# Smart startup tab routing:
+# - First time opening the launcher (setupSeen == false) OR any required check fails -> Tab 1 (Setup & Requirements)
+# - Unless 'Always open directly to Play & Settings' (bypassSetupTab) is checked -> Tab 2 (Play & Settings)
+# - If already set up and all required checks pass -> Tab 2 (Play & Settings)
+$needsSetupTab = (-not $script:prefs.setupSeen) -or (-not $script:setupAllReady)
+$initialTab = if ($script:prefs.bypassSetupTab -or -not $needsSetupTab) { "play" } else { "setup" }
+Select-LauncherTab $initialTab
+
 Start-SystemAuditAsync
 Start-LauncherUpdateCheckAsync
 $form.Add_Shown({
-    if (-not $initBuild.HasNormal) {
-        [void]$btnVersions.Focus()
-    } elseif (-not $initStatus.Valid) {
-        [void]$btnBrowse.Focus()
-    } elseif (-not $initDlls.AllRequiredOk) {
-        [void]$btnGetDlls.Focus()
+    if ($script:activeTab -eq "setup") {
+        if (-not $initBuild.HasNormal) {
+            [void]$btnVersions.Focus()
+        } elseif (-not $initStatus.Valid) {
+            [void]$btnBrowse.Focus()
+        } elseif (-not $initDlls.AllRequiredOk) {
+            [void]$btnGetDlls.Focus()
+        } else {
+            [void]$btnGoPlay.Focus()
+        }
     } else {
         [void]$btnLaunch.Focus()
     }
-    if ($script:cardMap.ContainsKey($script:selectedPreset)) {
-        try { $pnlPresets.ScrollControlIntoView($script:cardMap[$script:selectedPreset].Panel) } catch {}
-    }
 
-    # Optional first-start CarryOver prompt when saves are empty and a prior sibling install is detected
+    # Optional first-start cross-repo Save Importer / CarryOver prompt when active saves are empty
     if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and $script:prefs.carryOverAsk -ne "never") {
-        $savesDir = Join-Path $rootDir "data\7952987A\saves"
-        $hasSaves = (Test-Path -LiteralPath $savesDir -PathType Container) -and (@(Get-ChildItem -LiteralPath $savesDir -File -ErrorAction SilentlyContinue).Count -gt 0)
-        if (-not $hasSaves) {
-            $priors = @(Find-PriorInstalls)
-            if ($priors.Count -gt 0) {
-                Show-CarryOverDialog -DiscoveredSources $priors -FirstStartPrompt
-            }
+        $activeSavesPath = if ($script:prefs.savesDir -and (Test-SafeDataDir $script:prefs.savesDir)) { $script:prefs.savesDir } else { Join-Path $rootDir "data\7952987A\saves" }
+        $activeStats = Get-SaveFolderStats $activeSavesPath
+        $priors = @(Find-PriorInstalls)
+        if ($priors.Count -gt 0) {
+            $saveHits = @($priors | Where-Object { $_.HasSaves }).Count
+            $lblMigStatus.Text = "Detected $($priors.Count) prior source(s) ($saveHits with game saves) — click Import!"
+            $lblMigStatus.ForeColor = $colOkFg
+        }
+        if (-not $activeStats.HasSaves -and $priors.Count -gt 0) {
+            Show-CarryOverDialog -DiscoveredSources $priors -FirstStartPrompt
         }
     }
 })
@@ -6655,36 +8530,43 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
     $form.Add_Shown({
         New-Item -ItemType Directory -Path $CaptureDir -Force | Out-Null
         $origPreset = $script:selectedPreset
-        Update-PresetCards "maxfps"
-        $pnlPresets.AutoScrollPosition = New-Object System.Drawing.Point(0, 0)
+
+        # Capture Tab 1: Setup & Requirements
+        Select-LauncherTab "setup"
         [System.Windows.Forms.Application]::DoEvents()
         Start-Sleep -Milliseconds 150
-        $bmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
-        $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
-        $bmp.Save((Join-Path $CaptureDir "01-main.png"), [System.Drawing.Imaging.ImageFormat]::Png)
-        $bmp.Dispose()
+        $bmp1 = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+        $form.DrawToBitmap($bmp1, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+        $bmp1.Save((Join-Path $CaptureDir "01-tab-setup.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp1.Dispose()
 
-        # Also capture scrolled-bottom state highlighting 'Use In-Game Menu Selections'
-        Update-PresetCards "ingame"
+        # Capture Tab 2: Play & Settings (all 6 presets visible)
+        Select-LauncherTab "play"
+        Update-PresetCards "seriesx"
         [System.Windows.Forms.Application]::DoEvents()
-        Start-Sleep -Milliseconds 120
+        Start-Sleep -Milliseconds 150
         $bmp2 = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
         $form.DrawToBitmap($bmp2, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
-        $bmp2.Save((Join-Path $CaptureDir "01b-main-scrolled.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp2.Save((Join-Path $CaptureDir "02-tab-play.png"), [System.Drawing.Imaging.ImageFormat]::Png)
         $bmp2.Dispose()
-        Update-PresetCards $origPreset
 
-        Show-BuildsDialog -CaptureTo (Join-Path $CaptureDir "02-builds.png")
-        Show-DiagnosticsDialog -CaptureTo (Join-Path $CaptureDir "03-diagnostics.png")
-        Show-LauncherUpdateDialog -CaptureTo (Join-Path $CaptureDir "04-selfupdate.png")
+        # Capture Tab 3: Advanced & In-Game Settings
+        Select-LauncherTab "advanced"
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 150
+        $bmp3 = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+        $form.DrawToBitmap($bmp3, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+        $bmp3.Save((Join-Path $CaptureDir "03-tab-advanced.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp3.Dispose()
+
+        Update-PresetCards $origPreset
+        Show-CarryOverDialog -CaptureTo (Join-Path $CaptureDir "04-import-saves.png")
         Show-SaveManagerDialog -CaptureTo (Join-Path $CaptureDir "05-saves.png")
-        Show-FixProblemsDialog -CaptureTo (Join-Path $CaptureDir "06-fixlogs.png")
-        Show-AdvancedTuningDialog -CaptureTo (Join-Path $CaptureDir "07-advanced.png")
         $form.Close()
     })
 } elseif ($SelfTest) {
     $form.Add_Shown({
-        Write-Host "GUI_SELFTEST_OK: Launcher=v$($script:launcherCfg.launcherVersion) Normal=$($initBuild.HasNormal) Diag=$($initBuild.HasDiag) Preset=$($script:selectedPreset) PipelineMode=$($script:selectedPipelineMode) DllsReady=$($initDlls.AllRequiredOk) Size=$($form.ClientSize.Width)x$($form.ClientSize.Height)"
+        Write-Host "GUI_SELFTEST_OK: Launcher=v$($script:launcherCfg.launcherVersion) Tab=$($script:activeTab) Ready=$($script:setupAllReady) Bypass=$($script:prefs.bypassSetupTab) Normal=$($initBuild.HasNormal) Diag=$($initBuild.HasDiag) Preset=$($script:selectedPreset) PipelineMode=$($script:selectedPipelineMode) DllsReady=$($initDlls.AllRequiredOk) Size=$($form.ClientSize.Width)x$($form.ClientSize.Height)"
         $form.Close()
     })
 }
