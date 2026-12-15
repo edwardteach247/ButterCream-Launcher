@@ -134,6 +134,7 @@ try {
         "bin\apply-launcher-update.ps1",
         "bin\launcher-config.json",
         "bin\vram-estimates.json",
+        "bin\buttercreme.ico",
         "scripts\fix-nvidia-shader-heap.ps1"
     )
 

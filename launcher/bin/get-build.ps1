@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("list", "manifest", "install", "remove-diag", "check-launcher-update", "update-launcher")]
+    [ValidateSet("list", "manifest", "install", "remove-diag", "check-launcher-update", "update-launcher", "check-game-update")]
     [string]$Action,
 
     [ValidateSet("release", "diag")]
@@ -31,7 +31,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 # Load defaults from bin\launcher-config.json
 $cfg = [PSCustomObject]@{
-    launcherVersion     = "2.4.0"
+    launcherVersion     = "2.5.0"
     gameRepo            = "edwardteach247/ButterCream"
     launcherRepo        = "edwardteach247/ButterCream-Launcher"
     launcherManifestUrl = ""
@@ -637,6 +637,101 @@ function Test-LarpRunning([string]$ExeFileName) {
     return $false
 }
 
+function Check-GameUpdateInfo {
+    $hasNormal = Test-Path -LiteralPath (Join-Path $binDir "larp.exe") -PathType Leaf
+    $installed = Load-InstalledBuilds
+    $curTag = ""
+    $curCommit = ""
+    if ($installed -and $installed.release -and $installed.release.tag) {
+        $curTag = [string]$installed.release.tag
+        if ($installed.release.commit) { $curCommit = [string]$installed.release.commit }
+    } elseif ($hasNormal -and (Test-Path -LiteralPath $versionTxtPath -PathType Leaf)) {
+        try {
+            $vp = ((Get-Content -LiteralPath $versionTxtPath -TotalCount 1 -ErrorAction SilentlyContinue) -split '\|')
+            if ($vp.Count -ge 1 -and $vp[0] -match '\d+\.\d+') { $curTag = $vp[0].Trim() }
+        } catch {}
+    }
+
+    $latTag = ""
+    $latNotes = ""
+    $latUrl = ""
+    $latDate = ""
+    $srcUsed = ""
+    $errMsg = ""
+
+    # 1. Local source mode if explicitly provided
+    if (-not [string]::IsNullOrWhiteSpace($LocalSource)) {
+        try {
+            $localEntries = @(Get-LocalReleaseEntries $LocalSource)
+            if ($localEntries.Count -gt 0) {
+                $best = $localEntries | Sort-Object { $_.tag } -Descending | Select-Object -First 1
+                $latTag = [string]$best.tag
+                $latNotes = [string]$best.notes
+                $srcUsed = "local"
+            }
+        } catch {
+            $errMsg = $_.Exception.Message
+        }
+    }
+
+    # 2. Primary GitHub check via /releases/latest/download/manifest.json (zero GitHub API rate limit!)
+    if ([string]::IsNullOrWhiteSpace($latTag) -and -not [string]::IsNullOrWhiteSpace($cfg.gameRepo)) {
+        $mfUrl = "https://github.com/$($cfg.gameRepo)/releases/latest/download/manifest.json"
+        $res = Invoke-HttpText -Url $mfUrl -TimeoutSec 10
+        if ($res.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($res.Content)) {
+            try {
+                $mf = $res.Content | ConvertFrom-Json
+                if ($mf.tag) { $latTag = [string]$mf.tag } elseif ($mf.version) { $latTag = [string]$mf.version }
+                if ($mf.notes) { $latNotes = [string]$mf.notes }
+                if ($mf.builtAt) { $latDate = [string]$mf.builtAt }
+                if ($latTag) {
+                    $latUrl = "https://github.com/$($cfg.gameRepo)/releases/tag/$latTag"
+                    $srcUsed = "github-manifest"
+                }
+            } catch {}
+        }
+        # 3. Fallback to GitHub Releases API latest endpoint
+        if ([string]::IsNullOrWhiteSpace($latTag)) {
+            $apiUrl = "https://api.github.com/repos/$($cfg.gameRepo)/releases/latest"
+            $apiRes = Invoke-HttpText -Url $apiUrl -TimeoutSec 10
+            if ($apiRes.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($apiRes.Content)) {
+                try {
+                    $rel = $apiRes.Content | ConvertFrom-Json
+                    if ($rel.tag_name) {
+                        $latTag = [string]$rel.tag_name
+                        $latUrl = if ($rel.html_url) { [string]$rel.html_url } else { "https://github.com/$($cfg.gameRepo)/releases/tag/$latTag" }
+                        if ($rel.published_at) { $latDate = [string]$rel.published_at }
+                        $srcUsed = "github-api"
+                    }
+                } catch {}
+            } elseif (-not $errMsg) {
+                $errMsg = "Could not reach $($cfg.gameRepo) releases ($($apiRes.Error))"
+            }
+        }
+    }
+
+    $updAvail = $false
+    if ($hasNormal -and -not [string]::IsNullOrWhiteSpace($latTag) -and -not [string]::IsNullOrWhiteSpace($curTag)) {
+        $cmp = Compare-SemVer $latTag $curTag
+        if ($cmp -gt 0) {
+            $updAvail = $true
+        }
+    }
+
+    return [PSCustomObject]@{
+        hasNormal       = $hasNormal
+        currentTag      = $curTag
+        currentCommit   = $curCommit
+        latestTag       = $latTag
+        updateAvailable = $updAvail
+        releaseUrl      = $latUrl
+        publishedAt     = $latDate
+        notes           = $latNotes
+        source          = $srcUsed
+        error           = $errMsg
+    }
+}
+
 function Check-LauncherUpdateInfo {
     $curVer = $cfg.launcherVersion
     $hasRemoteRepo = (-not [string]::IsNullOrWhiteSpace($cfg.launcherRepo)) -or (-not [string]::IsNullOrWhiteSpace($cfg.launcherManifestUrl))
@@ -1073,6 +1168,19 @@ try {
             Save-InstalledBuilds $installed
             Write-Log "  [OK] Diagnostic package removed. Normal build & SDK DLLs untouched." Green
             if ($Json) { Write-Output '{"ok":true}' }
+            exit 0
+        }
+
+        "check-game-update" {
+            $gInfo = Check-GameUpdateInfo
+            if ($Json) {
+                Write-Output ($gInfo | ConvertTo-Json -Depth 5)
+            } else {
+                Write-Host ("Installed Game   : " + $(if (-not $gInfo.hasNormal) { "(not installed)" } elseif ($gInfo.currentTag) { $gInfo.currentTag } else { "(local)" }))
+                Write-Host ("Latest Release   : " + $(if ($gInfo.latestTag) { $gInfo.latestTag } else { "(unavailable)" }))
+                Write-Host ("Update Available : " + $gInfo.updateAvailable)
+                if ($gInfo.error) { Write-Host ("Note             : " + $gInfo.error) -ForegroundColor Yellow }
+            }
             exit 0
         }
 

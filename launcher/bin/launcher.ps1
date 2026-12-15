@@ -11,7 +11,8 @@ param(
     [switch]$NoLaunch,
     [switch]$SelfTest,
     [string]$CaptureDir = "",
-    [double]$MockVramGb = 0.0
+    [double]$MockVramGb = 0.0,
+    [string]$MockGameUpdateTag = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -25,6 +26,7 @@ $getDllsScript = Join-Path $binDir "get-dlls.ps1"
 $getBuildScript = Join-Path $binDir "get-build.ps1"
 $configFile = Join-Path $binDir "launcher-config.json"
 $vramModelFile = Join-Path $binDir "vram-estimates.json"
+$buttercremeIcoFile = Join-Path $binDir "buttercreme.ico"
 $installedFile = Join-Path $binDir "installed-builds.json"
 $gameDirFile = Join-Path $rootDir "game-dir.txt"
 $prefsFile = Join-Path $rootDir "launcher-prefs.json"
@@ -32,7 +34,7 @@ $versionFile = Join-Path $binDir "version.txt"
 
 function Load-LauncherConfig {
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.4.0"
+        launcherVersion     = "2.5.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -218,9 +220,10 @@ function Load-Prefs {
         streamBudgetMb     = 0
         compact8GbAmd      = $false
         showPrereleases    = $false
-        overlayTheme       = "buttercreme"
-        bypassSetupTab     = $false
-        setupSeen          = $false
+        overlayTheme         = "buttercreme"
+        bypassSetupTab       = $false
+        setupSeen            = $false
+        desktopShortcutAsked = $false
     }
     if (Test-Path -LiteralPath $prefsFile -PathType Leaf) {
         try {
@@ -247,6 +250,7 @@ function Load-Prefs {
             if ($parsed.overlayTheme -in @("buttercreme", "velvet", "midnight", "obsidian", "frosting", "ingame")) { $defaults.overlayTheme = [string]$parsed.overlayTheme }
             if ($null -ne $parsed.bypassSetupTab) { $defaults.bypassSetupTab = [bool]$parsed.bypassSetupTab }
             if ($null -ne $parsed.setupSeen) { $defaults.setupSeen = [bool]$parsed.setupSeen }
+            if ($null -ne $parsed.desktopShortcutAsked) { $defaults.desktopShortcutAsked = [bool]$parsed.desktopShortcutAsked }
         } catch {}
     }
     return $defaults
@@ -259,29 +263,31 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curTheme = if ($p.PSObject.Properties['overlayTheme'] -and $p.overlayTheme) { [string]$p.overlayTheme } else { "buttercreme" }
         $curBypass = if ($p.PSObject.Properties['bypassSetupTab']) { [bool]$p.bypassSetupTab } else { $false }
         $curSeen = if ($p.PSObject.Properties['setupSeen']) { [bool]$p.setupSeen } else { $false }
+        $curDeskAsked = if ($p.PSObject.Properties['desktopShortcutAsked']) { [bool]$p.desktopShortcutAsked } else { $false }
         $obj = [PSCustomObject]@{
-            preset             = $SelectedPreset
-            pipelineMode       = $SelectedPipelineMode
-            perfOverlay        = $PerfOverlay
-            setHighPerfGpu     = $SetHighPerfGpu
-            localReleaseSource = $curLocal
-            resolution         = [string]$p.resolution
-            keptMipsMb         = [string]$p.keptMipsMb
-            drawScale          = [int]$p.drawScale
-            crowdDensity       = [int]$p.crowdDensity
-            trafficDensity     = [int]$p.trafficDensity
-            fov                = [int]$p.fov
-            ultimateEdition    = [bool]$p.ultimateEdition
-            enableMfgUnlocker  = [bool]$p.enableMfgUnlocker
-            autoMinimize       = [bool]$p.autoMinimize
-            carryOverAsk       = [string]$p.carryOverAsk
-            savesDir           = [string]$p.savesDir
-            streamBudgetMb     = [int]$p.streamBudgetMb
-            compact8GbAmd      = [bool]$p.compact8GbAmd
-            showPrereleases    = [bool]$p.showPrereleases
-            overlayTheme       = $curTheme
-            bypassSetupTab     = $curBypass
-            setupSeen          = $curSeen
+            preset               = $SelectedPreset
+            pipelineMode         = $SelectedPipelineMode
+            perfOverlay          = $PerfOverlay
+            setHighPerfGpu       = $SetHighPerfGpu
+            localReleaseSource   = $curLocal
+            resolution           = [string]$p.resolution
+            keptMipsMb           = [string]$p.keptMipsMb
+            drawScale            = [int]$p.drawScale
+            crowdDensity         = [int]$p.crowdDensity
+            trafficDensity       = [int]$p.trafficDensity
+            fov                  = [int]$p.fov
+            ultimateEdition      = [bool]$p.ultimateEdition
+            enableMfgUnlocker    = [bool]$p.enableMfgUnlocker
+            autoMinimize         = [bool]$p.autoMinimize
+            carryOverAsk         = [string]$p.carryOverAsk
+            savesDir             = [string]$p.savesDir
+            streamBudgetMb       = [int]$p.streamBudgetMb
+            compact8GbAmd        = [bool]$p.compact8GbAmd
+            showPrereleases      = [bool]$p.showPrereleases
+            overlayTheme         = $curTheme
+            bypassSetupTab       = $curBypass
+            setupSeen            = $curSeen
+            desktopShortcutAsked = $curDeskAsked
         }
         $json = $obj | ConvertTo-Json -Depth 3
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -2801,9 +2807,67 @@ function Draw-ButterCremeCupcake([System.Drawing.Graphics]$G, [float]$X, [float]
     }
 }
 
+function Ensure-ButterCremeIconFile {
+    if ($buttercremeIcoFile -and (Test-Path -LiteralPath $buttercremeIcoFile -PathType Leaf)) {
+        try {
+            if ((Get-Item -LiteralPath $buttercremeIcoFile).Length -ge 256) {
+                return $buttercremeIcoFile
+            }
+        } catch {}
+    }
+    try {
+        $sizes = @(256, 64, 48, 32, 16)
+        $blobs = New-Object System.Collections.Generic.List[object]
+        foreach ($sz in $sizes) {
+            $bmp = New-Object System.Drawing.Bitmap($sz, $sz, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            try {
+                $g.Clear([System.Drawing.Color]::Transparent)
+                Draw-ButterCremeCupcake $g 0 0 $sz
+            } finally { $g.Dispose() }
+            $ms = New-Object System.IO.MemoryStream
+            $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $blobs.Add([PSCustomObject]@{ Size = $sz; Bytes = $ms.ToArray() })
+            $ms.Dispose()
+        }
+        $icoMs = New-Object System.IO.MemoryStream
+        $bw = New-Object System.IO.BinaryWriter($icoMs)
+        $bw.Write([uint16]0)
+        $bw.Write([uint16]1)
+        $bw.Write([uint16]$blobs.Count)
+        $offset = 6 + (16 * $blobs.Count)
+        foreach ($b in $blobs) {
+            $dByte = if ($b.Size -ge 256) { [byte]0 } else { [byte]$b.Size }
+            $bw.Write($dByte)
+            $bw.Write($dByte)
+            $bw.Write([byte]0)
+            $bw.Write([byte]0)
+            $bw.Write([uint16]1)
+            $bw.Write([uint16]32)
+            $bw.Write([uint32]$b.Bytes.Length)
+            $bw.Write([uint32]$offset)
+            $offset += $b.Bytes.Length
+        }
+        foreach ($b in $blobs) { $bw.Write($b.Bytes) }
+        $bw.Flush()
+        [System.IO.File]::WriteAllBytes($buttercremeIcoFile, $icoMs.ToArray())
+        $bw.Dispose(); $icoMs.Dispose()
+        return $buttercremeIcoFile
+    } catch {
+        return ""
+    }
+}
+
 $script:CupcakeHIcon = [IntPtr]::Zero
 $script:CupcakeIcon = $null
 function New-CupcakeWindowIcon {
+    try {
+        if ($buttercremeIcoFile -and (Test-Path -LiteralPath $buttercremeIcoFile -PathType Leaf)) {
+            $script:CupcakeIcon = New-Object System.Drawing.Icon($buttercremeIcoFile)
+            return $script:CupcakeIcon
+        }
+    } catch {}
     try {
         $bmp = New-Object System.Drawing.Bitmap(32, 32, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
         $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -2898,14 +2962,14 @@ $lblSub.Text = "Launcher v$($script:launcherCfg.launcherVersion)  |  GPU: $gpuTe
 $lblSub.Font = $fontSubHdr
 $lblSub.ForeColor = $colMuted
 $lblSub.Location = New-Object System.Drawing.Point(68, 36)
-$lblSub.Size = New-Object System.Drawing.Size(486, 18)
+$lblSub.Size = New-Object System.Drawing.Size(402, 18)
 $form.Controls.Add($lblSub)
 
 $btnImportTop = New-Object System.Windows.Forms.Button
-$btnImportTop.Text = "Import Saves..."
+$btnImportTop.Text = "Import Saves"
 $btnImportTop.Font = $fontSmall
-$btnImportTop.Location = New-Object System.Drawing.Point(562, 14)
-$btnImportTop.Size = New-Object System.Drawing.Size(116, 30)
+$btnImportTop.Location = New-Object System.Drawing.Point(476, 14)
+$btnImportTop.Size = New-Object System.Drawing.Size(92, 30)
 $btnImportTop.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnImportTop.FlatAppearance.BorderColor = $colBorder
 $btnImportTop.BackColor = $colBtnSec
@@ -2914,10 +2978,10 @@ $btnImportTop.Cursor = [System.Windows.Forms.Cursors]::Hand
 $form.Controls.Add($btnImportTop)
 
 $btnSaves = New-Object System.Windows.Forms.Button
-$btnSaves.Text = "Saves..."
+$btnSaves.Text = "Saves"
 $btnSaves.Font = $fontSmall
-$btnSaves.Location = New-Object System.Drawing.Point(684, 14)
-$btnSaves.Size = New-Object System.Drawing.Size(80, 30)
+$btnSaves.Location = New-Object System.Drawing.Point(573, 14)
+$btnSaves.Size = New-Object System.Drawing.Size(58, 30)
 $btnSaves.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSaves.FlatAppearance.BorderColor = $colBorder
 $btnSaves.BackColor = $colBtnSec
@@ -2926,10 +2990,10 @@ $btnSaves.Cursor = [System.Windows.Forms.Cursors]::Hand
 $form.Controls.Add($btnSaves)
 
 $btnFixLogs = New-Object System.Windows.Forms.Button
-$btnFixLogs.Text = "Fix / Logs..."
+$btnFixLogs.Text = "Fix / Logs"
 $btnFixLogs.Font = $fontSmall
-$btnFixLogs.Location = New-Object System.Drawing.Point(770, 14)
-$btnFixLogs.Size = New-Object System.Drawing.Size(100, 30)
+$btnFixLogs.Location = New-Object System.Drawing.Point(636, 14)
+$btnFixLogs.Size = New-Object System.Drawing.Size(76, 30)
 $btnFixLogs.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnFixLogs.FlatAppearance.BorderColor = $colBorder
 $btnFixLogs.BackColor = $colBtnSec
@@ -2937,11 +3001,25 @@ $btnFixLogs.ForeColor = $colText
 $btnFixLogs.Cursor = [System.Windows.Forms.Cursors]::Hand
 $form.Controls.Add($btnFixLogs)
 
+$btnGameUpd = New-Object System.Windows.Forms.Button
+$btnGameUpd.UseMnemonic = $false
+$btnGameUpd.Text = "Game Build..."
+$btnGameUpd.Font = $fontSmall
+$btnGameUpd.Location = New-Object System.Drawing.Point(717, 14)
+$btnGameUpd.Size = New-Object System.Drawing.Size(152, 30)
+$btnGameUpd.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnGameUpd.FlatAppearance.BorderColor = $colBorder
+$btnGameUpd.BackColor = $colBtnSec
+$btnGameUpd.ForeColor = $colText
+$btnGameUpd.Cursor = [System.Windows.Forms.Cursors]::Hand
+$form.Controls.Add($btnGameUpd)
+
 $btnLauncherUpd = New-Object System.Windows.Forms.Button
+$btnLauncherUpd.UseMnemonic = $false
 $btnLauncherUpd.Text = "Launcher Update..."
 $btnLauncherUpd.Font = $fontSmall
-$btnLauncherUpd.Location = New-Object System.Drawing.Point(876, 14)
-$btnLauncherUpd.Size = New-Object System.Drawing.Size(144, 30)
+$btnLauncherUpd.Location = New-Object System.Drawing.Point(874, 14)
+$btnLauncherUpd.Size = New-Object System.Drawing.Size(146, 30)
 $btnLauncherUpd.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnLauncherUpd.FlatAppearance.BorderColor = $colBorder
 $btnLauncherUpd.BackColor = $colBtnSec
@@ -4731,9 +4809,15 @@ function Update-SetupReadinessState {
     $script:setupAllReady = $allReady
 
     $btnTabSetup.Text = if ($allReady) { "1. Setup & Requirements  [OK]" } else { "1. Setup & Requirements  [!]" }
+    $hasGameUpd = ($script:gameUpdateInfo -and $script:gameUpdateInfo.updateAvailable -and $script:gameUpdateInfo.latestTag)
     if ($allReady) {
-        $lblReadyPill.Text = "[READY] All required setup checks passed"
-        $lblReadyPill.ForeColor = $colOkFg
+        if ($hasGameUpd) {
+            $lblReadyPill.Text = "[UPDATE] Game release $($script:gameUpdateInfo.latestTag) available!"
+            $lblReadyPill.ForeColor = $colOkFg
+        } else {
+            $lblReadyPill.Text = "[READY] All required setup checks passed"
+            $lblReadyPill.ForeColor = $colOkFg
+        }
         $lblSetupReadyMsg.Text = "All required checks passed - ready to launch!"
         $lblSetupReadyMsg.ForeColor = $colOkFg
         $btnGoPlay.BackColor = $colLaunch
@@ -5807,12 +5891,91 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     return (Update-DllStatus)
 }
 
+$script:gameUpdateInfo = $null
+
+function Compare-SimpleSemVer([string]$A, [string]$B) {
+    $cleanA = ($A -replace '^[^0-9]*', '') -replace '[^0-9.].*$', ''
+    $cleanB = ($B -replace '^[^0-9]*', '') -replace '[^0-9.].*$', ''
+    $partsA = @($cleanA -split '\.' | Where-Object { $_ -ne '' } | ForEach-Object { [int]$_ })
+    $partsB = @($cleanB -split '\.' | Where-Object { $_ -ne '' } | ForEach-Object { [int]$_ })
+    $maxLen = [Math]::Max($partsA.Count, $partsB.Count)
+    for ($i = 0; $i -lt $maxLen; $i++) {
+        $va = if ($i -lt $partsA.Count) { $partsA[$i] } else { 0 }
+        $vb = if ($i -lt $partsB.Count) { $partsB[$i] } else { 0 }
+        if ($va -gt $vb) { return 1 }
+        if ($va -lt $vb) { return -1 }
+    }
+    return 0
+}
+
+function Update-GameUpdateButton {
+    if (-not $btnGameUpd) { return }
+    $bs = if ($script:buildState) { $script:buildState } else { Get-InstalledBuildState }
+    $curTag = if ($bs -and $bs.ReleaseMeta -and $bs.ReleaseMeta.tag) { [string]$bs.ReleaseMeta.tag } else { "" }
+
+    # Re-evaluate cached gameUpdateInfo against current installed build so installing clears the badge immediately
+    $latTag = ""
+    $updAvail = $false
+    if (-not [string]::IsNullOrWhiteSpace($MockGameUpdateTag)) {
+        $latTag = $MockGameUpdateTag.Trim()
+        $updAvail = $true
+        $script:gameUpdateInfo = [PSCustomObject]@{
+            hasNormal       = $true
+            currentTag      = if ($curTag) { $curTag } else { "2.1.0" }
+            latestTag       = $latTag
+            updateAvailable = $true
+            source          = "mock"
+        }
+    } elseif ($script:gameUpdateInfo -and $script:gameUpdateInfo.latestTag) {
+        $latTag = [string]$script:gameUpdateInfo.latestTag
+        if ($bs.HasNormal -and -not [string]::IsNullOrWhiteSpace($curTag)) {
+            $updAvail = ((Compare-SimpleSemVer $latTag $curTag) -gt 0)
+        } else {
+            $updAvail = $false
+        }
+        $script:gameUpdateInfo.updateAvailable = $updAvail
+    }
+
+    if ($updAvail -and $latTag) {
+        $btnGameUpd.Text = "Game Update $latTag!"
+        $btnGameUpd.Font = $fontCardTag
+        $btnGameUpd.BackColor = [System.Drawing.Color]::FromArgb(22, 101, 52)
+        $btnGameUpd.FlatAppearance.BorderColor = $colOkFg
+        $btnGameUpd.ForeColor = $colText
+        if ($lblBuildNormal -and $bs.HasNormal) {
+            $lblBuildNormal.ForeColor = $colOkFg
+            $lblBuildNormal.Text = "[UPDATE] Normal Build: $($bs.NormalLabel) -> $latTag available!"
+        }
+        if ($btnVersions -and $bs.HasNormal) {
+            $btnVersions.Text = "Update to $latTag..."
+            $btnVersions.BackColor = [System.Drawing.Color]::FromArgb(22, 101, 52)
+            $btnVersions.ForeColor = $colText
+            $btnVersions.FlatAppearance.BorderColor = $colOkFg
+        }
+    } elseif (-not $bs.HasNormal) {
+        $btnGameUpd.Text = if ($latTag) { "Get Game $latTag..." } else { "Get Game Build..." }
+        $btnGameUpd.Font = $fontSmall
+        $btnGameUpd.BackColor = $colBtnBlue
+        $btnGameUpd.FlatAppearance.BorderColor = $colAccent
+        $btnGameUpd.ForeColor = $colText
+        if ($btnVersions) { $btnVersions.Text = "Versions & Download..." }
+    } else {
+        $btnGameUpd.Text = if ($curTag) { "Game: $curTag" } else { "Game Build..." }
+        $btnGameUpd.Font = $fontSmall
+        $btnGameUpd.BackColor = $colBtnSec
+        $btnGameUpd.FlatAppearance.BorderColor = $colBorder
+        $btnGameUpd.ForeColor = $colText
+        if ($btnVersions) { $btnVersions.Text = "Versions & Download..." }
+    }
+}
+
 function Update-BuildStatus {
     $script:buildState = Get-InstalledBuildState
     if ($script:buildState.HasNormal) {
         $pnlBuild.BackColor = $colCard
         $lblBuildNormal.ForeColor = $colOkFg
         $lblBuildNormal.Text = "[OK] Normal Build: " + $script:buildState.NormalLabel
+        $btnVersions.Text = "Versions & Download..."
         $btnVersions.BackColor = $colBtnSec
         $btnVersions.ForeColor = $colText
         $btnVersions.FlatAppearance.BorderColor = $colBorder
@@ -5820,6 +5983,7 @@ function Update-BuildStatus {
         $pnlBuild.BackColor = $colWarnCard
         $lblBuildNormal.ForeColor = $colWarnFg
         $lblBuildNormal.Text = "[MISSING] Normal Build: Not installed yet"
+        $btnVersions.Text = "Versions & Download..."
         $btnVersions.BackColor = $colLaunch
         $btnVersions.ForeColor = $colAccentFg
         $btnVersions.FlatAppearance.BorderColor = $colLaunch
@@ -5838,6 +6002,7 @@ function Update-BuildStatus {
         $btnDiag.ForeColor = $colText
         $btnDiag.FlatAppearance.BorderColor = $colBorder
     }
+    Update-GameUpdateButton
     Update-SetupReadinessState
     return $script:buildState
 }
@@ -8861,10 +9026,11 @@ function Start-LauncherUpdateCheckAsync {
                     $script:updAsyncPs = $null
                     $script:updAsyncHandle = $null
                     if (-not $form.IsDisposed -and $info -and $info.updateAvailable -and $info.latestVersion) {
-                        $btnLauncherUpd.Text = "Update v$($info.latestVersion)!"
+                        $btnLauncherUpd.Text = "Launcher v$($info.latestVersion)!"
+                        $btnLauncherUpd.Font = $fontCardTag
                         $btnLauncherUpd.BackColor = [System.Drawing.Color]::FromArgb(22, 101, 52)
-                        $btnLauncherUpd.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(74, 222, 128)
-                        $btnLauncherUpd.ForeColor = [System.Drawing.Color]::White
+                        $btnLauncherUpd.FlatAppearance.BorderColor = $colOkFg
+                        $btnLauncherUpd.ForeColor = $colText
                     }
                 }
             } catch {
@@ -8872,6 +9038,73 @@ function Start-LauncherUpdateCheckAsync {
             }
         })
         $script:updAsyncTimer.Start()
+    } catch {}
+}
+
+# Non-blocking background check for newer ButterCreme FullNative game release on GitHub
+$script:gameUpdAsyncPs = $null
+$script:gameUpdAsyncHandle = $null
+$script:gameUpdAsyncTimer = $null
+$script:gameUpdAsyncWatch = $null
+function Start-GameUpdateCheckAsync {
+    if ($SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { return }
+    if (-not [string]::IsNullOrWhiteSpace($MockGameUpdateTag)) {
+        Update-GameUpdateButton
+        Update-SetupReadinessState
+        return
+    }
+    if (-not (Test-Path -LiteralPath $getBuildScript -PathType Leaf)) { return }
+    try {
+        $localSrc = if ($script:prefs -and $script:prefs.localReleaseSource) { [string]$script:prefs.localReleaseSource } else { "" }
+        $ps = [powershell]::Create()
+        [void]$ps.AddScript({
+            param([string]$ScriptPath, [string]$LocalSrc)
+            try {
+                $callArgs = @("-Action", "check-game-update", "-Json")
+                if (-not [string]::IsNullOrWhiteSpace($LocalSrc)) { $callArgs += @("-LocalSource", $LocalSrc) }
+                $raw = (& $ScriptPath @callArgs 2>$null) -join "`n"
+                if ($raw -and $raw.Trim().StartsWith("{")) {
+                    return ($raw | ConvertFrom-Json)
+                }
+            } catch {}
+            return $null
+        }).AddArgument($getBuildScript).AddArgument($localSrc)
+        $script:gameUpdAsyncPs = $ps
+        $script:gameUpdAsyncHandle = $ps.BeginInvoke()
+        $script:gameUpdAsyncWatch = [System.Diagnostics.Stopwatch]::StartNew()
+        $script:gameUpdAsyncTimer = New-Object System.Windows.Forms.Timer
+        $script:gameUpdAsyncTimer.Interval = 250
+        $script:gameUpdAsyncTimer.Add_Tick({
+            try {
+                $done = ($null -eq $script:gameUpdAsyncHandle) -or $script:gameUpdAsyncHandle.IsCompleted
+                $timedOut = ($script:gameUpdAsyncWatch -and $script:gameUpdAsyncWatch.ElapsedMilliseconds -ge 12000)
+                if ($done -or $timedOut) {
+                    $script:gameUpdAsyncTimer.Stop()
+                    $gInfo = $null
+                    if ($script:gameUpdAsyncPs) {
+                        try {
+                            if ($done) {
+                                $res = $script:gameUpdAsyncPs.EndInvoke($script:gameUpdAsyncHandle)
+                                if ($res -and $res.Count -gt 0) { $gInfo = $res[0] }
+                            } else {
+                                $script:gameUpdAsyncPs.Stop()
+                            }
+                        } catch {}
+                        try { $script:gameUpdAsyncPs.Dispose() } catch {}
+                    }
+                    $script:gameUpdAsyncPs = $null
+                    $script:gameUpdAsyncHandle = $null
+                    if (-not $form.IsDisposed -and $gInfo) {
+                        $script:gameUpdateInfo = $gInfo
+                        Update-GameUpdateButton
+                        Update-SetupReadinessState
+                    }
+                }
+            } catch {
+                if ($script:gameUpdAsyncTimer) { $script:gameUpdAsyncTimer.Stop() }
+            }
+        })
+        $script:gameUpdAsyncTimer.Start()
     } catch {}
 }
 
@@ -9176,11 +9409,14 @@ $btnSysCheck.Add_Click({ Show-SystemCheckDialog })
 $btnSaves.Add_Click({ Show-SaveManagerDialog })
 $btnFixLogs.Add_Click({ Show-FixProblemsDialog })
 $btnLauncherUpd.Add_Click({ Show-LauncherUpdateDialog })
-$btnVersions.Add_Click({
+$onOpenBuildsDialog = {
     Show-BuildsDialog
     Update-NvidiaBadge
+    [void](Update-BuildStatus)
     Update-SystemBar -Reprobe
-})
+}
+$btnGameUpd.Add_Click($onOpenBuildsDialog)
+$btnVersions.Add_Click($onOpenBuildsDialog)
 $btnDiag.Add_Click({ Show-DiagnosticsDialog })
 $btnAdvanced.Add_Click({ Select-LauncherTab "advanced" -UserClicked })
 $btnPrecompile.Add_Click({
@@ -9233,6 +9469,54 @@ $onNvFixClick = {
 $btnNvFix.Add_Click($onNvFixClick)
 $btnSysNvQuick.Add_Click($onNvFixClick)
 
+function Test-ButterCremeDesktopShortcutExists {
+    try {
+        $desktop = [Environment]::GetFolderPath("Desktop")
+        if ([string]::IsNullOrWhiteSpace($desktop) -or -not (Test-Path -LiteralPath $desktop -PathType Container)) { return $false }
+        if (Test-Path -LiteralPath (Join-Path $desktop "ButterCreme FullNative Launcher.lnk") -PathType Leaf) { return $true }
+        $direct = @(Get-ChildItem -LiteralPath $desktop -Filter "Play ButterCreme FullNative*.lnk" -File -ErrorAction SilentlyContinue)
+        return ($direct.Count -gt 0)
+    } catch {
+        return $false
+    }
+}
+
+function New-ButterCremeDesktopShortcut {
+    param(
+        [ValidateSet("launcher", "direct")]
+        [string]$Mode = "launcher"
+    )
+    $desktop = [Environment]::GetFolderPath("Desktop")
+    $icoPath = Ensure-ButterCremeIconFile
+    $iconLoc = if (-not [string]::IsNullOrWhiteSpace($icoPath) -and (Test-Path -LiteralPath $icoPath -PathType Leaf)) {
+        "$icoPath,0"
+    } else {
+        "%SystemRoot%\System32\shell32.dll,137"
+    }
+    $wsh = New-Object -ComObject WScript.Shell
+    if ($Mode -eq "direct") {
+        $lnkPath = Join-Path $desktop "Play ButterCreme FullNative ($($script:selectedPreset)).lnk"
+        $sc = $wsh.CreateShortcut($lnkPath)
+        $sc.TargetPath = "powershell.exe"
+        $sc.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$(Join-Path $binDir 'launcher.ps1')`" -Preset $($script:selectedPreset) -PipelineMode $($script:selectedPipelineMode)"
+        $sc.WorkingDirectory = $rootDir
+        $sc.WindowStyle = 7
+        $sc.IconLocation = $iconLoc
+        $sc.Description = "ButterCreme FullNative Direct Play ($($script:selectedPreset))"
+        $sc.Save()
+    } else {
+        $lnkPath = Join-Path $desktop "ButterCreme FullNative Launcher.lnk"
+        $sc = $wsh.CreateShortcut($lnkPath)
+        $sc.TargetPath = Join-Path $binDir "launcher.bat"
+        $sc.WorkingDirectory = $rootDir
+        $sc.WindowStyle = 7
+        $sc.IconLocation = $iconLoc
+        $sc.Description = "ButterCreme FullNative Launcher"
+        $sc.Save()
+    }
+    return $lnkPath
+}
+
 $btnDesktop.Add_Click({
     try {
         $modeAns = [System.Windows.Forms.MessageBox]::Show(
@@ -9243,29 +9527,11 @@ $btnDesktop.Add_Click({
             [System.Windows.Forms.MessageBoxIcon]::Question
         )
         if ($modeAns -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
-        $desktop = [Environment]::GetFolderPath("Desktop")
-        $wsh = New-Object -ComObject WScript.Shell
-        if ($modeAns -eq [System.Windows.Forms.DialogResult]::No) {
-            $lnkPath = Join-Path $desktop "Play ButterCreme FullNative ($($script:selectedPreset)).lnk"
-            $sc = $wsh.CreateShortcut($lnkPath)
-            $sc.TargetPath = "powershell.exe"
-            $sc.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $binDir 'launcher.ps1')`" -Preset $($script:selectedPreset) -PipelineMode $($script:selectedPipelineMode)"
-            $sc.WorkingDirectory = $rootDir
-            $sc.WindowStyle = 7
-            $sc.IconLocation = "%SystemRoot%\System32\shell32.dll,137"
-            $sc.Description = "ButterCreme FullNative Direct Play ($($script:selectedPreset))"
-            $sc.Save()
-        } else {
-            $lnkPath = Join-Path $desktop "ButterCreme FullNative Launcher.lnk"
-            $sc = $wsh.CreateShortcut($lnkPath)
-            $sc.TargetPath = Join-Path $binDir "launcher.bat"
-            $sc.WorkingDirectory = $rootDir
-            $sc.WindowStyle = 7
-            $sc.IconLocation = "%SystemRoot%\System32\shell32.dll,137"
-            $sc.Description = "ButterCreme FullNative Launcher"
-            $sc.Save()
-        }
-        [System.Windows.Forms.MessageBox]::Show($form, "Desktop shortcut created:`r`n$lnkPath", "Shortcut Created", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        $scMode = if ($modeAns -eq [System.Windows.Forms.DialogResult]::No) { "direct" } else { "launcher" }
+        $lnkPath = New-ButterCremeDesktopShortcut -Mode $scMode
+        $script:prefs.desktopShortcutAsked = $true
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        [System.Windows.Forms.MessageBox]::Show($form, "Desktop shortcut created with the ButterCreme icon:`r`n$lnkPath", "Shortcut Created", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
     } catch {
         [System.Windows.Forms.MessageBox]::Show($form, "Could not create Desktop shortcut: $($_.Exception.Message)", "Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
     }
@@ -9461,6 +9727,26 @@ $btnLaunch.Add_Click({
         }
     }
 
+    # First-launch automatic Desktop Shortcut prompt (only asked once when no shortcut exists yet)
+    if (-not $NoLaunch -and -not $SelfTest -and -not $script:prefs.desktopShortcutAsked) {
+        if (Test-ButterCremeDesktopShortcutExists) {
+            $script:prefs.desktopShortcutAsked = $true
+        } else {
+            $deskAns = [System.Windows.Forms.MessageBox]::Show(
+                $form,
+                "Would you like to create a ButterCreme FullNative shortcut on your Desktop (with the ButterCreme icon) for easy launching next time?`r`n`r`n  Yes = Create Desktop shortcut & launch`r`n  No  = Skip (won't ask again) & launch`r`n  Cancel = Go back",
+                "Create Desktop Shortcut?",
+                [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
+                [System.Windows.Forms.MessageBoxIcon]::Question
+            )
+            if ($deskAns -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
+            $script:prefs.desktopShortcutAsked = $true
+            if ($deskAns -eq [System.Windows.Forms.DialogResult]::Yes) {
+                try { [void](New-ButterCremeDesktopShortcut -Mode "launcher") } catch {}
+            }
+        }
+    }
+
     $script:prefs.setupSeen = $true
     Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $status.Path -OverlayFlag $chkOverlay.Checked
@@ -9502,6 +9788,7 @@ Select-LauncherTab $initialTab
 
 Start-SystemAuditAsync
 Start-LauncherUpdateCheckAsync
+Start-GameUpdateCheckAsync
 $form.Add_Shown({
     if ($script:activeTab -eq "setup") {
         if (-not $initBuild.HasNormal) {
