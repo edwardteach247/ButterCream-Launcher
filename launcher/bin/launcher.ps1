@@ -34,7 +34,7 @@ $versionFile = Join-Path $binDir "version.txt"
 
 function Load-LauncherConfig {
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.7.1"
+        launcherVersion     = "2.8.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -790,7 +790,7 @@ function Get-PagefileAudit([double]$RamGb) {
         $res.Value = ("Custom Max {0:N1} GB ({1} MiB)" -f ($customMaxMb / 1024.0), $customMaxMb)
         if ($customMaxMb -lt $minRecMb) {
             $res.Status = if ($customMaxMb -lt 8192) { "FAIL" } else { "WARN" }
-            $res.Note = ("Custom pagefile cap ({0} MiB) is below recommended {1} MiB for {2} GB RAM! Click 'Set Pagefile System Managed (Admin)'." -f $customMaxMb, $minRecMb, $RamGb)
+            $res.Note = ("Custom pagefile cap ({0} MiB) is below recommended {1} MiB for {2} GB RAM! Click 'Fix Pagefile (Admin)' on the right." -f $customMaxMb, $minRecMb, $RamGb)
             $res.NeedsFix = $true
         } else {
             $res.Status = "PASS"
@@ -1004,7 +1004,7 @@ function Get-WinDevModeStatus {
         Enabled = $enabled
         Status  = if ($enabled) { "OK" } else { "TIP" }
         Value   = if ($enabled) { "Enabled (D3D12 SetBackgroundProcessingMode unlocked)" } else { "Disabled (D3D background threads may contend with CPU)" }
-        Note    = if ($enabled) { "Windows Developer Mode lets ButterCreme disable driver background recompilation threads." } else { "Enable Developer Mode (1-click Admin fix below, or Windows Settings > System > For developers) to stop background shader CPU contention." }
+        Note    = if ($enabled) { "Enabled - lets ButterCreme stop Windows D3D12 background shader threads from contending with CPU. Click 'Disable Dev Mode' to turn off (Admin UAC, no reboot)." } else { "Disabled - Windows D3D background shader threads may steal CPU time. Click 'Enable Dev Mode' to turn on immediately (Admin UAC, no reboot needed)." }
     }
 }
 
@@ -1034,13 +1034,51 @@ function Invoke-EnableWinDevMode {
     return (Invoke-SetWinDevMode -Enable $true)
 }
 
+function Get-HagsStatus {
+    $raw = $null
+    $enabled = $false
+    try {
+        $raw = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" -Name "HwSchMode" -ErrorAction SilentlyContinue).HwSchMode
+        if ($null -ne $raw -and [int]$raw -eq 2) { $enabled = $true }
+    } catch {}
+    return [PSCustomObject]@{
+        Enabled  = $enabled
+        RawValue = $raw
+        Status   = if ($enabled) { "OK" } else { "TIP" }
+        Value    = if ($enabled) { "Enabled (HwSchMode=2)" } else { "Disabled (HwSchMode=" + $(if ($null -ne $raw) { [int]$raw } else { "Default" }) + ")" }
+        Note     = if ($enabled) { "Enables GPU-managed scheduling for DLSS Frame Generation and lower present latency. Click 'Disable HAGS' if you hit driver/overlay stutter (Admin UAC + reboot required)." } else { "Disabled. Enabling HAGS unlocks DLSS Frame Generation and lowers present latency; keeping it off can help some older drivers (Admin UAC + reboot required)." }
+    }
+}
+
+function Invoke-SetHags([bool]$Enable) {
+    $val = if ($Enable) { 2 } else { 1 }
+    $regExe = Join-Path $env:SystemRoot "System32\reg.exe"
+    $argStr = 'add "HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" /v HwSchMode /t REG_DWORD /d ' + $val + ' /f'
+    try {
+        $spArgs = @{
+            FilePath     = $regExe
+            Verb         = "RunAs"
+            ArgumentList = $argStr
+            WindowStyle  = "Hidden"
+            PassThru     = $true
+        }
+        $proc = Start-Process @spArgs
+        if ($proc) {
+            $proc.WaitForExit()
+            $after = Get-HagsStatus
+            return ($proc.ExitCode -eq 0 -and ($after.Enabled -eq $Enable))
+        }
+    } catch {}
+    return $false
+}
+
 function Get-HighPerfGpuStatus {
     $regPath = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
     $targets = @()
     if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $targets += $larpExe }
     if (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $targets += $larpDiagExe }
     if ($targets.Count -eq 0) {
-        return [PSCustomObject]@{ AllSet = $true; Status = "INFO"; Value = "No build installed yet"; Note = "High-Performance GPU preference will be registered automatically for bin\larp.exe & bin\larp-diag.exe." }
+        return [PSCustomObject]@{ AllSet = $true; HasTargets = $false; Status = "INFO"; Value = "No build installed yet"; Note = "High-Performance GPU preference will be registered automatically for bin\larp.exe & bin\larp-diag.exe once downloaded." }
     }
     $missing = @()
     foreach ($t in $targets) {
@@ -1050,10 +1088,11 @@ function Get-HighPerfGpuStatus {
     }
     $ok = ($missing.Count -eq 0)
     return [PSCustomObject]@{
-        AllSet = $ok
-        Status = if ($ok) { "OK" } else { "TIP" }
-        Value  = if ($ok) { "Registered for " + (($targets | ForEach-Object { [System.IO.Path]::GetFileName($_) }) -join " + ") } else { "Not yet set for: " + ($missing -join ", ") }
-        Note   = if ($ok) { "Windows Graphics Settings pins ButterCreme binaries to your dedicated High-Performance GPU." } else { "Click 'Fix High-Perf GPU' (or leave checkbox enabled) to register both larp.exe & larp-diag.exe." }
+        AllSet     = $ok
+        HasTargets = $true
+        Status     = if ($ok) { "OK" } else { "TIP" }
+        Value      = if ($ok) { "Registered for " + (($targets | ForEach-Object { [System.IO.Path]::GetFileName($_) }) -join " + ") } else { "Not yet set for: " + ($missing -join ", ") }
+        Note       = if ($ok) { "Windows Graphics Settings pins ButterCreme binaries to your dedicated High-Performance GPU." } else { "Pins bin\larp.exe & bin\larp-diag.exe to your dedicated High-Performance GPU in Windows Graphics Settings." }
     }
 }
 
@@ -1375,11 +1414,8 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     }
 
     # 5. HAGS, Power Plan, Game Mode
-    $hagsOn = $false
-    try {
-        $hwSch = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" -Name "HwSchMode" -ErrorAction SilentlyContinue).HwSchMode
-        $hagsOn = ($hwSch -eq 2)
-    } catch {}
+    $hags = Get-HagsStatus
+    $hagsOn = [bool]$hags.Enabled
 
     $gameModeOn = $true
     try {
@@ -1440,10 +1476,13 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             Note   = if ($ramState -eq "PASS") { "32 GB+ class memory - ample headroom for shader precompile & world streaming." } elseif ($ramState -eq "WARN") { "16 GB meets minimum; close browsers/apps before launching (32 GB recommended)." } else { "Under 16 GB RAM will likely run out of memory during shader compilation." }
         },
         [PSCustomObject]@{
-            Name   = "Windows Pagefile (Virtual Memory)"
-            Status = $pagefile.Status
-            Value  = $pagefile.Value
-            Note   = $pagefile.Note
+            Name        = "Windows Pagefile (Virtual Memory)"
+            Status      = $pagefile.Status
+            Value       = $pagefile.Value
+            Note        = $pagefile.Note
+            ActionId    = "pagefile"
+            ActionLabel = if ($pagefile.NeedsFix) { "Fix Pagefile (Admin)" } else { "Set Managed (Admin)" }
+            ActionStyle = if ($pagefile.NeedsFix) { "enable" } else { "ok" }
         }
     )
 
@@ -1484,28 +1523,58 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
 
     $perfItems = @(
         [PSCustomObject]@{
-            Name   = "Windows Developer Mode (BG Shaders)"
-            Status = $devMode.Status
-            Value  = $devMode.Value
-            Note   = $devMode.Note
+            Name        = "Windows Developer Mode (BG Shaders)"
+            Status      = $devMode.Status
+            Value       = $devMode.Value
+            Note        = $devMode.Note
+            ActionId    = "devmode"
+            ActionLabel = if ($devMode.Enabled) { "Disable Dev Mode" } else { "Enable Dev Mode" }
+            ActionStyle = if ($devMode.Enabled) { "disable" } else { "enable" }
         },
         [PSCustomObject]@{
-            Name   = "High-Performance GPU Preference"
-            Status = $highPerfGpu.Status
-            Value  = $highPerfGpu.Value
-            Note   = $highPerfGpu.Note
+            Name        = "Hardware GPU Scheduling (HAGS)"
+            Status      = $hags.Status
+            Value       = $hags.Value
+            Note        = $hags.Note
+            ActionId    = "hags"
+            ActionLabel = if ($hags.Enabled) { "Disable HAGS" } else { "Enable HAGS" }
+            ActionStyle = if ($hags.Enabled) { "disable" } else { "enable" }
         },
         [PSCustomObject]@{
-            Name   = "Power Source (AC / Battery)"
-            Status = $batPower.Status
-            Value  = $batPower.Value
-            Note   = $batPower.Note
+            Name        = "High-Performance GPU Preference"
+            Status      = $highPerfGpu.Status
+            Value       = $highPerfGpu.Value
+            Note        = $highPerfGpu.Note
+            ActionId    = if ($highPerfGpu.HasTargets) { "highperf" } else { "" }
+            ActionLabel = if (-not $highPerfGpu.AllSet) { "Fix High-Perf GPU" } else { "Re-apply GPU Pref" }
+            ActionStyle = if (-not $highPerfGpu.AllSet) { "enable" } else { "ok" }
         },
         [PSCustomObject]@{
-            Name   = "HDR & Driver VSync Override"
-            Status = "INFO"
-            Value  = if ($hdrActive) { "Windows HDR detected (enable HDR10 in F10 > Display)" } else { "SDR active (keep driver VSync = Application Controlled)" }
-            Note   = "Forced driver VSync or frame caps can conflict with frame generation pacing; keep Anti-Lag 2 OFF for best stability."
+            Name        = "NVIDIA Shader Heap (0x001ABC0F)"
+            Status      = if (-not $GpuInfo.IsNvidia) { "INFO" } elseif ($GpuInfo.HeapOk) { "OK" } else { "TIP" }
+            Value       = $GpuInfo.HeapLabel
+            Note        = if (-not $GpuInfo.IsNvidia) { "AMD/Intel GPUs do not need the NVIDIA shader heap profile." } elseif ($GpuInfo.HeapOk) { "Configured cleanly - prevents 0x887A0005 Device Removed crashes." } else { "Strongly recommended! Raises NVIDIA shader heap and isolates DXCache to avoid 0x887A0005 crashes." }
+            ActionId    = if ($GpuInfo.IsNvidia) { "nvheap" } else { "" }
+            ActionLabel = if (-not $GpuInfo.HeapOk) { "Fix NVIDIA Heap" } else { "Re-apply Heap Fix" }
+            ActionStyle = if (-not $GpuInfo.HeapOk) { "enable" } else { "ok" }
+        },
+        [PSCustomObject]@{
+            Name        = "GPU Timeout (Windows TDR)"
+            Status      = $tdr.Status
+            Value       = $tdr.Value
+            Note        = $tdr.Note
+            ActionId    = "tdr"
+            ActionLabel = if ($tdr.IsCustom) { "Reset TDR (2s)" } else { "Raise TDR (10s)" }
+            ActionStyle = if ($tdr.IsCustom) { "disable" } else { "enable" }
+        },
+        [PSCustomObject]@{
+            Name        = "Replacement Shaders Integrity"
+            Status      = if (-not $shaderAudit.IsClean) { "TIP" } elseif ($shaderAudit.HasManifest) { "OK" } else { "INFO" }
+            Value       = if (-not $shaderAudit.IsClean) { "$($shaderAudit.ForeignCount) foreign file(s) in bin\shader-replace\" } elseif ($shaderAudit.HasManifest) { "Clean (matches shipped manifest)" } else { "Local / unverified manifest" }
+            Note        = if (-not $shaderAudit.IsClean) { "Foreign or third-party shader pack files detected! Remove them to avoid visual glitches and crashes." } else { "bin\shader-replace\ contains only official ButterCreme replacement shaders." }
+            ActionId    = if (-not $shaderAudit.IsClean) { "foreign_shaders" } else { "" }
+            ActionLabel = "Clean Foreign ($($shaderAudit.ForeignCount))"
+            ActionStyle = "warn"
         },
         [PSCustomObject]@{
             Name   = "Resizable BAR / AMD SAM"
@@ -1520,16 +1589,16 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             Note   = if ($buildNum -ge 26100) { "Unlocks both native D3D12 GPU_UPLOAD ReBAR heaps and kernel IoRing v3 DirectStorage." } elseif ($buildNum -ge 22621) { "Unlocks kernel IoRing v3 DirectStorage (Win11 24H2+ also adds native GPU_UPLOAD)." } else { "Works fine on Win10; Win11 24H2+ unlocks faster IoRing v3 streaming & GPU_UPLOAD." }
         },
         [PSCustomObject]@{
-            Name   = "NVIDIA Shader Heap (0x001ABC0F)"
-            Status = if (-not $GpuInfo.IsNvidia) { "INFO" } elseif ($GpuInfo.HeapOk) { "OK" } else { "TIP" }
-            Value  = $GpuInfo.HeapLabel
-            Note   = if (-not $GpuInfo.IsNvidia) { "AMD/Intel GPUs do not need the NVIDIA shader heap profile." } elseif ($GpuInfo.HeapOk) { "Configured cleanly - prevents 0x887A0005 Device Removed crashes." } else { "Strongly recommended! Click 'Fix NVIDIA Shader Heap' to avoid 0x887A0005 crashes." }
+            Name   = "Power Source (AC / Battery)"
+            Status = $batPower.Status
+            Value  = $batPower.Value
+            Note   = $batPower.Note
         },
         [PSCustomObject]@{
-            Name   = "Hardware GPU Scheduling (HAGS)"
-            Status = if ($hagsOn) { "OK" } else { "TIP" }
-            Value  = if ($hagsOn) { "Enabled" } else { "Disabled" }
-            Note   = if ($hagsOn) { "Ready for DLSS Frame Generation and lower present latency." } else { "Enable in Windows Settings > System > Display > Graphics > Default graphics settings (needed for DLSS Frame Gen)." }
+            Name   = "HDR & Driver VSync Override"
+            Status = "INFO"
+            Value  = if ($hdrActive) { "Windows HDR detected (enable HDR10 in F10 > Display)" } else { "SDR active (keep driver VSync = Application Controlled)" }
+            Note   = "Forced driver VSync or frame caps can conflict with frame generation pacing; keep Anti-Lag 2 OFF for best stability."
         },
         [PSCustomObject]@{
             Name   = "RAM Speed (XMP / EXPO)"
@@ -1550,22 +1619,10 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             Note   = if ($powerSaver) { "Power Saver plan throttles CPU clocks - switch to Balanced or High Performance!" } elseif ($threads -lt 8) { "8+ CPU threads recommended for faster shader precompilation and command recording." } elseif ($hasAvx512) { "Great CPU! AVX-512 accelerates BCPack texture decompression (LARP_BCPACK_FAST)." } else { "Good thread count & power plan for smooth recording and streaming." }
         },
         [PSCustomObject]@{
-            Name   = "GPU Timeout (Windows TDR)"
-            Status = $tdr.Status
-            Value  = $tdr.Value
-            Note   = $tdr.Note
-        },
-        [PSCustomObject]@{
             Name   = "Overlays & Controller Remappers"
             Status = if ($conflicts.HasAny) { "TIP" } else { "OK" }
             Value  = if ($conflicts.HasAny) { (@($conflicts.Overlays + $conflicts.Remappers) -join ", ") } else { "None detected" }
             Note   = if ($conflicts.HasAny) { "Active overlay/remapper process(es) can cause DX12 hook crashes or duplicate controller inputs. Close them if you hit issues." } else { "No conflicting overlays (Afterburner/RTSS/OBS) or remappers (DS4Windows/reWASD) running." }
-        },
-        [PSCustomObject]@{
-            Name   = "Replacement Shaders Integrity"
-            Status = if (-not $shaderAudit.IsClean) { "TIP" } elseif ($shaderAudit.HasManifest) { "OK" } else { "INFO" }
-            Value  = if (-not $shaderAudit.IsClean) { "$($shaderAudit.ForeignCount) foreign file(s) in bin\shader-replace\" } elseif ($shaderAudit.HasManifest) { "Clean (matches shipped manifest)" } else { "Local / unverified manifest" }
-            Note   = if (-not $shaderAudit.IsClean) { "Foreign or third-party shader pack files detected! Use 'Remove Foreign Shaders' below to avoid visual glitches/crashes." } else { "bin\shader-replace\ contains only official ButterCreme replacement shaders." }
         }
     )
 
@@ -1610,6 +1667,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         Conflicts      = $conflicts
         ShaderAudit    = $shaderAudit
         DevMode        = $devMode
+        Hags           = $hags
         HighPerfGpu    = $highPerfGpu
         Battery        = $batPower
     }
@@ -3795,18 +3853,18 @@ $btnNvFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnNvFix.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlOpts.Controls.Add($btnNvFix)
 
-$btnDevModePlay = New-Object System.Windows.Forms.Button
-$btnDevModePlay.UseMnemonic = $false
-$btnDevModePlay.Text = "Dev Mode: OFF (Enable)"
-$btnDevModePlay.Font = $fontSmall
-$btnDevModePlay.Location = New-Object System.Drawing.Point(358, 40)
-$btnDevModePlay.Size = New-Object System.Drawing.Size(170, 26)
-$btnDevModePlay.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnDevModePlay.FlatAppearance.BorderColor = $colBorder
-$btnDevModePlay.BackColor = $colBtnSec
-$btnDevModePlay.ForeColor = $colText
-$btnDevModePlay.Cursor = [System.Windows.Forms.Cursors]::Hand
-$pnlOpts.Controls.Add($btnDevModePlay)
+$btnPerfBoostsPlay = New-Object System.Windows.Forms.Button
+$btnPerfBoostsPlay.UseMnemonic = $false
+$btnPerfBoostsPlay.Text = "Performance Boosts..."
+$btnPerfBoostsPlay.Font = $fontSmall
+$btnPerfBoostsPlay.Location = New-Object System.Drawing.Point(358, 40)
+$btnPerfBoostsPlay.Size = New-Object System.Drawing.Size(170, 26)
+$btnPerfBoostsPlay.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnPerfBoostsPlay.FlatAppearance.BorderColor = $colBorder
+$btnPerfBoostsPlay.BackColor = $colBtnSec
+$btnPerfBoostsPlay.ForeColor = $colText
+$btnPerfBoostsPlay.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlOpts.Controls.Add($btnPerfBoostsPlay)
 
 $btnAdvanced = New-Object System.Windows.Forms.Button
 $btnAdvanced.UseMnemonic = $false
@@ -5125,7 +5183,7 @@ function Update-SystemBar([switch]$Reprobe) {
     Update-SetupReadinessState
 }
 
-function Show-SystemCheckDialog([string]$CaptureTo = "") {
+function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "") {
     $script:gpuInfo = Get-GpuSummary
     $script:sysAudit = Get-SystemAudit $script:gpuInfo $txtGameDir.Text
     Update-SystemBar
@@ -5134,7 +5192,7 @@ function Show-SystemCheckDialog([string]$CaptureTo = "") {
     $sdlg.Text = "System Requirements & Performance Check"
     $sdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $sdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $sdlg.ClientSize = New-Object System.Drawing.Size(760, 700)
+    $sdlg.ClientSize = New-Object System.Drawing.Size(780, 700)
     $sdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $sdlg.MaximizeBox = $false
     $sdlg.MinimizeBox = $false
@@ -5155,276 +5213,265 @@ function Show-SystemCheckDialog([string]$CaptureTo = "") {
 
     $sSub = New-Object System.Windows.Forms.Label
     $sSub.UseMnemonic = $false
-    $sSub.Text = "Checks required hardware (x86-64-v3 AVX2/SSE4.2, 64-bit OS, GPU, RAM) and optional performance boosts (Resizable BAR, HAGS, XMP/EXPO, NVMe, IoRing v3, AVX-512)."
+    $sSub.Text = "Checks required hardware (x86-64-v3 AVX2/SSE4.2, 64-bit OS, GPU, RAM) and optional performance boosts. Use the colored button inside any item to toggle or apply it directly."
     $sSub.Font = $fontSmall
     $sSub.ForeColor = $colMuted
     $sSub.Location = New-Object System.Drawing.Point(20, 40)
-    $sSub.Size = New-Object System.Drawing.Size(720, 36)
+    $sSub.Size = New-Object System.Drawing.Size(740, 36)
     $sdlg.Controls.Add($sSub)
 
     $scroll = New-Object System.Windows.Forms.Panel
     $scroll.Location = New-Object System.Drawing.Point(20, 82)
-    $scroll.Size = New-Object System.Drawing.Size(720, 456)
+    $scroll.Size = New-Object System.Drawing.Size(740, 548)
     $scroll.AutoScroll = $true
     $scroll.BackColor = $colBg
     Set-DoubleBuffered $scroll
     $sdlg.Controls.Add($scroll)
 
-    $populateAudit = {
-        Invoke-LockedRedraw $scroll {
-        $scroll.Controls.Clear()
-        $y = 4
-        $wrapFlags = [System.Windows.Forms.TextFormatFlags]::WordBreak
-        $cardW = 692
-        $txtX = 76
-        $txtW = 604
-        $measureW = 594
+    $script:sysPerfHeaderY = 0
 
-        $h1 = New-Object System.Windows.Forms.Label
-        $h1.UseMnemonic = $false
-        $h1.Text = "REQUIRED HARDWARE & OS"
-        $h1.Font = $fontSecTitle
-        $h1.ForeColor = $colAccent
-        $h1.Location = New-Object System.Drawing.Point(2, $y)
-        $h1.AutoSize = $true
-        $scroll.Controls.Add($h1)
-        $y += 24
-
-        foreach ($item in $script:sysAudit.ReqItems) {
-            $nmTxt = [string]($item.Name + "  -  " + $item.Value)
-            $ntTxt = [string]$item.Note
-            $nmSz = [System.Windows.Forms.TextRenderer]::MeasureText($nmTxt, $fontBtn, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
-            $ntSz = [System.Windows.Forms.TextRenderer]::MeasureText($ntTxt, $fontSmall, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
-            $nmH = [Math]::Max(20, ($nmSz.Height + 4))
-            $ntH = [Math]::Max(18, ($ntSz.Height + 6))
-            $cardH = 8 + $nmH + 4 + $ntH + 8
-
-            $rp = New-Object System.Windows.Forms.Panel
-            $rp.Location = New-Object System.Drawing.Point(2, $y)
-            $rp.Size = New-Object System.Drawing.Size($cardW, $cardH)
-            $rp.BackColor = if ($item.Status -eq "FAIL") { $colErrCard } elseif ($item.Status -eq "WARN") { $colWarnCard } else { $colCard }
-            $rp.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-
-            $badge = New-Object System.Windows.Forms.Label
-            $badge.UseMnemonic = $false
-            $badge.Text = "[" + $item.Status + "]"
-            $badge.Font = $fontCardTag
-            $badge.ForeColor = if ($item.Status -in @("PASS", "OK")) { $colOkFg } elseif ($item.Status -eq "WARN") { $colWarnFg } elseif ($item.Status -eq "INFO") { $colMuted } else { $colErrFg }
-            $badge.Location = New-Object System.Drawing.Point(10, 9)
-            $badge.Size = New-Object System.Drawing.Size(62, 20)
-            $rp.Controls.Add($badge)
-
-            $nm = New-Object System.Windows.Forms.Label
-            $nm.UseMnemonic = $false
-            $nm.UseCompatibleTextRendering = $false
-            $nm.Text = $nmTxt
-            $nm.Font = $fontBtn
-            $nm.ForeColor = $colText
-            $nm.Location = New-Object System.Drawing.Point($txtX, 8)
-            $nm.Size = New-Object System.Drawing.Size($txtW, $nmH)
-            $rp.Controls.Add($nm)
-
-            $nt = New-Object System.Windows.Forms.Label
-            $nt.UseMnemonic = $false
-            $nt.UseCompatibleTextRendering = $false
-            $nt.Text = $ntTxt
-            $nt.Font = $fontSmall
-            $nt.ForeColor = $colMuted
-            $nt.Location = New-Object System.Drawing.Point($txtX, (8 + $nmH + 4))
-            $nt.Size = New-Object System.Drawing.Size($txtW, $ntH)
-            $rp.Controls.Add($nt)
-
-            $scroll.Controls.Add($rp)
-            $y += ($cardH + 8)
+    $invokeCardAction = {
+        param([string]$ActionId)
+        $changed = $false
+        switch ($ActionId) {
+            "pagefile" {
+                $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Set Windows Pagefile on $($env:SystemDrive) to System Managed (requires Admin UAC and a Windows reboot)?`r`n`r`nThis fixes OOM / paging file too small (error 1455) crashes.", "Set Pagefile System Managed", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                    if (Invoke-SetPagefileSystemManaged) {
+                        $changed = $true
+                        [System.Windows.Forms.MessageBox]::Show($sdlg, "Pagefile updated to System Managed. Please reboot Windows for the change to take effect.", "Pagefile Updated", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                    }
+                }
+            }
+            "devmode" {
+                $dmNow = Get-WinDevModeStatus
+                if (Invoke-PromptToggleWinDevMode -OwnerForm $sdlg -CurrentlyEnabled:($dmNow -and $dmNow.Enabled)) {
+                    $changed = $true
+                }
+            }
+            "hags" {
+                $hNow = Get-HagsStatus
+                if (Invoke-PromptToggleHags -OwnerForm $sdlg -CurrentlyEnabled:($hNow -and $hNow.Enabled)) {
+                    $changed = $true
+                }
+            }
+            "highperf" {
+                if (Set-HighPerfGpuBothExes) {
+                    $changed = $true
+                    [System.Windows.Forms.MessageBox]::Show($sdlg, "Registered both bin\larp.exe and bin\larp-diag.exe as High Performance GPU in Windows Graphics Settings.", "High-Perf GPU Registered", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                }
+            }
+            "nvheap" {
+                if (-not (Test-Path -LiteralPath $larpExe -PathType Leaf) -and -not (Test-Path -LiteralPath $larpDiagExe -PathType Leaf)) {
+                    [System.Windows.Forms.MessageBox]::Show($sdlg, "Please download the Normal Game Build in Setup (Step 1) first before running the NVIDIA Shader Heap tool.", "Download Build First", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                } else {
+                    $rec = $script:gpuInfo.RecHeapMb
+                    $msg = "Apply the recommended NVIDIA Driver Shader Heap ($rec MiB) + Isolated Unlimited DXCache?`r`n`r`nYes = Apply Shader Heap ($rec MiB) + DXCache Isolation (recommended)`r`nNo  = Apply Shader Heap ($rec MiB) only`r`nCancel = Abort`r`n`r`nRequires a quick Administrator UAC prompt."
+                    $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, $msg, "Fix NVIDIA Shader Heap & DXCache", [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Question)
+                    if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                        [void](Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache)
+                        $changed = $true
+                    } elseif ($ans -eq [System.Windows.Forms.DialogResult]::No) {
+                        [void](Invoke-NvidiaHeapFix -TargetMb $rec)
+                        $changed = $true
+                    }
+                }
+            }
+            "tdr" {
+                $tdrNow = $script:sysAudit.Tdr
+                if ($tdrNow -and $tdrNow.IsCustom) {
+                    $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Reset TdrDelay and TdrDdiDelay back to Windows defaults (Admin UAC + reboot)?", "Reset GPU TDR Timeout", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                    if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                        if (Invoke-TdrAction -Mode "reset") {
+                            $changed = $true
+                            [System.Windows.Forms.MessageBox]::Show($sdlg, "TDR timeout reset to Windows defaults. Please reboot Windows to apply.", "TDR Reset", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                        }
+                    }
+                } else {
+                    $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Raise Windows GPU timeout (TdrDelay & TdrDdiDelay) to at least 10 seconds?`r`n`r`nRequires Admin UAC and a Windows reboot. Never lowers higher custom values and never modifies TdrLevel.", "Raise GPU TDR Timeout", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                    if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                        if (Invoke-TdrAction -Mode "raise") {
+                            $changed = $true
+                            [System.Windows.Forms.MessageBox]::Show($sdlg, "TDR timeout raised to 10s+. Please reboot Windows to apply.", "TDR Updated", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                        }
+                    }
+                }
+            }
+            "foreign_shaders" {
+                $sa = Test-ShaderReplaceAudit
+                if (-not $sa.IsClean) {
+                    $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Remove $($sa.ForeignCount) unrecognized foreign file(s) from bin\shader-replace\?`r`n`r`nOfficial shipped ButterCreme shaders will not be touched.", "Remove Foreign Shaders", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                    if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                        $removed = 0
+                        foreach ($fp in $sa.ForeignFiles) {
+                            try { Remove-Item -LiteralPath $fp -Force -ErrorAction Stop; $removed++ } catch {}
+                        }
+                        $changed = $true
+                        [System.Windows.Forms.MessageBox]::Show($sdlg, "Removed $removed foreign shader file(s).", "Cleanup Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                    }
+                }
+            }
         }
-
-        $y += 10
-        $h2 = New-Object System.Windows.Forms.Label
-        $h2.UseMnemonic = $false
-        $h2.Text = "PERFORMANCE BOOSTS (NICE TO HAVES - NOT REQUIRED)"
-        $h2.Font = $fontSecTitle
-        $h2.ForeColor = $colAccent
-        $h2.Location = New-Object System.Drawing.Point(2, $y)
-        $h2.AutoSize = $true
-        $scroll.Controls.Add($h2)
-        $y += 24
-
-        foreach ($item in $script:sysAudit.PerfItems) {
-            $nmTxt = [string]($item.Name + "  -  " + $item.Value)
-            $ntTxt = [string]$item.Note
-            $nmSz = [System.Windows.Forms.TextRenderer]::MeasureText($nmTxt, $fontBtn, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
-            $ntSz = [System.Windows.Forms.TextRenderer]::MeasureText($ntTxt, $fontSmall, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
-            $nmH = [Math]::Max(20, ($nmSz.Height + 4))
-            $ntH = [Math]::Max(18, ($ntSz.Height + 6))
-            $cardH = 8 + $nmH + 4 + $ntH + 8
-
-            $pp = New-Object System.Windows.Forms.Panel
-            $pp.Location = New-Object System.Drawing.Point(2, $y)
-            $pp.Size = New-Object System.Drawing.Size($cardW, $cardH)
-            $pp.BackColor = if ($item.Status -eq "TIP") { $colWarnCard } else { $colCard }
-            $pp.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-
-            $badge = New-Object System.Windows.Forms.Label
-            $badge.UseMnemonic = $false
-            $badge.Text = "[" + $item.Status + "]"
-            $badge.Font = $fontCardTag
-            $badge.ForeColor = if ($item.Status -eq "OK") { $colOkFg } elseif ($item.Status -eq "TIP") { $colWarnFg } else { $colMuted }
-            $badge.Location = New-Object System.Drawing.Point(10, 9)
-            $badge.Size = New-Object System.Drawing.Size(62, 20)
-            $pp.Controls.Add($badge)
-
-            $nm = New-Object System.Windows.Forms.Label
-            $nm.UseMnemonic = $false
-            $nm.UseCompatibleTextRendering = $false
-            $nm.Text = $nmTxt
-            $nm.Font = $fontBtn
-            $nm.ForeColor = $colText
-            $nm.Location = New-Object System.Drawing.Point($txtX, 8)
-            $nm.Size = New-Object System.Drawing.Size($txtW, $nmH)
-            $pp.Controls.Add($nm)
-
-            $nt = New-Object System.Windows.Forms.Label
-            $nt.UseMnemonic = $false
-            $nt.UseCompatibleTextRendering = $false
-            $nt.Text = $ntTxt
-            $nt.Font = $fontSmall
-            $nt.ForeColor = if ($item.Status -eq "TIP") { $colWarnFg } else { $colMuted }
-            $nt.Location = New-Object System.Drawing.Point($txtX, (8 + $nmH + 4))
-            $nt.Size = New-Object System.Drawing.Size($txtW, $ntH)
-            $pp.Controls.Add($nt)
-
-            $scroll.Controls.Add($pp)
-            $y += ($cardH + 8)
-        }
+        if ($changed) {
+            $script:gpuInfo = Get-GpuSummary
+            Update-NvidiaBadge
+            Update-SystemBar -Reprobe
+            & $populateAudit
         }
     }
 
-    # Quick-Fix Action Row (Pagefile, TDR, Foreign Shaders)
-    $btnPagefileFix = New-Object System.Windows.Forms.Button
-    $btnPagefileFix.Text = "Set Pagefile System Managed (Admin)"
-    $btnPagefileFix.Font = $fontSmall
-    $btnPagefileFix.Location = New-Object System.Drawing.Point(20, 550)
-    $btnPagefileFix.Size = New-Object System.Drawing.Size(244, 32)
-    $btnPagefileFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnPagefileFix.FlatAppearance.BorderColor = $colBorder
-    $btnPagefileFix.BackColor = $colBtnSec
-    $btnPagefileFix.ForeColor = $colText
-    $btnPagefileFix.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $sdlg.Controls.Add($btnPagefileFix)
+    $colActDisBg = [System.Drawing.Color]::FromArgb(62, 26, 40)
+    $colActOkBg  = [System.Drawing.Color]::FromArgb(20, 46, 36)
+    $colActWrnBg = [System.Drawing.Color]::FromArgb(72, 24, 34)
 
-    $btnTdrRaise = New-Object System.Windows.Forms.Button
-    $btnTdrRaise.Text = "Raise TDR (10s)"
-    $btnTdrRaise.Font = $fontSmall
-    $btnTdrRaise.Location = New-Object System.Drawing.Point(272, 550)
-    $btnTdrRaise.Size = New-Object System.Drawing.Size(124, 32)
-    $btnTdrRaise.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnTdrRaise.FlatAppearance.BorderColor = $colBorder
-    $btnTdrRaise.BackColor = $colBtnSec
-    $btnTdrRaise.ForeColor = $colText
-    $btnTdrRaise.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $sdlg.Controls.Add($btnTdrRaise)
+    $addAuditCard = {
+        param($Item, [int]$YPos, [bool]$IsPerf)
+        $wrapFlags = [System.Windows.Forms.TextFormatFlags]::WordBreak
+        $cardW = 712
+        $txtX = 76
+        $btnW = 154
+        $btnH = 30
+        $hasAct = ($Item.PSObject.Properties['ActionId'] -and -not [string]::IsNullOrWhiteSpace([string]$Item.ActionId))
+        $txtW = if ($hasAct) { 456 } else { 624 }
+        $measureW = $txtW - 10
 
-    $btnTdrReset = New-Object System.Windows.Forms.Button
-    $btnTdrReset.Text = "Reset TDR"
-    $btnTdrReset.Font = $fontSmall
-    $btnTdrReset.Location = New-Object System.Drawing.Point(404, 550)
-    $btnTdrReset.Size = New-Object System.Drawing.Size(98, 32)
-    $btnTdrReset.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnTdrReset.FlatAppearance.BorderColor = $colBorder
-    $btnTdrReset.BackColor = $colBtnSec
-    $btnTdrReset.ForeColor = $colText
-    $btnTdrReset.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $sdlg.Controls.Add($btnTdrReset)
+        $nmTxt = [string]($Item.Name + "  -  " + $Item.Value)
+        $ntTxt = [string]$Item.Note
+        $nmSz = [System.Windows.Forms.TextRenderer]::MeasureText($nmTxt, $fontBtn, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
+        $ntSz = [System.Windows.Forms.TextRenderer]::MeasureText($ntTxt, $fontSmall, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
+        $nmH = [Math]::Max(20, ($nmSz.Height + 4))
+        $ntH = [Math]::Max(18, ($ntSz.Height + 6))
+        $cardH = 8 + $nmH + 4 + $ntH + 8
+        if ($hasAct) { $cardH = [Math]::Max(58, $cardH) }
 
-    $btnRmForeign = New-Object System.Windows.Forms.Button
-    $btnRmForeign.Text = "Remove Foreign Shaders"
-    $btnRmForeign.Font = $fontSmall
-    $btnRmForeign.Location = New-Object System.Drawing.Point(510, 550)
-    $btnRmForeign.Size = New-Object System.Drawing.Size(230, 32)
-    $btnRmForeign.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnRmForeign.FlatAppearance.BorderColor = $colBorder
-    $btnRmForeign.BackColor = $colBtnSec
-    $btnRmForeign.ForeColor = $colText
-    $btnRmForeign.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $sdlg.Controls.Add($btnRmForeign)
-
-    # Quick-Fix Action Row 2 (Windows Dev Mode, High-Perf GPU for both exes)
-    $btnDevModeFix = New-Object System.Windows.Forms.Button
-    $btnDevModeFix.Text = "Enable Dev Mode (Admin)"
-    $btnDevModeFix.Font = $fontSmall
-    $btnDevModeFix.Location = New-Object System.Drawing.Point(20, 590)
-    $btnDevModeFix.Size = New-Object System.Drawing.Size(244, 32)
-    $btnDevModeFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnDevModeFix.FlatAppearance.BorderColor = $colBorder
-    $btnDevModeFix.BackColor = $colBtnSec
-    $btnDevModeFix.ForeColor = $colText
-    $btnDevModeFix.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $sdlg.Controls.Add($btnDevModeFix)
-
-    $btnHighPerfFix = New-Object System.Windows.Forms.Button
-    $btnHighPerfFix.Text = "Fix High-Perf GPU (Both Exes)"
-    $btnHighPerfFix.Font = $fontSmall
-    $btnHighPerfFix.Location = New-Object System.Drawing.Point(272, 590)
-    $btnHighPerfFix.Size = New-Object System.Drawing.Size(230, 32)
-    $btnHighPerfFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnHighPerfFix.FlatAppearance.BorderColor = $colBorder
-    $btnHighPerfFix.BackColor = $colBtnSec
-    $btnHighPerfFix.ForeColor = $colText
-    $btnHighPerfFix.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $sdlg.Controls.Add($btnHighPerfFix)
-
-    $syncToolButtons = {
-        $pf = $script:sysAudit.Pagefile
-        if ($pf -and $pf.NeedsFix) {
-            $btnPagefileFix.BackColor = $colWarnBg
-            $btnPagefileFix.ForeColor = $colWarnFg
-            $btnPagefileFix.FlatAppearance.BorderColor = $colWarnFg
+        $pCard = New-Object System.Windows.Forms.Panel
+        $pCard.Location = New-Object System.Drawing.Point(2, $YPos)
+        $pCard.Size = New-Object System.Drawing.Size($cardW, $cardH)
+        if ($IsPerf) {
+            $pCard.BackColor = if ($Item.Status -eq "TIP") { $colWarnCard } else { $colCard }
         } else {
-            $btnPagefileFix.BackColor = $colBtnSec
-            $btnPagefileFix.ForeColor = $colText
-            $btnPagefileFix.FlatAppearance.BorderColor = $colBorder
+            $pCard.BackColor = if ($Item.Status -eq "FAIL") { $colErrCard } elseif ($Item.Status -eq "WARN") { $colWarnCard } else { $colCard }
         }
-        $sa = $script:sysAudit.ShaderAudit
-        $hasForeign = ($sa -and -not $sa.IsClean)
-        $btnRmForeign.Enabled = $hasForeign
-        if ($hasForeign) {
-            $btnRmForeign.BackColor = $colWarnBg
-            $btnRmForeign.ForeColor = $colWarnFg
-            $btnRmForeign.FlatAppearance.BorderColor = $colWarnFg
-            $btnRmForeign.Text = "Remove Foreign Shaders ($($sa.ForeignCount))"
-        } else {
-            $btnRmForeign.BackColor = $colBtnSec
-            $btnRmForeign.ForeColor = $colMuted
-            $btnRmForeign.FlatAppearance.BorderColor = $colBorder
-            $btnRmForeign.Text = "No Foreign Shaders"
-        }
-        $tdrNow = $script:sysAudit.Tdr
-        $btnTdrReset.Enabled = ($tdrNow -and $tdrNow.IsCustom)
+        $pCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 
-        $dmNow = Get-WinDevModeStatus
-        $btnDevModeFix.Enabled = $true
-        if ($dmNow -and -not $dmNow.Enabled) {
-            $btnDevModeFix.Text = "Enable Dev Mode (Admin)"
-            $btnDevModeFix.BackColor = $colWarnBg
-            $btnDevModeFix.ForeColor = $colWarnFg
-            $btnDevModeFix.FlatAppearance.BorderColor = $colWarnFg
-        } else {
-            $btnDevModeFix.Text = "Disable Dev Mode (ON)"
-            $btnDevModeFix.BackColor = $colBtnSec
-            $btnDevModeFix.ForeColor = $colOkFg
-            $btnDevModeFix.FlatAppearance.BorderColor = $colOkFg
+        $badge = New-Object System.Windows.Forms.Label
+        $badge.UseMnemonic = $false
+        $badge.Text = "[" + $Item.Status + "]"
+        $badge.Font = $fontCardTag
+        $badge.ForeColor = if ($Item.Status -in @("PASS", "OK")) { $colOkFg } elseif ($Item.Status -in @("WARN", "TIP")) { $colWarnFg } elseif ($Item.Status -eq "INFO") { $colMuted } else { $colErrFg }
+        $badge.Location = New-Object System.Drawing.Point(10, 9)
+        $badge.Size = New-Object System.Drawing.Size(62, 20)
+        $pCard.Controls.Add($badge)
+
+        $nm = New-Object System.Windows.Forms.Label
+        $nm.UseMnemonic = $false
+        $nm.UseCompatibleTextRendering = $false
+        $nm.Text = $nmTxt
+        $nm.Font = $fontBtn
+        $nm.ForeColor = $colText
+        $nm.Location = New-Object System.Drawing.Point($txtX, 8)
+        $nm.Size = New-Object System.Drawing.Size($txtW, $nmH)
+        $pCard.Controls.Add($nm)
+
+        $nt = New-Object System.Windows.Forms.Label
+        $nt.UseMnemonic = $false
+        $nt.UseCompatibleTextRendering = $false
+        $nt.Text = $ntTxt
+        $nt.Font = $fontSmall
+        $nt.ForeColor = if ($IsPerf -and $Item.Status -eq "TIP") { $colWarnFg } else { $colMuted }
+        $nt.Location = New-Object System.Drawing.Point($txtX, (8 + $nmH + 4))
+        $nt.Size = New-Object System.Drawing.Size($txtW, $ntH)
+        $pCard.Controls.Add($nt)
+
+        if ($hasAct) {
+            $actBtn = New-Object System.Windows.Forms.Button
+            $actBtn.UseMnemonic = $false
+            $actBtn.Text = [string]$Item.ActionLabel
+            $actBtn.Font = $fontCardTag
+            $actBtn.Tag = [string]$Item.ActionId
+            $actBtn.Location = New-Object System.Drawing.Point(($cardW - $btnW - 12), ([Math]::Max(10, [int][Math]::Floor(($cardH - $btnH) / 2))))
+            $actBtn.Size = New-Object System.Drawing.Size($btnW, $btnH)
+            $actBtn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+            $actBtn.Cursor = [System.Windows.Forms.Cursors]::Hand
+            $aStyle = if ($Item.PSObject.Properties['ActionStyle']) { [string]$Item.ActionStyle } else { "enable" }
+            switch ($aStyle) {
+                "enable" {
+                    $actBtn.BackColor = $colLaunch
+                    $actBtn.ForeColor = $colAccentFg
+                    $actBtn.FlatAppearance.BorderSize = 0
+                }
+                "disable" {
+                    $actBtn.BackColor = $colActDisBg
+                    $actBtn.ForeColor = $colText
+                    $actBtn.FlatAppearance.BorderColor = $colAccent2
+                }
+                "ok" {
+                    $actBtn.BackColor = $colActOkBg
+                    $actBtn.ForeColor = $colOkFg
+                    $actBtn.FlatAppearance.BorderColor = $colOkFg
+                }
+                "warn" {
+                    $actBtn.BackColor = $colActWrnBg
+                    $actBtn.ForeColor = $colErrFg
+                    $actBtn.FlatAppearance.BorderColor = $colErrFg
+                }
+                default {
+                    $actBtn.BackColor = $colBtnBlue
+                    $actBtn.ForeColor = $colText
+                    $actBtn.FlatAppearance.BorderColor = $colAccent
+                }
+            }
+            $actBtn.Add_Click({
+                param($s, $e)
+                & $invokeCardAction ([string]$s.Tag)
+            })
+            $pCard.Controls.Add($actBtn)
         }
-        $hpNow = Get-HighPerfGpuStatus
-        if ($hpNow -and -not $hpNow.AllSet) {
-            $btnHighPerfFix.Text = "Fix High-Perf GPU (Both Exes)"
-            $btnHighPerfFix.BackColor = $colWarnBg
-            $btnHighPerfFix.ForeColor = $colWarnFg
-            $btnHighPerfFix.FlatAppearance.BorderColor = $colWarnFg
-        } else {
-            $btnHighPerfFix.Text = "High-Perf GPU: Both Exes OK"
-            $btnHighPerfFix.BackColor = $colBtnSec
-            $btnHighPerfFix.ForeColor = $colOkFg
-            $btnHighPerfFix.FlatAppearance.BorderColor = $colBorder
+
+        $scroll.Controls.Add($pCard)
+        return ($YPos + $cardH + 8)
+    }
+
+    $populateAudit = {
+        $savedScrollY = 0
+        try { $savedScrollY = -[int]$scroll.AutoScrollPosition.Y } catch {}
+        Invoke-LockedRedraw $scroll {
+            $scroll.AutoScrollPosition = New-Object System.Drawing.Point(0, 0)
+            $scroll.Controls.Clear()
+            $y = 4
+
+            $h1 = New-Object System.Windows.Forms.Label
+            $h1.UseMnemonic = $false
+            $h1.Text = "REQUIRED HARDWARE & OS"
+            $h1.Font = $fontSecTitle
+            $h1.ForeColor = $colAccent
+            $h1.Location = New-Object System.Drawing.Point(2, $y)
+            $h1.AutoSize = $true
+            $scroll.Controls.Add($h1)
+            $y += 24
+
+            foreach ($item in $script:sysAudit.ReqItems) {
+                $y = & $addAuditCard $item $y $false
+            }
+
+            $y += 10
+            $script:sysPerfHeaderY = [Math]::Max(0, ($y - 6))
+            $h2 = New-Object System.Windows.Forms.Label
+            $h2.UseMnemonic = $false
+            $h2.Text = "PERFORMANCE BOOSTS & 1-CLICK TOGGLES (NOT REQUIRED)"
+            $h2.Font = $fontSecTitle
+            $h2.ForeColor = $colAccent
+            $h2.Location = New-Object System.Drawing.Point(2, $y)
+            $h2.AutoSize = $true
+            $scroll.Controls.Add($h2)
+            $y += 24
+
+            foreach ($item in $script:sysAudit.PerfItems) {
+                $y = & $addAuditCard $item $y $true
+            }
+        }
+        if ($savedScrollY -gt 0) {
+            try { $scroll.AutoScrollPosition = New-Object System.Drawing.Point(0, $savedScrollY) } catch {}
         }
     }
 
@@ -5455,7 +5502,7 @@ function Show-SystemCheckDialog([string]$CaptureTo = "") {
     $btnSysClose = New-Object System.Windows.Forms.Button
     $btnSysClose.Text = "Close"
     $btnSysClose.Font = $fontBtn
-    $btnSysClose.Location = New-Object System.Drawing.Point(630, 644)
+    $btnSysClose.Location = New-Object System.Drawing.Point(650, 644)
     $btnSysClose.Size = New-Object System.Drawing.Size(110, 34)
     $btnSysClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnSysClose.FlatAppearance.BorderColor = $colBorder
@@ -5464,80 +5511,11 @@ function Show-SystemCheckDialog([string]$CaptureTo = "") {
     $btnSysClose.Cursor = [System.Windows.Forms.Cursors]::Hand
     $sdlg.Controls.Add($btnSysClose)
 
-    $btnPagefileFix.Add_Click({
-        $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Set Windows Pagefile on $($env:SystemDrive) to System Managed (requires Admin UAC and a Windows reboot)?`r`n`r`nThis fixes OOM / paging file too small (error 1455) crashes.", "Set Pagefile System Managed", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
-        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
-            if (Invoke-SetPagefileSystemManaged) {
-                Update-SystemBar -Reprobe
-                & $populateAudit
-                & $syncToolButtons
-                [System.Windows.Forms.MessageBox]::Show($sdlg, "Pagefile updated to System Managed. Please reboot Windows for the change to take effect.", "Pagefile Updated", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
-            }
-        }
-    })
-
-    $btnTdrRaise.Add_Click({
-        $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Raise Windows GPU timeout (TdrDelay & TdrDdiDelay) to at least 10 seconds?`r`n`r`nRequires Admin UAC and a Windows reboot. Never lowers higher custom values and never modifies TdrLevel.", "Raise GPU TDR Timeout", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
-        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
-            if (Invoke-TdrAction -Mode "raise") {
-                Update-SystemBar -Reprobe
-                & $populateAudit
-                & $syncToolButtons
-                [System.Windows.Forms.MessageBox]::Show($sdlg, "TDR timeout raised to 10s+. Please reboot Windows to apply.", "TDR Updated", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
-            }
-        }
-    })
-
-    $btnTdrReset.Add_Click({
-        $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Reset TdrDelay and TdrDdiDelay back to Windows defaults (Admin UAC + reboot)?", "Reset GPU TDR Timeout", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
-        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
-            if (Invoke-TdrAction -Mode "reset") {
-                Update-SystemBar -Reprobe
-                & $populateAudit
-                & $syncToolButtons
-            }
-        }
-    })
-
-    $btnRmForeign.Add_Click({
-        $sa = Test-ShaderReplaceAudit
-        if ($sa.IsClean) { return }
-        $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Remove $($sa.ForeignCount) unrecognized foreign file(s) from bin\shader-replace\?`r`n`r`nOfficial shipped ButterCreme shaders will not be touched.", "Remove Foreign Shaders", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
-        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
-            $removed = 0
-            foreach ($fp in $sa.ForeignFiles) {
-                try { Remove-Item -LiteralPath $fp -Force -ErrorAction Stop; $removed++ } catch {}
-            }
-            Update-SystemBar -Reprobe
-            & $populateAudit
-            & $syncToolButtons
-            [System.Windows.Forms.MessageBox]::Show($sdlg, "Removed $removed foreign shader file(s).", "Cleanup Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
-        }
-    })
-
-    $btnDevModeFix.Add_Click({
-        $dmNow = Get-WinDevModeStatus
-        if (Invoke-PromptToggleWinDevMode -OwnerForm $sdlg -CurrentlyEnabled:($dmNow -and $dmNow.Enabled)) {
-            & $populateAudit
-            & $syncToolButtons
-        }
-    })
-
-    $btnHighPerfFix.Add_Click({
-        if (Set-HighPerfGpuBothExes) {
-            Update-SystemBar -Reprobe
-            & $populateAudit
-            & $syncToolButtons
-            [System.Windows.Forms.MessageBox]::Show($sdlg, "Registered both bin\larp.exe and bin\larp-diag.exe as High Performance GPU in Windows Graphics Settings.", "High-Perf GPU Registered", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
-        }
-    })
-
     $btnSysRefresh.Add_Click({
         $script:gpuInfo = Get-GpuSummary
         Update-NvidiaBadge
         Update-SystemBar -Reprobe
         & $populateAudit
-        & $syncToolButtons
     })
 
     $btnSysCopy.Add_Click({
@@ -5556,7 +5534,13 @@ function Show-SystemCheckDialog([string]$CaptureTo = "") {
     $btnSysClose.Add_Click({ $sdlg.Close() })
 
     & $populateAudit
-    & $syncToolButtons
+    if ($FocusBoosts -and [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $sdlg.Add_Shown({
+            if ($script:sysPerfHeaderY -gt 0) {
+                $scroll.AutoScrollPosition = New-Object System.Drawing.Point(0, $script:sysPerfHeaderY)
+            }
+        })
+    }
     if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
         $sdlg.Add_Shown({
             [System.Windows.Forms.Application]::DoEvents()
@@ -5566,7 +5550,8 @@ function Show-SystemCheckDialog([string]$CaptureTo = "") {
             $sbmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
             $sbmp.Dispose()
 
-            $scroll.AutoScrollPosition = New-Object System.Drawing.Point(0, 390)
+            $scrollY = if ($script:sysPerfHeaderY -gt 0) { $script:sysPerfHeaderY } else { 390 }
+            $scroll.AutoScrollPosition = New-Object System.Drawing.Point(0, $scrollY)
             [System.Windows.Forms.Application]::DoEvents()
             Start-Sleep -Milliseconds 80
             $sbmp2 = New-Object System.Drawing.Bitmap($sdlg.Width, $sdlg.Height)
@@ -5581,18 +5566,44 @@ function Show-SystemCheckDialog([string]$CaptureTo = "") {
 }
 
 function Update-DevModeButtons {
-    if (-not $btnDevModePlay) { return }
-    $dm = Get-WinDevModeStatus
-    if ($dm -and $dm.Enabled) {
-        $btnDevModePlay.Text = "Dev Mode: ON (Disable)"
-        $btnDevModePlay.BackColor = $colBtnSec
-        $btnDevModePlay.ForeColor = $colOkFg
-        $btnDevModePlay.FlatAppearance.BorderColor = $colOkFg
+    if (-not $btnPerfBoostsPlay) { return }
+    $tipCount = if ($script:sysAudit -and $script:sysAudit.PerfTips) { @($script:sysAudit.PerfTips).Count } else { 0 }
+    if ($tipCount -gt 0) {
+        $btnPerfBoostsPlay.Text = "Performance Boosts ($tipCount)"
+        $btnPerfBoostsPlay.BackColor = $colWarnBg
+        $btnPerfBoostsPlay.ForeColor = $colWarnFg
+        $btnPerfBoostsPlay.FlatAppearance.BorderColor = $colWarnFg
     } else {
-        $btnDevModePlay.Text = "Dev Mode: OFF (Enable)"
-        $btnDevModePlay.BackColor = $colWarnBg
-        $btnDevModePlay.ForeColor = $colWarnFg
-        $btnDevModePlay.FlatAppearance.BorderColor = $colWarnFg
+        $btnPerfBoostsPlay.Text = "Performance Boosts [OK]"
+        $btnPerfBoostsPlay.BackColor = $colBtnSec
+        $btnPerfBoostsPlay.ForeColor = $colOkFg
+        $btnPerfBoostsPlay.FlatAppearance.BorderColor = $colOkFg
+    }
+}
+
+function Invoke-PromptToggleHags {
+    param(
+        [System.Windows.Forms.IWin32Window]$OwnerForm = $form,
+        [bool]$CurrentlyEnabled = $false
+    )
+    $wantEnable = (-not $CurrentlyEnabled)
+    $title = if ($wantEnable) { "Enable Hardware GPU Scheduling (HAGS)" } else { "Disable Hardware GPU Scheduling (HAGS)" }
+    $msg = if ($wantEnable) {
+        "Enable Windows Hardware-Accelerated GPU Scheduling (HAGS, HwSchMode=2)?`r`n`r`nUnlocks DLSS Frame Generation and lets the GPU manage its own command scheduling for lower present latency.`r`n`r`nRequires Admin UAC and a Windows reboot to take effect. You can toggle it back off anytime from this same button."
+    } else {
+        "Disable Windows Hardware-Accelerated GPU Scheduling (HAGS, HwSchMode=1)?`r`n`r`nTurns HAGS OFF (can help troubleshoot driver/overlay stutters on some systems; note DLSS Frame Generation requires HAGS ON).`r`n`r`nRequires Admin UAC and a Windows reboot to take effect. You can re-enable it anytime from this same button."
+    }
+    $ans = [System.Windows.Forms.MessageBox]::Show($OwnerForm, $msg, $title, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return $false }
+
+    if (Invoke-SetHags -Enable $wantEnable) {
+        Update-SystemBar -Reprobe
+        $doneText = if ($wantEnable) { "Hardware GPU Scheduling (HAGS) is now set to ENABLED (HwSchMode=2).`r`n`r`nPlease reboot Windows for the change to take effect." } else { "Hardware GPU Scheduling (HAGS) is now set to DISABLED (HwSchMode=1).`r`n`r`nPlease reboot Windows for the change to take effect." }
+        [System.Windows.Forms.MessageBox]::Show($OwnerForm, $doneText, $title, [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        return $true
+    } else {
+        [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Hardware GPU Scheduling (HAGS) was not changed (UAC cancelled or permission denied).", $title, [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        return $false
     }
 }
 
@@ -9611,9 +9622,8 @@ $onNvFixClick = {
 }
 $btnNvFix.Add_Click($onNvFixClick)
 $btnSysNvQuick.Add_Click($onNvFixClick)
-$btnDevModePlay.Add_Click({
-    $dmNow = Get-WinDevModeStatus
-    [void](Invoke-PromptToggleWinDevMode -OwnerForm $form -CurrentlyEnabled:($dmNow -and $dmNow.Enabled))
+$btnPerfBoostsPlay.Add_Click({
+    Show-SystemCheckDialog -FocusBoosts
 })
 
 function Test-ButterCremeDesktopShortcutExists {
