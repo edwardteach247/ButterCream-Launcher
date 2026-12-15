@@ -34,7 +34,7 @@ $versionFile = Join-Path $binDir "version.txt"
 
 function Load-LauncherConfig {
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.6.0"
+        launcherVersion     = "2.6.1"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -9503,28 +9503,81 @@ function New-ButterCremeDesktopShortcut {
     } else {
         "%SystemRoot%\System32\shell32.dll,137"
     }
+    $conhostExe = Join-Path $env:SystemRoot "System32\conhost.exe"
+    $useConhost = Test-Path -LiteralPath $conhostExe -PathType Leaf
+    $launcherPs1 = Join-Path $binDir "launcher.ps1"
     $wsh = New-Object -ComObject WScript.Shell
     if ($Mode -eq "direct") {
         $lnkPath = Join-Path $desktop "Play ButterCreme ($($script:selectedPreset)).lnk"
         $sc = $wsh.CreateShortcut($lnkPath)
-        $sc.TargetPath = "powershell.exe"
-        $sc.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$(Join-Path $binDir 'launcher.ps1')`" -Preset $($script:selectedPreset) -PipelineMode $($script:selectedPipelineMode)"
+        if ($useConhost) {
+            $sc.TargetPath = $conhostExe
+            $sc.Arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$launcherPs1`" -Preset $($script:selectedPreset) -PipelineMode $($script:selectedPipelineMode)"
+            $sc.WindowStyle = 1
+        } else {
+            $sc.TargetPath = "powershell.exe"
+            $sc.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$launcherPs1`" -Preset $($script:selectedPreset) -PipelineMode $($script:selectedPipelineMode)"
+            $sc.WindowStyle = 7
+        }
         $sc.WorkingDirectory = $rootDir
-        $sc.WindowStyle = 7
         $sc.IconLocation = $iconLoc
         $sc.Description = "ButterCreme Direct Play ($($script:selectedPreset))"
         $sc.Save()
     } else {
         $lnkPath = Join-Path $desktop "ButterCreme Launcher.lnk"
         $sc = $wsh.CreateShortcut($lnkPath)
-        $sc.TargetPath = Join-Path $binDir "launcher.bat"
+        if ($useConhost) {
+            $sc.TargetPath = $conhostExe
+            $sc.Arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$launcherPs1`""
+            $sc.WindowStyle = 1
+        } else {
+            $sc.TargetPath = Join-Path $binDir "launcher.bat"
+            $sc.WindowStyle = 7
+        }
         $sc.WorkingDirectory = $rootDir
-        $sc.WindowStyle = 7
         $sc.IconLocation = $iconLoc
         $sc.Description = "ButterCreme Launcher"
         $sc.Save()
     }
     return $lnkPath
+}
+
+function Update-OwnedDesktopShortcuts {
+    try {
+        $conhostExe = Join-Path $env:SystemRoot "System32\conhost.exe"
+        if (-not (Test-Path -LiteralPath $conhostExe -PathType Leaf)) { return }
+        $desktop = [Environment]::GetFolderPath("Desktop")
+        if ([string]::IsNullOrWhiteSpace($desktop) -or -not (Test-Path -LiteralPath $desktop -PathType Container)) { return }
+        $normRoot = $rootDir.TrimEnd('\', '/')
+        $launcherPs1 = Join-Path $binDir "launcher.ps1"
+        $icoPath = Ensure-ButterCremeIconFile
+        $iconLoc = if (-not [string]::IsNullOrWhiteSpace($icoPath) -and (Test-Path -LiteralPath $icoPath -PathType Leaf)) { "$icoPath,0" } else { "" }
+        $wsh = New-Object -ComObject WScript.Shell
+        $cands = @(Get-ChildItem -LiteralPath $desktop -Filter "*ButterCreme*.lnk" -File -ErrorAction SilentlyContinue)
+        foreach ($f in $cands) {
+            try {
+                $sc = $wsh.CreateShortcut($f.FullName)
+                $wd = if ($sc.WorkingDirectory) { $sc.WorkingDirectory.Trim().TrimEnd('\', '/') } else { "" }
+                if (-not $wd.Equals($normRoot, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                $tp = if ($sc.TargetPath) { $sc.TargetPath.Trim() } else { "" }
+                if ($tp -match '(?i)conhost\.exe$') { continue }
+                if ($tp -match '(?i)(launcher\.bat|ButterCreme.*Launcher\.bat)$') {
+                    $sc.TargetPath = $conhostExe
+                    $sc.Arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$launcherPs1`""
+                    $sc.WindowStyle = 1
+                    if ($iconLoc) { $sc.IconLocation = $iconLoc }
+                    $sc.Save()
+                } elseif ($tp -match '(?i)powershell\.exe$' -and $sc.Arguments -match '(?i)launcher\.ps1') {
+                    $cleanArgs = ($sc.Arguments -replace '(?i)-WindowStyle\s+Hidden\s*', '').Trim()
+                    $sc.TargetPath = $conhostExe
+                    $sc.Arguments = "--headless powershell.exe $cleanArgs"
+                    $sc.WindowStyle = 1
+                    if ($iconLoc) { $sc.IconLocation = $iconLoc }
+                    $sc.Save()
+                }
+            } catch {}
+        }
+    } catch {}
 }
 
 $btnDesktop.Add_Click({
@@ -9799,6 +9852,9 @@ Select-LauncherTab $initialTab
 Start-SystemAuditAsync
 Start-LauncherUpdateCheckAsync
 Start-GameUpdateCheckAsync
+if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir)) {
+    Update-OwnedDesktopShortcuts
+}
 $form.Add_Shown({
     if ($script:activeTab -eq "setup") {
         if (-not $initBuild.HasNormal) {
