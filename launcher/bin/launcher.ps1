@@ -34,7 +34,7 @@ $versionFile = Join-Path $binDir "version.txt"
 
 function Load-LauncherConfig {
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.6.1"
+        launcherVersion     = "2.7.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -1004,18 +1004,30 @@ function Get-WinDevModeStatus {
     }
 }
 
-function Invoke-EnableWinDevMode {
-    $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
-    if ($toolExe) {
-        $psCmd = "& `"$toolExe`" windows-dev-mode; Write-Host ''; Start-Sleep -Milliseconds 1200"
-    } else {
-        $psCmd = "`$p = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'; if (-not (Test-Path `$p)) { New-Item -Path `$p -Force | Out-Null }; Set-ItemProperty -LiteralPath `$p -Name 'AllowDevelopmentWithoutDevLicense' -Type DWord -Value 1; Write-Host 'Windows Developer Mode enabled. Undo anytime in Windows Settings > System > For developers.' -ForegroundColor Green; Start-Sleep -Milliseconds 1200"
-    }
+function Invoke-SetWinDevMode([bool]$Enable) {
+    $val = if ($Enable) { 1 } else { 0 }
+    $regExe = Join-Path $env:SystemRoot "System32\reg.exe"
+    $argStr = 'add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d ' + $val + ' /f'
     try {
-        $proc = Invoke-VerifiedAdminRun -TargetFilePath $(if ($toolExe) { $toolExe } else { "" }) -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$psCmd`"" -Wait
-        if ($proc) { return ($proc.ExitCode -eq 0) }
+        $spArgs = @{
+            FilePath     = $regExe
+            Verb         = "RunAs"
+            ArgumentList = $argStr
+            WindowStyle  = "Hidden"
+            PassThru     = $true
+        }
+        $proc = Start-Process @spArgs
+        if ($proc) {
+            $proc.WaitForExit()
+            $after = Get-WinDevModeStatus
+            return ($proc.ExitCode -eq 0 -and ($after.Enabled -eq $Enable))
+        }
     } catch {}
     return $false
+}
+
+function Invoke-EnableWinDevMode {
+    return (Invoke-SetWinDevMode -Enable $true)
 }
 
 function Get-HighPerfGpuStatus {
@@ -3766,25 +3778,38 @@ $lblNvStatus = New-Object System.Windows.Forms.Label
 $lblNvStatus.UseMnemonic = $false
 $lblNvStatus.AutoEllipsis = $true
 $lblNvStatus.Location = New-Object System.Drawing.Point(14, 44)
-$lblNvStatus.Size = New-Object System.Drawing.Size(296, 20)
+$lblNvStatus.Size = New-Object System.Drawing.Size(212, 20)
 $lblNvStatus.Font = $fontSmall
 $pnlOpts.Controls.Add($lblNvStatus)
 
 $btnNvFix = New-Object System.Windows.Forms.Button
 $btnNvFix.Text = "Fix NVIDIA Heap"
 $btnNvFix.Font = $fontSmall
-$btnNvFix.Location = New-Object System.Drawing.Point(316, 40)
-$btnNvFix.Size = New-Object System.Drawing.Size(134, 26)
+$btnNvFix.Location = New-Object System.Drawing.Point(232, 40)
+$btnNvFix.Size = New-Object System.Drawing.Size(120, 26)
 $btnNvFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnNvFix.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlOpts.Controls.Add($btnNvFix)
+
+$btnDevModePlay = New-Object System.Windows.Forms.Button
+$btnDevModePlay.UseMnemonic = $false
+$btnDevModePlay.Text = "Dev Mode: OFF (Enable)"
+$btnDevModePlay.Font = $fontSmall
+$btnDevModePlay.Location = New-Object System.Drawing.Point(358, 40)
+$btnDevModePlay.Size = New-Object System.Drawing.Size(170, 26)
+$btnDevModePlay.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnDevModePlay.FlatAppearance.BorderColor = $colBorder
+$btnDevModePlay.BackColor = $colBtnSec
+$btnDevModePlay.ForeColor = $colText
+$btnDevModePlay.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlOpts.Controls.Add($btnDevModePlay)
 
 $btnAdvanced = New-Object System.Windows.Forms.Button
 $btnAdvanced.UseMnemonic = $false
 $btnAdvanced.Text = "Edit In-Game Settings ->"
 $btnAdvanced.Font = $fontSmall
-$btnAdvanced.Location = New-Object System.Drawing.Point(512, 40)
-$btnAdvanced.Size = New-Object System.Drawing.Size(184, 26)
+$btnAdvanced.Location = New-Object System.Drawing.Point(534, 40)
+$btnAdvanced.Size = New-Object System.Drawing.Size(176, 26)
 $btnAdvanced.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvanced.FlatAppearance.BorderColor = $colAccent
 $btnAdvanced.BackColor = $colBtnBlue
@@ -3795,8 +3820,8 @@ $pnlOpts.Controls.Add($btnAdvanced)
 $btnDesktop = New-Object System.Windows.Forms.Button
 $btnDesktop.Text = "Desktop Shortcut"
 $btnDesktop.Font = $fontSmall
-$btnDesktop.Location = New-Object System.Drawing.Point(704, 40)
-$btnDesktop.Size = New-Object System.Drawing.Size(142, 26)
+$btnDesktop.Location = New-Object System.Drawing.Point(716, 40)
+$btnDesktop.Size = New-Object System.Drawing.Size(136, 26)
 $btnDesktop.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnDesktop.FlatAppearance.BorderColor = $colBorder
 $btnDesktop.BackColor = $colBtnSec
@@ -3807,8 +3832,8 @@ $pnlOpts.Controls.Add($btnDesktop)
 $btnOpenRoot = New-Object System.Windows.Forms.Button
 $btnOpenRoot.Text = "Open Folder"
 $btnOpenRoot.Font = $fontSmall
-$btnOpenRoot.Location = New-Object System.Drawing.Point(854, 40)
-$btnOpenRoot.Size = New-Object System.Drawing.Size(132, 26)
+$btnOpenRoot.Location = New-Object System.Drawing.Point(858, 40)
+$btnOpenRoot.Size = New-Object System.Drawing.Size(128, 26)
 $btnOpenRoot.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnOpenRoot.FlatAppearance.BorderColor = $colBorder
 $btnOpenRoot.BackColor = $colBtnSec
@@ -5070,6 +5095,7 @@ function Update-SystemBar([switch]$Reprobe) {
         $btnSysCheck.FlatAppearance.BorderColor = $colBorder
     }
     Update-InlineSystemList
+    if (Get-Command Update-DevModeButtons -ErrorAction SilentlyContinue) { Update-DevModeButtons }
     if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
     Update-SetupReadinessState
 }
@@ -5326,18 +5352,17 @@ function Show-SystemCheckDialog {
         $btnTdrReset.Enabled = ($tdrNow -and $tdrNow.IsCustom)
 
         $dmNow = Get-WinDevModeStatus
+        $btnDevModeFix.Enabled = $true
         if ($dmNow -and -not $dmNow.Enabled) {
             $btnDevModeFix.Text = "Enable Dev Mode (Admin)"
-            $btnDevModeFix.Enabled = $true
             $btnDevModeFix.BackColor = $colWarnBg
             $btnDevModeFix.ForeColor = $colWarnFg
             $btnDevModeFix.FlatAppearance.BorderColor = $colWarnFg
         } else {
-            $btnDevModeFix.Text = "Windows Dev Mode: ON"
-            $btnDevModeFix.Enabled = $false
+            $btnDevModeFix.Text = "Disable Dev Mode (ON)"
             $btnDevModeFix.BackColor = $colBtnSec
             $btnDevModeFix.ForeColor = $colOkFg
-            $btnDevModeFix.FlatAppearance.BorderColor = $colBorder
+            $btnDevModeFix.FlatAppearance.BorderColor = $colOkFg
         }
         $hpNow = Get-HighPerfGpuStatus
         if ($hpNow -and -not $hpNow.AllSet) {
@@ -5441,14 +5466,10 @@ function Show-SystemCheckDialog {
     })
 
     $btnDevModeFix.Add_Click({
-        $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Enable Windows Developer Mode (requires Admin UAC)?`r`n`r`nRequired for D3D12 stable GPU clocks and shader debug/dev features.", "Enable Windows Developer Mode", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
-        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
-            if (Invoke-EnableWinDevMode) {
-                Update-SystemBar -Reprobe
-                & $populateAudit
-                & $syncToolButtons
-                [System.Windows.Forms.MessageBox]::Show($sdlg, "Windows Developer Mode enabled!", "Dev Mode Enabled", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
-            }
+        $dmNow = Get-WinDevModeStatus
+        if (Invoke-PromptToggleWinDevMode -OwnerForm $sdlg -CurrentlyEnabled:($dmNow -and $dmNow.Enabled)) {
+            & $populateAudit
+            & $syncToolButtons
         }
     })
 
@@ -5488,6 +5509,50 @@ function Show-SystemCheckDialog {
     & $syncToolButtons
     [void]$sdlg.ShowDialog($form)
     $sdlg.Dispose()
+}
+
+function Update-DevModeButtons {
+    if (-not $btnDevModePlay) { return }
+    $dm = Get-WinDevModeStatus
+    if ($dm -and $dm.Enabled) {
+        $btnDevModePlay.Text = "Dev Mode: ON (Disable)"
+        $btnDevModePlay.BackColor = $colBtnSec
+        $btnDevModePlay.ForeColor = $colOkFg
+        $btnDevModePlay.FlatAppearance.BorderColor = $colOkFg
+    } else {
+        $btnDevModePlay.Text = "Dev Mode: OFF (Enable)"
+        $btnDevModePlay.BackColor = $colWarnBg
+        $btnDevModePlay.ForeColor = $colWarnFg
+        $btnDevModePlay.FlatAppearance.BorderColor = $colWarnFg
+    }
+}
+
+function Invoke-PromptToggleWinDevMode {
+    param(
+        [System.Windows.Forms.IWin32Window]$OwnerForm = $form,
+        [bool]$CurrentlyEnabled = $false
+    )
+    $wantEnable = (-not $CurrentlyEnabled)
+    $title = if ($wantEnable) { "Enable Windows Developer Mode" } else { "Disable Windows Developer Mode" }
+    $msg = if ($wantEnable) {
+        "Enable Windows Developer Mode (requires Admin UAC)?`r`n`r`nLets ButterCreme turn off Windows' D3D12 background shader recompilation threads so they stop stealing CPU time during gameplay.`r`n`r`nTakes effect immediately (no reboot needed) and can be turned back off anytime with this same button."
+    } else {
+        "Disable Windows Developer Mode (requires Admin UAC)?`r`n`r`nTurns Windows Developer Mode back OFF immediately (no reboot needed). You can re-enable it anytime with this same button."
+    }
+    $ans = [System.Windows.Forms.MessageBox]::Show($OwnerForm, $msg, $title, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return $false }
+
+    if (Invoke-SetWinDevMode -Enable $wantEnable) {
+        Update-DevModeButtons
+        Update-SystemBar -Reprobe
+        $doneText = if ($wantEnable) { "Windows Developer Mode is now ENABLED! (No reboot needed.)" } else { "Windows Developer Mode is now DISABLED! (No reboot needed.)" }
+        [System.Windows.Forms.MessageBox]::Show($OwnerForm, $doneText, $title, [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        return $true
+    } else {
+        Update-DevModeButtons
+        [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Windows Developer Mode was not changed (UAC cancelled or permission denied).", $title, [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        return $false
+    }
 }
 
 function Update-NvidiaBadge {
@@ -7402,7 +7467,7 @@ function Backup-CarryOverTarget([string]$TargetPath) {
 }
 
 function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$FirstStartPrompt, [string]$CaptureTo = "") {
-    if (Test-LarpProcessRunning) {
+    if ([string]::IsNullOrWhiteSpace($CaptureTo) -and (Test-LarpProcessRunning)) {
         [System.Windows.Forms.MessageBox]::Show($form, "Please close running larp.exe / larp-diag.exe before importing saves or carrying over files.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         return
     }
@@ -9477,6 +9542,10 @@ $onNvFixClick = {
 }
 $btnNvFix.Add_Click($onNvFixClick)
 $btnSysNvQuick.Add_Click($onNvFixClick)
+$btnDevModePlay.Add_Click({
+    $dmNow = Get-WinDevModeStatus
+    [void](Invoke-PromptToggleWinDevMode -OwnerForm $form -CurrentlyEnabled:($dmNow -and $dmNow.Enabled))
+})
 
 function Test-ButterCremeDesktopShortcutExists {
     try {
