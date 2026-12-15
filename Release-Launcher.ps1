@@ -167,7 +167,7 @@ function Build-LauncherReleaseNotesMarkdown(
     [void]$sb.AppendLine('## Quickest Way to Get Started / Update')
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine(('- **Already have the launcher?** Open it and click the green **`Update {0}!`** button (or **Launcher Update...**) to auto-update in place while keeping your game path, builds, DLLs, and settings.' -f $ReleaseTag))
-    [void]$sb.AppendLine(('- **Fresh install:** Download **`ButterCreme-Launcher.zip`** from the assets below (or [Latest Launcher Release](https://github.com/{0}/releases/latest)), extract anywhere, run **`ButterCreme-FullNative-Launcher.bat`**, install the latest game build from [{1}](https://github.com/{1}/releases/latest), point to your GTA VI folder, click **Download DLLs**, and hit **Launch**.' -f $LauncherRepoSlug, $GameRepoSlug))
+    [void]$sb.AppendLine(('- **Fresh install:** Download **`ButterCreme-Launcher.zip`** from the assets below (or [Latest Launcher Release](https://github.com/{0}/releases/latest)), extract anywhere, run **`ButterCreme-Launcher.bat`**, install the latest game build from [{1}](https://github.com/{1}/releases/latest), point to your GTA VI folder, click **Download DLLs**, and hit **Launch**.' -f $LauncherRepoSlug, $GameRepoSlug))
     [void]$sb.AppendLine('')
 
     if ($CreditList -and $CreditList.Count -gt 0) {
@@ -261,7 +261,7 @@ try {
     } elseif ($highlightList.Count -gt 0) {
         ($highlightList -join "; ")
     } else {
-        "ButterCreme FullNative Portable Launcher $targetTag."
+        "ButterCreme Portable Launcher $targetTag."
     }
 
     $prevEap = $ErrorActionPreference

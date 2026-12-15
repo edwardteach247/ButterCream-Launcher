@@ -34,7 +34,7 @@ $versionFile = Join-Path $binDir "version.txt"
 
 function Load-LauncherConfig {
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.5.0"
+        launcherVersion     = "2.6.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -1227,7 +1227,7 @@ New-Item -ItemType Directory -Path '$($dataDir.Replace("'", "''"))', '$($cacheDi
 `$env:LARP_CACHE_DIR = '$($cacheDir.Replace("'", "''"))'
 `$env:LARP_SHADER_REPLACE = '$($srDir.Replace("'", "''"))'
 if (Test-Path -LiteralPath '$($dxcPath.Replace("'", "''"))') { `$env:LARP_DXC_DLL = '$($dxcPath.Replace("'", "''"))' }
-Write-Host '=== ButterCreme FullNative Offline Pipeline Precompiler ===' -ForegroundColor Yellow
+Write-Host '=== ButterCreme Offline Pipeline Precompiler ===' -ForegroundColor Yellow
 Write-Host '  Mode  : $modeLabel' -ForegroundColor Gray
 Write-Host '  Game  : $($cleanGame.Replace("'", "''"))' -ForegroundColor Gray
 Write-Host '  Cache : $($cacheDir.Replace("'", "''"))' -ForegroundColor Gray
@@ -1409,7 +1409,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             Name   = "CPU Instructions (AVX2 & SSE4.2)"
             Status = if ($cpuIsaOk) { "PASS" } else { "FAIL" }
             Value  = if ($cpuIsaOk) { "x86-64-v3 Ready (SSE4.1/4.2 + AVX + AVX2)" } else { "MISSING: " + ($missingIsa -join ", ") }
-            Note   = if ($cpuIsaOk) { "Meets ButterCreme FullNative x86-64-v3 binary requirement." } else { "Required! Binary is compiled for x86-64-v3 (AVX2/SSE4.2) and will crash on CPUs lacking it." }
+            Note   = if ($cpuIsaOk) { "Meets ButterCreme x86-64-v3 binary requirement." } else { "Required! Binary is compiled for x86-64-v3 (AVX2/SSE4.2) and will crash on CPUs lacking it." }
         },
         [PSCustomObject]@{
             Name   = "DirectX 12 GPU & VRAM"
@@ -1739,7 +1739,7 @@ function Get-VramEstimateModel {
     $fallbackJson = @'
 {
   "schemaVersion": 1,
-  "calibratedAgainstBuild": "ButterCreme FullNative 2.1.0 (commit 88d0ef7)",
+  "calibratedAgainstBuild": "ButterCreme 2.1.0 (commit 88d0ef7)",
   "calibratedDate": "2026-12-14",
   "osReserveMb": 700,
   "thresholds": { "safeRatio": 0.82, "warnRatio": 0.96, "popupGuardRatio": 0.98 },
@@ -2526,7 +2526,7 @@ if ($Text) {
         $dlls = Test-RuntimeDlls $gpu.IsNvidia
         $pipeDesc = if ($textPipe -eq "fast") { "Fast Mode (boots faster, stutters while shaders compile)" } else { "Pre-compile at boot (Recommended)" }
         Write-Host "======================================================================" -ForegroundColor Yellow
-        Write-Host "  ButterCreme FullNative Launcher ($buildCommit)" -ForegroundColor Yellow
+        Write-Host "  ButterCreme Launcher ($buildCommit)" -ForegroundColor Yellow
         Write-Host "======================================================================" -ForegroundColor Yellow
         Write-Host ("  GPU           : " + $gpu.Name + $(if ($gpu.VramGb -gt 0) { " ($($gpu.VramGb) GB VRAM)" } else { "" }))
         Write-Host ("  System Check  : " + $sys.ReqSummary) -ForegroundColor $(if ($sys.AllReqsOk) { "Green" } else { "Red" })
@@ -2684,7 +2684,7 @@ $fontLaunch   = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.F
 $script:prefs = $prefs
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "ButterCreme FullNative Launcher"
+$form.Text = "ButterCreme Launcher"
 $form.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
 $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
 $form.ClientSize = New-Object System.Drawing.Size(1040, 732)
@@ -2946,7 +2946,7 @@ $form.Add_FormClosed({
 # Header (shifted right beside the 36x36 GDI+ Cupcake badge at X=20, Y=11)
 $lblTitle = New-Object System.Windows.Forms.Label
 $lblTitle.UseMnemonic = $false
-$lblTitle.Text = "ButterCreme FullNative"
+$lblTitle.Text = "ButterCreme"
 $lblTitle.Font = $fontHeader
 $lblTitle.ForeColor = $colAccent
 $lblTitle.Location = New-Object System.Drawing.Point(66, 8)
@@ -5095,7 +5095,7 @@ function Show-SystemCheckDialog {
 
     $sTitle = New-Object System.Windows.Forms.Label
     $sTitle.UseMnemonic = $false
-    $sTitle.Text = "ButterCreme FullNative - System Readiness & Performance Boosts"
+    $sTitle.Text = "ButterCreme - System Readiness & Performance Boosts"
     $sTitle.Font = $fontCardTit
     $sTitle.ForeColor = $colText
     $sTitle.Location = New-Object System.Drawing.Point(20, 14)
@@ -5471,7 +5471,7 @@ function Show-SystemCheckDialog {
 
     $btnSysCopy.Add_Click({
         $lines = New-Object System.Collections.Generic.List[string]
-        $lines.Add("ButterCreme FullNative ($buildCommit) - System Check")
+        $lines.Add("ButterCreme ($buildCommit) - System Check")
         $lines.Add("=== Requirements ===")
         foreach ($r in $script:sysAudit.ReqItems) { $lines.Add("[$($r.Status)] $($r.Name): $($r.Value)") }
         $lines.Add("=== Performance Boosts ===")
@@ -5911,7 +5911,13 @@ function Compare-SimpleSemVer([string]$A, [string]$B) {
 function Update-GameUpdateButton {
     if (-not $btnGameUpd) { return }
     $bs = if ($script:buildState) { $script:buildState } else { Get-InstalledBuildState }
-    $curTag = if ($bs -and $bs.ReleaseMeta -and $bs.ReleaseMeta.tag) { [string]$bs.ReleaseMeta.tag } else { "" }
+    $curTag = if ($bs -and $bs.NormalMeta -and $bs.NormalMeta.tag) {
+        [string]$bs.NormalMeta.tag
+    } elseif ($script:gameUpdateInfo -and $script:gameUpdateInfo.currentTag) {
+        [string]$script:gameUpdateInfo.currentTag
+    } else {
+        ""
+    }
 
     # Re-evaluate cached gameUpdateInfo against current installed build so installing clears the badge immediately
     $latTag = ""
@@ -7190,7 +7196,8 @@ function Find-SaveSourcesInFolder(
 
         # 1. Check if this folder is a full ButterCreme / LARP / Whiskey portable install root
         if (-not $isGameDir -and -not $dPath.Equals($selfRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-            $looksInstall = (Test-Path -LiteralPath (Join-Path $dPath "ButterCreme-FullNative-Launcher.bat") -PathType Leaf) -or
+            $looksInstall = (Test-Path -LiteralPath (Join-Path $dPath "ButterCreme-Launcher.bat") -PathType Leaf) -or
+                            (Test-Path -LiteralPath (Join-Path $dPath "ButterCreme-FullNative-Launcher.bat") -PathType Leaf) -or
                             (Test-Path -LiteralPath (Join-Path $dPath "bin\larp.exe") -PathType Leaf) -or
                             (Test-Path -LiteralPath (Join-Path $dPath "larp-launcher.exe") -PathType Leaf)
             $instSaves = Join-Path $dPath "data\7952987A\saves"
@@ -7213,6 +7220,7 @@ function Find-SaveSourcesInFolder(
             $st = Join-Path $dPath "storage"
             $parentRoot = Split-Path -Parent (Split-Path -Parent $dPath)
             $parentIsInstall = $parentRoot -and (
+                (Test-Path -LiteralPath (Join-Path $parentRoot "ButterCreme-Launcher.bat") -PathType Leaf) -or
                 (Test-Path -LiteralPath (Join-Path $parentRoot "ButterCreme-FullNative-Launcher.bat") -PathType Leaf) -or
                 (Test-Path -LiteralPath (Join-Path $parentRoot "bin\larp.exe") -PathType Leaf)
             )
@@ -8173,7 +8181,7 @@ function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
         $ue = Join-Path $rootDir "user.env"
         if (-not (Test-Path -LiteralPath $ue -PathType Leaf)) {
             $tpl = @(
-                "# ButterCreme FullNative update-safe custom environment overrides",
+                "# ButterCreme update-safe custom environment overrides",
                 "# Put comments on their own line (# or ;). Empty value unsets a preset var.",
                 "# Examples:",
                 "# LARP_GAME_LANGUAGE=en-US",
@@ -9041,7 +9049,7 @@ function Start-LauncherUpdateCheckAsync {
     } catch {}
 }
 
-# Non-blocking background check for newer ButterCreme FullNative game release on GitHub
+# Non-blocking background check for newer ButterCreme game release on GitHub
 $script:gameUpdAsyncPs = $null
 $script:gameUpdAsyncHandle = $null
 $script:gameUpdAsyncTimer = $null
@@ -9060,11 +9068,12 @@ function Start-GameUpdateCheckAsync {
         [void]$ps.AddScript({
             param([string]$ScriptPath, [string]$LocalSrc)
             try {
-                $callArgs = @("-Action", "check-game-update", "-Json")
-                if (-not [string]::IsNullOrWhiteSpace($LocalSrc)) { $callArgs += @("-LocalSource", $LocalSrc) }
-                $raw = (& $ScriptPath @callArgs 2>$null) -join "`n"
-                if ($raw -and $raw.Trim().StartsWith("{")) {
-                    return ($raw | ConvertFrom-Json)
+                $psArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $ScriptPath, "-Action", "check-game-update", "-Json", "-NoPause")
+                if (-not [string]::IsNullOrWhiteSpace($LocalSrc)) { $psArgs += @("-LocalSource", $LocalSrc) }
+                $raw = & powershell.exe @psArgs 2>$null
+                $joined = ($raw -join "`n").Trim()
+                if (-not [string]::IsNullOrWhiteSpace($joined) -and $joined.StartsWith("{")) {
+                    return ($joined | ConvertFrom-Json)
                 }
             } catch {}
             return $null
@@ -9077,7 +9086,7 @@ function Start-GameUpdateCheckAsync {
         $script:gameUpdAsyncTimer.Add_Tick({
             try {
                 $done = ($null -eq $script:gameUpdAsyncHandle) -or $script:gameUpdAsyncHandle.IsCompleted
-                $timedOut = ($script:gameUpdAsyncWatch -and $script:gameUpdAsyncWatch.ElapsedMilliseconds -ge 12000)
+                $timedOut = ($script:gameUpdAsyncWatch -and $script:gameUpdAsyncWatch.ElapsedMilliseconds -ge 15000)
                 if ($done -or $timedOut) {
                     $script:gameUpdAsyncTimer.Stop()
                     $gInfo = $null
@@ -9364,7 +9373,7 @@ $btnAdvEditEnv.Add_Click({
     $ue = Join-Path $rootDir "user.env"
     if (-not (Test-Path -LiteralPath $ue -PathType Leaf)) {
         $tpl = @(
-            "# ButterCreme FullNative update-safe custom environment overrides",
+            "# ButterCreme update-safe custom environment overrides",
             "# Put comments on their own line (# or ;). Empty value unsets a preset var.",
             "# Examples:",
             "# LARP_GAME_LANGUAGE=en-US",
@@ -9473,8 +9482,9 @@ function Test-ButterCremeDesktopShortcutExists {
     try {
         $desktop = [Environment]::GetFolderPath("Desktop")
         if ([string]::IsNullOrWhiteSpace($desktop) -or -not (Test-Path -LiteralPath $desktop -PathType Container)) { return $false }
+        if (Test-Path -LiteralPath (Join-Path $desktop "ButterCreme Launcher.lnk") -PathType Leaf) { return $true }
         if (Test-Path -LiteralPath (Join-Path $desktop "ButterCreme FullNative Launcher.lnk") -PathType Leaf) { return $true }
-        $direct = @(Get-ChildItem -LiteralPath $desktop -Filter "Play ButterCreme FullNative*.lnk" -File -ErrorAction SilentlyContinue)
+        $direct = @(Get-ChildItem -LiteralPath $desktop -Filter "Play ButterCreme*.lnk" -File -ErrorAction SilentlyContinue)
         return ($direct.Count -gt 0)
     } catch {
         return $false
@@ -9495,23 +9505,23 @@ function New-ButterCremeDesktopShortcut {
     }
     $wsh = New-Object -ComObject WScript.Shell
     if ($Mode -eq "direct") {
-        $lnkPath = Join-Path $desktop "Play ButterCreme FullNative ($($script:selectedPreset)).lnk"
+        $lnkPath = Join-Path $desktop "Play ButterCreme ($($script:selectedPreset)).lnk"
         $sc = $wsh.CreateShortcut($lnkPath)
         $sc.TargetPath = "powershell.exe"
         $sc.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$(Join-Path $binDir 'launcher.ps1')`" -Preset $($script:selectedPreset) -PipelineMode $($script:selectedPipelineMode)"
         $sc.WorkingDirectory = $rootDir
         $sc.WindowStyle = 7
         $sc.IconLocation = $iconLoc
-        $sc.Description = "ButterCreme FullNative Direct Play ($($script:selectedPreset))"
+        $sc.Description = "ButterCreme Direct Play ($($script:selectedPreset))"
         $sc.Save()
     } else {
-        $lnkPath = Join-Path $desktop "ButterCreme FullNative Launcher.lnk"
+        $lnkPath = Join-Path $desktop "ButterCreme Launcher.lnk"
         $sc = $wsh.CreateShortcut($lnkPath)
         $sc.TargetPath = Join-Path $binDir "launcher.bat"
         $sc.WorkingDirectory = $rootDir
         $sc.WindowStyle = 7
         $sc.IconLocation = $iconLoc
-        $sc.Description = "ButterCreme FullNative Launcher"
+        $sc.Description = "ButterCreme Launcher"
         $sc.Save()
     }
     return $lnkPath
@@ -9521,7 +9531,7 @@ $btnDesktop.Add_Click({
     try {
         $modeAns = [System.Windows.Forms.MessageBox]::Show(
             $form,
-            "Choose Desktop Shortcut type:`r`n`r`nYes = ButterCreme FullNative Launcher (opens this window)`r`nNo  = Direct-Play Shortcut (launches '$($script:selectedPreset)' preset directly)`r`nCancel = Abort",
+            "Choose Desktop Shortcut type:`r`n`r`nYes = ButterCreme Launcher (opens this window)`r`nNo  = Direct-Play Shortcut (launches '$($script:selectedPreset)' preset directly)`r`nCancel = Abort",
             "Create Desktop Shortcut",
             [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
             [System.Windows.Forms.MessageBoxIcon]::Question
@@ -9557,7 +9567,7 @@ $btnLaunch.Add_Click({
     if ($script:watchedGameProc -and -not $script:watchedGameProc.HasExited) {
         $stopAns = [System.Windows.Forms.MessageBox]::Show(
             $form,
-            "ButterCreme FullNative is currently running. Force-close the game process now?",
+            "ButterCreme is currently running. Force-close the game process now?",
             "Close Running Game",
             [System.Windows.Forms.MessageBoxButtons]::YesNo,
             [System.Windows.Forms.MessageBoxIcon]::Warning
@@ -9591,7 +9601,7 @@ $btnLaunch.Add_Click({
         $miss = ($script:sysAudit.MissingIsa -join ", ")
         $cpuAns = [System.Windows.Forms.MessageBox]::Show(
             $form,
-            "CPU Requirement Warning: This CPU is missing required x86-64-v3 instruction(s): $miss.`r`n`r`nButterCreme FullNative is compiled for AVX2 + SSE4.2 CPUs and will likely exit with an illegal instruction error (0xC000001D).`r`n`r`nAttempt to launch anyway?",
+            "CPU Requirement Warning: This CPU is missing required x86-64-v3 instruction(s): $miss.`r`n`r`nButterCreme is compiled for AVX2 + SSE4.2 CPUs and will likely exit with an illegal instruction error (0xC000001D).`r`n`r`nAttempt to launch anyway?",
             "Unsupported CPU Instructions",
             [System.Windows.Forms.MessageBoxButtons]::YesNo,
             [System.Windows.Forms.MessageBoxIcon]::Error
@@ -9734,7 +9744,7 @@ $btnLaunch.Add_Click({
         } else {
             $deskAns = [System.Windows.Forms.MessageBox]::Show(
                 $form,
-                "Would you like to create a ButterCreme FullNative shortcut on your Desktop (with the ButterCreme icon) for easy launching next time?`r`n`r`n  Yes = Create Desktop shortcut & launch`r`n  No  = Skip (won't ask again) & launch`r`n  Cancel = Go back",
+                "Would you like to create a ButterCreme Launcher shortcut on your Desktop (with the ButterCreme icon) for easy launching next time?`r`n`r`n  Yes = Create Desktop shortcut & launch`r`n  No  = Skip (won't ask again) & launch`r`n  Cancel = Go back",
                 "Create Desktop Shortcut?",
                 [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
                 [System.Windows.Forms.MessageBoxIcon]::Question

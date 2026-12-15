@@ -1,8 +1,8 @@
 ======================================================================
-  ButterCreme FullNative - Portable Launcher Quick Start
+  ButterCreme - Portable Launcher Quick Start
 ======================================================================
 
-This tiny portable launcher downloads ButterCreme FullNative releases
+This tiny portable launcher downloads ButterCreme releases
 directly from GitHub, lets you pick between release versions, fetches
 required official SDK DLLs on demand, and optionally installs the full
 Diagnostic & Trace package when helping us debug.
@@ -11,7 +11,7 @@ FIRST-TIME SETUP (FRESH PC)
 ----------------------------------------------------------------------
 1. Unzip this folder anywhere on your PC (avoid C:\Program Files).
 2. Double-click:
-     ButterCreme-FullNative-Launcher.bat
+     ButterCreme-Launcher.bat
 3. Step 1 - Download Game Build:
      Click "Download / Change Version...", choose a release (Latest is
      recommended), and click "Install Normal Build".
@@ -87,9 +87,9 @@ OFFLINE SHADER PRECOMPILATION & PRIOR-INSTALL CARRY-OVER
 
 COMMAND-LINE USAGE
 ----------------------------------------------------------------------
-  ButterCreme-FullNative-Launcher.bat -Preset seriesx
-  ButterCreme-FullNative-Launcher.bat -Preset maxfps -PipelineMode fast
-  ButterCreme-FullNative-Launcher.bat -Text
+  ButterCreme-Launcher.bat -Preset seriesx
+  ButterCreme-Launcher.bat -Preset maxfps -PipelineMode fast
+  ButterCreme-Launcher.bat -Text
   powershell -File bin\get-build.ps1 -Action list
   powershell -File bin\get-build.ps1 -Action install -Channel release -Tag latest
   powershell -File bin\get-dlls.ps1 -Packs auto

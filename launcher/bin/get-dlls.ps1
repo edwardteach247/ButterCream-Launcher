@@ -139,7 +139,7 @@ function Resolve-HttpsRedirectResponse([string]$Url, [int64]$RangeOffset) {
         }
         $req = [System.Net.HttpWebRequest]::Create($currentUri)
         $req.Method = "GET"
-        $req.UserAgent = "ButterCreme-FullNative-Launcher/2.1"
+        $req.UserAgent = "ButterCreme-Launcher/2.6"
         $req.AllowAutoRedirect = $false
         $req.Timeout = 30000
         $req.ReadWriteTimeout = 60000
@@ -376,7 +376,7 @@ function Extract-ZipEntries([string]$ZipPath, [hashtable]$FileMap, [string]$DllP
 function Get-LatestDxcZipUrl {
     $fallback = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip"
     try {
-        $ua = @{ "User-Agent" = "ButterCreme-FullNative-Launcher/2.1" }
+        $ua = @{ "User-Agent" = "ButterCreme-Launcher/2.6" }
         $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/microsoft/DirectXShaderCompiler/releases/latest" -Headers $ua -TimeoutSec 10
         $asset = $rel.assets | Where-Object { $_.name -match '^dxc_.*\.zip$' } | Select-Object -First 1
         if ($asset -and $asset.browser_download_url) {
@@ -416,10 +416,10 @@ if ($requested.Contains("all")) {
     }
 }
 
-try { $Host.UI.RawUI.WindowTitle = "ButterCreme FullNative - Official Runtime DLL Downloader" } catch {}
+try { $Host.UI.RawUI.WindowTitle = "ButterCreme - Official Runtime DLL Downloader" } catch {}
 
 Write-Host "======================================================================" -ForegroundColor Cyan
-Write-Host "  ButterCreme FullNative - Official Public Runtime DLL Downloader" -ForegroundColor Cyan
+Write-Host "  ButterCreme - Official Public Runtime DLL Downloader" -ForegroundColor Cyan
 Write-Host "======================================================================" -ForegroundColor Cyan
 Write-Host ("  Target bin\ : " + $binDir)
 Write-Host ("  Packs       : " + ($resolved -join ", "))

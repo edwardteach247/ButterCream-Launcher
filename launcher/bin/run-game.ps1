@@ -439,9 +439,9 @@ if ($isDiag) {
 $chanBanner = if ($isDiag) { "DIAGNOSTIC (Debug/Profiling Only)" } else { "Normal (Release)" }
 try {
     $Host.UI.RawUI.WindowTitle = if ($isDiag) {
-        "ButterCreme FullNative [DIAGNOSTIC] - $presetTitle"
+        "ButterCreme [$Channel] - $presetTitle"
     } else {
-        "ButterCreme FullNative - $presetTitle"
+        "ButterCreme - $presetTitle"
     }
 } catch {}
 
@@ -455,7 +455,7 @@ function Write-Both([string]$Line, [ConsoleColor]$Color = [ConsoleColor]::Gray) 
 }
 
 Write-Both "======================================================================" $(if ($isDiag) { [ConsoleColor]::Magenta } else { [ConsoleColor]::Yellow })
-Write-Both ("  ButterCreme FullNative | $chanBanner | " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz")) $(if ($isDiag) { [ConsoleColor]::Magenta } else { [ConsoleColor]::Yellow })
+Write-Both ("  ButterCreme | $chanBanner | " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz")) $(if ($isDiag) { [ConsoleColor]::Magenta } else { [ConsoleColor]::Yellow })
 Write-Both "======================================================================" $(if ($isDiag) { [ConsoleColor]::Magenta } else { [ConsoleColor]::Yellow })
 Write-Both ("  Build  : " + $buildMetaText + " (" + $exeName + ")") White
 Write-Both ("  Preset : " + $presetTitle) White
@@ -702,7 +702,7 @@ function Show-CrashExplainer([int]$Code, [string]$SessionLogPath) {
 # Ignore normal exit (0) and Ctrl+C (-1073741510 / 0xC000013A)
 if ($exitCode -ne 0 -and $exitCode -ne -1073741510) {
     Write-Host ""
-    Write-Host ("ButterCreme FullNative [$Channel] exited with code $exitCode (0x{0:X8})." -f ($exitCode -band 0xFFFFFFFF)) -ForegroundColor Red
+    Write-Host ("ButterCreme [$Channel] exited with code $exitCode (0x{0:X8})." -f ($exitCode -band 0xFFFFFFFF)) -ForegroundColor Red
     Show-CrashExplainer -Code $exitCode -SessionLogPath $logFile
     if (-not $NoPauseOnError) {
         Write-Host ""

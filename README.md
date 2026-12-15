@@ -1,9 +1,9 @@
 <p align="center">
   <img src="assets/buttercreme-cupcake.svg" alt="ButterCreme Launcher Cupcake" width="128" height="128" />
 </p>
-<h1 align="center">ButterCreme FullNative Launcher</h1>
+<h1 align="center">ButterCreme Launcher</h1>
 <p align="center">
-  <strong>Portable WinForms launcher, updater, system checker &amp; unified release packager for ButterCreme FullNative</strong>
+  <strong>Portable WinForms launcher, updater, VRAM budget meter, system checker &amp; unified release packager for ButterCreme</strong>
 </p>
 <p align="center">
   <a href="https://github.com/edwardteach247/ButterCream-Launcher/releases/latest"><img src="https://img.shields.io/github/v/release/edwardteach247/ButterCream-Launcher?label=Launcher&labelColor=1B1512&color=F4C97A&style=for-the-badge" alt="Latest Launcher" /></a>
@@ -11,7 +11,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-6EE7A8?labelColor=1B1512&style=for-the-badge" alt="GPL-3.0" /></a>
 </p>
 
-Dedicated repository ([github.com/edwardteach247/ButterCream-Launcher](https://github.com/edwardteach247/ButterCream-Launcher)) for the portable **ButterCreme FullNative Launcher** (`v2.3.0`) and the unified **Release Package Builder** (`Package-ButterCreme-Release.bat` / `Release-Launcher.cmd`).
+Dedicated repository ([github.com/edwardteach247/ButterCream-Launcher](https://github.com/edwardteach247/ButterCream-Launcher)) for the portable **ButterCreme Launcher** and the unified **Release Package Builder** (`Package-ButterCreme-Release.bat` / `Release-Launcher.cmd`).
 
 > **Auto-Updater Setup & Publishing Guide:** See **[AUTO-UPDATER-SETUP.md](AUTO-UPDATER-SETUP.md)** for step-by-step instructions on publishing launcher self-updates, verifying SHA-256 / optional ECDSA signatures, and local testing.
 
@@ -27,7 +27,7 @@ ButterCreme-Launcher\
   Package-Launcher-Update.bat          # Fast local-only standalone launcher packager (CRLF)
   Package-ButterCreme-Release.ps1      # Builds GitHub Release upload folders (full or -LauncherOnly)
   launcher\                            # Modular tiny portable launcher (~90 KB zipped)
-    ButterCreme-FullNative-Launcher.bat
+    ButterCreme-Launcher.bat
     Fix-NvidiaShaderHeap.cmd
     README-QUICKSTART.txt
     bin\
