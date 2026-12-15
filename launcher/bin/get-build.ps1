@@ -31,7 +31,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 # Load defaults from bin\launcher-config.json
 $cfg = [PSCustomObject]@{
-    launcherVersion     = "2.5.0"
+    launcherVersion     = "2.6.0"
     gameRepo            = "edwardteach247/ButterCream"
     launcherRepo        = "edwardteach247/ButterCream-Launcher"
     launcherManifestUrl = ""
@@ -931,7 +931,7 @@ try {
             }
 
             Write-Log "======================================================================" Cyan
-            Write-Log ("  ButterCreme FullNative - Installing [$($Channel.ToUpper())] Build (Tag: $Tag)") Cyan
+            Write-Log ("  ButterCreme - Installing [$($Channel.ToUpper())] Build (Tag: $Tag)") Cyan
             Write-Log "======================================================================" Cyan
 
             $mfRes = Get-ReleaseManifest -RequestedTag $Tag

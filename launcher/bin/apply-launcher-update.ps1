@@ -123,6 +123,7 @@ try {
 
     # Copy ONLY launcher-owned files (never touch user state, game binaries, SDK DLLs, data, cache, logs)
     $allowedRelFiles = @(
+        "ButterCreme-Launcher.bat",
         "ButterCreme-FullNative-Launcher.bat",
         "Fix-NvidiaShaderHeap.cmd",
         "README-QUICKSTART.txt",

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "calibratedAgainstBuild": "ButterCreme FullNative 2.1.0 (commit 88d0ef7)",
+  "calibratedAgainstBuild": "ButterCreme 2.1.0 (commit 88d0ef7)",
   "calibratedDate": "2026-12-14",
   "notes": "Composite VRAM budget model anchored to Tour-Explosion empirical benchmark runs (gamePeak = nvidia-smi peak minus idle desktop start) plus engine memory pool formulas. Units are MiB unless suffixed with Pct/Ratio.",
   "osReserveMb": 700,
