@@ -31,7 +31,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 # Load defaults from bin\launcher-config.json
 $cfg = [PSCustomObject]@{
-    launcherVersion     = "2.6.0"
+    launcherVersion     = "2.6.1"
     gameRepo            = "edwardteach247/ButterCream"
     launcherRepo        = "edwardteach247/ButterCream-Launcher"
     launcherManifestUrl = ""
@@ -1251,7 +1251,12 @@ try {
                 # Build an explicitly quoted argument string so Start-Process never splits spaces in %TEMP% or $rootDir
                 $applyArgLine = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -InstallDir "{1}" -StageDir "{2}" -WaitPid {3}' -f $tempApply, $rootDir, $stageDir, $WaitPid
                 if ($Relaunch) { $applyArgLine += " -Relaunch" }
-                Start-Process -FilePath "powershell.exe" -ArgumentList $applyArgLine -WorkingDirectory $tempRoot -WindowStyle Hidden
+                $conhostExe = Join-Path $env:SystemRoot "System32\conhost.exe"
+                if (Test-Path -LiteralPath $conhostExe -PathType Leaf) {
+                    Start-Process -FilePath $conhostExe -ArgumentList ("--headless powershell.exe " + $applyArgLine) -WorkingDirectory $tempRoot
+                } else {
+                    Start-Process -FilePath "powershell.exe" -ArgumentList $applyArgLine -WorkingDirectory $tempRoot -WindowStyle Hidden
+                }
                 Write-Log ("Launcher self-update staged (v$($info.currentVersion) -> v$($info.latestVersion)). Restarting...") Green
             } else {
                 & powershell.exe @applyArgs

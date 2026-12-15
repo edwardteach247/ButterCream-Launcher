@@ -251,10 +251,17 @@ try {
 
     if ($Relaunch) {
         $launcherPs1 = Join-Path $installFull "bin\launcher.ps1"
+        $conhostExe = Join-Path $env:SystemRoot "System32\conhost.exe"
         if (Test-Path -LiteralPath $launcherPs1 -PathType Leaf) {
-            $relaunchArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File "{0}"' -f $launcherPs1
-            Write-UpdLog "Relaunching directly: powershell.exe $relaunchArgs"
-            Start-Process -FilePath "powershell.exe" -ArgumentList $relaunchArgs -WorkingDirectory $installFull
+            if (Test-Path -LiteralPath $conhostExe -PathType Leaf) {
+                $relaunchArgs = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "{0}"' -f $launcherPs1
+                Write-UpdLog "Relaunching headless: $conhostExe $relaunchArgs"
+                Start-Process -FilePath $conhostExe -ArgumentList $relaunchArgs -WorkingDirectory $installFull
+            } else {
+                $relaunchArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File "{0}"' -f $launcherPs1
+                Write-UpdLog "Relaunching directly: powershell.exe $relaunchArgs"
+                Start-Process -FilePath "powershell.exe" -ArgumentList $relaunchArgs -WorkingDirectory $installFull
+            }
         } else {
             $launchBat = Join-Path $installFull "bin\launcher.bat"
             if (Test-Path -LiteralPath $launchBat -PathType Leaf) {
