@@ -34,7 +34,7 @@ $versionFile = Join-Path $binDir "version.txt"
 
 function Load-LauncherConfig {
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.7.0"
+        launcherVersion     = "2.7.1"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -224,6 +224,7 @@ function Load-Prefs {
         bypassSetupTab       = $false
         setupSeen            = $false
         desktopShortcutAsked = $false
+        vramWarningDismissed = $false
     }
     if (Test-Path -LiteralPath $prefsFile -PathType Leaf) {
         try {
@@ -251,6 +252,7 @@ function Load-Prefs {
             if ($null -ne $parsed.bypassSetupTab) { $defaults.bypassSetupTab = [bool]$parsed.bypassSetupTab }
             if ($null -ne $parsed.setupSeen) { $defaults.setupSeen = [bool]$parsed.setupSeen }
             if ($null -ne $parsed.desktopShortcutAsked) { $defaults.desktopShortcutAsked = [bool]$parsed.desktopShortcutAsked }
+            if ($null -ne $parsed.vramWarningDismissed) { $defaults.vramWarningDismissed = [bool]$parsed.vramWarningDismissed }
         } catch {}
     }
     return $defaults
@@ -264,6 +266,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curBypass = if ($p.PSObject.Properties['bypassSetupTab']) { [bool]$p.bypassSetupTab } else { $false }
         $curSeen = if ($p.PSObject.Properties['setupSeen']) { [bool]$p.setupSeen } else { $false }
         $curDeskAsked = if ($p.PSObject.Properties['desktopShortcutAsked']) { [bool]$p.desktopShortcutAsked } else { $false }
+        $curVramWarnDismissed = if ($p.PSObject.Properties['vramWarningDismissed']) { [bool]$p.vramWarningDismissed } else { $false }
         $obj = [PSCustomObject]@{
             preset               = $SelectedPreset
             pipelineMode         = $SelectedPipelineMode
@@ -288,6 +291,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             bypassSetupTab       = $curBypass
             setupSeen            = $curSeen
             desktopShortcutAsked = $curDeskAsked
+            vramWarningDismissed = $curVramWarnDismissed
         }
         $json = $obj | ConvertTo-Json -Depth 3
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -2683,7 +2687,7 @@ $colMuted     = [System.Drawing.Color]::FromArgb(203, 185, 166)  # #CBB9A6 Warm 
 $colInputBg   = [System.Drawing.Color]::FromArgb(22, 17, 14)     # #16110E
 
 # Fonts
-$fontHeader   = New-Object System.Drawing.Font("Segoe UI", 16, [System.Drawing.FontStyle]::Bold)
+$fontHeader   = New-Object System.Drawing.Font("Segoe UI", 14.5, [System.Drawing.FontStyle]::Bold)
 $fontSubHdr   = New-Object System.Drawing.Font("Segoe UI", 9)
 $fontSecTitle = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
 $fontCardTit  = New-Object System.Drawing.Font("Segoe UI", 10.5, [System.Drawing.FontStyle]::Bold)
@@ -2699,8 +2703,8 @@ $form = New-Object System.Windows.Forms.Form
 $form.Text = "ButterCreme Launcher"
 $form.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
 $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-$form.ClientSize = New-Object System.Drawing.Size(1040, 732)
-$form.MinimumSize = New-Object System.Drawing.Size(1040, 732)
+$form.ClientSize = New-Object System.Drawing.Size(1040, 742)
+$form.MinimumSize = New-Object System.Drawing.Size(1040, 742)
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
 $form.MaximizeBox = $false
 $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
@@ -2922,7 +2926,7 @@ function Ensure-FormDecorBitmap([int]$W, [int]$H) {
             [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal
         )
         try { $g.FillRectangle($barBrush, $barRect) } finally { $barBrush.Dispose() }
-        Draw-ButterCremeCupcake $g 20 11 36
+        Draw-ButterCremeCupcake $g 20 10 38
     } finally {
         $g.Dispose()
     }
@@ -2955,13 +2959,13 @@ $form.Add_FormClosed({
     }
 })
 
-# Header (shifted right beside the 36x36 GDI+ Cupcake badge at X=20, Y=11)
+# Header (shifted right beside the 38x38 GDI+ Cupcake badge at X=20, Y=10)
 $lblTitle = New-Object System.Windows.Forms.Label
 $lblTitle.UseMnemonic = $false
 $lblTitle.Text = "ButterCreme"
 $lblTitle.Font = $fontHeader
 $lblTitle.ForeColor = $colAccent
-$lblTitle.Location = New-Object System.Drawing.Point(66, 8)
+$lblTitle.Location = New-Object System.Drawing.Point(68, 6)
 $lblTitle.AutoSize = $true
 $form.Controls.Add($lblTitle)
 
@@ -2973,14 +2977,14 @@ $lblSub.AutoEllipsis = $true
 $lblSub.Text = "Launcher v$($script:launcherCfg.launcherVersion)  |  GPU: $gpuText"
 $lblSub.Font = $fontSubHdr
 $lblSub.ForeColor = $colMuted
-$lblSub.Location = New-Object System.Drawing.Point(68, 36)
-$lblSub.Size = New-Object System.Drawing.Size(402, 18)
+$lblSub.Location = New-Object System.Drawing.Point(68, 38)
+$lblSub.Size = New-Object System.Drawing.Size(402, 20)
 $form.Controls.Add($lblSub)
 
 $btnImportTop = New-Object System.Windows.Forms.Button
 $btnImportTop.Text = "Import Saves"
 $btnImportTop.Font = $fontSmall
-$btnImportTop.Location = New-Object System.Drawing.Point(476, 14)
+$btnImportTop.Location = New-Object System.Drawing.Point(476, 16)
 $btnImportTop.Size = New-Object System.Drawing.Size(92, 30)
 $btnImportTop.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnImportTop.FlatAppearance.BorderColor = $colBorder
@@ -2992,7 +2996,7 @@ $form.Controls.Add($btnImportTop)
 $btnSaves = New-Object System.Windows.Forms.Button
 $btnSaves.Text = "Saves"
 $btnSaves.Font = $fontSmall
-$btnSaves.Location = New-Object System.Drawing.Point(573, 14)
+$btnSaves.Location = New-Object System.Drawing.Point(573, 16)
 $btnSaves.Size = New-Object System.Drawing.Size(58, 30)
 $btnSaves.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSaves.FlatAppearance.BorderColor = $colBorder
@@ -3004,7 +3008,7 @@ $form.Controls.Add($btnSaves)
 $btnFixLogs = New-Object System.Windows.Forms.Button
 $btnFixLogs.Text = "Fix / Logs"
 $btnFixLogs.Font = $fontSmall
-$btnFixLogs.Location = New-Object System.Drawing.Point(636, 14)
+$btnFixLogs.Location = New-Object System.Drawing.Point(636, 16)
 $btnFixLogs.Size = New-Object System.Drawing.Size(76, 30)
 $btnFixLogs.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnFixLogs.FlatAppearance.BorderColor = $colBorder
@@ -3017,7 +3021,7 @@ $btnGameUpd = New-Object System.Windows.Forms.Button
 $btnGameUpd.UseMnemonic = $false
 $btnGameUpd.Text = "Game Build..."
 $btnGameUpd.Font = $fontSmall
-$btnGameUpd.Location = New-Object System.Drawing.Point(717, 14)
+$btnGameUpd.Location = New-Object System.Drawing.Point(717, 16)
 $btnGameUpd.Size = New-Object System.Drawing.Size(152, 30)
 $btnGameUpd.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnGameUpd.FlatAppearance.BorderColor = $colBorder
@@ -3030,7 +3034,7 @@ $btnLauncherUpd = New-Object System.Windows.Forms.Button
 $btnLauncherUpd.UseMnemonic = $false
 $btnLauncherUpd.Text = "Launcher Update..."
 $btnLauncherUpd.Font = $fontSmall
-$btnLauncherUpd.Location = New-Object System.Drawing.Point(874, 14)
+$btnLauncherUpd.Location = New-Object System.Drawing.Point(874, 16)
 $btnLauncherUpd.Size = New-Object System.Drawing.Size(146, 30)
 $btnLauncherUpd.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnLauncherUpd.FlatAppearance.BorderColor = $colBorder
@@ -3043,7 +3047,7 @@ $form.Controls.Add($btnLauncherUpd)
 # Widescreen 3-Tab Navigation Strip (Setup | Play & Settings | Advanced & F10)
 # ==============================================================================
 $pnlTabBar = New-Object System.Windows.Forms.Panel
-$pnlTabBar.Location = New-Object System.Drawing.Point(20, 62)
+$pnlTabBar.Location = New-Object System.Drawing.Point(20, 66)
 $pnlTabBar.Size = New-Object System.Drawing.Size(1000, 36)
 $pnlTabBar.BackColor = $colBg
 Set-DoubleBuffered $pnlTabBar
@@ -3100,14 +3104,14 @@ $pnlTabBar.Controls.Add($pnlTabLine)
 
 # 3 Main Tab Content Containers
 $tabSetup = New-Object System.Windows.Forms.Panel
-$tabSetup.Location = New-Object System.Drawing.Point(20, 104)
+$tabSetup.Location = New-Object System.Drawing.Point(20, 108)
 $tabSetup.Size = New-Object System.Drawing.Size(1000, 492)
 $tabSetup.BackColor = $colBg
 Set-DoubleBuffered $tabSetup
 $form.Controls.Add($tabSetup)
 
 $tabPlay = New-Object System.Windows.Forms.Panel
-$tabPlay.Location = New-Object System.Drawing.Point(20, 104)
+$tabPlay.Location = New-Object System.Drawing.Point(20, 108)
 $tabPlay.Size = New-Object System.Drawing.Size(1000, 492)
 $tabPlay.BackColor = $colBg
 $tabPlay.Visible = $false
@@ -3115,7 +3119,7 @@ Set-DoubleBuffered $tabPlay
 $form.Controls.Add($tabPlay)
 
 $tabAdv = New-Object System.Windows.Forms.Panel
-$tabAdv.Location = New-Object System.Drawing.Point(20, 104)
+$tabAdv.Location = New-Object System.Drawing.Point(20, 108)
 $tabAdv.Size = New-Object System.Drawing.Size(1000, 492)
 $tabAdv.BackColor = $colBg
 $tabAdv.Visible = $false
@@ -3220,12 +3224,12 @@ $lblGameHint.UseMnemonic = $false
 $lblGameHint.Text = "Select your unpacked GTA VI folder containing game_scarlett_master.exe & data\ttdb\graphics\ttdb_graphics.ttpf."
 $lblGameHint.Font = $fontSmall
 $lblGameHint.ForeColor = $colMuted
-$lblGameHint.Location = New-Object System.Drawing.Point(14, 28)
-$lblGameHint.Size = New-Object System.Drawing.Size(464, 28)
+$lblGameHint.Location = New-Object System.Drawing.Point(14, 27)
+$lblGameHint.Size = New-Object System.Drawing.Size(464, 32)
 $pnlGame.Controls.Add($lblGameHint)
 
 $txtGameDir = New-Object System.Windows.Forms.TextBox
-$txtGameDir.Location = New-Object System.Drawing.Point(14, 60)
+$txtGameDir.Location = New-Object System.Drawing.Point(14, 62)
 $txtGameDir.Size = New-Object System.Drawing.Size(338, 25)
 $txtGameDir.Font = $fontBody
 $txtGameDir.BackColor = $colInputBg
@@ -3237,7 +3241,7 @@ $pnlGame.Controls.Add($txtGameDir)
 $btnBrowse = New-Object System.Windows.Forms.Button
 $btnBrowse.Text = "Browse Folder..."
 $btnBrowse.Font = $fontBtn
-$btnBrowse.Location = New-Object System.Drawing.Point(360, 58)
+$btnBrowse.Location = New-Object System.Drawing.Point(360, 60)
 $btnBrowse.Size = New-Object System.Drawing.Size(118, 28)
 $btnBrowse.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnBrowse.FlatAppearance.BorderColor = $colAccent
@@ -3248,7 +3252,7 @@ $pnlGame.Controls.Add($btnBrowse)
 
 $lblGameStatus = New-Object System.Windows.Forms.Label
 $lblGameStatus.UseMnemonic = $false
-$lblGameStatus.Location = New-Object System.Drawing.Point(14, 92)
+$lblGameStatus.Location = New-Object System.Drawing.Point(14, 94)
 $lblGameStatus.Size = New-Object System.Drawing.Size(464, 34)
 $lblGameStatus.Font = $fontSmall
 $pnlGame.Controls.Add($lblGameStatus)
@@ -3316,7 +3320,7 @@ $pnlDlls.Controls.Add($btnOpenBinMain)
 # SYSTEM READINESS & PERFORMANCE BOOSTS (Right Col Top)
 $pnlSys = New-Object System.Windows.Forms.Panel
 $pnlSys.Location = New-Object System.Drawing.Point(508, 4)
-$pnlSys.Size = New-Object System.Drawing.Size(492, 308)
+$pnlSys.Size = New-Object System.Drawing.Size(492, 302)
 $pnlSys.BackColor = $colCard
 $pnlSys.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $tabSetup.Controls.Add($pnlSys)
@@ -3348,7 +3352,7 @@ $pnlSys.Controls.Add($lblSysPerf)
 
 $pnlSysList = New-Object System.Windows.Forms.Panel
 $pnlSysList.Location = New-Object System.Drawing.Point(12, 70)
-$pnlSysList.Size = New-Object System.Drawing.Size(468, 190)
+$pnlSysList.Size = New-Object System.Drawing.Size(468, 184)
 $pnlSysList.BackColor = $colInputBg
 $pnlSysList.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $pnlSysList.AutoScroll = $true
@@ -3361,7 +3365,7 @@ $btnSysCheck = New-Object System.Windows.Forms.Button
 $btnSysCheck.UseMnemonic = $false
 $btnSysCheck.Text = "System Check & 1-Click Fixes..."
 $btnSysCheck.Font = $fontBtn
-$btnSysCheck.Location = New-Object System.Drawing.Point(14, 268)
+$btnSysCheck.Location = New-Object System.Drawing.Point(14, 262)
 $btnSysCheck.Size = New-Object System.Drawing.Size(218, 30)
 $btnSysCheck.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSysCheck.FlatAppearance.BorderColor = $colBorder
@@ -3373,7 +3377,7 @@ $pnlSys.Controls.Add($btnSysCheck)
 $btnSysNvQuick = New-Object System.Windows.Forms.Button
 $btnSysNvQuick.Text = "Fix NVIDIA Heap"
 $btnSysNvQuick.Font = $fontSmall
-$btnSysNvQuick.Location = New-Object System.Drawing.Point(240, 268)
+$btnSysNvQuick.Location = New-Object System.Drawing.Point(240, 262)
 $btnSysNvQuick.Size = New-Object System.Drawing.Size(134, 30)
 $btnSysNvQuick.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSysNvQuick.FlatAppearance.BorderColor = $colBorder
@@ -3385,7 +3389,7 @@ $pnlSys.Controls.Add($btnSysNvQuick)
 $btnSysRefreshInline = New-Object System.Windows.Forms.Button
 $btnSysRefreshInline.Text = "Refresh"
 $btnSysRefreshInline.Font = $fontSmall
-$btnSysRefreshInline.Location = New-Object System.Drawing.Point(382, 268)
+$btnSysRefreshInline.Location = New-Object System.Drawing.Point(382, 262)
 $btnSysRefreshInline.Size = New-Object System.Drawing.Size(96, 30)
 $btnSysRefreshInline.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSysRefreshInline.FlatAppearance.BorderColor = $colBorder
@@ -3396,8 +3400,8 @@ $pnlSys.Controls.Add($btnSysRefreshInline)
 
 # CROSS-REPO SAVE MIGRATION CARD (Right Col Bottom)
 $pnlMig = New-Object System.Windows.Forms.Panel
-$pnlMig.Location = New-Object System.Drawing.Point(508, 320)
-$pnlMig.Size = New-Object System.Drawing.Size(492, 114)
+$pnlMig.Location = New-Object System.Drawing.Point(508, 314)
+$pnlMig.Size = New-Object System.Drawing.Size(492, 120)
 $pnlMig.BackColor = $colCard
 $pnlMig.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $tabSetup.Controls.Add($pnlMig)
@@ -3416,8 +3420,8 @@ $lblMigDesc.UseMnemonic = $false
 $lblMigDesc.Text = "Auto-checks ButterCreme, LARP, Victory, ReVictory, Darner, VictoryX, Leonida, Whiskey & subfolders for existing GTA VI saves."
 $lblMigDesc.Font = $fontSmall
 $lblMigDesc.ForeColor = $colMuted
-$lblMigDesc.Location = New-Object System.Drawing.Point(14, 27)
-$lblMigDesc.Size = New-Object System.Drawing.Size(464, 30)
+$lblMigDesc.Location = New-Object System.Drawing.Point(14, 28)
+$lblMigDesc.Size = New-Object System.Drawing.Size(464, 32)
 $pnlMig.Controls.Add($lblMigDesc)
 
 $lblMigStatus = New-Object System.Windows.Forms.Label
@@ -3426,15 +3430,15 @@ $lblMigStatus.AutoEllipsis = $true
 $lblMigStatus.Text = "Saves live in .\data\7952987A\saves\ (auto-backed up on launch)."
 $lblMigStatus.Font = $fontSmall
 $lblMigStatus.ForeColor = $colText
-$lblMigStatus.Location = New-Object System.Drawing.Point(14, 58)
+$lblMigStatus.Location = New-Object System.Drawing.Point(14, 62)
 $lblMigStatus.Size = New-Object System.Drawing.Size(464, 18)
 $pnlMig.Controls.Add($lblMigStatus)
 
 $btnMigImport = New-Object System.Windows.Forms.Button
 $btnMigImport.Text = "Import Saves / Carry Over..."
 $btnMigImport.Font = $fontBtn
-$btnMigImport.Location = New-Object System.Drawing.Point(14, 79)
-$btnMigImport.Size = New-Object System.Drawing.Size(222, 27)
+$btnMigImport.Location = New-Object System.Drawing.Point(14, 84)
+$btnMigImport.Size = New-Object System.Drawing.Size(222, 28)
 $btnMigImport.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnMigImport.FlatAppearance.BorderColor = $colAccent
 $btnMigImport.BackColor = $colBtnBlue
@@ -3445,8 +3449,8 @@ $pnlMig.Controls.Add($btnMigImport)
 $btnMigSaves = New-Object System.Windows.Forms.Button
 $btnMigSaves.Text = "Open Save Manager..."
 $btnMigSaves.Font = $fontSmall
-$btnMigSaves.Location = New-Object System.Drawing.Point(244, 79)
-$btnMigSaves.Size = New-Object System.Drawing.Size(172, 27)
+$btnMigSaves.Location = New-Object System.Drawing.Point(244, 84)
+$btnMigSaves.Size = New-Object System.Drawing.Size(172, 28)
 $btnMigSaves.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnMigSaves.FlatAppearance.BorderColor = $colBorder
 $btnMigSaves.BackColor = $colBtnSec
@@ -3580,11 +3584,11 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $colIdx = $pi % 2
     $rowIdx = [int][Math]::Floor($pi / 2)
     $cx = if ($colIdx -eq 0) { 0 } else { 508 }
-    $cy = $rowIdx * 92
+    $cy = $rowIdx * 91
 
     $card = New-Object System.Windows.Forms.Panel
     $card.Location = New-Object System.Drawing.Point($cx, $cy)
-    $card.Size = New-Object System.Drawing.Size(492, 84)
+    $card.Size = New-Object System.Drawing.Size(492, 86)
     $card.BackColor = $colCard
     $card.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $card.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -3592,7 +3596,7 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     Set-DoubleBuffered $card
 
     $rb = New-Object System.Windows.Forms.RadioButton
-    $rb.Location = New-Object System.Drawing.Point(12, 10)
+    $rb.Location = New-Object System.Drawing.Point(12, 9)
     $rb.Size = New-Object System.Drawing.Size(20, 20)
     $rb.Text = ""
     $rb.TabStop = $true
@@ -3604,7 +3608,7 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $tLbl.Text = $pDef.Title
     $tLbl.Font = $fontCardTit
     $tLbl.ForeColor = $colText
-    $tLbl.Location = New-Object System.Drawing.Point(36, 7)
+    $tLbl.Location = New-Object System.Drawing.Point(36, 5)
     $tLbl.AutoSize = $true
     $tLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $tLbl.Tag = $pDef.Id
@@ -3616,8 +3620,8 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $vramLbl.Font = $fontCardTag
     $vramLbl.ForeColor = $colMuted
     $vramLbl.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-    $vramLbl.Location = New-Object System.Drawing.Point(342, 8)
-    $vramLbl.Size = New-Object System.Drawing.Size(140, 16)
+    $vramLbl.Location = New-Object System.Drawing.Point(340, 7)
+    $vramLbl.Size = New-Object System.Drawing.Size(142, 17)
     $vramLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $vramLbl.Tag = $pDef.Id
     $card.Controls.Add($vramLbl)
@@ -3640,7 +3644,7 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $dLbl.Font = $fontSmall
     $dLbl.ForeColor = $colMuted
     $dLbl.Location = New-Object System.Drawing.Point(36, 45)
-    $dLbl.Size = New-Object System.Drawing.Size(446, 34)
+    $dLbl.Size = New-Object System.Drawing.Size(446, 36)
     $dLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $dLbl.Tag = $pDef.Id
     $card.Controls.Add($dLbl)
@@ -3715,8 +3719,8 @@ foreach ($pm in $pipeDefs) {
     $pt.Text = $pm.Title
     $pt.Font = $fontBtn
     $pt.ForeColor = $colText
-    $pt.Location = New-Object System.Drawing.Point(34, 7)
-    $pt.Size = New-Object System.Drawing.Size(434, 18)
+    $pt.Location = New-Object System.Drawing.Point(34, 6)
+    $pt.Size = New-Object System.Drawing.Size(434, 19)
     $pt.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pt.Tag = $pm.Id
     $sub.Controls.Add($pt)
@@ -3726,8 +3730,8 @@ foreach ($pm in $pipeDefs) {
     $pd.Text = $pm.Desc
     $pd.Font = $fontSmall
     $pd.ForeColor = $colMuted
-    $pd.Location = New-Object System.Drawing.Point(34, 27)
-    $pd.Size = New-Object System.Drawing.Size(434, 28)
+    $pd.Location = New-Object System.Drawing.Point(34, 26)
+    $pd.Size = New-Object System.Drawing.Size(434, 30)
     $pd.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pd.Tag = $pm.Id
     $sub.Controls.Add($pd)
@@ -4325,8 +4329,8 @@ $pnlAdvTools.Controls.Add($btnAdvCarry)
 $script:lastVramEst = $null
 
 $pnlVramBar = New-Object System.Windows.Forms.Panel
-$pnlVramBar.Location = New-Object System.Drawing.Point(20, 602)
-$pnlVramBar.Size = New-Object System.Drawing.Size(1000, 52)
+$pnlVramBar.Location = New-Object System.Drawing.Point(20, 608)
+$pnlVramBar.Size = New-Object System.Drawing.Size(1000, 54)
 $pnlVramBar.BackColor = $colCard
 $pnlVramBar.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 Set-DoubleBuffered $pnlVramBar
@@ -4348,7 +4352,7 @@ $lblVramMeta.Text = "Calculating VRAM estimate..."
 $lblVramMeta.Font = $fontSmall
 $lblVramMeta.ForeColor = $colMuted
 $lblVramMeta.Location = New-Object System.Drawing.Point(126, 5)
-$lblVramMeta.Size = New-Object System.Drawing.Size(418, 16)
+$lblVramMeta.Size = New-Object System.Drawing.Size(418, 17)
 $pnlVramBar.Controls.Add($lblVramMeta)
 
 $lblVramStatus = New-Object System.Windows.Forms.Label
@@ -4359,12 +4363,12 @@ $lblVramStatus.Text = ""
 $lblVramStatus.Font = $fontCardTag
 $lblVramStatus.ForeColor = $colOkFg
 $lblVramStatus.Location = New-Object System.Drawing.Point(548, 5)
-$lblVramStatus.Size = New-Object System.Drawing.Size(438, 16)
+$lblVramStatus.Size = New-Object System.Drawing.Size(438, 17)
 $pnlVramBar.Controls.Add($lblVramStatus)
 
 $picVramMeter = New-Object System.Windows.Forms.Panel
-$picVramMeter.Location = New-Object System.Drawing.Point(12, 26)
-$picVramMeter.Size = New-Object System.Drawing.Size(814, 18)
+$picVramMeter.Location = New-Object System.Drawing.Point(12, 27)
+$picVramMeter.Size = New-Object System.Drawing.Size(814, 19)
 $picVramMeter.BackColor = $colBtnSec
 $picVramMeter.Cursor = [System.Windows.Forms.Cursors]::Hand
 Set-DoubleBuffered $picVramMeter
@@ -4374,8 +4378,8 @@ $btnVramAction = New-Object System.Windows.Forms.Button
 $btnVramAction.UseMnemonic = $false
 $btnVramAction.Text = "VRAM Breakdown..."
 $btnVramAction.Font = $fontSmall
-$btnVramAction.Location = New-Object System.Drawing.Point(834, 23)
-$btnVramAction.Size = New-Object System.Drawing.Size(152, 23)
+$btnVramAction.Location = New-Object System.Drawing.Point(834, 24)
+$btnVramAction.Size = New-Object System.Drawing.Size(152, 24)
 $btnVramAction.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnVramAction.FlatAppearance.BorderColor = $colBorder
 $btnVramAction.BackColor = $colBtnSec
@@ -4508,7 +4512,7 @@ $picVramMeter.Add_Paint({
 # Persistent Bottom Action Footer (Live Readiness + Keys + Launch CTA)
 # ==============================================================================
 $pnlFootLine = New-Object System.Windows.Forms.Panel
-$pnlFootLine.Location = New-Object System.Drawing.Point(20, 660)
+$pnlFootLine.Location = New-Object System.Drawing.Point(20, 670)
 $pnlFootLine.Size = New-Object System.Drawing.Size(1000, 1)
 $pnlFootLine.BackColor = $colBorder
 $form.Controls.Add($pnlFootLine)
@@ -4516,7 +4520,7 @@ $form.Controls.Add($pnlFootLine)
 $lblFooterStatus = New-Object System.Windows.Forms.Label
 $lblFooterStatus.UseMnemonic = $false
 $lblFooterStatus.AutoEllipsis = $true
-$lblFooterStatus.Location = New-Object System.Drawing.Point(20, 668)
+$lblFooterStatus.Location = New-Object System.Drawing.Point(20, 678)
 $lblFooterStatus.Size = New-Object System.Drawing.Size(620, 20)
 $lblFooterStatus.Font = $fontBtn
 $lblFooterStatus.ForeColor = $colAccent
@@ -4527,14 +4531,14 @@ $lblKeys.UseMnemonic = $false
 $lblKeys.Text = "In-Game Keys:  F9 = Perf Overlay   |   F10 = Settings Menu   |   F7 = First Person`r`nPre-compile: Wait for the top shader bar to hit 100% before pressing inputs."
 $lblKeys.Font = $fontSmall
 $lblKeys.ForeColor = $colMuted
-$lblKeys.Location = New-Object System.Drawing.Point(20, 690)
+$lblKeys.Location = New-Object System.Drawing.Point(20, 700)
 $lblKeys.Size = New-Object System.Drawing.Size(620, 34)
 $form.Controls.Add($lblKeys)
 
 $btnLaunchDiag = New-Object System.Windows.Forms.Button
 $btnLaunchDiag.Text = "LAUNCH DIAG"
 $btnLaunchDiag.Font = $fontBtn
-$btnLaunchDiag.Location = New-Object System.Drawing.Point(650, 670)
+$btnLaunchDiag.Location = New-Object System.Drawing.Point(650, 680)
 $btnLaunchDiag.Size = New-Object System.Drawing.Size(124, 48)
 $btnLaunchDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnLaunchDiag.FlatAppearance.BorderColor = $colWarnFg
@@ -4547,7 +4551,7 @@ $form.Controls.Add($btnLaunchDiag)
 $btnLaunch = New-Object System.Windows.Forms.Button
 $btnLaunch.Text = "LAUNCH GAME"
 $btnLaunch.Font = $fontLaunch
-$btnLaunch.Location = New-Object System.Drawing.Point(784, 670)
+$btnLaunch.Location = New-Object System.Drawing.Point(784, 680)
 $btnLaunch.Size = New-Object System.Drawing.Size(236, 48)
 $btnLaunch.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnLaunch.FlatAppearance.BorderSize = 0
@@ -4675,7 +4679,7 @@ function Update-VramBudgetUi {
     if (Get-Command Update-SetupReadinessState -ErrorAction SilentlyContinue) { Update-SetupReadinessState }
 }
 
-function Show-VramBreakdownDialog {
+function Show-VramBreakdownDialog([string]$CaptureTo = "") {
     $est = $script:lastVramEst
     if (-not $est) {
         Update-VramBudgetUi
@@ -4685,7 +4689,7 @@ function Show-VramBreakdownDialog {
     $vdlg.Text = "Estimated VRAM Breakdown"
     $vdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $vdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $vdlg.ClientSize = New-Object System.Drawing.Size(620, 456)
+    $vdlg.ClientSize = New-Object System.Drawing.Size(660, 492)
     $vdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $vdlg.MaximizeBox = $false
     $vdlg.MinimizeBox = $false
@@ -4709,59 +4713,68 @@ function Show-VramBreakdownDialog {
     $vSub.Text = $est.StatusLine
     $vSub.Font = $fontBtn
     $vSub.ForeColor = if ($est.Severity -eq "over") { $colErrFg } elseif ($est.Severity -eq "warn") { $colWarnFg } elseif ($est.Severity -eq "ok") { $colOkFg } else { $colMuted }
-    $vSub.Location = New-Object System.Drawing.Point(18, 38)
-    $vSub.Size = New-Object System.Drawing.Size(584, 20)
+    $vSub.Location = New-Object System.Drawing.Point(18, 40)
+    $vSub.Size = New-Object System.Drawing.Size(624, 22)
     $vdlg.Controls.Add($vSub)
 
     $vBox = New-Object System.Windows.Forms.Panel
-    $vBox.Location = New-Object System.Drawing.Point(18, 66)
-    $vBox.Size = New-Object System.Drawing.Size(584, 256)
+    $vBox.Location = New-Object System.Drawing.Point(18, 68)
+    $vBox.Size = New-Object System.Drawing.Size(624, 268)
     $vBox.BackColor = $colCard
     $vBox.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $vBox.AutoScroll = $true
     Set-DoubleBuffered $vBox
     $vdlg.Controls.Add($vBox)
 
+    $vFlags = [System.Windows.Forms.TextFormatFlags]::WordBreak
     $ry = 8
+    $rowIdx = 0
     foreach ($comp in $est.Components) {
+        $detTxt = [string]$comp.Detail
+        $detSz = [System.Windows.Forms.TextRenderer]::MeasureText($detTxt, $fontSmall, (New-Object System.Drawing.Size(458, 0)), $vFlags)
+        $detH = [Math]::Max(18, ($detSz.Height + 5))
+        $rowH = 6 + 19 + 3 + $detH + 6
+
         $row = New-Object System.Windows.Forms.Panel
         $row.Location = New-Object System.Drawing.Point(8, $ry)
-        $row.Size = New-Object System.Drawing.Size(548, 34)
+        $row.Size = New-Object System.Drawing.Size(588, $rowH)
         $row.BackColor = $colInputBg
 
         $cName = New-Object System.Windows.Forms.Label
         $cName.UseMnemonic = $false
+        $cName.UseCompatibleTextRendering = $false
         $cName.Text = $comp.Name
         $cName.Font = $fontBtn
         $cName.ForeColor = $colText
-        $cName.Location = New-Object System.Drawing.Point(8, 2)
-        $cName.Size = New-Object System.Drawing.Size(420, 16)
+        $cName.Location = New-Object System.Drawing.Point(10, 6)
+        $cName.Size = New-Object System.Drawing.Size(466, 19)
         $row.Controls.Add($cName)
 
         $cDet = New-Object System.Windows.Forms.Label
         $cDet.UseMnemonic = $false
-        $cDet.AutoEllipsis = $true
-        $cDet.Text = $comp.Detail
+        $cDet.UseCompatibleTextRendering = $false
+        $cDet.Text = $detTxt
         $cDet.Font = $fontSmall
         $cDet.ForeColor = $colMuted
-        $cDet.Location = New-Object System.Drawing.Point(8, 17)
-        $cDet.Size = New-Object System.Drawing.Size(420, 15)
+        $cDet.Location = New-Object System.Drawing.Point(10, 28)
+        $cDet.Size = New-Object System.Drawing.Size(466, $detH)
         $row.Controls.Add($cDet)
 
         $mbVal = [int]$comp.Mb
-        $sign = if ($mbVal -gt 0 -and $ry -gt 8) { "+" } else { "" }
+        $sign = if ($mbVal -gt 0 -and $rowIdx -gt 0) { "+" } else { "" }
         $cVal = New-Object System.Windows.Forms.Label
         $cVal.UseMnemonic = $false
         $cVal.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
         $cVal.Text = "$sign$mbVal MiB"
         $cVal.Font = $fontBtn
-        $cVal.ForeColor = if ($mbVal -lt 0) { $colOkFg } elseif ($mbVal -ge 1500 -and $ry -gt 8) { $colErrFg } else { $colAccent }
-        $cVal.Location = New-Object System.Drawing.Point(434, 7)
-        $cVal.Size = New-Object System.Drawing.Size(106, 18)
+        $cVal.ForeColor = if ($mbVal -lt 0) { $colOkFg } elseif ($mbVal -ge 1500 -and $rowIdx -gt 0) { $colErrFg } else { $colAccent }
+        $cVal.Location = New-Object System.Drawing.Point(480, ([int][Math]::Max(8, [Math]::Floor(($rowH - 20) / 2))))
+        $cVal.Size = New-Object System.Drawing.Size(98, 20)
         $row.Controls.Add($cVal)
 
         $vBox.Controls.Add($row)
-        $ry += 38
+        $ry += ($rowH + 6)
+        $rowIdx++
     }
 
     $vNote = New-Object System.Windows.Forms.Label
@@ -4769,8 +4782,8 @@ function Show-VramBreakdownDialog {
     $vNote.Text = "Composite estimate calibrated against $($est.CalibratedAgainst) ($($est.CalibratedDate)) Tour-Explosion runs (bin\vram-estimates.json). Real peak VRAM varies by city scene, browser/overlay usage, and driver heap."
     $vNote.Font = $fontSmall
     $vNote.ForeColor = $colMuted
-    $vNote.Location = New-Object System.Drawing.Point(18, 330)
-    $vNote.Size = New-Object System.Drawing.Size(584, 34)
+    $vNote.Location = New-Object System.Drawing.Point(18, 344)
+    $vNote.Size = New-Object System.Drawing.Size(624, 38)
     $vdlg.Controls.Add($vNote)
 
     $vTip = New-Object System.Windows.Forms.Label
@@ -4782,8 +4795,8 @@ function Show-VramBreakdownDialog {
     }
     $vTip.Font = $fontSmall
     $vTip.ForeColor = if ($est.Severity -eq "over") { $colWarnFg } else { $colOkFg }
-    $vTip.Location = New-Object System.Drawing.Point(18, 368)
-    $vTip.Size = New-Object System.Drawing.Size(584, 34)
+    $vTip.Location = New-Object System.Drawing.Point(18, 388)
+    $vTip.Size = New-Object System.Drawing.Size(624, 38)
     $vdlg.Controls.Add($vTip)
 
     if ($est.GpuVramGb -gt 0 -and $est.Severity -eq "over" -and $est.RecommendedPreset -ne $script:selectedPreset) {
@@ -4791,8 +4804,8 @@ function Show-VramBreakdownDialog {
         $btnUseRec.UseMnemonic = $false
         $btnUseRec.Text = "Switch to $($est.RecommendedFriendly) (~$($est.RecommendedTotalGb) GB)"
         $btnUseRec.Font = $fontBtn
-        $btnUseRec.Location = New-Object System.Drawing.Point(18, 412)
-        $btnUseRec.Size = New-Object System.Drawing.Size(340, 30)
+        $btnUseRec.Location = New-Object System.Drawing.Point(18, 442)
+        $btnUseRec.Size = New-Object System.Drawing.Size(348, 32)
         $btnUseRec.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
         $btnUseRec.FlatAppearance.BorderSize = 0
         $btnUseRec.BackColor = $colLaunch
@@ -4808,8 +4821,8 @@ function Show-VramBreakdownDialog {
     $btnVClose = New-Object System.Windows.Forms.Button
     $btnVClose.Text = "Close"
     $btnVClose.Font = $fontBtn
-    $btnVClose.Location = New-Object System.Drawing.Point(502, 412)
-    $btnVClose.Size = New-Object System.Drawing.Size(100, 30)
+    $btnVClose.Location = New-Object System.Drawing.Point(542, 442)
+    $btnVClose.Size = New-Object System.Drawing.Size(100, 32)
     $btnVClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnVClose.FlatAppearance.BorderColor = $colBorder
     $btnVClose.BackColor = $colBtnSec
@@ -4818,6 +4831,18 @@ function Show-VramBreakdownDialog {
     $btnVClose.Add_Click({ $vdlg.Close() })
     $vdlg.Controls.Add($btnVClose)
     $vdlg.CancelButton = $btnVClose
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $vdlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $vbmp = New-Object System.Drawing.Bitmap($vdlg.Width, $vdlg.Height)
+            $vdlg.DrawToBitmap($vbmp, (New-Object System.Drawing.Rectangle(0, 0, $vdlg.Width, $vdlg.Height)))
+            $vbmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $vbmp.Dispose()
+            $vdlg.Close()
+        })
+    }
 
     [void]$vdlg.ShowDialog($form)
     $vdlg.Dispose()
@@ -4980,7 +5005,7 @@ function Update-InlineSystemList {
         foreach ($it in $items) {
             $row = New-Object System.Windows.Forms.Panel
             $row.Location = New-Object System.Drawing.Point(4, $y)
-            $row.Size = New-Object System.Drawing.Size(440, 22)
+            $row.Size = New-Object System.Drawing.Size(440, 25)
             $row.BackColor = if ($it.Status -eq "FAIL") { $colErrCard } elseif ($it.Status -in @("WARN", "TIP")) { $colWarnCard } else { $colCard }
 
             $bdg = New-Object System.Windows.Forms.Label
@@ -4988,8 +5013,8 @@ function Update-InlineSystemList {
             $bdg.Text = "[" + $it.Status + "]"
             $bdg.Font = $fontCardTag
             $bdg.ForeColor = if ($it.Status -in @("PASS", "OK")) { $colOkFg } elseif ($it.Status -in @("WARN", "TIP")) { $colWarnFg } elseif ($it.Status -eq "INFO") { $colMuted } else { $colErrFg }
-            $bdg.Location = New-Object System.Drawing.Point(6, 3)
-            $bdg.Size = New-Object System.Drawing.Size(52, 16)
+            $bdg.Location = New-Object System.Drawing.Point(6, 4)
+            $bdg.Size = New-Object System.Drawing.Size(56, 17)
             $row.Controls.Add($bdg)
 
             $txt = New-Object System.Windows.Forms.Label
@@ -4998,12 +5023,12 @@ function Update-InlineSystemList {
             $txt.Text = "$($it.Name): $($it.Value)"
             $txt.Font = $fontSmall
             $txt.ForeColor = $colText
-            $txt.Location = New-Object System.Drawing.Point(60, 3)
-            $txt.Size = New-Object System.Drawing.Size(374, 16)
+            $txt.Location = New-Object System.Drawing.Point(64, 4)
+            $txt.Size = New-Object System.Drawing.Size(370, 17)
             $row.Controls.Add($txt)
 
             $pnlSysList.Controls.Add($row)
-            $y += 24
+            $y += 27
         }
     }
 }
@@ -5100,7 +5125,7 @@ function Update-SystemBar([switch]$Reprobe) {
     Update-SetupReadinessState
 }
 
-function Show-SystemCheckDialog {
+function Show-SystemCheckDialog([string]$CaptureTo = "") {
     $script:gpuInfo = Get-GpuSummary
     $script:sysAudit = Get-SystemAudit $script:gpuInfo $txtGameDir.Text
     Update-SystemBar
@@ -5109,7 +5134,7 @@ function Show-SystemCheckDialog {
     $sdlg.Text = "System Requirements & Performance Check"
     $sdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $sdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $sdlg.ClientSize = New-Object System.Drawing.Size(700, 660)
+    $sdlg.ClientSize = New-Object System.Drawing.Size(760, 700)
     $sdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $sdlg.MaximizeBox = $false
     $sdlg.MinimizeBox = $false
@@ -5133,13 +5158,13 @@ function Show-SystemCheckDialog {
     $sSub.Text = "Checks required hardware (x86-64-v3 AVX2/SSE4.2, 64-bit OS, GPU, RAM) and optional performance boosts (Resizable BAR, HAGS, XMP/EXPO, NVMe, IoRing v3, AVX-512)."
     $sSub.Font = $fontSmall
     $sSub.ForeColor = $colMuted
-    $sSub.Location = New-Object System.Drawing.Point(20, 38)
-    $sSub.Size = New-Object System.Drawing.Size(660, 32)
+    $sSub.Location = New-Object System.Drawing.Point(20, 40)
+    $sSub.Size = New-Object System.Drawing.Size(720, 36)
     $sdlg.Controls.Add($sSub)
 
     $scroll = New-Object System.Windows.Forms.Panel
-    $scroll.Location = New-Object System.Drawing.Point(20, 74)
-    $scroll.Size = New-Object System.Drawing.Size(660, 444)
+    $scroll.Location = New-Object System.Drawing.Point(20, 82)
+    $scroll.Size = New-Object System.Drawing.Size(720, 456)
     $scroll.AutoScroll = $true
     $scroll.BackColor = $colBg
     Set-DoubleBuffered $scroll
@@ -5148,7 +5173,12 @@ function Show-SystemCheckDialog {
     $populateAudit = {
         Invoke-LockedRedraw $scroll {
         $scroll.Controls.Clear()
-        $y = 2
+        $y = 4
+        $wrapFlags = [System.Windows.Forms.TextFormatFlags]::WordBreak
+        $cardW = 692
+        $txtX = 76
+        $txtW = 604
+        $measureW = 594
 
         $h1 = New-Object System.Windows.Forms.Label
         $h1.UseMnemonic = $false
@@ -5158,12 +5188,20 @@ function Show-SystemCheckDialog {
         $h1.Location = New-Object System.Drawing.Point(2, $y)
         $h1.AutoSize = $true
         $scroll.Controls.Add($h1)
-        $y += 22
+        $y += 24
 
         foreach ($item in $script:sysAudit.ReqItems) {
+            $nmTxt = [string]($item.Name + "  -  " + $item.Value)
+            $ntTxt = [string]$item.Note
+            $nmSz = [System.Windows.Forms.TextRenderer]::MeasureText($nmTxt, $fontBtn, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
+            $ntSz = [System.Windows.Forms.TextRenderer]::MeasureText($ntTxt, $fontSmall, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
+            $nmH = [Math]::Max(20, ($nmSz.Height + 4))
+            $ntH = [Math]::Max(18, ($ntSz.Height + 6))
+            $cardH = 8 + $nmH + 4 + $ntH + 8
+
             $rp = New-Object System.Windows.Forms.Panel
             $rp.Location = New-Object System.Drawing.Point(2, $y)
-            $rp.Size = New-Object System.Drawing.Size(634, 48)
+            $rp.Size = New-Object System.Drawing.Size($cardW, $cardH)
             $rp.BackColor = if ($item.Status -eq "FAIL") { $colErrCard } elseif ($item.Status -eq "WARN") { $colWarnCard } else { $colCard }
             $rp.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 
@@ -5172,33 +5210,35 @@ function Show-SystemCheckDialog {
             $badge.Text = "[" + $item.Status + "]"
             $badge.Font = $fontCardTag
             $badge.ForeColor = if ($item.Status -in @("PASS", "OK")) { $colOkFg } elseif ($item.Status -eq "WARN") { $colWarnFg } elseif ($item.Status -eq "INFO") { $colMuted } else { $colErrFg }
-            $badge.Location = New-Object System.Drawing.Point(10, 7)
-            $badge.Size = New-Object System.Drawing.Size(58, 18)
+            $badge.Location = New-Object System.Drawing.Point(10, 9)
+            $badge.Size = New-Object System.Drawing.Size(62, 20)
             $rp.Controls.Add($badge)
 
             $nm = New-Object System.Windows.Forms.Label
             $nm.UseMnemonic = $false
-            $nm.Text = $item.Name + "  -  " + $item.Value
+            $nm.UseCompatibleTextRendering = $false
+            $nm.Text = $nmTxt
             $nm.Font = $fontBtn
             $nm.ForeColor = $colText
-            $nm.Location = New-Object System.Drawing.Point(70, 6)
-            $nm.Size = New-Object System.Drawing.Size(554, 18)
+            $nm.Location = New-Object System.Drawing.Point($txtX, 8)
+            $nm.Size = New-Object System.Drawing.Size($txtW, $nmH)
             $rp.Controls.Add($nm)
 
             $nt = New-Object System.Windows.Forms.Label
             $nt.UseMnemonic = $false
-            $nt.Text = $item.Note
+            $nt.UseCompatibleTextRendering = $false
+            $nt.Text = $ntTxt
             $nt.Font = $fontSmall
             $nt.ForeColor = $colMuted
-            $nt.Location = New-Object System.Drawing.Point(70, 25)
-            $nt.Size = New-Object System.Drawing.Size(554, 18)
+            $nt.Location = New-Object System.Drawing.Point($txtX, (8 + $nmH + 4))
+            $nt.Size = New-Object System.Drawing.Size($txtW, $ntH)
             $rp.Controls.Add($nt)
 
             $scroll.Controls.Add($rp)
-            $y += 53
+            $y += ($cardH + 8)
         }
 
-        $y += 8
+        $y += 10
         $h2 = New-Object System.Windows.Forms.Label
         $h2.UseMnemonic = $false
         $h2.Text = "PERFORMANCE BOOSTS (NICE TO HAVES - NOT REQUIRED)"
@@ -5207,12 +5247,20 @@ function Show-SystemCheckDialog {
         $h2.Location = New-Object System.Drawing.Point(2, $y)
         $h2.AutoSize = $true
         $scroll.Controls.Add($h2)
-        $y += 22
+        $y += 24
 
         foreach ($item in $script:sysAudit.PerfItems) {
+            $nmTxt = [string]($item.Name + "  -  " + $item.Value)
+            $ntTxt = [string]$item.Note
+            $nmSz = [System.Windows.Forms.TextRenderer]::MeasureText($nmTxt, $fontBtn, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
+            $ntSz = [System.Windows.Forms.TextRenderer]::MeasureText($ntTxt, $fontSmall, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
+            $nmH = [Math]::Max(20, ($nmSz.Height + 4))
+            $ntH = [Math]::Max(18, ($ntSz.Height + 6))
+            $cardH = 8 + $nmH + 4 + $ntH + 8
+
             $pp = New-Object System.Windows.Forms.Panel
             $pp.Location = New-Object System.Drawing.Point(2, $y)
-            $pp.Size = New-Object System.Drawing.Size(634, 52)
+            $pp.Size = New-Object System.Drawing.Size($cardW, $cardH)
             $pp.BackColor = if ($item.Status -eq "TIP") { $colWarnCard } else { $colCard }
             $pp.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 
@@ -5221,30 +5269,32 @@ function Show-SystemCheckDialog {
             $badge.Text = "[" + $item.Status + "]"
             $badge.Font = $fontCardTag
             $badge.ForeColor = if ($item.Status -eq "OK") { $colOkFg } elseif ($item.Status -eq "TIP") { $colWarnFg } else { $colMuted }
-            $badge.Location = New-Object System.Drawing.Point(10, 7)
-            $badge.Size = New-Object System.Drawing.Size(58, 18)
+            $badge.Location = New-Object System.Drawing.Point(10, 9)
+            $badge.Size = New-Object System.Drawing.Size(62, 20)
             $pp.Controls.Add($badge)
 
             $nm = New-Object System.Windows.Forms.Label
             $nm.UseMnemonic = $false
-            $nm.Text = $item.Name + "  -  " + $item.Value
+            $nm.UseCompatibleTextRendering = $false
+            $nm.Text = $nmTxt
             $nm.Font = $fontBtn
             $nm.ForeColor = $colText
-            $nm.Location = New-Object System.Drawing.Point(70, 6)
-            $nm.Size = New-Object System.Drawing.Size(554, 18)
+            $nm.Location = New-Object System.Drawing.Point($txtX, 8)
+            $nm.Size = New-Object System.Drawing.Size($txtW, $nmH)
             $pp.Controls.Add($nm)
 
             $nt = New-Object System.Windows.Forms.Label
             $nt.UseMnemonic = $false
-            $nt.Text = $item.Note
+            $nt.UseCompatibleTextRendering = $false
+            $nt.Text = $ntTxt
             $nt.Font = $fontSmall
             $nt.ForeColor = if ($item.Status -eq "TIP") { $colWarnFg } else { $colMuted }
-            $nt.Location = New-Object System.Drawing.Point(70, 25)
-            $nt.Size = New-Object System.Drawing.Size(554, 24)
+            $nt.Location = New-Object System.Drawing.Point($txtX, (8 + $nmH + 4))
+            $nt.Size = New-Object System.Drawing.Size($txtW, $ntH)
             $pp.Controls.Add($nt)
 
             $scroll.Controls.Add($pp)
-            $y += 57
+            $y += ($cardH + 8)
         }
         }
     }
@@ -5253,8 +5303,8 @@ function Show-SystemCheckDialog {
     $btnPagefileFix = New-Object System.Windows.Forms.Button
     $btnPagefileFix.Text = "Set Pagefile System Managed (Admin)"
     $btnPagefileFix.Font = $fontSmall
-    $btnPagefileFix.Location = New-Object System.Drawing.Point(20, 526)
-    $btnPagefileFix.Size = New-Object System.Drawing.Size(222, 32)
+    $btnPagefileFix.Location = New-Object System.Drawing.Point(20, 550)
+    $btnPagefileFix.Size = New-Object System.Drawing.Size(244, 32)
     $btnPagefileFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnPagefileFix.FlatAppearance.BorderColor = $colBorder
     $btnPagefileFix.BackColor = $colBtnSec
@@ -5265,8 +5315,8 @@ function Show-SystemCheckDialog {
     $btnTdrRaise = New-Object System.Windows.Forms.Button
     $btnTdrRaise.Text = "Raise TDR (10s)"
     $btnTdrRaise.Font = $fontSmall
-    $btnTdrRaise.Location = New-Object System.Drawing.Point(250, 526)
-    $btnTdrRaise.Size = New-Object System.Drawing.Size(116, 32)
+    $btnTdrRaise.Location = New-Object System.Drawing.Point(272, 550)
+    $btnTdrRaise.Size = New-Object System.Drawing.Size(124, 32)
     $btnTdrRaise.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnTdrRaise.FlatAppearance.BorderColor = $colBorder
     $btnTdrRaise.BackColor = $colBtnSec
@@ -5277,8 +5327,8 @@ function Show-SystemCheckDialog {
     $btnTdrReset = New-Object System.Windows.Forms.Button
     $btnTdrReset.Text = "Reset TDR"
     $btnTdrReset.Font = $fontSmall
-    $btnTdrReset.Location = New-Object System.Drawing.Point(374, 526)
-    $btnTdrReset.Size = New-Object System.Drawing.Size(88, 32)
+    $btnTdrReset.Location = New-Object System.Drawing.Point(404, 550)
+    $btnTdrReset.Size = New-Object System.Drawing.Size(98, 32)
     $btnTdrReset.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnTdrReset.FlatAppearance.BorderColor = $colBorder
     $btnTdrReset.BackColor = $colBtnSec
@@ -5289,8 +5339,8 @@ function Show-SystemCheckDialog {
     $btnRmForeign = New-Object System.Windows.Forms.Button
     $btnRmForeign.Text = "Remove Foreign Shaders"
     $btnRmForeign.Font = $fontSmall
-    $btnRmForeign.Location = New-Object System.Drawing.Point(470, 526)
-    $btnRmForeign.Size = New-Object System.Drawing.Size(210, 32)
+    $btnRmForeign.Location = New-Object System.Drawing.Point(510, 550)
+    $btnRmForeign.Size = New-Object System.Drawing.Size(230, 32)
     $btnRmForeign.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnRmForeign.FlatAppearance.BorderColor = $colBorder
     $btnRmForeign.BackColor = $colBtnSec
@@ -5302,8 +5352,8 @@ function Show-SystemCheckDialog {
     $btnDevModeFix = New-Object System.Windows.Forms.Button
     $btnDevModeFix.Text = "Enable Dev Mode (Admin)"
     $btnDevModeFix.Font = $fontSmall
-    $btnDevModeFix.Location = New-Object System.Drawing.Point(20, 566)
-    $btnDevModeFix.Size = New-Object System.Drawing.Size(222, 32)
+    $btnDevModeFix.Location = New-Object System.Drawing.Point(20, 590)
+    $btnDevModeFix.Size = New-Object System.Drawing.Size(244, 32)
     $btnDevModeFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnDevModeFix.FlatAppearance.BorderColor = $colBorder
     $btnDevModeFix.BackColor = $colBtnSec
@@ -5314,8 +5364,8 @@ function Show-SystemCheckDialog {
     $btnHighPerfFix = New-Object System.Windows.Forms.Button
     $btnHighPerfFix.Text = "Fix High-Perf GPU (Both Exes)"
     $btnHighPerfFix.Font = $fontSmall
-    $btnHighPerfFix.Location = New-Object System.Drawing.Point(250, 566)
-    $btnHighPerfFix.Size = New-Object System.Drawing.Size(212, 32)
+    $btnHighPerfFix.Location = New-Object System.Drawing.Point(272, 590)
+    $btnHighPerfFix.Size = New-Object System.Drawing.Size(230, 32)
     $btnHighPerfFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnHighPerfFix.FlatAppearance.BorderColor = $colBorder
     $btnHighPerfFix.BackColor = $colBtnSec
@@ -5381,8 +5431,8 @@ function Show-SystemCheckDialog {
     $btnSysRefresh = New-Object System.Windows.Forms.Button
     $btnSysRefresh.Text = "Check Again"
     $btnSysRefresh.Font = $fontBtn
-    $btnSysRefresh.Location = New-Object System.Drawing.Point(20, 610)
-    $btnSysRefresh.Size = New-Object System.Drawing.Size(116, 34)
+    $btnSysRefresh.Location = New-Object System.Drawing.Point(20, 644)
+    $btnSysRefresh.Size = New-Object System.Drawing.Size(124, 34)
     $btnSysRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnSysRefresh.FlatAppearance.BorderColor = $colBorder
     $btnSysRefresh.BackColor = $colBtnSec
@@ -5393,8 +5443,8 @@ function Show-SystemCheckDialog {
     $btnSysCopy = New-Object System.Windows.Forms.Button
     $btnSysCopy.Text = "Copy Report"
     $btnSysCopy.Font = $fontBtn
-    $btnSysCopy.Location = New-Object System.Drawing.Point(146, 610)
-    $btnSysCopy.Size = New-Object System.Drawing.Size(116, 34)
+    $btnSysCopy.Location = New-Object System.Drawing.Point(152, 644)
+    $btnSysCopy.Size = New-Object System.Drawing.Size(124, 34)
     $btnSysCopy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnSysCopy.FlatAppearance.BorderColor = $colAccent
     $btnSysCopy.BackColor = $colBtnBlue
@@ -5405,8 +5455,8 @@ function Show-SystemCheckDialog {
     $btnSysClose = New-Object System.Windows.Forms.Button
     $btnSysClose.Text = "Close"
     $btnSysClose.Font = $fontBtn
-    $btnSysClose.Location = New-Object System.Drawing.Point(574, 610)
-    $btnSysClose.Size = New-Object System.Drawing.Size(106, 34)
+    $btnSysClose.Location = New-Object System.Drawing.Point(630, 644)
+    $btnSysClose.Size = New-Object System.Drawing.Size(110, 34)
     $btnSysClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnSysClose.FlatAppearance.BorderColor = $colBorder
     $btnSysClose.BackColor = $colBtnSec
@@ -5507,6 +5557,25 @@ function Show-SystemCheckDialog {
 
     & $populateAudit
     & $syncToolButtons
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $sdlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $sbmp = New-Object System.Drawing.Bitmap($sdlg.Width, $sdlg.Height)
+            $sdlg.DrawToBitmap($sbmp, (New-Object System.Drawing.Rectangle(0, 0, $sdlg.Width, $sdlg.Height)))
+            $sbmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $sbmp.Dispose()
+
+            $scroll.AutoScrollPosition = New-Object System.Drawing.Point(0, 390)
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 80
+            $sbmp2 = New-Object System.Drawing.Bitmap($sdlg.Width, $sdlg.Height)
+            $sdlg.DrawToBitmap($sbmp2, (New-Object System.Drawing.Rectangle(0, 0, $sdlg.Width, $sdlg.Height)))
+            $sbmp2.Save(($CaptureTo -replace '\.png$', '-scrolled.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+            $sbmp2.Dispose()
+            $sdlg.Close()
+        })
+    }
     [void]$sdlg.ShowDialog($form)
     $sdlg.Dispose()
 }
@@ -5712,8 +5781,8 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
 
         $info = New-Object System.Windows.Forms.Label
         $info.UseMnemonic = $false
-        $info.Location = New-Object System.Drawing.Point(32, 34)
-        $info.Size = New-Object System.Drawing.Size(566, 22)
+        $info.Location = New-Object System.Drawing.Point(32, 32)
+        $info.Size = New-Object System.Drawing.Size(566, 28)
         $info.Font = $fontSmall
         $info.ForeColor = $colMuted
         $info.Text = ("Path: " + $p.Files + "   |   " + $p.Source + " (" + $p.SizeHint + ")")
@@ -5762,8 +5831,8 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $lblMfgOpt.Text = "Optional 3rd-party MIT Mod (RTX 40/30 DLSS MFG): SHA-256 verified from dashdogy/MFG-Unlocker"
     $lblMfgOpt.Font = $fontSmall
     $lblMfgOpt.ForeColor = $colMuted
-    $lblMfgOpt.Location = New-Object System.Drawing.Point(10, 13)
-    $lblMfgOpt.Size = New-Object System.Drawing.Size(340, 18)
+    $lblMfgOpt.Location = New-Object System.Drawing.Point(10, 6)
+    $lblMfgOpt.Size = New-Object System.Drawing.Size(340, 32)
     $pnlMfgOpt.Controls.Add($lblMfgOpt)
 
     $btnDlMfg = New-Object System.Windows.Forms.Button
@@ -5791,8 +5860,8 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $lblDlssImp.Text = "Have DLSS games installed? Import NVIDIA-signed nvngx_dlss/dlssd/dlssg locally:"
     $lblDlssImp.Font = $fontSmall
     $lblDlssImp.ForeColor = $colMuted
-    $lblDlssImp.Location = New-Object System.Drawing.Point(10, 11)
-    $lblDlssImp.Size = New-Object System.Drawing.Size(392, 18)
+    $lblDlssImp.Location = New-Object System.Drawing.Point(10, 5)
+    $lblDlssImp.Size = New-Object System.Drawing.Size(392, 30)
     $pnlDlssImp.Controls.Add($lblDlssImp)
 
     $btnImpLocalDlss = New-Object System.Windows.Forms.Button
@@ -9824,15 +9893,15 @@ $btnLaunch.Add_Click({
         }
     }
 
-    # Pre-launch Guard 4: Estimated VRAM overflow warning (prevents unintentional 12 GB on 8 GB stutter)
-    if ($script:gpuInfo.VramGb -gt 0) {
+    # Pre-launch Guard 4: One-time estimated VRAM overflow warning (shown once so user is aware, never nags again)
+    if ($script:gpuInfo.VramGb -gt 0 -and -not $script:prefs.vramWarningDismissed) {
         $vModel = Get-VramEstimateModel
         $vCheck = Get-PresetVramEstimate -PresetId $script:selectedPreset -GpuVramGb $script:gpuInfo.VramGb
         if ($vCheck.Ratio -gt [double]$vModel.thresholds.popupGuardRatio) {
             $ovDeltaTxt = if ($vCheck.OverflowGb -gt 0) { "+$($vCheck.OverflowGb) GB over" } else { "at the limit of" }
             $canAutoSwitch = ($vCheck.RecommendedPreset -ne $script:selectedPreset)
             if ($canAutoSwitch) {
-                $vMsg = "VRAM Budget Warning: '$(Get-FriendlyPresetName $script:selectedPreset)' is estimated at ~$($vCheck.TotalGb) GB (Game ~$($vCheck.GameGb) GB + OS ~$($vCheck.OsGb) GB), which is $ovDeltaTxt your GPU's $($script:gpuInfo.VramGb) GB VRAM.`r`n`r`nExceeding dedicated VRAM spills textures into slow system RAM and causes severe stuttering and low FPS.`r`n`r`n  Yes = Switch to '$($vCheck.RecommendedFriendly)' (~$($vCheck.RecommendedTotalGb) GB) & launch`r`n  No  = Launch anyway with current settings`r`n  Cancel = Go back to Launcher"
+                $vMsg = "VRAM Budget Warning: '$(Get-FriendlyPresetName $script:selectedPreset)' is estimated at ~$($vCheck.TotalGb) GB (Game ~$($vCheck.GameGb) GB + OS ~$($vCheck.OsGb) GB), which is $ovDeltaTxt your GPU's $($script:gpuInfo.VramGb) GB VRAM.`r`n`r`nExceeding dedicated VRAM spills textures into slow system RAM and causes severe stuttering and low FPS.`r`n`r`n  Yes = Switch to '$($vCheck.RecommendedFriendly)' (~$($vCheck.RecommendedTotalGb) GB) & launch`r`n  No  = Launch anyway with current settings`r`n  Cancel = Go back to Launcher`r`n`r`n(Shown once - you won't be asked again.)"
                 $vAns = [System.Windows.Forms.MessageBox]::Show(
                     $form,
                     $vMsg,
@@ -9840,13 +9909,17 @@ $btnLaunch.Add_Click({
                     [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
                     [System.Windows.Forms.MessageBoxIcon]::Warning
                 )
-                if ($vAns -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
+                $script:prefs.vramWarningDismissed = $true
+                if ($vAns -eq [System.Windows.Forms.DialogResult]::Cancel) {
+                    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                    return
+                }
                 if ($vAns -eq [System.Windows.Forms.DialogResult]::Yes) {
                     Update-PresetCards $vCheck.RecommendedPreset
-                    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
                 }
+                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
             } else {
-                $vMsg = "VRAM Budget Warning: Your current settings are estimated at ~$($vCheck.TotalGb) GB vs $($script:gpuInfo.VramGb) GB GPU VRAM ($ovDeltaTxt).`r`n`r`nConsider lowering Texture Detail (-1 or -2 levels), Ray Tracing, or Resolution in Tab 3 to avoid stutter.`r`n`r`nLaunch anyway?"
+                $vMsg = "VRAM Budget Warning: Your current settings are estimated at ~$($vCheck.TotalGb) GB vs $($script:gpuInfo.VramGb) GB GPU VRAM ($ovDeltaTxt).`r`n`r`nConsider lowering Texture Detail (-1 or -2 levels), Ray Tracing, or Resolution in Tab 3 to avoid stutter.`r`n`r`nLaunch anyway? (Shown once - you won't be asked again.)"
                 $vAns = [System.Windows.Forms.MessageBox]::Show(
                     $form,
                     $vMsg,
@@ -9854,6 +9927,8 @@ $btnLaunch.Add_Click({
                     [System.Windows.Forms.MessageBoxButtons]::YesNo,
                     [System.Windows.Forms.MessageBoxIcon]::Warning
                 )
+                $script:prefs.vramWarningDismissed = $true
+                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
                 if ($vAns -ne [System.Windows.Forms.DialogResult]::Yes) { return }
             }
         }
@@ -9999,6 +10074,10 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         Update-PresetCards $origPreset
         Show-CarryOverDialog -CaptureTo (Join-Path $CaptureDir "04-import-saves.png")
         Show-SaveManagerDialog -CaptureTo (Join-Path $CaptureDir "05-saves.png")
+        Show-SystemCheckDialog -CaptureTo (Join-Path $CaptureDir "06-system-check.png")
+        Update-PresetCards "maxsettings"
+        Show-VramBreakdownDialog -CaptureTo (Join-Path $CaptureDir "07-vram-breakdown.png")
+        Update-PresetCards $origPreset
         $form.Close()
     })
 } elseif ($SelfTest) {
