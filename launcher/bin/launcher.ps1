@@ -97,7 +97,7 @@ function Write-TextFileAtomicWithRetry([string]$FilePath, [string]$Content, [int
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.9.2"
+        launcherVersion     = "2.10.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
