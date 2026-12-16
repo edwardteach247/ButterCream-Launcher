@@ -34,7 +34,7 @@ $versionFile = Join-Path $binDir "version.txt"
 
 function Load-LauncherConfig {
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.8.0"
+        launcherVersion     = "2.9.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -2529,6 +2529,7 @@ function Start-SelectedGame(
     }
 
     if ($PassThru) {
+        $argList += "-LauncherManaged"
         return (Start-Process -FilePath "powershell.exe" -ArgumentList ($argList -join " ") -WorkingDirectory $rootDir -PassThru)
     }
     Start-Process -FilePath "powershell.exe" -ArgumentList ($argList -join " ") -WorkingDirectory $rootDir
@@ -8767,12 +8768,528 @@ function Show-SaveManagerDialog([string]$CaptureTo = "") {
     $svdlg.Dispose()
 }
 
+function Scrub-LogTextForPrivacy([string]$Text) {
+    if ([string]::IsNullOrEmpty($Text)) { return "" }
+    $out = $Text
+    try {
+        $uName = $env:USERNAME
+        if (-not [string]::IsNullOrWhiteSpace($uName)) {
+            $escU = [Regex]::Escape($uName)
+            $out = [Regex]::Replace($out, "(?i)([A-Za-z]:[\\/]Users[\\/])$escU([\\/])", '${1}<USER>${2}')
+            $out = [Regex]::Replace($out, "(?i)\b$escU\b", "<USER>")
+        }
+        $uProf = $env:USERPROFILE
+        if (-not [string]::IsNullOrWhiteSpace($uProf)) {
+            $escP = [Regex]::Escape($uProf)
+            $out = [Regex]::Replace($out, "(?i)$escP", "C:\Users\<USER>")
+        }
+    } catch {}
+    return $out
+}
+
+function New-SanitizedBugReportZip($CrashReport = $null) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+    $logsRoot = Join-Path $rootDir "logs"
+    New-Item -ItemType Directory -Path $logsRoot -Force | Out-Null
+    $ts = Get-Date -Format "yyyyMMdd-HHmmss"
+    $stageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-bugreport-" + $ts + "-" + [guid]::NewGuid().ToString("N").Substring(0, 6))
+    $zipPath = Join-Path $logsRoot ("buttercreme-bugreport-" + $ts + ".zip")
+    New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+    $included = New-Object System.Collections.Generic.List[string]
+    $summaryLines = New-Object System.Collections.Generic.List[string]
+    try {
+        $bMeta = if ($script:buildState -and $script:buildState.NormalMeta) { "$($script:buildState.NormalMeta.tag) ($($script:buildState.NormalMeta.commit))" } else { "not installed / local" }
+        $gpuLabel = if ($script:gpuInfo) {
+            if ($script:gpuInfo.VramGb -gt 0) { "$($script:gpuInfo.Name) ($($script:gpuInfo.VramGb) GB VRAM)" } else { $script:gpuInfo.Name }
+        } else { "Unknown" }
+        $osLine = if ($script:sysAudit -and $script:sysAudit.ReqItems -and $script:sysAudit.ReqItems.Count -gt 0) { $script:sysAudit.ReqItems[0].Value } else { [Environment]::OSVersion.VersionString }
+
+        $summaryLines.Add("### System & Launcher Info")
+        $summaryLines.Add("- **ButterCreme Build:** $bMeta")
+        $summaryLines.Add("- **Launcher:** v$($script:launcherCfg.launcherVersion)")
+        $summaryLines.Add("- **Preset / Shaders:** $($script:selectedPreset) / $($script:selectedPipelineMode)")
+        $summaryLines.Add("- **GPU:** $gpuLabel")
+        $summaryLines.Add("- **OS:** $osLine")
+        if ($script:sysAudit) {
+            $summaryLines.Add("- **Checks:** $($script:sysAudit.ReqSummary)")
+            $summaryLines.Add("- **Boosts:** $($script:sysAudit.PerfSummary)")
+        }
+        if ($CrashReport) {
+            $summaryLines.Add("")
+            $summaryLines.Add("### Crash Summary")
+            $summaryLines.Add("- **Exit Code:** $($CrashReport.exitCode) ($($CrashReport.exitHex))")
+            $summaryLines.Add("- **Auto-Diagnosis:** $($CrashReport.title)")
+            if ($CrashReport.channel) { $summaryLines.Add("- **Channel / Preset:** $($CrashReport.channel) / $($CrashReport.preset)") }
+        }
+        $summaryText = Scrub-LogTextForPrivacy (($summaryLines -join "`r`n") + "`r`n")
+        [System.IO.File]::WriteAllText((Join-Path $stageDir "system-summary.txt"), $summaryText, $utf8NoBom)
+        $included.Add("system-summary.txt")
+
+        # Gather up to 3 most recent session .log files
+        $searchDirs = @($logsRoot, $rootDir, $binDir, (Join-Path $rootDir "data\7952987A"))
+        $logCands = New-Object System.Collections.Generic.List[object]
+        foreach ($sd in $searchDirs) {
+            if (Test-Path -LiteralPath $sd -PathType Container) {
+                foreach ($f in (Get-ChildItem -LiteralPath $sd -Filter "*.log" -File -ErrorAction SilentlyContinue)) {
+                    $logCands.Add($f)
+                }
+            }
+        }
+        $topLogs = @($logCands | Sort-Object LastWriteTime -Descending | Select-Object -First 3)
+        foreach ($lf in $topLogs) {
+            try {
+                $raw = Get-Content -LiteralPath $lf.FullName -Raw -ErrorAction Stop
+                $clean = Scrub-LogTextForPrivacy $raw
+                $dstName = $lf.Name
+                $idx = 1
+                while (Test-Path -LiteralPath (Join-Path $stageDir $dstName)) {
+                    $dstName = ([System.IO.Path]::GetFileNameWithoutExtension($lf.Name) + "-$idx.log")
+                    $idx++
+                }
+                [System.IO.File]::WriteAllText((Join-Path $stageDir $dstName), $clean, $utf8NoBom)
+                $included.Add($dstName)
+            } catch {}
+        }
+
+        # Include last-crash.json if present (sanitized)
+        $lcPath = Join-Path $logsRoot "last-crash.json"
+        if (Test-Path -LiteralPath $lcPath -PathType Leaf) {
+            try {
+                $rawCrash = Get-Content -LiteralPath $lcPath -Raw -ErrorAction Stop
+                [System.IO.File]::WriteAllText((Join-Path $stageDir "last-crash.json"), (Scrub-LogTextForPrivacy $rawCrash), $utf8NoBom)
+                $included.Add("last-crash.json")
+            } catch {}
+        }
+
+        if (Test-Path -LiteralPath $zipPath -PathType Leaf) { Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue }
+        [System.IO.Compression.ZipFile]::CreateFromDirectory($stageDir, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+
+        return [PSCustomObject]@{
+            Ok       = $true
+            ZipPath  = $zipPath
+            Files    = @($included)
+            Markdown = $summaryText.Trim()
+            Error    = ""
+        }
+    } catch {
+        return [PSCustomObject]@{
+            Ok       = $false
+            ZipPath  = ""
+            Files    = @()
+            Markdown = ""
+            Error    = $_.Exception.Message
+        }
+    } finally {
+        if (Test-Path -LiteralPath $stageDir -PathType Container) {
+            Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Invoke-ReportBugHelper($OwnerForm = $form, $CrashReport = $null, [switch]$QuietZipOnly) {
+    $res = New-SanitizedBugReportZip -CrashReport $CrashReport
+    if (-not $res.Ok) {
+        if (-not $QuietZipOnly) {
+            [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Could not create bug report zip: $($res.Error)", "Bug Report Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        }
+        return $res
+    }
+    if ($QuietZipOnly) { return $res }
+
+    try { [System.Windows.Forms.Clipboard]::SetText($res.Markdown) } catch {}
+
+    # Highlight the generated .zip in Explorer so the user can drag-and-drop it straight into GitHub Issues
+    try { Start-Process explorer.exe -ArgumentList ("/select,`"" + $res.ZipPath + "`"") } catch {}
+
+    $repoSlug = if ($script:launcherCfg -and $script:launcherCfg.githubRepo) { [string]$script:launcherCfg.githubRepo } else { "edwardteach247/ButterCream" }
+    $issueUrl = "https://github.com/$repoSlug/issues/new"
+    if ($CrashReport -and $CrashReport.title) {
+        $tEnc = [Uri]::EscapeDataString("Crash: $($CrashReport.title) ($($CrashReport.exitHex))")
+        $issueUrl += "?title=$tEnc"
+    }
+    try { Start-Process $issueUrl } catch {}
+
+    $fileListStr = ($res.Files -join ", ")
+    $msg = "Sanitized bug report zip created:`r`n$($res.ZipPath)`r`n`r`nIncluded ($($res.Files.Count) file(s)): $fileListStr`r`n(Your Windows username was automatically scrubbed for privacy.)`r`n`r`nWhat we just opened for you:`r`n  1. GitHub Issues in your browser`r`n  2. File Explorer with the .zip highlighted (drag & drop it into the issue!)`r`n  3. Copied your system/crash summary to clipboard (press Ctrl+V in the issue)"
+    [System.Windows.Forms.MessageBox]::Show($OwnerForm, $msg, "Bug Report Ready", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+    return $res
+}
+
+function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
+    switch ($ActionId) {
+        "gpu_heap" {
+            if ($script:gpuInfo.IsNvidia) {
+                if (-not (Test-Path -LiteralPath $larpExe -PathType Leaf) -and -not (Test-Path -LiteralPath $larpDiagExe -PathType Leaf)) {
+                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Please download the Normal Game Build in Setup (Step 1) first before running the NVIDIA Shader Heap tool.", "Download Build First", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                    return
+                }
+                $rec = $script:gpuInfo.RecHeapMb
+                if ([System.Windows.Forms.MessageBox]::Show($OwnerForm, "Apply NVIDIA Shader Heap ($rec MiB) + Isolated DXCache (Admin UAC)?", "Fix GPU Heap", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question) -eq [System.Windows.Forms.DialogResult]::Yes) {
+                    [void](Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache)
+                    Update-NvidiaBadge; Update-SystemBar -Reprobe
+                }
+            } else {
+                if ([System.Windows.Forms.MessageBox]::Show($OwnerForm, "Raise Windows GPU TDR timeout to 10s+ (Admin UAC + reboot)?", "Raise TDR", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question) -eq [System.Windows.Forms.DialogResult]::Yes) {
+                    if (Invoke-TdrAction -Mode "raise") {
+                        Update-SystemBar -Reprobe
+                        [System.Windows.Forms.MessageBox]::Show($OwnerForm, "TDR timeout raised to 10s+. Please reboot Windows to apply.", "TDR Updated", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                    }
+                }
+            }
+        }
+        "tdr" {
+            if ([System.Windows.Forms.MessageBox]::Show($OwnerForm, "Raise Windows GPU timeout (TdrDelay & TdrDdiDelay) to at least 10 seconds (Admin UAC + reboot)?", "Raise GPU TDR Timeout", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question) -eq [System.Windows.Forms.DialogResult]::Yes) {
+                if (Invoke-TdrAction -Mode "raise") {
+                    Update-SystemBar -Reprobe
+                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "TDR timeout raised to 10s+. Please reboot Windows to apply.", "TDR Updated", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                }
+            }
+        }
+        "pagefile" {
+            if ([System.Windows.Forms.MessageBox]::Show($OwnerForm, "Set Windows Pagefile on $($env:SystemDrive) to System Managed (Admin UAC + reboot)?", "Fix Pagefile", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question) -eq [System.Windows.Forms.DialogResult]::Yes) {
+                if (Invoke-SetPagefileSystemManaged) {
+                    Update-SystemBar -Reprobe
+                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Pagefile updated to System Managed. Reboot Windows to apply.", "Done", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                }
+            }
+        }
+        "highperf_dev" {
+            [void](Set-HighPerfGpuBothExes)
+            $dm = Get-WinDevModeStatus
+            if ($dm -and -not $dm.Enabled) {
+                if ([System.Windows.Forms.MessageBox]::Show($OwnerForm, "High-Performance GPU registered for both exes.`r`n`r`nAlso enable Windows Developer Mode (Admin UAC, no reboot)?", "Enable Dev Mode", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question) -eq [System.Windows.Forms.DialogResult]::Yes) {
+                    [void](Invoke-EnableWinDevMode)
+                }
+            } else {
+                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Both larp.exe and larp-diag.exe registered for High-Performance GPU. Dev Mode is already ON.", "Done", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            }
+            Update-SystemBar -Reprobe
+        }
+        "clean_shaders" {
+            $sa = Test-ShaderReplaceAudit
+            if (-not $sa.IsClean) {
+                if ([System.Windows.Forms.MessageBox]::Show($OwnerForm, "Found $($sa.ForeignCount) unrecognized foreign file(s) in bin\shader-replace\. Remove them?", "Foreign Shaders Found", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning) -eq [System.Windows.Forms.DialogResult]::Yes) {
+                    foreach ($fp in $sa.ForeignFiles) { try { Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue } catch {} }
+                    Update-SystemBar -Reprobe
+                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Foreign shaders removed.", "Done", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                }
+            } else {
+                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "bin\shader-replace\ is clean (0 foreign files). If you hit visual glitches, try 'Clear Shader Cache' or 'Precompile Shaders...' on the Play tab.", "Shaders Clean", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            }
+        }
+        "clear_cache" {
+            if (Test-LarpProcessRunning) {
+                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Close the running game first before clearing the shader cache.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                return
+            }
+            $cDir = Join-Path $rootDir "cache"
+            $ans = [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Delete the launcher shader cache folder (cache\) so broken/stale shaders rebuild cleanly on next launch?`r`n`r`nRecommended after AMD amdxc64 crashes or major GPU driver updates. Your saves and settings will NOT be touched.", "Clear Shader Cache", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+            if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                try {
+                    if (Test-Path -LiteralPath $cDir -PathType Container) {
+                        Remove-Item -LiteralPath $cDir -Recurse -Force -ErrorAction Stop
+                    }
+                    New-Item -ItemType Directory -Path $cDir -Force | Out-Null
+                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Shader cache cleared. Shaders will rebuild cleanly on your next launch.", "Cache Cleared", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                } catch {
+                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Could not fully clear cache\: $($_.Exception.Message)", "Cache Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                }
+            }
+        }
+        "lower_preset" {
+            $targetP = if ($script:gpuInfo -and $script:gpuInfo.VramGb -gt 0 -and $script:gpuInfo.VramGb -lt 10.0) { "maxfps" } else { "seriess" }
+            $targetFriendly = Get-FriendlyPresetName $targetP
+            $ans = [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Switch your launcher preset to '$targetFriendly' to reduce VRAM usage and GPU load?", "Switch to Lighter Preset", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+            if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                Update-PresetCards $targetP
+                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Switched preset to '$targetFriendly'. You can also lower Texture Detail or Ray Tracing in Tab 3.", "Preset Updated", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            }
+        }
+        "verify_game" {
+            $gDir = Normalize-FolderPath $txtGameDir.Text
+            if ([string]::IsNullOrWhiteSpace($gDir) -or -not (Test-Path -LiteralPath $gDir -PathType Container)) {
+                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "No valid GTA VI game files folder is selected yet. Open Tab 1 (Setup) and click 'Browse Folder...'.", "Game Folder Missing", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                return
+            }
+            $exeOk = Test-Path -LiteralPath (Join-Path $gDir "game_scarlett_master.exe") -PathType Leaf
+            $ttdbPath = Join-Path $gDir "data\ttdb\graphics\ttdb_graphics.ttpf"
+            $ttdbOk = Test-Path -LiteralPath $ttdbPath -PathType Leaf
+            $ttdbLen = if ($ttdbOk) { (Get-Item -LiteralPath $ttdbPath).Length } else { 0 }
+            $msg = "Game Folder Check:`r`n  Folder: $gDir`r`n`r`n  game_scarlett_master.exe : " + $(if ($exeOk) { "OK" } else { "MISSING!" }) + "`r`n  ttdb_graphics.ttpf       : " + $(if ($ttdbOk) { "OK ($ttdbLen bytes; expected 34,411,776)" } else { "MISSING! (Causes +0x3e42541 crash after title screen)" })
+            $icon = if ($exeOk -and $ttdbOk -and $ttdbLen -eq 34411776) { [System.Windows.Forms.MessageBoxIcon]::Information } else { [System.Windows.Forms.MessageBoxIcon]::Warning }
+            [System.Windows.Forms.MessageBox]::Show($OwnerForm, $msg, "Game Folder Verification", [System.Windows.Forms.MessageBoxButtons]::OK, $icon) | Out-Null
+        }
+        "reset_f10" {
+            $ans = [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Reset custom output resolution in settings.ini back to 'default' (fixes +0x247af2d startup asserts)?", "Reset Custom Resolution", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+            if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                Save-SettingsIniSections -PictureUpdates @{ resolution = "default" } -UntestedUpdates @{}
+                $script:prefs.resolution = "default"
+                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                Reload-InGameSettingsControls
+                Sync-AdvOverridesFromPrefs
+                Update-VramBudgetUi
+                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Custom resolution reset to 'default'.", "Resolution Reset", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            }
+        }
+        "check_conflicts" {
+            $c = Get-ConflictProcesses
+            $steamUp = @(Get-Process -Name "steam" -ErrorAction SilentlyContinue).Count -gt 0
+            $found = New-Object System.Collections.Generic.List[string]
+            foreach ($o in $c.Overlays) { $found.Add("$o (overlay/hook)") }
+            foreach ($r in $c.Remappers) { $found.Add("$r (controller remapper)") }
+            if ($steamUp) { $found.Add("steam (can hijack DualSense/Xbox controllers)") }
+            if ($found.Count -gt 0) {
+                $msg = "Detected running app(s) that commonly conflict with DX12 or controllers:`r`n`r`n  - " + ($found -join "`r`n  - ") + "`r`n`r`nClose these apps and wait for the top shader compilation bar to hit 100% before pressing inputs."
+                [System.Windows.Forms.MessageBox]::Show($OwnerForm, $msg, "Conflicting Apps Detected", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            } else {
+                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "No conflicting overlays (Afterburner/RTSS/OBS), controller remappers (DS4Windows/reWASD), or Steam detected!`r`n`r`nTip: On first launch, always wait for the top shader compilation bar to reach 100% before pressing inputs.", "No Conflicts Detected", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            }
+        }
+        "dlls"         { [void](Show-RuntimeDllsDialog) }
+        "update_build" { Show-BuildsDialog }
+        "import_saves" { Show-CarryOverDialog }
+        "system_check" { Show-SystemCheckDialog -FocusBoosts }
+        "open_setup"   { Select-LauncherTab "setup" }
+        "report_bug"   { [void](Invoke-ReportBugHelper -OwnerForm $OwnerForm) }
+    }
+}
+
+function Get-FixActionButtonMeta([string]$ActionId) {
+    switch ($ActionId) {
+        "gpu_heap"        { return [PSCustomObject]@{ Text = $(if ($script:gpuInfo.IsNvidia) { "Fix NVIDIA Heap" } else { "Raise TDR (10s)" }); Style = "gold" } }
+        "tdr"             { return [PSCustomObject]@{ Text = "Raise TDR (10s)"; Style = "gold" } }
+        "pagefile"        { return [PSCustomObject]@{ Text = "Fix Pagefile (Admin)"; Style = "gold" } }
+        "highperf_dev"    { return [PSCustomObject]@{ Text = "Fix High-Perf GPU"; Style = "gold" } }
+        "clean_shaders"   { return [PSCustomObject]@{ Text = "Clean Foreign Shaders"; Style = "gold" } }
+        "clear_cache"     { return [PSCustomObject]@{ Text = "Clear Shader Cache"; Style = "berry" } }
+        "lower_preset"    { return [PSCustomObject]@{ Text = "Switch Lighter Preset"; Style = "gold" } }
+        "verify_game"     { return [PSCustomObject]@{ Text = "Verify Game Folder"; Style = "gold" } }
+        "reset_f10"       { return [PSCustomObject]@{ Text = "Reset Resolution"; Style = "gold" } }
+        "check_conflicts" { return [PSCustomObject]@{ Text = "Scan Conflicts"; Style = "gold" } }
+        "dlls"            { return [PSCustomObject]@{ Text = "Check Runtime DLLs"; Style = "gold" } }
+        "update_build"    { return [PSCustomObject]@{ Text = "Update Game Build"; Style = "gold" } }
+        "system_check"    { return [PSCustomObject]@{ Text = "Open System Check"; Style = "gold" } }
+        default           { return [PSCustomObject]@{ Text = "Open Fix Helper"; Style = "sec" } }
+    }
+}
+
+function Show-CrashHelperDialog($CrashReport, [string]$CaptureTo = "") {
+    if (-not $CrashReport) { return }
+    $cdlg = New-Object System.Windows.Forms.Form
+    $cdlg.Text = "ButterCreme Crash Helper & Diagnosis"
+    $cdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $cdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $cdlg.ClientSize = New-Object System.Drawing.Size(760, 628)
+    $cdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $cdlg.MaximizeBox = $false
+    $cdlg.MinimizeBox = $false
+    $cdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $cdlg.BackColor = $colBg
+    $cdlg.ForeColor = $colText
+    Enable-DarkTitleBar $cdlg
+    Set-DoubleBuffered $cdlg
+
+    $cHdr = New-Object System.Windows.Forms.Panel
+    $cHdr.Location = New-Object System.Drawing.Point(20, 14)
+    $cHdr.Size = New-Object System.Drawing.Size(720, 56)
+    $cHdr.BackColor = $colErrCard
+    $cHdr.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $cdlg.Controls.Add($cHdr)
+
+    $cTitle = New-Object System.Windows.Forms.Label
+    $cTitle.UseMnemonic = $false
+    $cTitle.Text = "ButterCreme Closed Unexpectedly  -  $($CrashReport.title)"
+    $cTitle.Font = $fontCardTit
+    $cTitle.ForeColor = $colErrFg
+    $cTitle.Location = New-Object System.Drawing.Point(14, 7)
+    $cTitle.Size = New-Object System.Drawing.Size(690, 22)
+    $cHdr.Controls.Add($cTitle)
+
+    $cMeta = New-Object System.Windows.Forms.Label
+    $cMeta.UseMnemonic = $false
+    $cMeta.AutoEllipsis = $true
+    $cMeta.Text = "Exit Code: $($CrashReport.exitCode) ($($CrashReport.exitHex))  |  Preset: $($CrashReport.preset)  |  Channel: $($CrashReport.channel)  |  $($CrashReport.timestamp)"
+    $cMeta.Font = $fontSmall
+    $cMeta.ForeColor = $colText
+    $cMeta.Location = New-Object System.Drawing.Point(14, 31)
+    $cMeta.Size = New-Object System.Drawing.Size(690, 18)
+    $cHdr.Controls.Add($cMeta)
+
+    # Auto-Diagnosis Hints Card (dynamically measured so multi-line hints never clip)
+    $hintText = ""
+    if ($CrashReport.hints -and @($CrashReport.hints).Count -gt 0) {
+        $hintText = (@($CrashReport.hints) | ForEach-Object { "- " + $_ }) -join "`r`n"
+    } else {
+        $hintText = "- No specific crash signature matched. Check the log excerpt below or click Report Bug to zip logs."
+    }
+    $wrapFlags = [System.Windows.Forms.TextFormatFlags]::WordBreak
+    $hSz = [System.Windows.Forms.TextRenderer]::MeasureText($hintText, $fontBody, (New-Object System.Drawing.Size(684, 0)), $wrapFlags)
+    $hintH = [Math]::Max(52, [Math]::Min(144, ($hSz.Height + 10)))
+    $diagCardH = 30 + $hintH + 10
+
+    $cDiag = New-Object System.Windows.Forms.Panel
+    $cDiag.Location = New-Object System.Drawing.Point(20, 80)
+    $cDiag.Size = New-Object System.Drawing.Size(720, $diagCardH)
+    $cDiag.BackColor = $colWarnCard
+    $cDiag.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $cdlg.Controls.Add($cDiag)
+
+    $cDiagHdr = New-Object System.Windows.Forms.Label
+    $cDiagHdr.UseMnemonic = $false
+    $cDiagHdr.Text = "LIKELY CAUSE & SUGGESTED FIXES"
+    $cDiagHdr.Font = $fontSecTitle
+    $cDiagHdr.ForeColor = $colAccent
+    $cDiagHdr.Location = New-Object System.Drawing.Point(14, 8)
+    $cDiagHdr.AutoSize = $true
+    $cDiag.Controls.Add($cDiagHdr)
+
+    $cDiagBody = New-Object System.Windows.Forms.Label
+    $cDiagBody.UseMnemonic = $false
+    $cDiagBody.UseCompatibleTextRendering = $false
+    $cDiagBody.Text = $hintText
+    $cDiagBody.Font = $fontBody
+    $cDiagBody.ForeColor = $colText
+    $cDiagBody.Location = New-Object System.Drawing.Point(14, 30)
+    $cDiagBody.Size = New-Object System.Drawing.Size(692, $hintH)
+    $cDiag.Controls.Add($cDiagBody)
+
+    # Recommended 1-Click Fix Buttons Row
+    $curY = 80 + $diagCardH + 10
+    $fixList = @($CrashReport.fixes | Where-Object { $_ -and $_ -ne "report_bug" } | Select-Object -First 3)
+    if ($fixList.Count -gt 0) {
+        $fx = 20
+        foreach ($fid in $fixList) {
+            $meta = Get-FixActionButtonMeta $fid
+            $fb = New-Object System.Windows.Forms.Button
+            $fb.UseMnemonic = $false
+            $fb.Text = $meta.Text
+            $fb.Font = $fontBtn
+            $fb.Tag = $fid
+            $fb.Location = New-Object System.Drawing.Point($fx, $curY)
+            $fb.Size = New-Object System.Drawing.Size(190, 32)
+            $fb.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+            if ($meta.Style -eq "gold") {
+                $fb.BackColor = $colLaunch
+                $fb.ForeColor = $colAccentFg
+                $fb.FlatAppearance.BorderSize = 0
+            } elseif ($meta.Style -eq "berry") {
+                $fb.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40)
+                $fb.ForeColor = $colText
+                $fb.FlatAppearance.BorderColor = $colAccent2
+            } else {
+                $fb.BackColor = $colBtnBlue
+                $fb.ForeColor = $colText
+                $fb.FlatAppearance.BorderColor = $colAccent
+            }
+            $fb.Cursor = [System.Windows.Forms.Cursors]::Hand
+            $fb.Add_Click({
+                param($s, $e)
+                Invoke-LauncherFixAction -ActionId ([string]$s.Tag) -OwnerForm $cdlg
+            })
+            $cdlg.Controls.Add($fb)
+            $fx += 200
+        }
+        $curY += 42
+    }
+
+    # Log Excerpt Viewer
+    $lblEx = New-Object System.Windows.Forms.Label
+    $lblEx.UseMnemonic = $false
+    $lblEx.Text = "RECENT LOG / ERROR EXCERPT"
+    $lblEx.Font = $fontCardTag
+    $lblEx.ForeColor = $colMuted
+    $lblEx.Location = New-Object System.Drawing.Point(20, $curY)
+    $lblEx.AutoSize = $true
+    $cdlg.Controls.Add($lblEx)
+    $curY += 20
+
+    $exH = [Math]::Max(130, (568 - $curY))
+    $txtEx = New-Object System.Windows.Forms.TextBox
+    $txtEx.Location = New-Object System.Drawing.Point(20, $curY)
+    $txtEx.Size = New-Object System.Drawing.Size(720, $exH)
+    $txtEx.Multiline = $true
+    $txtEx.ReadOnly = $true
+    $txtEx.WordWrap = $false
+    $txtEx.ScrollBars = [System.Windows.Forms.ScrollBars]::Both
+    $txtEx.Font = New-Object System.Drawing.Font("Consolas", 8.5)
+    $txtEx.BackColor = $colInputBg
+    $txtEx.ForeColor = $colText
+    $txtEx.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $txtEx.Text = if ($CrashReport.excerpt) { [string]$CrashReport.excerpt } else { "(No log lines captured. Click 'Report Bug' to zip full logs.)" }
+    $cdlg.Controls.Add($txtEx)
+
+    # Bottom Action Bar: Report Bug (Zip Logs + GitHub Issues) | Open Self-Diagnosis | Close
+    $btnCrashBug = New-Object System.Windows.Forms.Button
+    $btnCrashBug.UseMnemonic = $false
+    $btnCrashBug.Text = "Report Bug (Zip Logs + GitHub Issues)"
+    $btnCrashBug.Font = $fontBtn
+    $btnCrashBug.Location = New-Object System.Drawing.Point(20, 580)
+    $btnCrashBug.Size = New-Object System.Drawing.Size(300, 34)
+    $btnCrashBug.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnCrashBug.FlatAppearance.BorderSize = 0
+    $btnCrashBug.BackColor = $colLaunch
+    $btnCrashBug.ForeColor = $colAccentFg
+    $btnCrashBug.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnCrashBug.Add_Click({
+        [void](Invoke-ReportBugHelper -OwnerForm $cdlg -CrashReport $CrashReport)
+    })
+    $cdlg.Controls.Add($btnCrashBug)
+
+    $btnCrashDiag = New-Object System.Windows.Forms.Button
+    $btnCrashDiag.UseMnemonic = $false
+    $btnCrashDiag.Text = "All Common Fixes..."
+    $btnCrashDiag.Font = $fontBtn
+    $btnCrashDiag.Location = New-Object System.Drawing.Point(330, 580)
+    $btnCrashDiag.Size = New-Object System.Drawing.Size(172, 34)
+    $btnCrashDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnCrashDiag.FlatAppearance.BorderColor = $colAccent
+    $btnCrashDiag.BackColor = $colBtnBlue
+    $btnCrashDiag.ForeColor = $colText
+    $btnCrashDiag.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnCrashDiag.Add_Click({
+        $cdlg.Close()
+        Show-FixProblemsDialog
+    })
+    $cdlg.Controls.Add($btnCrashDiag)
+
+    $btnCrashClose = New-Object System.Windows.Forms.Button
+    $btnCrashClose.Text = "Close"
+    $btnCrashClose.Font = $fontBtn
+    $btnCrashClose.Location = New-Object System.Drawing.Point(634, 580)
+    $btnCrashClose.Size = New-Object System.Drawing.Size(106, 34)
+    $btnCrashClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnCrashClose.FlatAppearance.BorderColor = $colBorder
+    $btnCrashClose.BackColor = $colBtnSec
+    $btnCrashClose.ForeColor = $colText
+    $btnCrashClose.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnCrashClose.Add_Click({ $cdlg.Close() })
+    $cdlg.Controls.Add($btnCrashClose)
+    $cdlg.CancelButton = $btnCrashClose
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $cdlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($cdlg.Width, $cdlg.Height)
+            $cdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $cdlg.Width, $cdlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $cdlg.Close()
+        })
+    }
+    [void]$cdlg.ShowDialog($form)
+    $cdlg.Dispose()
+}
+
 function Show-FixProblemsDialog([string]$CaptureTo = "") {
     $fdlg = New-Object System.Windows.Forms.Form
-    $fdlg.Text = "ButterCreme Fix Problems Wizard & Live Logs"
+    $fdlg.Text = "ButterCreme Fast Self-Diagnosis, Logs & Bug Reporter"
     $fdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $fdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $fdlg.ClientSize = New-Object System.Drawing.Size(720, 580)
+    $fdlg.ClientSize = New-Object System.Drawing.Size(780, 650)
     $fdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $fdlg.MaximizeBox = $false
     $fdlg.MinimizeBox = $false
@@ -8780,25 +9297,26 @@ function Show-FixProblemsDialog([string]$CaptureTo = "") {
     $fdlg.BackColor = $colBg
     $fdlg.ForeColor = $colText
     Enable-DarkTitleBar $fdlg
+    Set-DoubleBuffered $fdlg
 
     # Custom dark-themed tab header bar
     $btnTabFix = New-Object System.Windows.Forms.Button
-    $btnTabFix.Text = "Fix Problems (Symptoms)"
+    $btnTabFix.Text = "Fast Self-Diagnosis (Common Fixes)"
     $btnTabFix.Font = $fontBtn
     $btnTabFix.Location = New-Object System.Drawing.Point(20, 14)
-    $btnTabFix.Size = New-Object System.Drawing.Size(210, 32)
+    $btnTabFix.Size = New-Object System.Drawing.Size(256, 32)
     $btnTabFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnTabFix.FlatAppearance.BorderColor = $colAccent
-    $btnTabFix.BackColor = $colBtnBlue
-    $btnTabFix.ForeColor = [System.Drawing.Color]::White
+    $btnTabFix.BackColor = $colAccent
+    $btnTabFix.ForeColor = $colAccentFg
     $btnTabFix.Cursor = [System.Windows.Forms.Cursors]::Hand
     $fdlg.Controls.Add($btnTabFix)
 
     $btnTabLogs = New-Object System.Windows.Forms.Button
     $btnTabLogs.Text = "Live Console / Logs"
     $btnTabLogs.Font = $fontBtn
-    $btnTabLogs.Location = New-Object System.Drawing.Point(238, 14)
-    $btnTabLogs.Size = New-Object System.Drawing.Size(190, 32)
+    $btnTabLogs.Location = New-Object System.Drawing.Point(284, 14)
+    $btnTabLogs.Size = New-Object System.Drawing.Size(184, 32)
     $btnTabLogs.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnTabLogs.FlatAppearance.BorderColor = $colBorder
     $btnTabLogs.BackColor = $colBtnSec
@@ -8806,130 +9324,135 @@ function Show-FixProblemsDialog([string]$CaptureTo = "") {
     $btnTabLogs.Cursor = [System.Windows.Forms.Cursors]::Hand
     $fdlg.Controls.Add($btnTabLogs)
 
-    # Panel 1: Symptom Wizard
+    $lastCrashFile = Join-Path $rootDir "logs\last-crash.json"
+    if (Test-Path -LiteralPath $lastCrashFile -PathType Leaf) {
+        $btnViewLastCrash = New-Object System.Windows.Forms.Button
+        $btnViewLastCrash.UseMnemonic = $false
+        $btnViewLastCrash.Text = "View Last Crash Helper"
+        $btnViewLastCrash.Font = $fontSmall
+        $btnViewLastCrash.Location = New-Object System.Drawing.Point(568, 14)
+        $btnViewLastCrash.Size = New-Object System.Drawing.Size(192, 32)
+        $btnViewLastCrash.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnViewLastCrash.FlatAppearance.BorderColor = $colErrFg
+        $btnViewLastCrash.BackColor = $colErrCard
+        $btnViewLastCrash.ForeColor = $colErrFg
+        $btnViewLastCrash.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnViewLastCrash.Add_Click({
+            try {
+                $cr = Get-Content -LiteralPath $lastCrashFile -Raw | ConvertFrom-Json
+                if ($cr) { Show-CrashHelperDialog -CrashReport $cr }
+            } catch {}
+        })
+        $fdlg.Controls.Add($btnViewLastCrash)
+    }
+
+    # Panel 1: Scrollable Fast Self-Diagnosis Symptom Cards (dynamic WordBreak heights)
     $pFix = New-Object System.Windows.Forms.Panel
     $pFix.Location = New-Object System.Drawing.Point(20, 56)
-    $pFix.Size = New-Object System.Drawing.Size(680, 464)
+    $pFix.Size = New-Object System.Drawing.Size(740, 526)
+    $pFix.AutoScroll = $true
     $pFix.BackColor = $colBg
+    Set-DoubleBuffered $pFix
     $fdlg.Controls.Add($pFix)
 
     $symptoms = @(
-        @{ Title = "Crashes after loading / GPU Device Removed (0x887A0005)"; Desc = "Raise NVIDIA Shader Heap + Isolated Unlimited DXCache (or raise Windows TDR to 10s)."; Btn = "Fix GPU Heap / TDR"; Action = "gpu_heap" },
-        @{ Title = "Out of memory / Paging file too small (Error 1455)"; Desc = "Set Windows Pagefile on $($env:SystemDrive) to System Managed (requires Admin UAC + reboot)."; Btn = "Fix Pagefile (Admin)"; Action = "pagefile" },
-        @{ Title = "Black screen / Wrong GPU / Integrated graphics active"; Desc = "Register both larp.exe & larp-diag.exe as High-Perf GPU and enable Windows Dev Mode."; Btn = "Fix GPU + Dev Mode"; Action = "highperf_dev" },
-        @{ Title = "Visual glitches / Broken shadows / Stale shader cache"; Desc = "Remove unrecognized foreign shaders in bin\shader-replace\ or re-warm shaders offline."; Btn = "Audit & Clean Shaders"; Action = "clean_shaders" },
-        @{ Title = "Won't start / Missing DLLs / Crash during boot"; Desc = "Verify required SDK DLLs (D3D12 Agility, DXC, DLSS/FSR) or launch Safe Mode."; Btn = "Check Runtime DLLs"; Action = "dlls" }
+        @{ Title = "Crashes after loading / GPU Device Removed (-2005270523 / 0x887A0005 / 0x887A0006)"; Desc = "Apply NVIDIA Shader Heap + Isolated Unlimited DXCache (or raise Windows GPU TDR timeout to 10s). On 8-12 GB cards, also try Max FPS or Series S."; Btn = "Fix GPU Heap / TDR"; Action = "gpu_heap"; Style = "gold" },
+        @{ Title = "AMD RX 9060 / 9070 shader compiler crash (-1073741819 / 0xC0000005 / amdxc64)"; Desc = "Update to the latest ButterCreme release and clear the launcher cache\ folder so corrupt cached DXIL shaders rebuild cleanly."; Btn = "Clear Shader Cache"; Action = "clear_cache"; Style = "berry" },
+        @{ Title = "Black screen / Wrong GPU / WaterTarget: no host copy (-1073740791 / 0xC0000409)"; Desc = "Pin both larp.exe & larp-diag.exe to your dedicated High-Performance GPU (fixes laptops/iGPUs) and switch to Max FPS / Series S on 8-12 GB cards."; Btn = "Fix High-Perf GPU"; Action = "highperf_dev"; Style = "gold" },
+        @{ Title = "Out of memory / Paging file too small (Error 1455 / 0x8007000E)"; Desc = "Set Windows Pagefile on $($env:SystemDrive) to System Managed (Admin UAC + reboot) and keep 20+ GB free on your system drive."; Btn = "Fix Pagefile (Admin)"; Action = "pagefile"; Style = "gold" },
+        @{ Title = "Crash after title screen or Frame 0 assert (-2147483645 / +0x3e42541 / +0x247af2d)"; Desc = "Verify <game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf (34,411,776 bytes) exists for +0x3e42541, or reset custom resolution for +0x247af2d."; Btn = "Verify Game Folder"; Action = "verify_game"; Style = "gold" },
+        @{ Title = "Keyboard, Mouse, or Controller doesn't respond at startup"; Desc = "Wait for the top shader compilation bar to reach 100% before pressing inputs! For DualSense/controllers, close Steam, DS4Windows, and reWASD."; Btn = "Scan Conflicts"; Action = "check_conflicts"; Style = "sec" },
+        @{ Title = "Visual glitches / Broken shadows / 'no replacement shaders' error"; Desc = "Remove unrecognized foreign shaders in bin\shader-replace\ (or re-download the Normal build if shader-replace\ is missing)."; Btn = "Audit & Clean Shaders"; Action = "clean_shaders"; Style = "gold" },
+        @{ Title = "Won't start / Missing DLLs / Agility SDK mismatch (0xC0000135 / 0x887E0003)"; Desc = "Verify or re-download required SDK DLLs (D3D12 Agility 1.620+, DXC, DLSS/FSR) or install Visual C++ 2015-2022 x64 Redistributable."; Btn = "Check Runtime DLLs"; Action = "dlls"; Style = "gold" },
+        @{ Title = "Transferring saves from Darner / Victory / LARP or missing phone audio"; Desc = "Use the built-in Save Importer (copies both saves\ and storage\ safely) and update to the latest ButterCreme release for fixed phone-call voice audio."; Btn = "Import Saves..."; Action = "import_saves"; Style = "sec" }
     )
+    $wrapFlags = [System.Windows.Forms.TextFormatFlags]::WordBreak
+    $cardW = 712
+    $txtW = 514
+    $measureW = 504
+    $btnW = 162
+    $btnH = 30
     $sy = 4
     foreach ($sym in $symptoms) {
+        $tSz = [System.Windows.Forms.TextRenderer]::MeasureText($sym.Title, $fontBtn, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
+        $dSz = [System.Windows.Forms.TextRenderer]::MeasureText($sym.Desc, $fontSmall, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
+        $tH = [Math]::Max(20, ($tSz.Height + 4))
+        $dH = [Math]::Max(20, ($dSz.Height + 6))
+        $cardH = [Math]::Max(68, (10 + $tH + 4 + $dH + 10))
+
         $card = New-Object System.Windows.Forms.Panel
-        $card.Location = New-Object System.Drawing.Point(0, $sy)
-        $card.Size = New-Object System.Drawing.Size(680, 82)
+        $card.Location = New-Object System.Drawing.Point(2, $sy)
+        $card.Size = New-Object System.Drawing.Size($cardW, $cardH)
         $card.BackColor = $colCard
         $card.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 
         $lt = New-Object System.Windows.Forms.Label
         $lt.UseMnemonic = $false
+        $lt.UseCompatibleTextRendering = $false
         $lt.Text = $sym.Title
         $lt.Font = $fontBtn
         $lt.ForeColor = $colText
-        $lt.Location = New-Object System.Drawing.Point(12, 10)
-        $lt.Size = New-Object System.Drawing.Size(478, 22)
+        $lt.Location = New-Object System.Drawing.Point(12, 9)
+        $lt.Size = New-Object System.Drawing.Size($txtW, $tH)
         $card.Controls.Add($lt)
 
         $ld = New-Object System.Windows.Forms.Label
         $ld.UseMnemonic = $false
+        $ld.UseCompatibleTextRendering = $false
         $ld.Text = $sym.Desc
         $ld.Font = $fontSmall
         $ld.ForeColor = $colMuted
-        $ld.Location = New-Object System.Drawing.Point(12, 34)
-        $ld.Size = New-Object System.Drawing.Size(478, 38)
+        $ld.Location = New-Object System.Drawing.Point(12, (9 + $tH + 4))
+        $ld.Size = New-Object System.Drawing.Size($txtW, $dH)
         $card.Controls.Add($ld)
 
         $ba = New-Object System.Windows.Forms.Button
         $ba.UseMnemonic = $false
         $ba.Text = $sym.Btn
-        $ba.Font = $fontSmall
+        $ba.Font = $fontCardTag
         $ba.Tag = $sym.Action
-        $ba.Location = New-Object System.Drawing.Point(500, 24)
-        $ba.Size = New-Object System.Drawing.Size(166, 32)
+        $ba.Location = New-Object System.Drawing.Point(($cardW - $btnW - 12), ([Math]::Max(12, [int][Math]::Floor(($cardH - $btnH) / 2))))
+        $ba.Size = New-Object System.Drawing.Size($btnW, $btnH)
         $ba.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-        $ba.FlatAppearance.BorderColor = $colAccent
-        $ba.BackColor = $colBtnBlue
-        $ba.ForeColor = $colText
+        if ($sym.Style -eq "gold") {
+            $ba.BackColor = $colLaunch
+            $ba.ForeColor = $colAccentFg
+            $ba.FlatAppearance.BorderSize = 0
+        } elseif ($sym.Style -eq "berry") {
+            $ba.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40)
+            $ba.ForeColor = $colText
+            $ba.FlatAppearance.BorderColor = $colAccent2
+        } else {
+            $ba.BackColor = $colBtnBlue
+            $ba.ForeColor = $colText
+            $ba.FlatAppearance.BorderColor = $colAccent
+        }
         $ba.Cursor = [System.Windows.Forms.Cursors]::Hand
         $ba.Add_Click({
             param($s, $e)
-            switch ([string]$s.Tag) {
-                "gpu_heap" {
-                    if ($script:gpuInfo.IsNvidia) {
-                        $rec = $script:gpuInfo.RecHeapMb
-                        if ([System.Windows.Forms.MessageBox]::Show($fdlg, "Apply NVIDIA Shader Heap ($rec MiB) + Isolated DXCache (Admin UAC)?", "Fix GPU Heap", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question) -eq [System.Windows.Forms.DialogResult]::Yes) {
-                            [void](Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache)
-                            Update-NvidiaBadge; Update-SystemBar -Reprobe
-                        }
-                    } else {
-                        if ([System.Windows.Forms.MessageBox]::Show($fdlg, "Raise Windows GPU TDR timeout to 10s+ (Admin UAC + reboot)?", "Raise TDR", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question) -eq [System.Windows.Forms.DialogResult]::Yes) {
-                            [void](Invoke-TdrAction -Mode "raise")
-                            Update-SystemBar -Reprobe
-                        }
-                    }
-                }
-                "pagefile" {
-                    if ([System.Windows.Forms.MessageBox]::Show($fdlg, "Set Windows Pagefile to System Managed (Admin UAC + reboot)?", "Fix Pagefile", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question) -eq [System.Windows.Forms.DialogResult]::Yes) {
-                        if (Invoke-SetPagefileSystemManaged) {
-                            Update-SystemBar -Reprobe
-                            [System.Windows.Forms.MessageBox]::Show($fdlg, "Pagefile updated. Reboot Windows to apply.", "Done", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
-                        }
-                    }
-                }
-                "highperf_dev" {
-                    [void](Set-HighPerfGpuBothExes)
-                    $dm = Get-WinDevModeStatus
-                    if ($dm -and -not $dm.Enabled) {
-                        if ([System.Windows.Forms.MessageBox]::Show($fdlg, "High-Perf GPU registered for both exes.`r`n`r`nAlso enable Windows Developer Mode (Admin UAC)?", "Enable Dev Mode", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question) -eq [System.Windows.Forms.DialogResult]::Yes) {
-                            [void](Invoke-EnableWinDevMode)
-                        }
-                    } else {
-                        [System.Windows.Forms.MessageBox]::Show($fdlg, "Both larp.exe and larp-diag.exe registered for High-Perf GPU. Dev Mode is already ON.", "Done", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
-                    }
-                    Update-SystemBar -Reprobe
-                }
-                "clean_shaders" {
-                    $sa = Test-ShaderReplaceAudit
-                    if (-not $sa.IsClean) {
-                        if ([System.Windows.Forms.MessageBox]::Show($fdlg, "Found $($sa.ForeignCount) unrecognized foreign file(s) in bin\shader-replace\. Remove them?", "Foreign Shaders Found", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning) -eq [System.Windows.Forms.DialogResult]::Yes) {
-                            foreach ($fp in $sa.ForeignFiles) { try { Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue } catch {} }
-                            Update-SystemBar -Reprobe
-                            [System.Windows.Forms.MessageBox]::Show($fdlg, "Foreign shaders removed.", "Done", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
-                        }
-                    } else {
-                        [System.Windows.Forms.MessageBox]::Show($fdlg, "bin\shader-replace\ is clean (0 foreign files). You can run 'Pre-Compile...' on the main window to re-warm shaders.", "Shaders Clean", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
-                    }
-                }
-                "dlls" { [void](Show-RuntimeDllsDialog) }
-            }
+            Invoke-LauncherFixAction -ActionId ([string]$s.Tag) -OwnerForm $fdlg
         })
         $card.Controls.Add($ba)
         $pFix.Controls.Add($card)
-        $sy += 90
+        $sy += ($cardH + 8)
     }
 
     # Panel 2: Live Console / Logs Viewer
     $pLogs = New-Object System.Windows.Forms.Panel
     $pLogs.Location = New-Object System.Drawing.Point(20, 56)
-    $pLogs.Size = New-Object System.Drawing.Size(680, 464)
+    $pLogs.Size = New-Object System.Drawing.Size(740, 526)
     $pLogs.BackColor = $colBg
     $pLogs.Visible = $false
     $fdlg.Controls.Add($pLogs)
 
     $lblLogPath = New-Object System.Windows.Forms.Label
     $lblLogPath.UseMnemonic = $false
+    $lblLogPath.AutoEllipsis = $true
     $lblLogPath.Text = "Latest log file: (scanning...)"
     $lblLogPath.Font = $fontSmall
     $lblLogPath.ForeColor = $colMuted
     $lblLogPath.Location = New-Object System.Drawing.Point(0, 4)
-    $lblLogPath.Size = New-Object System.Drawing.Size(510, 20)
+    $lblLogPath.Size = New-Object System.Drawing.Size(570, 20)
     $pLogs.Controls.Add($lblLogPath)
 
     $chkAutoTail = New-Object System.Windows.Forms.CheckBox
@@ -8937,14 +9460,14 @@ function Show-FixProblemsDialog([string]$CaptureTo = "") {
     $chkAutoTail.Text = "Auto-Refresh (2s)"
     $chkAutoTail.Font = $fontSmall
     $chkAutoTail.ForeColor = $colText
-    $chkAutoTail.Location = New-Object System.Drawing.Point(520, 3)
+    $chkAutoTail.Location = New-Object System.Drawing.Point(584, 3)
     $chkAutoTail.AutoSize = $true
     $chkAutoTail.Checked = $true
     $pLogs.Controls.Add($chkAutoTail)
 
     $txtLogTail = New-Object System.Windows.Forms.TextBox
     $txtLogTail.Location = New-Object System.Drawing.Point(0, 28)
-    $txtLogTail.Size = New-Object System.Drawing.Size(680, 392)
+    $txtLogTail.Size = New-Object System.Drawing.Size(740, 452)
     $txtLogTail.Multiline = $true
     $txtLogTail.ReadOnly = $true
     $txtLogTail.WordWrap = $false
@@ -8958,8 +9481,8 @@ function Show-FixProblemsDialog([string]$CaptureTo = "") {
     $btnLogRefresh = New-Object System.Windows.Forms.Button
     $btnLogRefresh.Text = "Refresh Now"
     $btnLogRefresh.Font = $fontSmall
-    $btnLogRefresh.Location = New-Object System.Drawing.Point(0, 428)
-    $btnLogRefresh.Size = New-Object System.Drawing.Size(112, 30)
+    $btnLogRefresh.Location = New-Object System.Drawing.Point(0, 488)
+    $btnLogRefresh.Size = New-Object System.Drawing.Size(116, 30)
     $btnLogRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnLogRefresh.FlatAppearance.BorderColor = $colBorder
     $btnLogRefresh.BackColor = $colBtnSec
@@ -8969,24 +9492,13 @@ function Show-FixProblemsDialog([string]$CaptureTo = "") {
     $btnLogCopy = New-Object System.Windows.Forms.Button
     $btnLogCopy.Text = "Copy Log Tail"
     $btnLogCopy.Font = $fontSmall
-    $btnLogCopy.Location = New-Object System.Drawing.Point(120, 428)
-    $btnLogCopy.Size = New-Object System.Drawing.Size(116, 30)
+    $btnLogCopy.Location = New-Object System.Drawing.Point(124, 488)
+    $btnLogCopy.Size = New-Object System.Drawing.Size(120, 30)
     $btnLogCopy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnLogCopy.FlatAppearance.BorderColor = $colAccent
     $btnLogCopy.BackColor = $colBtnBlue
     $btnLogCopy.ForeColor = $colText
     $pLogs.Controls.Add($btnLogCopy)
-
-    $btnLogOpenDir = New-Object System.Windows.Forms.Button
-    $btnLogOpenDir.Text = "Open Logs Folder"
-    $btnLogOpenDir.Font = $fontSmall
-    $btnLogOpenDir.Location = New-Object System.Drawing.Point(244, 428)
-    $btnLogOpenDir.Size = New-Object System.Drawing.Size(134, 30)
-    $btnLogOpenDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnLogOpenDir.FlatAppearance.BorderColor = $colBorder
-    $btnLogOpenDir.BackColor = $colBtnSec
-    $btnLogOpenDir.ForeColor = $colText
-    $pLogs.Controls.Add($btnLogOpenDir)
 
     $loadLatestLog = {
         $searchDirs = @($rootDir, $binDir, (Join-Path $rootDir "logs"), (Join-Path $rootDir "data\7952987A"))
@@ -9023,12 +9535,12 @@ function Show-FixProblemsDialog([string]$CaptureTo = "") {
 
     $btnTabFix.Add_Click({
         $pFix.Visible = $true; $pLogs.Visible = $false
-        $btnTabFix.BackColor = $colBtnBlue; $btnTabFix.ForeColor = [System.Drawing.Color]::White; $btnTabFix.FlatAppearance.BorderColor = $colAccent
+        $btnTabFix.BackColor = $colAccent; $btnTabFix.ForeColor = $colAccentFg; $btnTabFix.FlatAppearance.BorderColor = $colAccent
         $btnTabLogs.BackColor = $colBtnSec; $btnTabLogs.ForeColor = $colText; $btnTabLogs.FlatAppearance.BorderColor = $colBorder
     })
     $btnTabLogs.Add_Click({
         $pFix.Visible = $false; $pLogs.Visible = $true
-        $btnTabLogs.BackColor = $colBtnBlue; $btnTabLogs.ForeColor = [System.Drawing.Color]::White; $btnTabLogs.FlatAppearance.BorderColor = $colAccent
+        $btnTabLogs.BackColor = $colAccent; $btnTabLogs.ForeColor = $colAccentFg; $btnTabLogs.FlatAppearance.BorderColor = $colAccent
         $btnTabFix.BackColor = $colBtnSec; $btnTabFix.ForeColor = $colText; $btnTabFix.FlatAppearance.BorderColor = $colBorder
         & $loadLatestLog
     })
@@ -9036,16 +9548,49 @@ function Show-FixProblemsDialog([string]$CaptureTo = "") {
     $btnLogCopy.Add_Click({
         try { [System.Windows.Forms.Clipboard]::SetText($txtLogTail.Text) } catch {}
     })
+
+    # Persistent Footer: 1-Click Report Bug (Zip Logs + Open GitHub Issues) | Open Logs Folder | Close
+    $btnReportBug = New-Object System.Windows.Forms.Button
+    $btnReportBug.UseMnemonic = $false
+    $btnReportBug.Text = "Report Bug (Zip Logs + GitHub Issues)"
+    $btnReportBug.Font = $fontBtn
+    $btnReportBug.Location = New-Object System.Drawing.Point(20, 598)
+    $btnReportBug.Size = New-Object System.Drawing.Size(304, 34)
+    $btnReportBug.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnReportBug.FlatAppearance.BorderSize = 0
+    $btnReportBug.BackColor = $colLaunch
+    $btnReportBug.ForeColor = $colAccentFg
+    $btnReportBug.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnReportBug.Add_Click({
+        $crObj = $null
+        if (Test-Path -LiteralPath $lastCrashFile -PathType Leaf) {
+            try { $crObj = Get-Content -LiteralPath $lastCrashFile -Raw | ConvertFrom-Json } catch {}
+        }
+        [void](Invoke-ReportBugHelper -OwnerForm $fdlg -CrashReport $crObj)
+    })
+    $fdlg.Controls.Add($btnReportBug)
+
+    $btnLogOpenDir = New-Object System.Windows.Forms.Button
+    $btnLogOpenDir.Text = "Open Logs Folder"
+    $btnLogOpenDir.Font = $fontBtn
+    $btnLogOpenDir.Location = New-Object System.Drawing.Point(334, 598)
+    $btnLogOpenDir.Size = New-Object System.Drawing.Size(156, 34)
+    $btnLogOpenDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnLogOpenDir.FlatAppearance.BorderColor = $colBorder
+    $btnLogOpenDir.BackColor = $colBtnSec
+    $btnLogOpenDir.ForeColor = $colText
+    $btnLogOpenDir.Cursor = [System.Windows.Forms.Cursors]::Hand
     $btnLogOpenDir.Add_Click({
         $ld = Join-Path $rootDir "logs"
-        if (-not (Test-Path -LiteralPath $ld -PathType Container)) { $ld = $rootDir }
+        New-Item -ItemType Directory -Path $ld -Force | Out-Null
         Start-Process explorer.exe -ArgumentList "`"$ld`""
     })
+    $fdlg.Controls.Add($btnLogOpenDir)
 
     $btnFixClose = New-Object System.Windows.Forms.Button
     $btnFixClose.Text = "Close"
     $btnFixClose.Font = $fontBtn
-    $btnFixClose.Location = New-Object System.Drawing.Point(594, 532)
+    $btnFixClose.Location = New-Object System.Drawing.Point(654, 598)
     $btnFixClose.Size = New-Object System.Drawing.Size(106, 34)
     $btnFixClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnFixClose.FlatAppearance.BorderColor = $colBorder
@@ -9054,6 +9599,7 @@ function Show-FixProblemsDialog([string]$CaptureTo = "") {
     $btnFixClose.Cursor = [System.Windows.Forms.Cursors]::Hand
     $btnFixClose.Add_Click({ $fdlg.Close() })
     $fdlg.Controls.Add($btnFixClose)
+    $fdlg.CancelButton = $btnFixClose
 
     $fdlg.Add_FormClosed({ $logTimer.Stop(); $logTimer.Dispose() })
     if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
@@ -9262,15 +9808,21 @@ function Start-GameUpdateCheckAsync {
     } catch {}
 }
 
-# Active game watcher timer (STA-safe auto-minimize, live CLOSE GAME toggle & F10 sync on exit)
+# Active game watcher timer (STA-safe auto-minimize, live CLOSE GAME toggle, F10 sync & Crash Helper on exit)
 $script:watchedGameProc = $null
+$script:userStoppedGame = $false
+$script:watchedLaunchChannel = "release"
 $script:gameWatchTimer = New-Object System.Windows.Forms.Timer
 $script:gameWatchTimer.Interval = 500
 $script:gameWatchTimer.Add_Tick({
     try {
         if ($null -eq $script:watchedGameProc -or $script:watchedGameProc.HasExited) {
+            $exitedProc = $script:watchedGameProc
+            $wasStopped = $script:userStoppedGame
+            $launchChan = $script:watchedLaunchChannel
             $script:gameWatchTimer.Stop()
             $script:watchedGameProc = $null
+            $script:userStoppedGame = $false
             $btnLaunch.Enabled = $true
             $btnLaunch.Text = "LAUNCH GAME"
             $btnLaunch.BackColor = $colLaunch
@@ -9284,10 +9836,44 @@ $script:gameWatchTimer.Add_Tick({
             Update-SystemBar -Reprobe
             [void](Update-BuildStatus)
             [void](Update-DllStatus)
+
+            # Automatic Crash Helper if game exited with an error (and wasn't manually force-closed)
+            if (-not $wasStopped) {
+                $exitCode = 0
+                try { if ($exitedProc) { $exitCode = [int]$exitedProc.ExitCode } } catch {}
+                $crashObj = $null
+                $lastCrashPath = Join-Path $rootDir "logs\last-crash.json"
+                if (Test-Path -LiteralPath $lastCrashPath -PathType Leaf) {
+                    try { $crashObj = Get-Content -LiteralPath $lastCrashPath -Raw | ConvertFrom-Json } catch {}
+                }
+                if ($crashObj) {
+                    Show-CrashHelperDialog -CrashReport $crashObj
+                } elseif ($exitCode -ne 0 -and $exitCode -ne -1073741510) {
+                    $hexStr = ("0x{0:X8}" -f ($exitCode -band 0xFFFFFFFF))
+                    $fallbackCrash = [PSCustomObject]@{
+                        timestamp = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+                        exitCode  = $exitCode
+                        exitHex   = $hexStr
+                        channel   = $launchChan
+                        preset    = $script:selectedPreset
+                        build     = ""
+                        title     = "Unexpected Exit ($exitCode / $hexStr)"
+                        hints     = @(
+                            "ButterCreme closed unexpectedly with exit code $exitCode ($hexStr).",
+                            "Check the latest log in Fix / Logs or click Report Bug below to zip your sanitized logs and open GitHub Issues."
+                        )
+                        fixes     = @("gpu_heap", "dlls", "clean_shaders")
+                        logFile   = ""
+                        excerpt   = ""
+                    }
+                    Show-CrashHelperDialog -CrashReport $fallbackCrash
+                }
+            }
         }
     } catch {
         $script:gameWatchTimer.Stop()
         $script:watchedGameProc = $null
+        $script:userStoppedGame = $false
         $btnLaunch.Enabled = $true
         $btnLaunch.Text = "LAUNCH GAME"
         $btnLaunch.BackColor = $colLaunch
@@ -9296,7 +9882,9 @@ $script:gameWatchTimer.Add_Tick({
 })
 
 function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePath, [bool]$OverlayFlag) {
-    if ($script:prefs.autoMinimize -and -not $NoLaunch) {
+    if (-not $NoLaunch) {
+        $script:userStoppedGame = $false
+        $script:watchedLaunchChannel = $SelectedChannel
         $proc = Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $GamePath -PerfOverlay $OverlayFlag -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel $SelectedChannel -PassThru
         if ($proc) {
             $script:watchedGameProc = $proc
@@ -9304,7 +9892,9 @@ function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePa
             $btnLaunch.Text = "CLOSE GAME"
             $btnLaunch.BackColor = [System.Drawing.Color]::FromArgb(153, 27, 27)
             $btnLaunch.ForeColor = $colText
-            $form.WindowState = [System.Windows.Forms.FormWindowState]::Minimized
+            if ($script:prefs.autoMinimize) {
+                $form.WindowState = [System.Windows.Forms.FormWindowState]::Minimized
+            }
             $script:gameWatchTimer.Start()
             return
         }
@@ -9774,6 +10364,7 @@ $btnLaunch.Add_Click({
             [System.Windows.Forms.MessageBoxIcon]::Warning
         )
         if ($stopAns -eq [System.Windows.Forms.DialogResult]::Yes) {
+            $script:userStoppedGame = $true
             try {
                 Get-Process -Name "larp","larp-diag" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
                 if (-not $script:watchedGameProc.HasExited) { $script:watchedGameProc.Kill() }
@@ -10088,6 +10679,25 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         Update-PresetCards "maxsettings"
         Show-VramBreakdownDialog -CaptureTo (Join-Path $CaptureDir "07-vram-breakdown.png")
         Update-PresetCards $origPreset
+        Show-FixProblemsDialog -CaptureTo (Join-Path $CaptureDir "08-fix-diagnosis.png")
+        $mockCrash = [PSCustomObject]@{
+            timestamp = "2026-12-15 19:45:00"
+            exitCode  = -2005270523
+            exitHex   = "0x887A0005"
+            channel   = "release"
+            preset    = "maxsettings"
+            build     = "tag=2.3.0"
+            title     = "GPU Device Removed (0x887A0005)"
+            hints     = @(
+                "NVIDIA GPU: Click 'Fix NVIDIA Heap' to apply Shader Heap + Isolated DXCache.",
+                "Raise Windows GPU timeout (TDR 10s) if crashes happen during heavy RT or shader compilation.",
+                "On 8-12 GB VRAM GPUs, switch to Max FPS / Standard Series S or lower Ray Tracing / Texture Detail."
+            )
+            fixes     = @("gpu_heap", "tdr", "lower_preset")
+            logFile   = ""
+            excerpt   = "ERROR larp_gpu: DXGI_ERROR_DEVICE_REMOVED (0x887A0005)`r`nERROR larp_gpu: DeviceRemovedReason = DXGI_ERROR_DEVICE_HUNG (0x887A0006)`r`n--- Last log lines ---`r`nButterCreme [release] exited with code -2005270523 (0x887A0005)."
+        }
+        Show-CrashHelperDialog -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "09-crash-helper.png")
         $form.Close()
     })
 } elseif ($SelfTest) {

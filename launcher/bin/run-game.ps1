@@ -31,6 +31,7 @@ param(
     [switch]$NoLauncherSync,
     [switch]$UltimateEdition,
     [switch]$EnableMfgUnlocker,
+    [switch]$LauncherManaged,
     [switch]$NoLaunch,
 
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -146,6 +147,12 @@ $cacheDir = Join-Path $rootDir "cache"
 $logsDir = Join-Path $rootDir "logs"
 $modsDir = Join-Path $rootDir "mods"
 New-Item -ItemType Directory -Path $dataDir, $cacheDir, $logsDir, $modsDir -Force | Out-Null
+
+# Clear any previous crash report so the launcher only surfaces crashes from this session
+$lastCrashJsonPath = Join-Path $logsDir "last-crash.json"
+if (Test-Path -LiteralPath $lastCrashJsonPath -PathType Leaf) {
+    Remove-Item -LiteralPath $lastCrashJsonPath -Force -ErrorAction SilentlyContinue
+}
 
 # Clear preset-specific and external path env vars first so dev/other-install env vars never leak in
 foreach ($varName in @(
@@ -569,7 +576,8 @@ if ($isDiag -and (Test-Path -LiteralPath $frameCsv -PathType Leaf)) {
     Write-Host "Frametime CSV saved to: $frameCsv" -ForegroundColor Yellow
 }
 
-function Show-CrashExplainer([int]$Code, [string]$SessionLogPath) {
+function Get-CrashDiagnosis([int]$Code, [string]$SessionLogPath) {
+    $hexStr = ("0x{0:X8}" -f ($Code -band 0xFFFFFFFF))
     $tailLines = @()
     try {
         if (Test-Path -LiteralPath $SessionLogPath -PathType Leaf) {
@@ -589,122 +597,215 @@ function Show-CrashExplainer([int]$Code, [string]$SessionLogPath) {
 
     $combined = (($tailLines -join "`n") + "`n" + $recentCrashText)
     $hints = New-Object System.Collections.Generic.List[string]
+    $fixes = New-Object System.Collections.Generic.List[string]
     $title = ""
 
     # Priority 1: OOM / Windows Pagefile exhaustion
     if ($combined -match '(?i)(paging file is too small|os error 1455|LLVM ERROR:\s*out of memory|memory allocation of \d+ bytes failed|refused to commit pages|0x8007000e)') {
         $title = "Out of Memory / Pagefile Too Small"
         $hints.Add("Windows ran out of commit memory (RAM + Pagefile) during shader compilation or world streaming.")
-        $hints.Add("Open System Check in the launcher -> click 'Set Pagefile System Managed (Admin)' (and keep 20+ GB free on your system drive).")
-        $hints.Add("Close browsers/apps before launching, or lower Texture Detail / Kept Mips in Advanced Tuning.")
+        $hints.Add("Click 'Fix Pagefile (Admin)' to set System Managed pagefile (keep 20+ GB free on your system drive).")
+        $hints.Add("Close browsers/apps before launching, or switch to a lighter VRAM preset.")
+        $fixes.Add("pagefile"); $fixes.Add("lower_preset")
     }
 
-    # Priority 2: Rust panic
+    # Priority 2: Missing replacement shaders folder
+    if (-not $title -and $combined -match '(?i)no replacement shaders') {
+        $title = "Missing Replacement Shaders (bin\shader-replace\)"
+        $hints.Add("ButterCreme could not find its shader-replace\ folder next to bin\$exeName.")
+        $hints.Add("Re-download/re-install the Normal game build from Versions & Download, or clean foreign shaders.")
+        $fixes.Add("update_build"); $fixes.Add("clean_shaders")
+    }
+
+    # Priority 3: WaterTarget / Wrong GPU / VRAM exhaustion
+    if (-not $title -and $combined -match '(?i)WaterTarget:\s*no host copy') {
+        $title = "Wrong GPU or Out of VRAM (WaterTarget)"
+        $hints.Add("ButterCreme could not allocate a host render target - usually caused by launching on an integrated GPU or exceeding VRAM.")
+        $hints.Add("Click 'Fix High-Perf GPU' to pin ButterCreme to your dedicated GPU, and try a lighter VRAM preset (Max FPS / Series S).")
+        $fixes.Add("highperf_dev"); $fixes.Add("lower_preset")
+    }
+
+    # Priority 4: Rust panic
     if (-not $title) {
         $panicLine = $tailLines | Where-Object { $_ -match "^thread '.*' (\(\d+\) )?panicked at " -and $_ -notmatch 'cannot unwind' } | Select-Object -Last 1
         if ($panicLine) {
             $title = "Internal Runtime Panic"
             $hints.Add($panicLine.Trim())
-            $hints.Add("Please zip logs below and share with the developer.")
+            $hints.Add("Click 'Report Bug (Zip Logs + GitHub Issues)' below so the sanitized log can be investigated.")
+            $fixes.Add("clean_shaders")
         }
     }
 
-    # Priority 3: CLI Error block on exit code 1
+    # Priority 5: CLI Error block on exit code 1
     if (-not $title -and $Code -eq 1) {
         $errLine = $tailLines | Where-Object { $_ -match '^\s*Error:\s*' } | Select-Object -Last 1
         if ($errLine) {
             $title = "Startup / Configuration Error"
             $hints.Add($errLine.Trim())
+            $hints.Add("Verify your Game Folder and Runtime DLLs in Setup, or click 'Report Bug' if the error persists.")
+            $fixes.Add("dlls"); $fixes.Add("verify_game")
         }
     }
 
-    # Priority 4: C++ exception (0xE06D7363 = -529697949)
+    # Priority 6: C++ exception (0xE06D7363 = -529697949)
     if (-not $title -and $Code -eq -529697949) {
         $title = "C++ Exception (0xE06D7363)"
         $ctxLine = $tailLines | Where-Object { $_ -match '(?i)(title said:|C\+\+ .* thrown)' } | Select-Object -Last 1
         if ($ctxLine) { $hints.Add($ctxLine.Trim()) }
         if ($combined -match '(?i)887a0005') {
-            $hints.Add("GPU Device Removed (0x887A0005): Apply NVIDIA Shader Heap fix + Raise TDR (10s) in launcher.")
+            $hints.Add("GPU Device Removed (0x887A0005): Apply NVIDIA Shader Heap fix + Raise TDR (10s).")
+            $fixes.Add("gpu_heap"); $fixes.Add("tdr")
         } elseif ($combined -match '(?i)887e0003') {
-            $hints.Add("D3D12 Agility SDK mismatch (0x887E0003): Run 'Download DLLs...' to refresh D3D12Core.dll 1.620.2.")
+            $hints.Add("D3D12 Agility SDK mismatch (0x887E0003): Run 'Check Runtime DLLs' to refresh D3D12Core.dll 1.620+.")
+            $fixes.Add("dlls")
         } elseif ($combined -match '(?i)8007000e') {
             $hints.Add("Out of memory / VRAM (0x8007000E): Set pagefile to System Managed and try Max FPS or lower RT.")
+            $fixes.Add("pagefile"); $fixes.Add("lower_preset")
         } elseif ($combined -match '(?i)(sl\.|mfgunlocker|nvngx)') {
-            $hints.Add("Crash inside DLSS / Streamline / MFGUnlocker: Disable MFGUnlocker or refresh DLSS DLLs via 'Download DLLs...'.")
+            $hints.Add("Crash inside DLSS / Streamline / MFGUnlocker: Disable MFGUnlocker in Tab 3 or refresh DLSS DLLs.")
+            $fixes.Add("dlls")
+        } else {
+            $hints.Add("Check Runtime DLLs, NVIDIA Shader Heap / TDR, or submit the zipped log via Report Bug.")
+            $fixes.Add("gpu_heap"); $fixes.Add("dlls")
         }
     }
 
-    # Priority 5: Known NTSTATUS / HRESULT exit codes
+    # Priority 7: Known NTSTATUS / HRESULT exit codes
     if (-not $title) {
         switch ($Code) {
             -1073741819 {
                 $title = "Access Violation (0xC0000005)"
-                if ($combined -match '(?i)(\+0x2215c35|\+0x23cf683)') {
-                    $hints.Add("Game watchdog / timeout hit while compiling shaders or loading. Use Pre-compile mode (or Raise TDR 10s).")
-                }
                 if ($combined -match '(?i)amdxc64\.dll') {
-                    $hints.Add("Crash inside AMD driver (amdxc64.dll): Update AMD Adrenalin drivers or clear driver shader cache.")
+                    $hints.Add("AMD driver shader compiler crash (amdxc64.dll): Clear the shader cache so broken cached DXIL is rebuilt, and make sure you are on the latest ButterCreme release and AMD Adrenalin driver.")
+                    $fixes.Add("clear_cache"); $fixes.Add("update_build")
                 }
                 if ($combined -match '(?i)nvwgf2umx\.dll') {
-                    $hints.Add("Crash inside NVIDIA driver (nvwgf2umx.dll): Apply NVIDIA Shader Heap + DXCache Isolation and close RTSS/Afterburner.")
+                    $hints.Add("NVIDIA driver crash (nvwgf2umx.dll): Apply NVIDIA Shader Heap + DXCache Isolation and close overlays (RTSS / Afterburner / OBS).")
+                    $fixes.Add("gpu_heap"); $fixes.Add("check_conflicts")
+                }
+                if ($combined -match '(?i)(\+0x2215c35|\+0x23cf683)') {
+                    $hints.Add("Game watchdog timeout hit while compiling shaders or loading. Use Pre-compile mode and Raise TDR (10s).")
+                    $fixes.Add("tdr")
                 }
                 if ($hints.Count -eq 0) {
-                    $hints.Add("Close overlays (MSI Afterburner / RTSS / OBS) and check System Check for foreign shader-replace files.")
+                    $hints.Add("Often caused by conflicting overlays (MSI Afterburner / RTSS / OBS), foreign shaders, or stale AMD shader cache.")
+                    $hints.Add("Close overlays, audit foreign shaders, or clear the shader cache and retry.")
+                    $fixes.Add("clean_shaders"); $fixes.Add("clear_cache"); $fixes.Add("check_conflicts")
                 }
             }
             -2005270523 {
                 $title = "GPU Device Removed (0x887A0005)"
-                $hints.Add("NVIDIA GPU: Apply 'Fix NVIDIA Shader Heap' + DXCache Isolation in the launcher.")
-                $hints.Add("Raise Windows GPU timeout (TDR 10s) in System Check if timeouts happen during heavy shaders.")
-                $hints.Add("8-12 GB VRAM GPU: Try Max FPS preset or lower Ray Tracing / Texture Detail in F10.")
+                $hints.Add("NVIDIA GPU: Click 'Fix GPU Heap / TDR' to apply Shader Heap + Isolated DXCache.")
+                $hints.Add("Raise Windows GPU timeout (TDR 10s) if crashes happen during heavy RT or shader compilation.")
+                $hints.Add("On 8-12 GB VRAM GPUs, switch to Max FPS / Standard Series S or lower Ray Tracing / Texture Detail.")
+                $fixes.Add("gpu_heap"); $fixes.Add("tdr"); $fixes.Add("lower_preset")
             }
             -2005270522 {
-                $title = "GPU Device Hung (0x887A0006)"
-                $hints.Add("Windows TDR reset the GPU while executing a long shader/frame. Use System Check -> 'Raise TDR (10s)' (reboot required).")
-                $hints.Add("On NVIDIA GPUs, ensure Shader Heap is 1024/2048 MiB and close overlays (RTSS/Afterburner).")
+                $title = "GPU Device Hung / Timeout (0x887A0006)"
+                $hints.Add("Windows TDR reset the GPU while executing a long shader/frame. Click 'Raise TDR (10s)' (reboot required).")
+                $hints.Add("On NVIDIA GPUs, apply Shader Heap fix and close overlays (RTSS / Afterburner).")
+                $fixes.Add("tdr"); $fixes.Add("gpu_heap")
             }
             -1073740791 {
-                $title = "Stack Buffer / Fatal GPU Allocation (0xC0000409)"
-                $hints.Add("On laptops/iGPU systems, verify Windows Graphics Settings -> High Performance for bin\$exeName.")
-                $hints.Add("Try Max FPS preset if VRAM is under 12 GB.")
+                $title = "Fatal GPU / Stack Allocation Error (0xC0000409)"
+                $hints.Add("Usually caused by running on integrated graphics (laptops) or running out of VRAM.")
+                $hints.Add("Click 'Fix High-Perf GPU' to force your dedicated GPU, and switch to Max FPS / Series S on 8-12 GB GPUs.")
+                $fixes.Add("highperf_dev"); $fixes.Add("lower_preset")
             }
             -2147483645 {
                 $title = "Title Assert / Breakpoint (0x80000003)"
                 if ($combined -match '(?i)\+0x3e42541') {
-                    $hints.Add("Missing texture DB! Verify '<game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf' exists (34,411,776 bytes).")
+                    $hints.Add("Missing texture DB file! Verify '<game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf' exists (34,411,776 bytes).")
+                    $fixes.Add("verify_game")
+                } elseif ($combined -match '(?i)\+0x247af2d') {
+                    $hints.Add("Custom output resolution assert at startup. Reset F10 resolution to default or update to the latest build.")
+                    $fixes.Add("reset_f10"); $fixes.Add("update_build")
                 } elseif ($combined -match '(?i)\+0x2237178') {
-                    $hints.Add("Missing/corrupt appdata0 pack in your game folder. Re-verify your unpacked game files.")
+                    $hints.Add("Missing or corrupt appdata0 pack in your game folder. Re-verify your unpacked game files.")
+                    $fixes.Add("verify_game")
                 } elseif ($combined -match '(?i)\+0x2219650') {
                     $hints.Add("Series S Native/DLAA render-target assert: Keep upscaling enabled (scale < 1.0) on Series S, or use Series X.")
+                    $fixes.Add("lower_preset")
                 } else {
-                    $hints.Add("Verify '<game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf' exists and check the end of the session log.")
+                    $hints.Add("Verify your game folder (especially data\ttdb\graphics\ttdb_graphics.ttpf) and check the log excerpt below.")
+                    $fixes.Add("verify_game"); $fixes.Add("reset_f10")
                 }
             }
             -1073741515 {
                 $title = "Missing System DLL / VC++ Runtime (0xC0000135)"
-                $hints.Add("Re-install the Normal build from the launcher or install Microsoft Visual C++ 2015-2022 x64 Redistributable.")
+                $hints.Add("A required runtime DLL could not be loaded. Click 'Check Runtime DLLs' or install the Microsoft Visual C++ 2015-2022 x64 Redistributable.")
+                $fixes.Add("dlls"); $fixes.Add("update_build")
+            }
+            -1073741795 {
+                $title = "Unsupported CPU Instruction / Missing AVX2 (0xC000001D)"
+                $hints.Add("ButterCreme requires a CPU with x86-64-v3 (AVX2 & SSE4.2) support.")
+                $hints.Add("Open System Check to inspect your CPU instruction set readiness.")
+                $fixes.Add("system_check")
             }
             78 {
                 $title = "DXR Ray Tracing Not Supported (Exit 78)"
                 $hints.Add("Your selected GPU does not expose DirectX Raytracing (DXR 1.1+). Ensure your dedicated RTX/RX GPU is selected in Windows Graphics Settings.")
+                $fixes.Add("highperf_dev")
             }
         }
     }
 
-    if ($title) {
-        Write-Host ("  DIAGNOSIS: " + $title) -ForegroundColor Yellow
-        foreach ($h in $hints) {
-            Write-Host ("    - " + $h) -ForegroundColor Yellow
-        }
+    # Priority 8: Generic fallback helper for any other unexpected exit
+    if (-not $title) {
+        $title = "Unexpected Exit (Code $Code / $hexStr)"
+        $hints.Add("ButterCreme exited unexpectedly without matching a known crash signature.")
+        $hints.Add("Try checking Runtime DLLs, closing overlays (Afterburner/RTSS/OBS), or lowering VRAM preset.")
+        $hints.Add("Click 'Report Bug (Zip Logs + GitHub Issues)' to bundle a sanitized log zip and share it on GitHub.")
+        $fixes.Add("gpu_heap"); $fixes.Add("dlls"); $fixes.Add("clean_shaders")
+    }
+
+    # Build a concise, relevant log excerpt (up to 28 lines)
+    $errMatches = @($tailLines | Where-Object { $_ -match '(?i)(error|panic|assert|exception|fatal|0x[0-9a-f]{6,}|removed|hung|failed|WaterTarget|amdxc64|nvwgf2umx|ttdb_graphics)' } | Select-Object -Last 12)
+    $endTail = @($tailLines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 16)
+    $exList = New-Object System.Collections.Generic.List[string]
+    foreach ($ln in $errMatches) {
+        if (-not $exList.Contains($ln)) { $exList.Add($ln) }
+    }
+    if ($errMatches.Count -gt 0 -and $endTail.Count -gt 0) { $exList.Add("--- Last log lines ---") }
+    foreach ($ln in $endTail) {
+        if (-not $exList.Contains($ln)) { $exList.Add($ln) }
+    }
+    $excerpt = ($exList -join "`r`n")
+    if ($recentCrashText) {
+        $excerpt = ($excerpt + "`r`n--- crashes.log ---`r`n" + $recentCrashText.Trim()).Trim()
+    }
+
+    return [PSCustomObject]@{
+        timestamp = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+        exitCode  = $Code
+        exitHex   = $hexStr
+        channel   = $Channel
+        preset    = $Preset
+        build     = $buildMetaText
+        title     = $title
+        hints     = @($hints)
+        fixes     = @($fixes | Select-Object -Unique)
+        logFile   = $SessionLogPath
+        excerpt   = $excerpt
     }
 }
 
 # Ignore normal exit (0) and Ctrl+C (-1073741510 / 0xC000013A)
 if ($exitCode -ne 0 -and $exitCode -ne -1073741510) {
+    $diag = Get-CrashDiagnosis -Code $exitCode -SessionLogPath $logFile
+    try {
+        $crashJson = $diag | ConvertTo-Json -Depth 4
+        [System.IO.File]::WriteAllText($lastCrashJsonPath, $crashJson, $utf8NoBom)
+    } catch {}
+
     Write-Host ""
-    Write-Host ("ButterCreme [$Channel] exited with code $exitCode (0x{0:X8})." -f ($exitCode -band 0xFFFFFFFF)) -ForegroundColor Red
-    Show-CrashExplainer -Code $exitCode -SessionLogPath $logFile
-    if (-not $NoPauseOnError) {
+    Write-Host ("ButterCreme [$Channel] exited with code $exitCode ($($diag.exitHex)).") -ForegroundColor Red
+    Write-Host ("  DIAGNOSIS: " + $diag.title) -ForegroundColor Yellow
+    foreach ($h in $diag.hints) {
+        Write-Host ("    - " + $h) -ForegroundColor Yellow
+    }
+
+    if (-not $NoPauseOnError -and -not $LauncherManaged) {
         Write-Host ""
         $ans = (Read-Host "Press [Y] to zip sanitized logs for bug report (larp zip-logs), or Enter to close").Trim().ToUpperInvariant()
         if ($ans -eq "Y") {
