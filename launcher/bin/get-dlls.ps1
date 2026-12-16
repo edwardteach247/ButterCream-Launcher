@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string[]]$Packs = @("auto"),
     [switch]$Force,
@@ -14,9 +14,12 @@ $rootDir = Split-Path -Parent $binDir
 $d3d12Dir = Join-Path $binDir "D3D12"
 $dlssDir = Join-Path $binDir "dlss"
 $fsrDir = Join-Path $binDir "fsr"
+$xessDir = Join-Path $binDir "xess"
+$streamlineDir = Join-Path $binDir "streamline"
+$dittosrDir = Join-Path $binDir "dittosr"
 $mfgDir = Join-Path $binDir "mfg"
 $partialDir = Join-Path $rootDir "cache\downloads"
-New-Item -ItemType Directory -Path $d3d12Dir, $dlssDir, $fsrDir, $partialDir -Force | Out-Null
+New-Item -ItemType Directory -Path $d3d12Dir, $dlssDir, $fsrDir, $xessDir, $streamlineDir, $dittosrDir, $partialDir -Force | Out-Null
 
 # Prune stale interrupted download partials older than 3 days
 try {
@@ -342,9 +345,11 @@ function Extract-ZipEntries([string]$ZipPath, [hashtable]$FileMap, [string]$DllP
     $zip = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
     try {
         foreach ($entry in $zip.Entries) {
-            $norm = $entry.FullName.Replace('\', '/')
+            $norm = $entry.FullName.Replace('\', '/').TrimStart('/')
             foreach ($suffix in $FileMap.Keys) {
-                if ($norm.EndsWith($suffix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $clean = $suffix.Replace('\', '/').TrimStart('/')
+                if ($norm.Equals($clean, [System.StringComparison]::OrdinalIgnoreCase) -or
+                    $norm.EndsWith("/" + $clean, [System.StringComparison]::OrdinalIgnoreCase)) {
                     $dst = $FileMap[$suffix]
                     $parent = Split-Path -Parent $dst
                     if ($parent -and -not (Test-Path -LiteralPath $parent)) {
@@ -373,19 +378,18 @@ function Extract-ZipEntries([string]$ZipPath, [hashtable]$FileMap, [string]$DllP
     }
 }
 
-function Get-LatestDxcZipUrl {
-    $fallback = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip"
+function Get-LatestGitHubReleaseAsset([string]$Repo, [string]$AssetRegex, [string]$FallbackUrl) {
     try {
         $ua = @{ "User-Agent" = "ButterCreme-Launcher/2.6" }
-        $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/microsoft/DirectXShaderCompiler/releases/latest" -Headers $ua -TimeoutSec 10
-        $asset = $rel.assets | Where-Object { $_.name -match '^dxc_.*\.zip$' } | Select-Object -First 1
+        $rel = Invoke-RestMethod -Uri ("https://api.github.com/repos/" + $Repo + "/releases/latest") -Headers $ua -TimeoutSec 10
+        $asset = $rel.assets | Where-Object { $_.name -match $AssetRegex } | Select-Object -First 1
         if ($asset -and $asset.browser_download_url) {
-            return $asset.browser_download_url
+            return [string]$asset.browser_download_url
         }
     } catch {
         # Fallback cleanly if GitHub API is rate-limited
     }
-    return $fallback
+    return $FallbackUrl
 }
 
 # Expand comma-separated or shortcut pack arguments
@@ -397,9 +401,10 @@ foreach ($p in $Packs) {
     }
 }
 
+$supportedPacks = @("d3d12", "dxc", "dlss", "skodar", "fsr", "xess", "dittosr", "mfg")
 $resolved = New-Object System.Collections.Generic.List[string]
 if ($requested.Contains("all")) {
-    foreach ($x in @("d3d12", "dxc", "dlss", "fsr")) { $resolved.Add($x) }
+    foreach ($x in @("d3d12", "dxc", "dlss", "skodar", "fsr", "xess")) { $resolved.Add($x) }
 } elseif ($requested.Contains("auto") -or $requested.Count -eq 0) {
     $resolved.Add("d3d12")
     $resolved.Add("dxc")
@@ -410,8 +415,9 @@ if ($requested.Contains("all")) {
     }
 } else {
     foreach ($x in $requested) {
-        if ($x -in @("d3d12", "dxc", "dlss", "fsr", "mfg") -and -not $resolved.Contains($x)) {
-            $resolved.Add($x)
+        $norm = if ($x -eq "dlssg") { "skodar" } else { $x }
+        if ($norm -in $supportedPacks -and -not $resolved.Contains($norm)) {
+            $resolved.Add($norm)
         }
     }
 }
@@ -476,7 +482,7 @@ try {
                 }
                 Write-Host "[2] Microsoft DirectX Shader Compiler (Official GitHub Releases)" -ForegroundColor Yellow
                 try {
-                    $dxcUrl = Get-LatestDxcZipUrl
+                    $dxcUrl = Get-LatestGitHubReleaseAsset -Repo "microsoft/DirectXShaderCompiler" -AssetRegex '^dxc_.*\.zip$' -FallbackUrl "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip"
                     $dxcZip = Join-Path $tempDir "dxc.zip"
                     Invoke-StreamDownload `
                         -Url $dxcUrl `
@@ -567,6 +573,110 @@ try {
                     }
                 } catch {
                     $errors.Add("AMD FidelityFX FSR: $($_.Exception.Message)")
+                    Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
+                }
+                Write-Host ""
+            }
+
+            "skodar" {
+                $slFiles = @("sl.interposer.dll", "sl.common.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll")
+                $allSlSigned = $true
+                foreach ($f in $slFiles) {
+                    if (-not (Test-AuthenticodeSigned (Join-Path $streamlineDir $f) 'O=NVIDIA Corporation')) {
+                        $allSlSigned = $false; break
+                    }
+                }
+                $dlssgOut = Join-Path $dlssDir "nvngx_dlssg.dll"
+                if (-not $Force -and $allSlSigned -and (Test-AuthenticodeSigned $dlssgOut 'O=NVIDIA Corporation')) {
+                    Write-Host "[SKIP] NVIDIA Streamline SDK (Skodar FG) + nvngx_dlssg.dll already present & NVIDIA-signed." -ForegroundColor DarkGray
+                    continue
+                }
+                Write-Host "[OPT] NVIDIA Streamline Frame Gen (Skodar) — GPU Lock: NVIDIA RTX GPU only" -ForegroundColor Yellow
+                try {
+                    $slUrl = Get-LatestGitHubReleaseAsset -Repo "NVIDIA-RTX/Streamline" -AssetRegex '^streamline-sdk-v[0-9.]+\.zip$' -FallbackUrl "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip"
+                    $slZip = Join-Path $tempDir "streamline-sdk.zip"
+                    Invoke-StreamDownload `
+                        -Url $slUrl `
+                        -DestPath $slZip `
+                        -Label "NVIDIA Streamline SDK (bin/x64)" `
+                        -ExpectedMagic "PK"
+                    $slMap = @{}
+                    foreach ($f in $slFiles) {
+                        $slMap["bin/x64/" + $f] = (Join-Path $streamlineDir $f)
+                    }
+                    Extract-ZipEntries -ZipPath $slZip -DllPublisherPattern 'O=NVIDIA Corporation' -FileMap $slMap
+                    if ($Force -or -not (Test-AuthenticodeSigned $dlssgOut 'O=NVIDIA Corporation')) {
+                        Invoke-StreamDownload `
+                            -Url "https://github.com/NVIDIA/DLSS/raw/main/lib/Windows_x86_64/rel/nvngx_dlssg.dll" `
+                            -DestPath $dlssgOut `
+                            -Label "nvngx_dlssg.dll (DLSS Frame Generation)" `
+                            -ExpectedMagic "MZ" `
+                            -PublisherPattern 'O=NVIDIA Corporation'
+                    }
+                } catch {
+                    $errors.Add("NVIDIA Streamline (Skodar): $($_.Exception.Message)")
+                    Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
+                }
+                Write-Host ""
+            }
+
+            "xess" {
+                $xessOut = Join-Path $xessDir "libxess.dll"
+                $xefgOut = Join-Path $xessDir "libxess_fg.dll"
+                $xellOut = Join-Path $xessDir "libxell.dll"
+                if (-not $Force -and (Test-AuthenticodeSigned $xessOut 'O=Intel Corporation') -and (Test-AuthenticodeSigned $xefgOut 'O=Intel Corporation') -and (Test-AuthenticodeSigned $xellOut 'O=Intel Corporation')) {
+                    Write-Host "[SKIP] Intel XeSS Upscaler, Frame Gen & XeLL already present & Intel-signed." -ForegroundColor DarkGray
+                    continue
+                }
+                Write-Host "[OPT] Intel XeSS SDK (Upscaler + Frame Gen + XeLL) — Any DX12 GPU (XMX on Intel Arc)" -ForegroundColor Yellow
+                try {
+                    $xessUrl = Get-LatestGitHubReleaseAsset -Repo "intel/xess" -AssetRegex '^XeSS_SDK_.*\.zip$' -FallbackUrl "https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip"
+                    $xessZip = Join-Path $tempDir "xess-sdk.zip"
+                    Invoke-StreamDownload `
+                        -Url $xessUrl `
+                        -DestPath $xessZip `
+                        -Label "Intel XeSS SDK (libxess + libxess_fg + libxell)" `
+                        -ExpectedMagic "PK"
+                    Extract-ZipEntries -ZipPath $xessZip -DllPublisherPattern 'O=Intel Corporation' -FileMap @{
+                        "bin/libxess.dll"    = $xessOut
+                        "bin/libxess_fg.dll" = $xefgOut
+                        "bin/libxell.dll"    = $xellOut
+                    }
+                    if (-not (Test-AuthenticodeSigned $xessOut 'O=Intel Corporation')) {
+                        throw "libxess.dll was not extracted cleanly."
+                    }
+                } catch {
+                    $errors.Add("Intel XeSS: $($_.Exception.Message)")
+                    Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
+                }
+                Write-Host ""
+            }
+
+            "dittosr" {
+                $dittoDll = Join-Path $dittosrDir "amd_fidelityfx_dx12.dll"
+                $dittoIni = Join-Path $dittosrDir "dittosr.ini"
+                if (-not $Force -and (Test-FileMagic $dittoDll "MZ") -and (Test-Path -LiteralPath $dittoIni -PathType Leaf)) {
+                    Write-Host "[SKIP] DittoSR (amd_fidelityfx_dx12.dll + dittosr.ini) already present." -ForegroundColor DarkGray
+                    continue
+                }
+                Write-Host "[OPT] DittoSR Upscaler & Frame Gen (3rd-party Vancete/DittoSR) — Any DX12 GPU" -ForegroundColor Yellow
+                try {
+                    $dittoUrl = Get-LatestGitHubReleaseAsset -Repo "Vancete/DittoSR" -AssetRegex '^DittoSR.*\.zip$' -FallbackUrl "https://github.com/Vancete/DittoSR/releases/download/v0.7.1/DittoSR.zip"
+                    $dittoZip = Join-Path $tempDir "dittosr.zip"
+                    Invoke-StreamDownload `
+                        -Url $dittoUrl `
+                        -DestPath $dittoZip `
+                        -Label "DittoSR (amd_fidelityfx_dx12.dll + dittosr.ini)" `
+                        -ExpectedMagic "PK"
+                    Extract-ZipEntries -ZipPath $dittoZip -FileMap @{
+                        "DittoSR/build/amd_fidelityfx_dx12.dll" = $dittoDll
+                        "DittoSR/dittosr.ini"                   = $dittoIni
+                    }
+                    if (-not (Test-FileMagic $dittoDll "MZ")) {
+                        throw "DittoSR amd_fidelityfx_dx12.dll failed PE header (MZ) verification."
+                    }
+                } catch {
+                    $errors.Add("DittoSR: $($_.Exception.Message)")
                     Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
                 }
                 Write-Host ""
