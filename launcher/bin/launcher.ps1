@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet("", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ingame")]
+    [ValidateSet("", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")]
     [string]$Preset = "",
     [ValidateSet("", "precompile", "fast")]
     [string]$PipelineMode = "",
@@ -24,6 +24,10 @@ $larpDiagExe = Join-Path $binDir "larp-diag.exe"
 $runGameScript = Join-Path $binDir "run-game.ps1"
 $getDllsScript = Join-Path $binDir "get-dlls.ps1"
 $getBuildScript = Join-Path $binDir "get-build.ps1"
+$savesHelperScript = Join-Path $binDir "saves.ps1"
+$buildViewScript = Join-Path $binDir "buildview.ps1"
+$hdrShotsScript = Join-Path $binDir "hdrshots.ps1"
+$controlsEditorScript = Join-Path $binDir "controls-editor.ps1"
 $configFile = Join-Path $binDir "launcher-config.json"
 $vramModelFile = Join-Path $binDir "vram-estimates.json"
 $buttercremeIcoFile = Join-Path $binDir "buttercreme.ico"
@@ -32,7 +36,66 @@ $gameDirFile = Join-Path $rootDir "game-dir.txt"
 $prefsFile = Join-Path $rootDir "launcher-prefs.json"
 $versionFile = Join-Path $binDir "version.txt"
 
-function Load-LauncherConfig {
+# Dot-source optional modular helpers if present
+foreach ($modScript in @($savesHelperScript, $buildViewScript, $hdrShotsScript, $controlsEditorScript)) {
+    if (Test-Path -LiteralPath $modScript -PathType Leaf) {
+        try { . $modScript } catch {}
+    }
+}
+
+function Read-TextFileWithRetry([string]$FilePath, [int]$MaxWaitMs = 2000) {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try {
+            $fs = [System.IO.File]::Open($FilePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            try {
+                $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8, $true)
+                try { return $sr.ReadToEnd() } finally { $sr.Dispose() }
+            } finally {
+                $fs.Dispose()
+            }
+        } catch {
+            $ex = $_.Exception
+            $isTransient = ($ex -is [System.IO.IOException]) -or ($ex -is [System.UnauthorizedAccessException])
+            if ($isTransient -and $sw.ElapsedMilliseconds -lt $MaxWaitMs) {
+                Start-Sleep -Milliseconds 25
+                continue
+            }
+            throw
+        }
+    }
+}
+
+function Write-TextFileAtomicWithRetry([string]$FilePath, [string]$Content, [int]$MaxWaitMs = 2000) {
+    $parent = Split-Path -Parent $FilePath
+    if ($parent -and -not (Test-Path -LiteralPath $parent -PathType Container)) {
+        New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $tmp = $FilePath + ".tmp." + $PID + "." + ([Guid]::NewGuid().ToString("N").Substring(0, 6))
+    [System.IO.File]::WriteAllText($tmp, $Content, $utf8NoBom)
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try {
+            Move-Item -LiteralPath $tmp -Destination $FilePath -Force -ErrorAction Stop
+            return $true
+        } catch {
+            $ex = $_.Exception
+            $isTransient = ($ex -is [System.UnauthorizedAccessException]) -or ($ex -is [System.IO.IOException])
+            if ($isTransient -and $sw.ElapsedMilliseconds -lt $MaxWaitMs) {
+                Start-Sleep -Milliseconds 25
+                continue
+            }
+            if (Test-Path -LiteralPath $tmp -PathType Leaf) {
+                Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+            }
+            throw
+        }
+    }
+}
+
+function Load-LauncherConfig([string]$ConfigPathOverride = "") {
+    $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
         launcherVersion     = "2.9.2"
         gameRepo            = "edwardteach247/ButterCream"
@@ -40,9 +103,10 @@ function Load-LauncherConfig {
         launcherManifestUrl = ""
         manifestPublicKey   = ""
     }
-    if (Test-Path -LiteralPath $configFile -PathType Leaf) {
+    if (Test-Path -LiteralPath $targetCfg -PathType Leaf) {
         try {
-            $parsed = Get-Content -LiteralPath $configFile -Raw | ConvertFrom-Json
+            $raw = Read-TextFileWithRetry -FilePath $targetCfg -MaxWaitMs 2000
+            $parsed = $raw | ConvertFrom-Json
             if ($parsed.launcherVersion) { $c.launcherVersion = [string]$parsed.launcherVersion }
             if ($parsed.gameRepo) { $c.gameRepo = [string]$parsed.gameRepo }
             if ($null -ne $parsed.launcherRepo) { $c.launcherRepo = [string]$parsed.launcherRepo }
@@ -53,11 +117,14 @@ function Load-LauncherConfig {
     return $c
 }
 
-function Save-LauncherConfig($CfgObj) {
+function Save-LauncherConfig($CfgObj, [string]$ConfigPathOverride = "") {
+    $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     try {
-        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-        [System.IO.File]::WriteAllText($configFile, ($CfgObj | ConvertTo-Json -Depth 4), $utf8NoBom)
-    } catch {}
+        [void](Write-TextFileAtomicWithRetry -FilePath $targetCfg -Content ($CfgObj | ConvertTo-Json -Depth 4) -MaxWaitMs 2000)
+        return $true
+    } catch {
+        return $false
+    }
 }
 
 $script:launcherCfg = Load-LauncherConfig
@@ -215,11 +282,12 @@ function Load-Prefs {
         ultimateEdition    = $false
         enableMfgUnlocker  = $false
         autoMinimize       = $true
-        carryOverAsk       = ""
-        savesDir           = ""
-        streamBudgetMb     = 0
-        compact8GbAmd      = $false
-        showPrereleases    = $false
+        carryOverAsk         = ""
+        savesDir             = ""
+        cacheDir             = ""
+        streamBudgetMb       = 0
+        compact8GbAmd        = $false
+        showPrereleases      = $false
         overlayTheme         = "buttercreme"
         bypassSetupTab       = $false
         setupSeen            = $false
@@ -228,8 +296,8 @@ function Load-Prefs {
     }
     if (Test-Path -LiteralPath $prefsFile -PathType Leaf) {
         try {
-            $parsed = Get-Content -LiteralPath $prefsFile -Raw | ConvertFrom-Json
-            if ($parsed.preset -in @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ingame")) { $defaults.preset = $parsed.preset }
+            $parsed = (Read-TextFileWithRetry -FilePath $prefsFile -MaxWaitMs 2000) | ConvertFrom-Json
+            if ($parsed.preset -in @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")) { $defaults.preset = $parsed.preset }
             if ($parsed.pipelineMode -in @("precompile", "fast")) { $defaults.pipelineMode = $parsed.pipelineMode }
             if ($null -ne $parsed.perfOverlay) { $defaults.perfOverlay = [bool]$parsed.perfOverlay }
             if ($null -ne $parsed.setHighPerfGpu) { $defaults.setHighPerfGpu = [bool]$parsed.setHighPerfGpu }
@@ -245,6 +313,7 @@ function Load-Prefs {
             if ($null -ne $parsed.autoMinimize) { $defaults.autoMinimize = [bool]$parsed.autoMinimize }
             if ($null -ne $parsed.carryOverAsk) { $defaults.carryOverAsk = [string]$parsed.carryOverAsk }
             if ($null -ne $parsed.savesDir) { $defaults.savesDir = [string]$parsed.savesDir }
+            if ($null -ne $parsed.cacheDir) { $defaults.cacheDir = [string]$parsed.cacheDir }
             if ($null -ne $parsed.streamBudgetMb) { $defaults.streamBudgetMb = [Math]::Max(0, [int]$parsed.streamBudgetMb) }
             if ($null -ne $parsed.compact8GbAmd) { $defaults.compact8GbAmd = [bool]$parsed.compact8GbAmd }
             if ($null -ne $parsed.showPrereleases) { $defaults.showPrereleases = [bool]$parsed.showPrereleases }
@@ -267,6 +336,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curSeen = if ($p.PSObject.Properties['setupSeen']) { [bool]$p.setupSeen } else { $false }
         $curDeskAsked = if ($p.PSObject.Properties['desktopShortcutAsked']) { [bool]$p.desktopShortcutAsked } else { $false }
         $curVramWarnDismissed = if ($p.PSObject.Properties['vramWarningDismissed']) { [bool]$p.vramWarningDismissed } else { $false }
+        $curCacheDir = if ($p.PSObject.Properties['cacheDir']) { [string]$p.cacheDir } else { "" }
         $obj = [PSCustomObject]@{
             preset               = $SelectedPreset
             pipelineMode         = $SelectedPipelineMode
@@ -284,6 +354,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             autoMinimize         = [bool]$p.autoMinimize
             carryOverAsk         = [string]$p.carryOverAsk
             savesDir             = [string]$p.savesDir
+            cacheDir             = $curCacheDir
             streamBudgetMb       = [int]$p.streamBudgetMb
             compact8GbAmd        = [bool]$p.compact8GbAmd
             showPrereleases      = [bool]$p.showPrereleases
@@ -294,8 +365,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             vramWarningDismissed = $curVramWarnDismissed
         }
         $json = $obj | ConvertTo-Json -Depth 3
-        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-        [System.IO.File]::WriteAllText($prefsFile, $json, $utf8NoBom)
+        [void](Write-TextFileAtomicWithRetry -FilePath $prefsFile -Content $json -MaxWaitMs 2000)
         if ($script:prefs) {
             $script:prefs.preset = $SelectedPreset
             $script:prefs.pipelineMode = $SelectedPipelineMode
@@ -304,6 +374,21 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             $script:prefs.localReleaseSource = $curLocal
         }
     } catch {}
+}
+
+function Assert-SettingsIniReadableAndValid([string]$IniPath) {
+    # Refuse to overwrite unreadable or corrupt config (`18-larpcity-neo ec3880a`)
+    if (-not (Test-Path -LiteralPath $IniPath -PathType Leaf)) { return "" }
+    $rawBytes = [System.IO.File]::ReadAllBytes($IniPath)
+    foreach ($b in $rawBytes) {
+        if ($b -eq 0) {
+            throw "Refusing to overwrite corrupt config file containing NUL bytes: $IniPath"
+        }
+    }
+    $strictUtf8 = New-Object System.Text.UTF8Encoding($false, $true)
+    $txt = $strictUtf8.GetString($rawBytes)
+    if ($txt.Length -gt 0 -and $txt[0] -eq [char]0xFEFF) { $txt = $txt.Substring(1) }
+    return $txt
 }
 
 function Backup-SettingsIniOnce {
@@ -315,18 +400,18 @@ function Backup-SettingsIniOnce {
     }
 }
 
-function Set-IniKeyAtomic([string]$Key, [string]$Value) {
-    $iniDir = Join-Path $rootDir "data\7952987A"
-    $iniPath = Join-Path $iniDir "settings.ini"
+function Set-IniKeyAtomic([string]$Key, [string]$Value, [string]$IniPathOverride = "") {
+    $iniPath = if ($IniPathOverride) { $IniPathOverride } else { Join-Path $rootDir "data\7952987A\settings.ini" }
+    $iniDir = Split-Path -Parent $iniPath
     if (-not (Test-Path -LiteralPath $iniDir -PathType Container)) {
         New-Item -ItemType Directory -Path $iniDir -Force | Out-Null
     }
-    Backup-SettingsIniOnce
+    $rawText = Assert-SettingsIniReadableAndValid $iniPath
+    if (-not $IniPathOverride) { Backup-SettingsIniOnce }
     $lines = New-Object System.Collections.Generic.List[string]
-    if (Test-Path -LiteralPath $iniPath -PathType Leaf) {
-        foreach ($ln in (Get-Content -LiteralPath $iniPath -ErrorAction SilentlyContinue)) {
-            $lines.Add($ln)
-        }
+    if (-not [string]::IsNullOrEmpty($rawText)) {
+        foreach ($ln in ($rawText -split "`r?`n")) { $lines.Add($ln) }
+        while ($lines.Count -gt 0 -and $lines[$lines.Count - 1] -eq "") { $lines.RemoveAt($lines.Count - 1) }
     }
     $found = $false
     for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -337,56 +422,59 @@ function Set-IniKeyAtomic([string]$Key, [string]$Value) {
         }
     }
     if (-not $found) { $lines.Add("$Key = $Value") }
-    $tmp = $iniPath + ".tmp"
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllText($tmp, (($lines -join "`r`n") + "`r`n"), $utf8NoBom)
-    Move-Item -LiteralPath $tmp -Destination $iniPath -Force
+    [void](Write-TextFileAtomicWithRetry -FilePath $iniPath -Content (($lines -join "`r`n") + "`r`n") -MaxWaitMs 500)
 }
 
-function Get-SettingsIniMap {
-    $iniDir = Join-Path $rootDir "data\7952987A"
-    $iniPath = Join-Path $iniDir "settings.ini"
+function Get-SettingsIniMap([string]$IniPathOverride = "") {
+    $iniPath = if ($IniPathOverride) { $IniPathOverride } else { Join-Path $rootDir "data\7952987A\settings.ini" }
     $pic = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::OrdinalIgnoreCase)
     $unt = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::OrdinalIgnoreCase)
     $exists = Test-Path -LiteralPath $iniPath -PathType Leaf
+    $readError = ""
     if ($exists) {
-        $sec = "picture"
-        foreach ($raw in (Get-Content -LiteralPath $iniPath -ErrorAction SilentlyContinue)) {
-            $ln = $raw.Trim()
-            if ([string]::IsNullOrWhiteSpace($ln) -or $ln.StartsWith("#") -or $ln.StartsWith(";")) { continue }
-            if ($ln -match '^\[([^\]]+)\]$') {
-                $sec = $Matches[1].Trim().ToLowerInvariant()
-                continue
+        try {
+            $rawText = Assert-SettingsIniReadableAndValid $iniPath
+            $sec = "picture"
+            foreach ($raw in ($rawText -split "`r?`n")) {
+                $ln = $raw.Trim()
+                if ([string]::IsNullOrWhiteSpace($ln) -or $ln.StartsWith("#") -or $ln.StartsWith(";")) { continue }
+                if ($ln -match '^\[([^\]]+)\]$') {
+                    $sec = $Matches[1].Trim().ToLowerInvariant()
+                    continue
+                }
+                if ($ln -match '^([^=]+?)\s*=\s*(.*)$') {
+                    $k = $Matches[1].Trim()
+                    $v = $Matches[2].Trim()
+                    if ($sec -eq "untested") { $unt[$k] = $v }
+                    elseif ($sec -eq "picture") { $pic[$k] = $v }
+                }
             }
-            if ($ln -match '^([^=]+?)\s*=\s*(.*)$') {
-                $k = $Matches[1].Trim()
-                $v = $Matches[2].Trim()
-                if ($sec -eq "untested") { $unt[$k] = $v }
-                elseif ($sec -eq "picture") { $pic[$k] = $v }
-            }
+        } catch {
+            $readError = $_.Exception.Message
         }
     }
     return [PSCustomObject]@{
-        Exists   = $exists
-        Path     = $iniPath
-        Picture  = $pic
-        Untested = $unt
+        Exists    = $exists
+        Path      = $iniPath
+        Picture   = $pic
+        Untested  = $unt
+        ReadError = $readError
     }
 }
 
-function Save-SettingsIniSections([hashtable]$PictureUpdates, [hashtable]$UntestedUpdates) {
-    $iniDir = Join-Path $rootDir "data\7952987A"
-    $iniPath = Join-Path $iniDir "settings.ini"
+function Save-SettingsIniSections([hashtable]$PictureUpdates, [hashtable]$UntestedUpdates, [string]$IniPathOverride = "") {
+    $iniPath = if ($IniPathOverride) { $IniPathOverride } else { Join-Path $rootDir "data\7952987A\settings.ini" }
+    $iniDir = Split-Path -Parent $iniPath
     if (-not (Test-Path -LiteralPath $iniDir -PathType Container)) {
         New-Item -ItemType Directory -Path $iniDir -Force | Out-Null
     }
-    Backup-SettingsIniOnce
+    $rawText = Assert-SettingsIniReadableAndValid $iniPath
+    if (-not $IniPathOverride) { Backup-SettingsIniOnce }
 
     $existingLines = New-Object System.Collections.Generic.List[string]
-    if (Test-Path -LiteralPath $iniPath -PathType Leaf) {
-        foreach ($ln in (Get-Content -LiteralPath $iniPath -ErrorAction SilentlyContinue)) {
-            $existingLines.Add($ln)
-        }
+    if (-not [string]::IsNullOrEmpty($rawText)) {
+        foreach ($ln in ($rawText -split "`r?`n")) { $existingLines.Add($ln) }
+        while ($existingLines.Count -gt 0 -and $existingLines[$existingLines.Count - 1] -eq "") { $existingLines.RemoveAt($existingLines.Count - 1) }
     }
 
     # Build lookup maps (case-insensitive) for sections being edited
@@ -471,11 +559,166 @@ function Save-SettingsIniSections([hashtable]$PictureUpdates, [hashtable]$Untest
         }
     }
 
-    $tmp = $iniPath + ".tmp"
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     $textOut = if ($outLines.Count -gt 0) { ($outLines -join "`r`n") + "`r`n" } else { "[picture]`r`n" }
-    [System.IO.File]::WriteAllText($tmp, $textOut, $utf8NoBom)
-    Move-Item -LiteralPath $tmp -Destination $iniPath -Force
+    [void](Write-TextFileAtomicWithRetry -FilePath $iniPath -Content $textOut -MaxWaitMs 500)
+}
+
+function Test-ForeignSettingsIniAudit([string]$IniPath = "", [double]$GpuVramGb = 0.0) {
+    # Foreign / risky settings.ini detector (`37-legend 3d6253b`)
+    if ([string]::IsNullOrWhiteSpace($IniPath)) { $IniPath = Join-Path $rootDir "data\7952987A\settings.ini" }
+    $knownKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($k in @(
+        "resolution", "monitor", "hdr", "hdr_tonemap", "hdr_max_nits", "hdr_paper_white", "hdr_brightness", "hdr_black_level",
+        "upscaler", "upscaler_mode", "upscaler_sharpening", "frame_rate", "frame_cap", "frame_pacing", "frame_generation",
+        "frame_generator", "reflex", "anti_lag2", "ray_reconstruction", "neural_rendering", "frame_warp", "graphics",
+        "ray_tracing", "reflection_resolution", "distant_rt_shadows", "texture_detail", "texture_cache", "first_person",
+        "motion_blur", "fov_third_on_foot", "fov_third_vehicle", "fov_first_on_foot", "fov_first_vehicle", "draw_scale",
+        "crowd_density", "traffic_density", "hud_placement", "hud_scale", "scaling_mode", "taa", "gamma", "exposure",
+        "ambient_lighting_quality", "particle_lighting_quality", "volumetrics_raymarch_quality",
+        "directional_shadow_quality", "global_illumination_quality", "reflection_quality", "volumetrics_quality",
+        "bvh_quality", "rt_directional_shadows", "rt_local_shadows", "rt_lod_light_shadows", "rt_dynamic_shadows",
+        "mirror_quality", "local_shadow_quality", "shadow_soft_shadows", "directional_screen_space_shadow_quality",
+        "desired_fps", "graphics_quality_preset", "lighting_quality", "particle_quality", "subsurface_scatter_quality",
+        "tessellation", "texture_quality", "water_quality", "async_compute_enabled", "damage_models_enabled",
+        "decal_quality", "decoration_texture_shift", "deepsurface_quality", "fur_display_quality",
+        "hair_gpu_memory_budget", "hair_simulation_quality", "texture_streaming_quality", "people_texture_limit",
+        "people_props_texture_limit", "pom_quality", "shadow_alpha_shadow_quality", "shadow_alpha_tinted_shadows",
+        "shadow_grass_shadows", "shadow_long_shadows", "shadow_particle_shadows", "tree_tessellation_enabled",
+        "tree_quality", "imposter_quality", "vehicle_lod_bias", "vehicle_texture_limit", "vehicle_max_texture_quality",
+        "vehicle_hd_count", "volumetrics_lighting_quality", "volumetrics_raymarch_resolution_unclamped",
+        "water_lighting_quality", "water_reflection_res_x", "water_reflection_res_y", "water_reflection_ssr",
+        "water_simulation_quality", "water_surface_wave_sim_quality", "water_tessellation_quality",
+        "weapon_texture_limit", "weapon_max_texture_quality", "world_height_shadow_quality", "map_msaa", "vrs_enabled",
+        "timecycle_quality", "manual_mip_bias", "sharpen_intensity", "ssro_sample_count", "transfer_queues_enabled",
+        "grass_lod", "object_detail_distance", "texture_distance_all", "sync_interval", "rr_mode", "rr_preset",
+        "nvapi_cvv", "console", "display_mode", "overlay_theme", "panel_style", "panel_corner", "prompts"
+    )) { [void]$knownKeys.Add($k) }
+
+    $riskyLowVram = @(
+        "people_texture_limit", "people_props_texture_limit", "vehicle_texture_limit", "vehicle_max_texture_quality",
+        "weapon_texture_limit", "weapon_max_texture_quality", "texture_quality", "texture_streaming_quality",
+        "manual_mip_bias", "volumetrics_raymarch_resolution_unclamped"
+    )
+
+    $foreign = New-Object System.Collections.Generic.List[string]
+    $risky = New-Object System.Collections.Generic.List[string]
+    $untestedCount = 0
+    $exists = (Test-Path -LiteralPath $IniPath -PathType Leaf)
+    if ($exists) {
+        try {
+            $rawText = Assert-SettingsIniReadableAndValid $IniPath
+            $sec = "picture"
+            foreach ($raw in ($rawText -split "`r?`n")) {
+                $tr = $raw.Trim()
+                if ([string]::IsNullOrWhiteSpace($tr) -or $tr.StartsWith("#") -or $tr.StartsWith(";")) { continue }
+                if ($tr -match '^\[([^\]]+)\]$') { $sec = $Matches[1].Trim().ToLowerInvariant(); continue }
+                if ($tr -match '^([^=]+?)\s*=\s*(.*)$') {
+                    $k = $Matches[1].Trim()
+                    $v = $Matches[2].Trim()
+                    if ([string]::IsNullOrWhiteSpace($v) -or $v.Equals("default", [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                    if (-not $knownKeys.Contains($k)) {
+                        if (-not $foreign.Contains($k)) { $foreign.Add($k) }
+                    }
+                    if ($sec -eq "untested") {
+                        $untestedCount++
+                        if ($GpuVramGb -gt 0 -and $GpuVramGb -le 8.5 -and ($riskyLowVram -contains $k.ToLowerInvariant())) {
+                            if ($v -match '(?i)^(ultra|high|on|0|-1|-2)$' -and -not $risky.Contains("$k=$v")) {
+                                $risky.Add("$k=$v")
+                            }
+                        }
+                    }
+                }
+            }
+        } catch {
+            return [PSCustomObject]@{
+                Exists = $true; IsClean = $false; IsCorrupt = $true; ForeignKeys = @(); RiskyLowVram = @()
+                UntestedCount = 0; Summary = "Corrupt or unreadable settings.ini: $($_.Exception.Message)"
+            }
+        }
+    }
+
+    $isClean = ($foreign.Count -eq 0 -and $risky.Count -eq 0)
+    $parts = New-Object System.Collections.Generic.List[string]
+    if ($foreign.Count -gt 0) { $parts.Add("$($foreign.Count) foreign key(s): " + (($foreign | Select-Object -First 4) -join ", ")) }
+    if ($risky.Count -gt 0) { $parts.Add("$($risky.Count) risky <=8GB override(s): " + (($risky | Select-Object -First 3) -join ", ")) }
+    $summary = if ($isClean) { "Clean (all active keys recognized)" } else { ($parts -join " | ") }
+
+    return [PSCustomObject]@{
+        Exists        = $exists
+        IsClean       = $isClean
+        IsCorrupt     = $false
+        ForeignKeys   = $foreign.ToArray()
+        RiskyLowVram  = $risky.ToArray()
+        UntestedCount = $untestedCount
+        Summary       = $summary
+    }
+}
+
+function Invoke-CleanForeignSettingsIniWithBackup([string]$IniPath = "", [string]$BackupBaseDir = "", [double]$GpuVramGb = 0.0) {
+    # Byte-verified backup to data\backups\settings-cleanup-<UTC>\ before dropping foreign / risky overrides (`37-legend 3d6253b`)
+    if ([string]::IsNullOrWhiteSpace($IniPath)) { $IniPath = Join-Path $rootDir "data\7952987A\settings.ini" }
+    if (-not (Test-Path -LiteralPath $IniPath -PathType Leaf)) {
+        return [PSCustomObject]@{ Ok = $true; RemovedCount = 0; BackupDir = ""; Message = "settings.ini does not exist." }
+    }
+    $audit = Test-ForeignSettingsIniAudit -IniPath $IniPath -GpuVramGb $GpuVramGb
+    if ($audit.IsCorrupt) {
+        throw "Refusing to clean corrupt settings.ini ($IniPath)."
+    }
+    if ($audit.IsClean) {
+        return [PSCustomObject]@{ Ok = $true; RemovedCount = 0; BackupDir = ""; Message = "settings.ini is already clean." }
+    }
+    if ([string]::IsNullOrWhiteSpace($BackupBaseDir)) { $BackupBaseDir = Join-Path $rootDir "data\backups" }
+    $stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmssZ")
+    $bakDir = Join-Path $BackupBaseDir ("settings-cleanup-" + $stamp)
+    New-Item -ItemType Directory -Path $bakDir -Force | Out-Null
+    $bakFile = Join-Path $bakDir "settings.ini"
+    Copy-Item -LiteralPath $IniPath -Destination $bakFile -Force -ErrorAction Stop
+
+    # Byte-for-byte SHA-256 verification before touching live file
+    $hSrc = (Get-FileHash -LiteralPath $IniPath -Algorithm SHA256).Hash
+    $hBak = (Get-FileHash -LiteralPath $bakFile -Algorithm SHA256).Hash
+    if ($hSrc -ne $hBak) {
+        throw "Backup verification failed (SHA-256 mismatch); settings.ini was left untouched."
+    }
+
+    $dropKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($fk in $audit.ForeignKeys) { [void]$dropKeys.Add($fk) }
+    foreach ($rk in $audit.RiskyLowVram) {
+        $kn = ($rk -split '=', 2)[0].Trim()
+        if ($kn) { [void]$dropKeys.Add($kn) }
+    }
+
+    $rawText = Assert-SettingsIniReadableAndValid $IniPath
+    $kept = New-Object System.Collections.Generic.List[string]
+    $removed = New-Object System.Collections.Generic.List[string]
+    foreach ($ln in ($rawText -split "`r?`n")) {
+        $tr = $ln.Trim()
+        if ($tr -match '^([^#;\[=][^=]*?)\s*=\s*(.*)$') {
+            $k = $Matches[1].Trim()
+            if ($dropKeys.Contains($k)) {
+                $removed.Add($tr)
+                continue
+            }
+        }
+        $kept.Add($ln)
+    }
+    while ($kept.Count -gt 0 -and $kept[$kept.Count - 1] -eq "") { $kept.RemoveAt($kept.Count - 1) }
+    $manifestText = @(
+        "ButterCreme settings.ini Foreign/Risky Cleanup Manifest",
+        "Timestamp (UTC): $stamp",
+        "Original SHA-256: $hSrc",
+        "Removed ($($removed.Count)):",
+        ($removed | ForEach-Object { "  - $_" })
+    ) -join "`r`n"
+    [void](Write-TextFileAtomicWithRetry -FilePath (Join-Path $bakDir "cleanup-manifest.txt") -Content ($manifestText + "`r`n") -MaxWaitMs 500)
+    [void](Write-TextFileAtomicWithRetry -FilePath $IniPath -Content (($kept -join "`r`n") + "`r`n") -MaxWaitMs 500)
+
+    return [PSCustomObject]@{
+        Ok           = $true
+        RemovedCount = $removed.Count
+        BackupDir    = $bakDir
+        Message      = "Removed $($removed.Count) foreign/risky setting(s). Verified backup saved to $bakDir"
+    }
 }
 
 function Get-MenuStyleIniMap {
@@ -535,11 +778,8 @@ function Save-MenuStyleIniValues([hashtable]$Updates) {
             }
         }
     }
-    $tmp = $msPath + ".tmp"
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     $textOut = if ($outLines.Count -gt 0) { ($outLines -join "`r`n") + "`r`n" } else { "" }
-    [System.IO.File]::WriteAllText($tmp, $textOut, $utf8NoBom)
-    Move-Item -LiteralPath $tmp -Destination $msPath -Force
+    [void](Write-TextFileAtomicWithRetry -FilePath $msPath -Content $textOut -MaxWaitMs 500)
 }
 
 function Get-AgilitySdkMinor([string]$DllPath) {
@@ -726,6 +966,195 @@ public static class BcNativeProbe {
         }
         return maxBytes;
     }
+
+    // Multi-GPU D3D12 Feature Check (`37-legend a33bccb`) + Resizable BAR OPTIONS16 (`51-larp-battlemage ee57513`)
+    [DllImport("dxgi.dll")]
+    static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr ppFactory);
+
+    [DllImport("d3d12.dll")]
+    static extern int D3D12CreateDevice(IntPtr pAdapter, uint minFeatureLevel, ref Guid riid, out IntPtr ppDevice);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate uint ReleaseDelegate(IntPtr self);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int EnumAdapters1Delegate(IntPtr factory, uint index, out IntPtr adapter);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int GetDesc1Delegate(IntPtr adapter, IntPtr pDesc);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int CheckFeatureSupportDelegate(IntPtr device, uint feature, IntPtr data, uint dataSize);
+
+    public class D3D12AdapterReport {
+        public uint Index;
+        public string Name;
+        public uint VendorId;
+        public uint DeviceId;
+        public ulong DedicatedVramBytes;
+        public ulong SharedMemBytes;
+        public bool DeviceOk;
+        public uint ShaderModel;
+        public int ResourceBindingTier;
+        public bool Barycentrics;
+        public int RaytracingTier;
+        public int MeshShaderTier;
+        public bool EnhancedBarriers;
+        public bool GpuUploadHeapSupported;
+        public bool IsUma;
+        public bool FullyCapable;
+        public string MissingFeatures;
+    }
+
+    static IntPtr GetVtblSlot(IntPtr comObj, int slot) {
+        IntPtr vtbl = Marshal.ReadIntPtr(comObj);
+        return Marshal.ReadIntPtr(vtbl, slot * IntPtr.Size);
+    }
+
+    static void SafeRelease(IntPtr comObj) {
+        if (comObj == IntPtr.Zero) return;
+        try {
+            var rel = (ReleaseDelegate)Marshal.GetDelegateForFunctionPointer(GetVtblSlot(comObj, 2), typeof(ReleaseDelegate));
+            rel(comObj);
+        } catch {}
+    }
+
+    public static D3D12AdapterReport[] ProbeD3D12Adapters() {
+        var list = new System.Collections.Generic.List<D3D12AdapterReport>();
+        IntPtr factory = IntPtr.Zero;
+        try {
+            Guid iidFactory1 = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
+            if (CreateDXGIFactory1(ref iidFactory1, out factory) < 0 || factory == IntPtr.Zero) return list.ToArray();
+
+            var enumFn = (EnumAdapters1Delegate)Marshal.GetDelegateForFunctionPointer(GetVtblSlot(factory, 12), typeof(EnumAdapters1Delegate));
+            Guid iidDevice = new Guid("189819f1-1db6-4b57-be54-1821339b85f7");
+            const uint D3D_FEATURE_LEVEL_12_0 = 0xC000;
+            const uint D3D_FEATURE_LEVEL_11_0 = 0xB000;
+
+            IntPtr descBuf = Marshal.AllocHGlobal(320);
+            IntPtr featBuf = Marshal.AllocHGlobal(128);
+            try {
+                for (uint i = 0; i < 16; i++) {
+                    IntPtr adapter = IntPtr.Zero;
+                    if (enumFn(factory, i, out adapter) < 0 || adapter == IntPtr.Zero) break;
+                    try {
+                        for (int b = 0; b < 320; b++) Marshal.WriteByte(descBuf, b, 0);
+                        var descFn = (GetDesc1Delegate)Marshal.GetDelegateForFunctionPointer(GetVtblSlot(adapter, 10), typeof(GetDesc1Delegate));
+                        if (descFn(adapter, descBuf) < 0) continue;
+
+                        uint flags = (uint)Marshal.ReadInt32(descBuf, 304);
+                        if ((flags & 2u) != 0) continue; // Skip WARP / DXGI_ADAPTER_FLAG_SOFTWARE
+
+                        string name = Marshal.PtrToStringUni(descBuf);
+                        if (name == null) name = "";
+                        name = name.Trim();
+                        uint vid = (uint)Marshal.ReadInt32(descBuf, 256);
+                        uint did = (uint)Marshal.ReadInt32(descBuf, 260);
+                        ulong vram = (ulong)Marshal.ReadInt64(descBuf, 272);
+                        ulong shared = (ulong)Marshal.ReadInt64(descBuf, 288);
+
+                        var rep = new D3D12AdapterReport();
+                        rep.Index = i;
+                        rep.Name = name;
+                        rep.VendorId = vid;
+                        rep.DeviceId = did;
+                        rep.DedicatedVramBytes = vram;
+                        rep.SharedMemBytes = shared;
+                        rep.MissingFeatures = "";
+
+                        IntPtr dev = IntPtr.Zero;
+                        int hrDev = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, ref iidDevice, out dev);
+                        if (hrDev < 0 || dev == IntPtr.Zero) {
+                            hrDev = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, ref iidDevice, out dev);
+                        }
+                        if (hrDev >= 0 && dev != IntPtr.Zero) {
+                            rep.DeviceOk = true;
+                            try {
+                                var chk = (CheckFeatureSupportDelegate)Marshal.GetDelegateForFunctionPointer(GetVtblSlot(dev, 13), typeof(CheckFeatureSupportDelegate));
+
+                                // OPTIONS (0): ResourceBindingTier at offset 16 (exact sizeof = 60)
+                                for (int z = 0; z < 60; z++) Marshal.WriteByte(featBuf, z, 0);
+                                if (chk(dev, 0, featBuf, 60) >= 0) {
+                                    rep.ResourceBindingTier = Marshal.ReadInt32(featBuf, 16);
+                                }
+
+                                // SHADER_MODEL (7): probe descending 0x68..0x60 (exact sizeof = 4)
+                                uint[] sms = new uint[] { 0x68u, 0x67u, 0x66u, 0x65u, 0x60u };
+                                foreach (uint candSm in sms) {
+                                    Marshal.WriteInt32(featBuf, 0, (int)candSm);
+                                    if (chk(dev, 7, featBuf, 4) >= 0) {
+                                        rep.ShaderModel = (uint)Marshal.ReadInt32(featBuf, 0);
+                                        break;
+                                    }
+                                }
+
+                                // ARCHITECTURE1 (18): UMA at offset 8 (exact sizeof = 20)
+                                for (int z = 0; z < 20; z++) Marshal.WriteByte(featBuf, z, 0);
+                                if (chk(dev, 18, featBuf, 20) >= 0) {
+                                    rep.IsUma = (Marshal.ReadInt32(featBuf, 8) != 0);
+                                }
+
+                                // OPTIONS3 (21): BarycentricsSupported at offset 16 (exact sizeof = 20)
+                                for (int z = 0; z < 20; z++) Marshal.WriteByte(featBuf, z, 0);
+                                if (chk(dev, 21, featBuf, 20) >= 0) {
+                                    rep.Barycentrics = (Marshal.ReadInt32(featBuf, 16) != 0);
+                                }
+
+                                // OPTIONS5 (27): RaytracingTier at offset 8 (exact sizeof = 12)
+                                for (int z = 0; z < 12; z++) Marshal.WriteByte(featBuf, z, 0);
+                                if (chk(dev, 27, featBuf, 12) >= 0) {
+                                    rep.RaytracingTier = Marshal.ReadInt32(featBuf, 8);
+                                }
+
+                                // OPTIONS7 (32): MeshShaderTier at offset 0 (size 8)
+                                for (int z = 0; z < 8; z++) Marshal.WriteByte(featBuf, z, 0);
+                                if (chk(dev, 32, featBuf, 8) >= 0) {
+                                    rep.MeshShaderTier = Marshal.ReadInt32(featBuf, 0);
+                                }
+
+                                // OPTIONS12 (41): EnhancedBarriersSupported at offset 4 (size 12)
+                                for (int z = 0; z < 12; z++) Marshal.WriteByte(featBuf, z, 0);
+                                if (chk(dev, 41, featBuf, 12) >= 0) {
+                                    rep.EnhancedBarriers = (Marshal.ReadInt32(featBuf, 4) != 0);
+                                }
+
+                                // OPTIONS16 (45): GPUUploadHeapSupported at offset 4 (size 8) - Resizable BAR
+                                for (int z = 0; z < 8; z++) Marshal.WriteByte(featBuf, z, 0);
+                                if (chk(dev, 45, featBuf, 8) >= 0) {
+                                    rep.GpuUploadHeapSupported = (Marshal.ReadInt32(featBuf, 4) != 0);
+                                }
+                            } finally {
+                                SafeRelease(dev);
+                            }
+                        }
+
+                        var miss = new System.Collections.Generic.List<string>();
+                        if (!rep.DeviceOk) { miss.Add("D3D12"); }
+                        else {
+                            if (rep.ShaderModel < 0x66u) miss.Add("SM 6.6");
+                            if (rep.ResourceBindingTier < 3) miss.Add("Tier 3 Binding");
+                            if (rep.MeshShaderTier < 10) miss.Add("Mesh Shaders");
+                            if (!rep.Barycentrics) miss.Add("Barycentrics");
+                            if (rep.RaytracingTier < 11) miss.Add("DXR 1.1");
+                            if (!rep.EnhancedBarriers) miss.Add("Enhanced Barriers");
+                        }
+                        rep.FullyCapable = (miss.Count == 0);
+                        rep.MissingFeatures = string.Join(", ", miss.ToArray());
+                        list.Add(rep);
+                    } finally {
+                        SafeRelease(adapter);
+                    }
+                }
+            } finally {
+                Marshal.FreeHGlobal(featBuf);
+                Marshal.FreeHGlobal(descBuf);
+            }
+        } catch {
+        } finally {
+            SafeRelease(factory);
+        }
+        return list.ToArray();
+    }
 }
 "@ -ErrorAction SilentlyContinue
         } catch {}
@@ -766,20 +1195,28 @@ function Get-DriveStorageInfo([string]$TargetPath) {
     return $result
 }
 
-function Get-PagefileAudit([double]$RamGb) {
+function Get-PagefileAudit([double]$RamGb, [string[]]$PagingFilesOverride = $null) {
     $res = [PSCustomObject]@{
-        Status      = "OK"
-        Mode        = "Managed"
-        Value       = "System Managed"
-        Note        = "Windows manages virtual memory automatically."
-        NeedsFix    = $false
-        BestFreeGb  = -1.0
+        Status          = "OK"
+        Mode            = "Managed"
+        Value           = "System Managed"
+        Note            = "Windows manages virtual memory automatically."
+        NeedsFix        = $false
+        BestFreeGb      = -1.0
+        IsGrowingManual = $false
+        InitialMb       = 0
+        MaximumMb       = 0
     }
     try {
-        $mm = Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management" -ErrorAction SilentlyContinue
+        $mm = $null
         $pfRaw = @()
-        if ($mm -and $mm.PagingFiles) {
-            $pfRaw = @($mm.PagingFiles | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        if ($null -ne $PagingFilesOverride) {
+            $pfRaw = @($PagingFilesOverride | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        } else {
+            $mm = Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management" -ErrorAction SilentlyContinue
+            if ($mm -and $mm.PagingFiles) {
+                $pfRaw = @($mm.PagingFiles | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            }
         }
         if ($pfRaw.Count -eq 0) {
             $res.Status = "FAIL"
@@ -792,6 +1229,7 @@ function Get-PagefileAudit([double]$RamGb) {
 
         $isManaged = $false
         $customMaxMb = 0
+        $growingHit = $null
         $managedDrives = New-Object System.Collections.Generic.List[string]
         foreach ($entry in $pfRaw) {
             $parts = ($entry.Trim() -split '\s+')
@@ -804,7 +1242,7 @@ function Get-PagefileAudit([double]$RamGb) {
                     $d = $Matches[1].ToUpperInvariant()
                     if (-not $managedDrives.Contains($d)) { $managedDrives.Add($d) }
                 } elseif ($pathPart -match '^\?:') {
-                    if ($mm.ExistingPageFiles) {
+                    if ($mm -and $mm.ExistingPageFiles) {
                         foreach ($ep in @($mm.ExistingPageFiles)) {
                             $cleanEp = ($ep -replace '^\\\?\?\\', '')
                             if ($cleanEp -match '^([A-Za-z]):') {
@@ -816,7 +1254,26 @@ function Get-PagefileAudit([double]$RamGb) {
                 }
             } else {
                 $customMaxMb += [Math]::Max($initMb, $maxMb)
+                if ($initMb -gt 0 -and $maxMb -gt 0 -and $initMb -lt $maxMb -and $null -eq $growingHit) {
+                    $growingHit = [PSCustomObject]@{ InitMb = $initMb; MaxMb = $maxMb; Path = $pathPart }
+                }
             }
+        }
+
+        # Growing manual pagefile warning on ANY PC (`46-ravana 58de8aa9`):
+        # Windows refuses memory commits while growing a manual pagefile (triggers os error 1455 crashes).
+        if ($growingHit) {
+            $iGb = [math]::Round($growingHit.InitMb / 1024.0, 1)
+            $mGb = [math]::Round($growingHit.MaxMb / 1024.0, 1)
+            $res.Status = "WARN"
+            $res.Mode = "CustomGrowing"
+            $res.IsGrowingManual = $true
+            $res.InitialMb = $growingHit.InitMb
+            $res.MaximumMb = $growingHit.MaxMb
+            $res.Value = ("{0:N1} GiB set by hand, growing to {1:N1} GiB" -f $iGb, $mGb)
+            $res.Note = ("Windows refuses memory commits while growing a manual pagefile (error 1455 crash)! Set InitialSize to {0:N1} GiB ({1} MiB) or click 'Fix Pagefile (Admin)' for System Managed." -f $mGb, $growingHit.MaxMb)
+            $res.NeedsFix = $true
+            return $res
         }
 
         if ($isManaged) {
@@ -851,14 +1308,16 @@ function Get-PagefileAudit([double]$RamGb) {
         $ramMb = [int][math]::Round($RamGb * 1024.0)
         $minRecMb = [Math]::Max(16384, (36864 - $ramMb))
         $res.Mode = "Custom"
-        $res.Value = ("Custom Max {0:N1} GB ({1} MiB)" -f ($customMaxMb / 1024.0), $customMaxMb)
+        $res.InitialMb = $customMaxMb
+        $res.MaximumMb = $customMaxMb
+        $res.Value = ("Custom Fixed {0:N1} GB ({1} MiB)" -f ($customMaxMb / 1024.0), $customMaxMb)
         if ($customMaxMb -lt $minRecMb) {
             $res.Status = if ($customMaxMb -lt 8192) { "FAIL" } else { "WARN" }
             $res.Note = ("Custom pagefile cap ({0} MiB) is below recommended {1} MiB for {2} GB RAM! Click 'Fix Pagefile (Admin)' on the right." -f $customMaxMb, $minRecMb, $RamGb)
             $res.NeedsFix = $true
         } else {
             $res.Status = "PASS"
-            $res.Note = "Custom pagefile size meets recommended commit headroom."
+            $res.Note = "Fixed custom pagefile size meets recommended commit headroom."
         }
     } catch {}
     return $res
@@ -1136,6 +1595,277 @@ function Invoke-SetHags([bool]$Enable) {
     return $false
 }
 
+function Get-LargePagesPrivilegeStatus {
+    # Checks whether SeLockMemoryPrivilege ('Lock pages in memory') is held in the current Windows user token (`W8E-5`).
+    $granted = $false
+    try {
+        $privOut = (& whoami.exe /priv 2>$null) -join "`n"
+        if ($privOut -match '(?i)SeLockMemoryPrivilege') {
+            $granted = $true
+        }
+    } catch {}
+    return [PSCustomObject]@{
+        Granted = $granted
+        Status  = if ($granted) { "OK" } else { "TIP" }
+        Value   = if ($granted) { "Granted (2 MiB MEM_LARGE_PAGES ready)" } else { "Not granted (using 4 KiB pages)" }
+        Note    = if ($granted) { "SeLockMemoryPrivilege is active - unlocks ButterCreme's 2 MiB Huge Pages PE loader for near-zero iTLB misses." } else { "Optional CPU boost! Grants 'Lock pages in memory' (SeLockMemoryPrivilege) to your user for ButterCreme's 2 MiB Huge Pages loader (Admin UAC + sign out/in once)." }
+    }
+}
+
+function Invoke-GrantLargePagesPrivilege {
+    # 1-click Admin UAC helper granting SeLockMemoryPrivilege to the current user via secedit (`W8E-5`)
+    $curSid = ""
+    try {
+        $curSid = ([System.Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
+    } catch {}
+    if ([string]::IsNullOrWhiteSpace($curSid)) { return $false }
+    $psCmd = @"
+`$ErrorActionPreference = 'Stop'
+`$sid = '*$curSid'
+`$tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ('bc-lockmem-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path `$tmpDir -Force | Out-Null
+try {
+    `$cfg = Join-Path `$tmpDir 'secpol.inf'
+    `$sdb = Join-Path `$tmpDir 'secpol.sdb'
+    & secedit.exe /export /areas USER_RIGHTS /cfg `$cfg | Out-Null
+    `$lines = [System.IO.File]::ReadAllLines(`$cfg)
+    `$out = New-Object System.Collections.Generic.List[string]
+    `$found = `$false
+    foreach (`$ln in `$lines) {
+        if (`$ln -match '^\s*SeLockMemoryPrivilege\s*=\s*(.*)$') {
+            `$found = `$true
+            `$cur = `$Matches[1].Trim()
+            if (`$cur -notmatch [regex]::Escape(`$sid)) {
+                `$newVal = if (`$cur) { "`$cur,`$sid" } else { `$sid }
+                `$out.Add("SeLockMemoryPrivilege = `$newVal")
+            } else {
+                `$out.Add(`$ln)
+            }
+        } else {
+            `$out.Add(`$ln)
+        }
+    }
+    if (-not `$found) {
+        `$inserted = `$false
+        for (`$i = 0; `$i -lt `$out.Count; `$i++) {
+            if (`$out[`$i].Trim() -ieq '[Privilege Rights]') {
+                `$out.Insert(`$i + 1, "SeLockMemoryPrivilege = `$sid")
+                `$inserted = `$true; break
+            }
+        }
+        if (-not `$inserted) { `$out.Add('[Privilege Rights]'); `$out.Add("SeLockMemoryPrivilege = `$sid") }
+    }
+    [System.IO.File]::WriteAllLines(`$cfg, `$out, [System.Text.Encoding]::Unicode)
+    & secedit.exe /configure /db `$sdb /cfg `$cfg /areas USER_RIGHTS /quiet
+    if (`$LASTEXITCODE -ne 0) { throw "secedit /configure failed (exit `$LASTEXITCODE)" }
+    Write-Host 'Granted SeLockMemoryPrivilege (2 MiB Huge Pages)! Sign out and back in (or reboot) to activate.' -ForegroundColor Green
+    Start-Sleep -Milliseconds 1400
+} finally {
+    Remove-Item -LiteralPath `$tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+"@
+    $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
+    try {
+        $proc = Invoke-VerifiedAdminRun -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -Wait
+        if ($proc) { return ($proc.ExitCode -eq 0) }
+    } catch {}
+    return $false
+}
+
+function Get-OptiScalerStatus([string]$BinFolder = "", [string]$GameFolder = "") {
+    # OptiScaler detection & parking audit (`37-legend ae966f0`)
+    if ([string]::IsNullOrWhiteSpace($BinFolder)) { $BinFolder = $binDir }
+    $proxyNames = @("dxgi.dll", "winmm.dll", "version.dll", "dbghelp.dll", "d3d12.dll", "wininet.dll", "winhttp.dll")
+    $iniPath = Join-Path $BinFolder "OptiScaler.ini"
+    $hasIni = (Test-Path -LiteralPath $iniPath -PathType Leaf)
+    $state = "Absent"
+    $proxyFile = ""
+    $parkedFile = ""
+    $variant = "Official"
+    $optiFgOn = $false
+    $nrSupported = $false
+    $nrEnabled = $false
+
+    $testOptiSig = {
+        param([string]$FilePath)
+        if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) { return $false }
+        try {
+            $bytes = [System.IO.File]::ReadAllBytes($FilePath)
+            $ascii = [System.Text.Encoding]::ASCII.GetString($bytes)
+            return ($ascii.IndexOf("OptiScaler", [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
+        } catch { return $false }
+    }
+
+    foreach ($pn in $proxyNames) {
+        $cand = Join-Path $BinFolder $pn
+        if (Test-Path -LiteralPath $cand -PathType Leaf) {
+            if ((& $testOptiSig $cand) -or $hasIni) {
+                $state = "Active"
+                $proxyFile = $pn
+                break
+            }
+        }
+        foreach ($sfx in @(".bc-off", ".legend-off")) {
+            $parkCand = Join-Path $BinFolder ($pn + $sfx)
+            if (Test-Path -LiteralPath $parkCand -PathType Leaf) {
+                if ((& $testOptiSig $parkCand) -or $hasIni) {
+                    if ($state -eq "Absent") {
+                        $state = "Parked"
+                        $proxyFile = $pn
+                        $parkedFile = $pn + $sfx
+                    }
+                }
+            }
+        }
+    }
+
+    if ($hasIni) {
+        try {
+            $iniTxt = [System.IO.File]::ReadAllText($iniPath)
+            if ($iniTxt -match '(?im)^\s*\[DlssNr\]') {
+                $variant = "NeuralRendering"
+                $nrSupported = $true
+            }
+            if ($iniTxt -match '(?im)^\s*FGType\s*=\s*(optifg|nukems)') { $optiFgOn = $true }
+            if ($iniTxt -match '(?ims)\[DlssNr\][^\[]*^\s*Enabled\s*=\s*true') { $nrEnabled = $true }
+        } catch {}
+    }
+
+    $foreignRootD3D12 = ""
+    $rootCore = Join-Path $BinFolder "D3D12Core.dll"
+    if (Test-Path -LiteralPath $rootCore -PathType Leaf) { $foreignRootD3D12 = $rootCore }
+
+    $misplaced = New-Object System.Collections.Generic.List[string]
+    foreach ($badDir in @((Join-Path $BinFolder "dlss"), $GameFolder)) {
+        if (-not [string]::IsNullOrWhiteSpace($badDir) -and (Test-Path -LiteralPath $badDir -PathType Container)) {
+            if (Test-Path -LiteralPath (Join-Path $badDir "OptiScaler.ini") -PathType Leaf) {
+                $misplaced.Add($badDir)
+            }
+        }
+    }
+
+    return [PSCustomObject]@{
+        State            = $state
+        Present          = ($state -ne "Absent")
+        ProxyName        = $proxyFile
+        ParkedFile       = $parkedFile
+        HasIni           = $hasIni
+        Variant          = $variant
+        OptiFgOn         = $optiFgOn
+        NrSupported      = $nrSupported
+        NrEnabled        = $nrEnabled
+        ForeignRootD3D12 = $foreignRootD3D12
+        Misplaced        = $misplaced.ToArray()
+        HasConflict      = (-not [string]::IsNullOrWhiteSpace($foreignRootD3D12) -or $misplaced.Count -gt 0)
+    }
+}
+
+function Invoke-ToggleOptiScalerPark([string]$BinFolder = "", [bool]$Park = $true) {
+    if ([string]::IsNullOrWhiteSpace($BinFolder)) { $BinFolder = $binDir }
+    $st = Get-OptiScalerStatus -BinFolder $BinFolder
+    if (-not $st.Present -or [string]::IsNullOrWhiteSpace($st.ProxyName)) {
+        return [PSCustomObject]@{ Ok = $false; Message = "No OptiScaler proxy DLL found in $BinFolder." }
+    }
+    $activePath = Join-Path $BinFolder $st.ProxyName
+    $parkedName = if ($st.ParkedFile) { $st.ParkedFile } else { $st.ProxyName + ".bc-off" }
+    $parkedPath = Join-Path $BinFolder $parkedName
+    try {
+        if ($Park -and $st.State -eq "Active" -and (Test-Path -LiteralPath $activePath -PathType Leaf)) {
+            $dst = Join-Path $BinFolder ($st.ProxyName + ".bc-off")
+            Move-Item -LiteralPath $activePath -Destination $dst -Force -ErrorAction Stop
+            return [PSCustomObject]@{ Ok = $true; Message = "Parked $($st.ProxyName) -> $($st.ProxyName).bc-off (OptiScaler.ini untouched)." }
+        }
+        if (-not $Park -and $st.State -eq "Parked" -and (Test-Path -LiteralPath $parkedPath -PathType Leaf)) {
+            Move-Item -LiteralPath $parkedPath -Destination $activePath -Force -ErrorAction Stop
+            return [PSCustomObject]@{ Ok = $true; Message = "Restored $parkedName -> $($st.ProxyName)." }
+        }
+        return [PSCustomObject]@{ Ok = $false; Message = "OptiScaler is already in state '$($st.State)'." }
+    } catch {
+        return [PSCustomObject]@{ Ok = $false; Message = "Could not toggle OptiScaler: $($_.Exception.Message)" }
+    }
+}
+
+function Invoke-ParkForeignRootD3D12([string]$BinFolder = "") {
+    if ([string]::IsNullOrWhiteSpace($BinFolder)) { $BinFolder = $binDir }
+    $rootCore = Join-Path $BinFolder "D3D12Core.dll"
+    if (-not (Test-Path -LiteralPath $rootCore -PathType Leaf)) {
+        return [PSCustomObject]@{ Ok = $false; Message = "No foreign root D3D12Core.dll found in $BinFolder." }
+    }
+    try {
+        $parkDir = Join-Path $BinFolder "_bc-parked"
+        New-Item -ItemType Directory -Path $parkDir -Force | Out-Null
+        $dst = Join-Path $parkDir "D3D12Core.dll"
+        Move-Item -LiteralPath $rootCore -Destination $dst -Force -ErrorAction Stop
+        return [PSCustomObject]@{ Ok = $true; Message = "Moved foreign root D3D12Core.dll -> _bc-parked\D3D12Core.dll." }
+    } catch {
+        return [PSCustomObject]@{ Ok = $false; Message = "Could not park foreign root D3D12Core.dll: $($_.Exception.Message)" }
+    }
+}
+
+function Get-NvidiaGpuClassification([string]$Name = "", [int]$VendorId = 0, [int]$DeviceId = 0, [string]$PnpDeviceId = "") {
+    # PCI VEN_10DE/DEV_xxxx RTX series fallback (`26-mandy 910a519c1` + `1e86ea9c6`)
+    # + Workstation RTX A / Ada / PRO Blackwell name classifier (`03-gimzzy 9cde189`).
+    $vid = $VendorId
+    $did = $DeviceId
+    if ($PnpDeviceId) {
+        if ($vid -eq 0 -and $PnpDeviceId -match '(?i)VEN_([0-9A-F]{4})') { $vid = [Convert]::ToInt32($Matches[1], 16) }
+        if ($did -eq 0 -and $PnpDeviceId -match '(?i)DEV_([0-9A-F]{4})') { $did = [Convert]::ToInt32($Matches[1], 16) }
+    }
+    $cleanName = if ($Name) { ($Name -replace '\0.*$', '' -replace '\s+', ' ').Trim() } else { "" }
+    $upper = $cleanName.ToUpperInvariant()
+
+    $isNvidia = ($vid -eq 0x10DE) -or ($upper -match '\b(NVIDIA|GEFORCE|QUADRO|RTX|GTX|TITAN)\b')
+    $series = 0
+    $arch = "unknown"
+    $isWorkstation = $false
+    $byPciFallback = $false
+
+    if ($isNvidia) {
+        # 1. Workstation RTX PRO Blackwell (`03-gimzzy 9cde189`)
+        if ($upper -match '^(?:NVIDIA\s+)?RTX\s+PRO\s+(500|1000|2000|3000|4000|4500|5000|6000)\s+BLACKWELL(?:\s+(?:GENERATION|LAPTOP\s+GPU|MOBILE|SFF\s+EDITION|MAX-Q|WORKSTATION\s+EDITION))*$') {
+            $series = 50; $arch = "blackwell"; $isWorkstation = $true
+        }
+        # 2. Workstation RTX Ada Generation (`03-gimzzy 9cde189`)
+        elseif ($upper -match '^(?:NVIDIA\s+)?RTX\s+(2000|3000|3500|4000|5000|6000)(?:\s+SFF)?\s+ADA(?:\s+(?:GENERATION|LAPTOP(?:\s+GPU)?|MOBILE(?:\s+GPU)?))*$') {
+            $series = 40; $arch = "ada"; $isWorkstation = $true
+        }
+        # 3. Workstation RTX A-series Ampere (`03-gimzzy 9cde189`)
+        elseif ($upper -match '^(?:NVIDIA\s+)?RTX\s+A(400|500|1000|2000|3000|4000|4500|5000|5500|6000)(?:\s+(?:6GB|8GB|12GB|16GB|24GB|48GB|LAPTOP\s+GPU|MOBILE(?:\s+GPU)?))*$') {
+            $series = 30; $arch = "ampere"; $isWorkstation = $true
+        }
+        # 4. Consumer GeForce RTX 20/30/40/50
+        elseif ($upper -match '\bRTX\s*(50\d\d)\b') { $series = 50; $arch = "blackwell" }
+        elseif ($upper -match '\bRTX\s*(40\d\d)\b') { $series = 40; $arch = "ada" }
+        elseif ($upper -match '\bRTX\s*(30\d\d)\b') { $series = 30; $arch = "ampere" }
+        elseif ($upper -match '\bRTX\s*(20\d\d)\b') { $series = 20; $arch = "turing" }
+        # 5. PCI VEN_10DE / DEV_xxxx fallback when name is scrambled or omits NVIDIA keywords (`26-mandy 910a519c1`)
+        elseif ($vid -eq 0x10DE -and $did -gt 0 -and ($upper -notmatch '\b(RTX|GTX|GEFORCE|QUADRO|TITAN|NVIDIA)\b')) {
+            if (($did -ge 0x2B80 -and $did -le 0x2DFF) -or ($did -ge 0x2F00 -and $did -le 0x2F7F)) {
+                $series = 50; $arch = "blackwell"; $byPciFallback = $true
+            } elseif ($did -ge 0x2680 -and $did -le 0x28FF) {
+                $series = 40; $arch = "ada"; $byPciFallback = $true
+            } elseif (($did -ge 0x2200 -and $did -le 0x227F) -or ($did -ge 0x2400 -and $did -le 0x25FF)) {
+                $series = 30; $arch = "ampere"; $byPciFallback = $true
+            } elseif ($did -ge 0x1E00 -and $did -le 0x1F7F) {
+                $series = 20; $arch = "turing"; $byPciFallback = $true
+            }
+        }
+    }
+
+    $tag = if ($isWorkstation) { "Workstation RTX ($arch)" } elseif ($byPciFallback) { "RTX ${series}-series via PCI ID (0x$($did.ToString('X4')))" } elseif ($series -gt 0) { "RTX ${series}-series ($arch)" } else { "" }
+
+    return [PSCustomObject]@{
+        IsNvidia              = $isNvidia
+        VendorId              = $vid
+        DeviceId              = $did
+        Series                = $series
+        Arch                  = $arch
+        IsWorkstation         = $isWorkstation
+        DetectedByPciFallback = $byPciFallback
+        DisplayTag            = $tag
+    }
+}
+
 function Get-HighPerfGpuStatus {
     $regPath = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
     $targets = @()
@@ -1165,7 +1895,8 @@ function Set-HighPerfGpuBothExes {
         $regPath = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
         if (-not (Test-Path -LiteralPath $regPath)) { New-Item -Path $regPath -Force | Out-Null }
         $count = 0
-        foreach ($cand in @($larpExe, $larpDiagExe)) {
+        $larpBenchExe = Join-Path $binDir "larp-bench.exe"
+        foreach ($cand in @($larpExe, $larpDiagExe, $larpBenchExe)) {
             if (Test-Path -LiteralPath $cand -PathType Leaf) {
                 Set-ItemProperty -LiteralPath $regPath -Name $cand -Value "GpuPreference=2;" -Type String
                 $count++
@@ -1278,13 +2009,14 @@ function Import-F10SyncChanges {
 function Get-HardwareAutoProfile($GpuInfo) {
     $isAmd = ($GpuInfo -and -not $GpuInfo.IsNvidia -and $GpuInfo.Name -match 'AMD|Radeon')
     $isStrixHalo = ($isAmd -and $GpuInfo.Name -match '8060S|8050S|8040S|Strix Halo|DEV_1586')
+    $isUmaGpu = ($GpuInfo -and $GpuInfo.PSObject.Properties['IsUma'] -and [bool]$GpuInfo.IsUma)
     $vram = if ($GpuInfo) { [double]$GpuInfo.VramGb } else { 0.0 }
-    if ($isStrixHalo) {
+    if ($isStrixHalo -or $isUmaGpu) {
         return [PSCustomObject]@{
-            Preset        = "seriesx"
+            Preset        = "uma"
             Compact8GbAmd = $false
             Compact6Gb    = $false
-            Note          = "Recommended for AMD Strix Halo APU (UMA unified memory): Standard Series X with UMA engine enabled."
+            Note          = "Recommended for Unified Memory APU / Handheld (UMA): UMA Auto Mode (Series S, Reduced RT, RT Minimize Memory, Texture Drop 1)."
         }
     }
     if ($vram -gt 0 -and $vram -le 6.5) {
@@ -1327,16 +2059,94 @@ function Get-HardwareAutoProfile($GpuInfo) {
     }
 }
 
-function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipelines) {
+function Get-ActiveCacheDir {
+    if ($script:prefs -and $script:prefs.PSObject.Properties['cacheDir'] -and -not [string]::IsNullOrWhiteSpace($script:prefs.cacheDir)) {
+        if (Test-SafeDataDir $script:prefs.cacheDir) {
+            return (Normalize-FolderPath $script:prefs.cacheDir)
+        }
+    }
+    return (Join-Path $rootDir "cache")
+}
+
+function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipelines, $OwnerForm = $null) {
     $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
     if (-not $toolExe) { return $false }
     $cleanGame = Normalize-FolderPath $SelectedGameDir
     $preArgsList = if ($AllPipelines) { "'precompile', '--progress'" } else { "'precompile', '--used-only', '--progress'" }
     $modeLabel = if ($AllPipelines) { "All recorded pipelines (--progress)" } else { "Used graphics + all compute (--used-only --progress)" }
     $dataDir = Join-Path $rootDir "data"
-    $cacheDir = Join-Path $rootDir "cache"
+    $cacheDir = Get-ActiveCacheDir
     $srDir = Join-Path $binDir "shader-replace"
     $dxcPath = Join-Path $binDir "dxcompiler.dll"
+
+    # When launched from the GUI with buildview.ps1 available, run embedded ButterCreme precompile overlay
+    if ($OwnerForm -and (Get-Command Show-BuildView -ErrorAction SilentlyContinue)) {
+        New-Item -ItemType Directory -Path $dataDir, $cacheDir -Force | Out-Null
+        $progFile = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-precompile-" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".progress")
+        $outLog = Join-Path $rootDir "logs\precompile-last.log"
+        New-Item -ItemType Directory -Path (Split-Path -Parent $outLog) -Force | Out-Null
+        [System.IO.File]::WriteAllText($progFile, "check`r`n", (New-Object System.Text.UTF8Encoding($false)))
+
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $toolExe
+        $psi.Arguments = if ($AllPipelines) { "precompile --progress" } else { "precompile --used-only --progress" }
+        $psi.WorkingDirectory = $binDir
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.EnvironmentVariables["PATH"] = "$binDir;$($env:PATH)"
+        $psi.EnvironmentVariables["LARP_GAME_DIR"] = $cleanGame
+        $psi.EnvironmentVariables["LARP_DATA_DIR"] = $dataDir
+        $psi.EnvironmentVariables["LARP_CACHE_DIR"] = $cacheDir
+        $psi.EnvironmentVariables["LARP_SHADER_REPLACE"] = $srDir
+        $psi.EnvironmentVariables["LARP_PRECOMPILE_PROGRESS"] = $progFile
+        if (Test-Path -LiteralPath $dxcPath -PathType Leaf) { $psi.EnvironmentVariables["LARP_DXC_DLL"] = $dxcPath }
+
+        try {
+            $script:precompileProc = [System.Diagnostics.Process]::Start($psi)
+            $script:precompileProgFile = $progFile
+            Show-BuildView -Parent $OwnerForm -ProgressFile $progFile -RootDir $rootDir `
+                -IsAlive {
+                    return ($null -ne $script:precompileProc -and -not $script:precompileProc.HasExited)
+                } `
+                -OnComplete {
+                    $rc = 0
+                    try { if ($script:precompileProc -and $script:precompileProc.HasExited) { $rc = $script:precompileProc.ExitCode } } catch {}
+                    Close-BuildView
+                    if ($script:precompileProgFile -and (Test-Path -LiteralPath $script:precompileProgFile -PathType Leaf)) {
+                        Remove-Item -LiteralPath $script:precompileProgFile -Force -ErrorAction SilentlyContinue
+                    }
+                    $script:precompileProc = $null
+                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Offline shader & pipeline precompilation completed (exit $rc)!`r`nCache folder: $cacheDir", "Precompilation Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                } `
+                -OnCancel {
+                    try { if ($script:precompileProc -and -not $script:precompileProc.HasExited) { $script:precompileProc.Kill() } } catch {}
+                    if ($script:precompileProgFile -and (Test-Path -LiteralPath $script:precompileProgFile -PathType Leaf)) {
+                        Remove-Item -LiteralPath $script:precompileProgFile -Force -ErrorAction SilentlyContinue
+                    }
+                    $script:precompileProc = $null
+                } `
+                -OnFail {
+                    $rc = -1
+                    try { if ($script:precompileProc -and $script:precompileProc.HasExited) { $rc = $script:precompileProc.ExitCode } } catch {}
+                    Close-BuildView
+                    if ($script:precompileProgFile -and (Test-Path -LiteralPath $script:precompileProgFile -PathType Leaf)) {
+                        Remove-Item -LiteralPath $script:precompileProgFile -Force -ErrorAction SilentlyContinue
+                    }
+                    $script:precompileProc = $null
+                    $msg = if ($rc -eq 0) {
+                        "Precompilation finished (exit 0).`r`nCache folder: $cacheDir"
+                    } else {
+                        "Precompilation exited with code $rc.`r`n`r`nTip: Launch the game once first so ButterCreme records its pipeline catalog - then offline precompile works anytime."
+                    }
+                    $icon = if ($rc -eq 0) { [System.Windows.Forms.MessageBoxIcon]::Information } else { [System.Windows.Forms.MessageBoxIcon]::Warning }
+                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, $msg, "Shader Precompilation", [System.Windows.Forms.MessageBoxButtons]::OK, $icon) | Out-Null
+                }
+            return $true
+        } catch {
+            if (Test-Path -LiteralPath $progFile -PathType Leaf) { Remove-Item -LiteralPath $progFile -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
     $psCmd = @"
 `$ErrorActionPreference = 'Continue'
 New-Item -ItemType Directory -Path '$($dataDir.Replace("'", "''"))', '$($cacheDir.Replace("'", "''"))' -Force | Out-Null
@@ -1424,18 +2234,37 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         }
     } catch {}
 
-    # 4. GPU & Resizable BAR (Cross-vendor cfgmgr32 Large Memory Range + nvidia-smi BAR1 fallback)
+    # 4. GPU, Multi-GPU D3D12 Features (`37-legend a33bccb`) & Resizable BAR (`51-larp-battlemage ee57513` OPTIONS16 + cfgmgr32 fallback)
     $gpuOk = ($GpuInfo.Name -notmatch 'Microsoft Basic|Detecting' -and ($GpuInfo.VramGb -eq 0 -or $GpuInfo.VramGb -ge 6.0))
     $gpuState = if (-not $gpuOk) { "FAIL" } elseif ($GpuInfo.VramGb -gt 0 -and $GpuInfo.VramGb -lt 8.0) { "WARN" } else { "PASS" }
 
+    $d3dAdapters = @()
+    if ($GpuInfo.PSObject.Properties['D3D12Adapters'] -and $GpuInfo.D3D12Adapters) {
+        $d3dAdapters = @($GpuInfo.D3D12Adapters)
+    } elseif ($hasNative) {
+        try { $d3dAdapters = @([BcNativeProbe]::ProbeD3D12Adapters()) } catch {}
+    }
+
+    $capableGpus = @($d3dAdapters | Where-Object { $_.FullyCapable })
+    $primaryD3D = if ($capableGpus.Count -gt 0) {
+        $capableGpus | Sort-Object DedicatedVramBytes -Descending | Select-Object -First 1
+    } elseif ($d3dAdapters.Count -gt 0) {
+        $d3dAdapters | Sort-Object DedicatedVramBytes -Descending | Select-Object -First 1
+    } else { $null }
+    $isMultiGpuOptimus = ($d3dAdapters.Count -ge 2) -and (@($d3dAdapters | Where-Object { $_.IsUma -or $_.VendorId -eq 0x8086 }).Count -gt 0) -and (@($d3dAdapters | Where-Object { -not $_.IsUma -and $_.DedicatedVramBytes -ge 2GB }).Count -gt 0)
+
     $rebarState = "UNKNOWN"
+    $rebarSource = ""
     $barGb = 0.0
     $barMb = 0
+    if ($primaryD3D -and $primaryD3D.DeviceOk) {
+        $rebarState = if ($primaryD3D.GpuUploadHeapSupported) { "ON" } else { "OFF" }
+        $rebarSource = "D3D12 OPTIONS16.GPUUploadHeapSupported"
+    }
     if ($hasNative) {
         try {
             $vcs = @(Get-CimInstance -ClassName "Win32_VideoController" -ErrorAction SilentlyContinue |
                 Where-Object { $_.PNPDeviceID -match '^PCI\\VEN_(10DE|1002|8086)' })
-            # Prefer discrete GPU (NVIDIA/AMD) or name match, taking largest BAR across matching PCI adapters
             $preferred = @($vcs | Where-Object {
                 ($GpuInfo.IsNvidia -and $_.PNPDeviceID -match 'VEN_10DE') -or
                 ($GpuInfo.Name -and $_.Name -and $_.Name.Trim().Equals($GpuInfo.Name.Trim(), [System.StringComparison]::OrdinalIgnoreCase))
@@ -1449,7 +2278,10 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             if ($bestBytes -gt 0) {
                 $barMb = [int][math]::Round($bestBytes / 1MB, 0)
                 $barGb = [math]::Round($bestBytes / 1GB, 1)
-                $rebarState = if ($bestBytes -gt (256MB)) { "ON" } else { "OFF" }
+                if ($rebarState -eq "UNKNOWN") {
+                    $rebarState = if ($bestBytes -gt (256MB)) { "ON" } else { "OFF" }
+                    $rebarSource = "PCI BAR1"
+                }
             }
         } catch {}
     }
@@ -1470,6 +2302,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
                         $barMb = [int]$Matches[1]
                         $barGb = [math]::Round($barMb / 1024.0, 1)
                         $rebarState = if ($barMb -gt 256) { "ON" } else { "OFF" }
+                        $rebarSource = "nvidia-smi BAR1"
                         break
                     }
                 }
@@ -1507,11 +2340,36 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         if ($gs.IsHdd) { $storageWarn = $true }
     }
 
-    # 7. Pagefile, TDR, Conflicting Processes, Foreign Shader-Replace Audit
+    # 7. Pagefile, TDR, Conflicting Processes, Foreign Shader-Replace, Foreign settings.ini, Huge Pages, OptiScaler
     $pagefile = Get-PagefileAudit $ramGb
     $tdr = Get-TdrStatus
     $conflicts = Get-ConflictProcesses
     $shaderAudit = Test-ShaderReplaceAudit
+    $foreignIni = Test-ForeignSettingsIniAudit -GpuVramGb $GpuInfo.VramGb
+    $largePages = Get-LargePagesPrivilegeStatus
+    $optiScaler = Get-OptiScalerStatus -BinFolder $binDir -GameFolder $GamePath
+
+    # Multi-GPU D3D12 Feature Check summary (`37-legend a33bccb` + `40-delusion larp-gpu-fixer`)
+    $d3dFeatStatus = "INFO"
+    $d3dFeatVal = "D3D12 adapter check unavailable"
+    $d3dFeatNote = "Checks SM 6.6, Resource Binding Tier 3, Mesh Shaders, Barycentrics, DXR 1.1 & Enhanced Barriers per GPU."
+    if ($d3dAdapters.Count -gt 0) {
+        if ($capableGpus.Count -gt 0) {
+            $d3dFeatStatus = if ($isMultiGpuOptimus -and -not (Get-HighPerfGpuStatus).AllSet) { "WARN" } else { "PASS" }
+            $smMaj = ($primaryD3D.ShaderModel -shr 4) -band 0xF
+            $smMin = $primaryD3D.ShaderModel -band 0xF
+            $d3dFeatVal = "$($capableGpus.Count)/$($d3dAdapters.Count) GPU(s) ready (SM $smMaj.$smMin, Tier $($primaryD3D.ResourceBindingTier), DXR 1.1, Mesh, EB)"
+            if ($isMultiGpuOptimus) {
+                $d3dFeatNote = "Multi-GPU / Optimus detected ($($d3dAdapters.Count) GPUs: " + (($d3dAdapters | ForEach-Object { "$($_.Name) [$(if ($_.FullyCapable) { 'OK' } else { 'Missing: ' + $_.MissingFeatures })]" }) -join "; ") + "). Use 'Fix Optimus dGPU' to pin dedicated GPU."
+            } else {
+                $d3dFeatNote = "All required D3D12 features verified on $($primaryD3D.Name): SM $smMaj.$smMin, Binding Tier $($primaryD3D.ResourceBindingTier), Mesh Shaders, Barycentrics, DXR 1.1, Enhanced Barriers."
+            }
+        } else {
+            $d3dFeatStatus = "FAIL"
+            $d3dFeatVal = "Missing required D3D12 features on $($d3dAdapters.Count) GPU(s)"
+            $d3dFeatNote = ($d3dAdapters | ForEach-Object { "$($_.Name): missing $($_.MissingFeatures)" }) -join " | "
+        }
+    }
 
     # Build structured Requirement & Nice-to-Have rows
     $reqItems = @(
@@ -1528,10 +2386,13 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             Note   = if ($cpuIsaOk) { "Meets ButterCreme x86-64-v3 binary requirement." } else { "Required! Binary is compiled for x86-64-v3 (AVX2/SSE4.2) and will crash on CPUs lacking it." }
         },
         [PSCustomObject]@{
-            Name   = "DirectX 12 GPU & VRAM"
-            Status = $gpuState
-            Value  = if ($GpuInfo.VramGb -gt 0) { "$($GpuInfo.Name) ($($GpuInfo.VramGb) GB VRAM)" } else { $GpuInfo.Name }
-            Note   = if ($gpuState -eq "FAIL") { "A dedicated DX12 GPU (8 GB+ VRAM recommended) is required." } elseif ($gpuState -eq "WARN") { "Under 8 GB VRAM is very tight - use Max FPS preset and lower Texture Detail in F10." } elseif ($GpuInfo.VramGb -lt 11.5) { "8-10 GB VRAM: Max FPS / Series S preset recommended." } else { "12 GB+ VRAM: Ready for Series X & 1440p->4K Max Settings." }
+            Name        = "DirectX 12 GPU & Multi-GPU Features"
+            Status      = if ($d3dFeatStatus -eq "FAIL") { "FAIL" } elseif ($gpuState -eq "FAIL") { "FAIL" } elseif ($d3dFeatStatus -eq "WARN" -or $gpuState -eq "WARN") { "WARN" } else { "PASS" }
+            Value       = if ($GpuInfo.VramGb -gt 0) { "$($GpuInfo.Name) ($($GpuInfo.VramGb) GB) - $d3dFeatVal" } else { "$($GpuInfo.Name) - $d3dFeatVal" }
+            Note        = $d3dFeatNote
+            ActionId    = if ($isMultiGpuOptimus) { "optimus_fix" } else { "" }
+            ActionLabel = "Fix Optimus dGPU"
+            ActionStyle = "enable"
         },
         [PSCustomObject]@{
             Name   = "System Memory (RAM)"
@@ -1551,20 +2412,27 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     )
 
     $rebarValue = switch ($rebarState) {
-        "ON"      { if ($barGb -ge 1) { "Enabled ($barGb GB BAR1)" } else { "Enabled ($barMb MiB BAR1)" } }
-        "OFF"     { "Disabled ($barMb MiB BAR1)" }
+        "ON"      {
+            $szPart = if ($barGb -ge 1) { " ($barGb GB BAR1)" } elseif ($barMb -gt 0) { " ($barMb MiB BAR1)" } else { "" }
+            $srcPart = if ($rebarSource) { " [$rebarSource]" } else { "" }
+            "Enabled$szPart$srcPart"
+        }
+        "OFF"     {
+            $szPart = if ($barMb -gt 0) { " ($barMb MiB BAR1)" } else { "" }
+            "Disabled$szPart"
+        }
         default   { "Could not detect" }
     }
     $rebarNote = if ($rebarState -eq "ON") {
-        if ($buildNum -ge 26100) {
-            "Active! Unlocks direct ReBAR GPU_UPLOAD heaps (-87% GPU copy-queue stalls)."
+        if ($primaryD3D -and $primaryD3D.GpuUploadHeapSupported) {
+            "Active! D3D12 OPTIONS16.GPUUploadHeapSupported = TRUE - unlocks direct ReBAR GPU_UPLOAD heaps (-87% GPU copy-queue stalls)."
         } elseif ($GpuInfo.IsNvidia) {
             "Enabled in BIOS! Enable 'nvapi_cvv' in F10 (or Win11 24H2+) for direct VRAM uploads."
         } else {
             "Enabled in BIOS! Upgrade to Win11 24H2+ to unlock native D3D12 GPU_UPLOAD heaps."
         }
     } elseif ($rebarState -eq "OFF") {
-        "Not required, but strongly recommended! Enable 'Above 4G Decoding' + 'Resizable BAR / SAM' in BIOS to cut upload hitches."
+        "OPTIONS16.GPUUploadHeapSupported = FALSE. Enable 'Above 4G Decoding' + 'Resizable BAR / SAM' in BIOS to cut upload hitches."
     } else {
         "Not required, but recommended if your GPU/motherboard supports Resizable BAR / AMD SAM."
     }
@@ -1603,6 +2471,33 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             ActionId    = "hags"
             ActionLabel = if ($hags.Enabled) { "Disable HAGS" } else { "Enable HAGS" }
             ActionStyle = if ($hags.Enabled) { "disable" } else { "enable" }
+        },
+        [PSCustomObject]@{
+            Name        = "2 MiB Huge Pages (SeLockMemoryPrivilege)"
+            Status      = $largePages.Status
+            Value       = $largePages.Value
+            Note        = $largePages.Note
+            ActionId    = if (-not $largePages.Granted) { "hugepages" } else { "" }
+            ActionLabel = "Enable Huge Pages"
+            ActionStyle = "enable"
+        },
+        [PSCustomObject]@{
+            Name        = "settings.ini Integrity & Foreign Keys"
+            Status      = if (-not $foreignIni.IsClean) { "TIP" } elseif ($foreignIni.Exists) { "OK" } else { "INFO" }
+            Value       = if ($foreignIni.Exists) { $foreignIni.Summary } else { "Not created yet (using defaults)" }
+            Note        = if (-not $foreignIni.IsClean) { "Foreign fork keys or risky <=8 GB VRAM overrides found in settings.ini! Click 'Clean + Backup' to save a SHA-256 verified backup and strip risky keys." } else { "settings.ini contains only valid ButterCreme keys." }
+            ActionId    = if (-not $foreignIni.IsClean -and -not $foreignIni.IsCorrupt) { "clean_foreign_ini" } else { "" }
+            ActionLabel = "Clean + Backup"
+            ActionStyle = "warn"
+        },
+        [PSCustomObject]@{
+            Name        = "OptiScaler Proxy Detection"
+            Status      = if ($optiScaler.HasConflict) { "TIP" } elseif ($optiScaler.State -eq "Active") { "OK" } else { "INFO" }
+            Value       = if ($optiScaler.State -eq "Active") { "Active ($($optiScaler.ProxyName), $($optiScaler.Variant)$(if ($optiScaler.OptiFgOn) { ', OptiFG ON' }))" } elseif ($optiScaler.State -eq "Parked") { "Parked ($($optiScaler.ParkedFile))" } elseif ($optiScaler.ForeignRootD3D12) { "Conflict: foreign bin\D3D12Core.dll" } else { "Not installed" }
+            Note        = if ($optiScaler.ForeignRootD3D12) { "Foreign D3D12Core.dll sitting directly in bin\ can override bin\D3D12\D3D12Core.dll! Click 'Park Root D3D12' to move it safely." } elseif ($optiScaler.State -eq "Active") { "OptiScaler detected beside bin\larp.exe. Click 'Park OptiScaler' to disable it cleanly without deleting OptiScaler.ini." } elseif ($optiScaler.State -eq "Parked") { "OptiScaler is parked (.bc-off) so native upscalers run cleanly. Click 'Restore OptiScaler' to re-enable." } else { "No OptiScaler proxy DLL detected in bin\." }
+            ActionId    = if ($optiScaler.ForeignRootD3D12) { "park_root_d3d12" } elseif ($optiScaler.State -eq "Active") { "optiscaler_park" } elseif ($optiScaler.State -eq "Parked") { "optiscaler_restore" } else { "" }
+            ActionLabel = if ($optiScaler.ForeignRootD3D12) { "Park Root D3D12" } elseif ($optiScaler.State -eq "Active") { "Park OptiScaler" } elseif ($optiScaler.State -eq "Parked") { "Restore OptiScaler" } else { "" }
+            ActionStyle = if ($optiScaler.ForeignRootD3D12) { "warn" } elseif ($optiScaler.State -eq "Active") { "disable" } else { "enable" }
         },
         [PSCustomObject]@{
             Name        = "High-Performance GPU Preference"
@@ -1714,6 +2609,9 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     if ($powerSaver) { $perfBadgeParts += "[TIP] Power Saver" }
     if ($conflicts.HasAny) { $perfBadgeParts += "[TIP] Overlay" }
     if (-not $shaderAudit.IsClean) { $perfBadgeParts += "[WARN] Foreign Shaders" }
+    if (-not $foreignIni.IsClean) { $perfBadgeParts += "[WARN] Foreign INI" }
+    if ($largePages.Granted) { $perfBadgeParts += "[ON] 2MiB Pages" }
+    if ($optiScaler.State -eq "Active") { $perfBadgeParts += "[ON] OptiScaler" }
 
     return [PSCustomObject]@{
         ReqItems       = $reqItems
@@ -1730,6 +2628,10 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         Tdr            = $tdr
         Conflicts      = $conflicts
         ShaderAudit    = $shaderAudit
+        ForeignIni     = $foreignIni
+        LargePages     = $largePages
+        OptiScaler     = $optiScaler
+        D3D12Adapters  = $d3dAdapters
         DevMode        = $devMode
         Hags           = $hags
         HighPerfGpu    = $highPerfGpu
@@ -1757,9 +2659,32 @@ function Convert-RegVramToBytes($RawVal) {
 }
 
 function Get-GpuSummary {
+    Ensure-NativeProbe
     $isNvidia = $false
     $gpuName = "Detecting GPU..."
     $vramGb = 0.0
+    $vendorId = 0
+    $deviceId = 0
+    $pnpId = ""
+    $isUma = $false
+    $d3dAdapters = @()
+
+    if ("BcNativeProbe" -as [type]) {
+        try { $d3dAdapters = @([BcNativeProbe]::ProbeD3D12Adapters()) } catch {}
+    }
+    if ($d3dAdapters.Count -gt 0) {
+        $bestD3D = $d3dAdapters | Sort-Object @{ Expression = { if ($_.FullyCapable) { 1 } else { 0 } }; Descending = $true }, @{ Expression = { $_.DedicatedVramBytes }; Descending = $true } | Select-Object -First 1
+        if ($bestD3D) {
+            $gpuName = $bestD3D.Name
+            $vendorId = [int]$bestD3D.VendorId
+            $deviceId = [int]$bestD3D.DeviceId
+            $isUma = [bool]$bestD3D.IsUma
+            if ($bestD3D.DedicatedVramBytes -gt 0) {
+                $vramGb = [math]::Round(([double]$bestD3D.DedicatedVramBytes / 1GB), 1)
+            }
+            if ($vendorId -eq 0x10DE) { $isNvidia = $true }
+        }
+    }
 
     $smi = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
     if (-not $smi) {
@@ -1775,6 +2700,7 @@ function Get-GpuSummary {
                 $parts = $first -split ','
                 if ($parts.Count -ge 2) {
                     $isNvidia = $true
+                    if ($vendorId -eq 0) { $vendorId = 0x10DE }
                     $gpuName = $parts[0].Trim()
                     $vramGb = [math]::Round(([double]($parts[1].Trim())) / 1024.0, 1)
                 }
@@ -1782,7 +2708,7 @@ function Get-GpuSummary {
         } catch {}
     }
 
-    if (-not $isNvidia) {
+    if (-not $isNvidia -or $vramGb -le 0) {
         try {
             $regPath = "HKLM:\SYSTEM\ControlSet001\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*"
             $adapters = @(Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue |
@@ -1793,29 +2719,36 @@ function Get-GpuSummary {
                 $b
             } -Descending | Select-Object -First 1
             if ($best) {
-                $gpuName = $best.DriverDesc.Trim()
-                if ($gpuName -match 'NVIDIA') { $isNvidia = $true }
+                if ($gpuName -eq "Detecting GPU...") { $gpuName = $best.DriverDesc.Trim() }
+                if ($best.MatchingDeviceId) { $pnpId = [string]$best.MatchingDeviceId }
                 $bytes = Convert-RegVramToBytes $best.'HardwareInformation.qwMemorySize'
                 if ($bytes -le 0) { $bytes = Convert-RegVramToBytes $best.'HardwareInformation.MemorySize' }
-                if ($bytes -gt 0) {
+                if ($vramGb -le 0 -and $bytes -gt 0) {
                     $vramGb = [math]::Round(($bytes / 1GB), 1)
                 }
             }
         } catch {}
     }
 
-    if ($vramGb -le 0) {
+    if ($vramGb -le 0 -or $vendorId -eq 0) {
         try {
             $wmiGpus = @(Get-CimInstance -ClassName Win32_VideoController -ErrorAction SilentlyContinue |
                 Where-Object { $_.Name -and $_.Name -notmatch 'Microsoft Basic|Parsec|Virtual' })
             $bestWmi = $wmiGpus | Sort-Object { Convert-RegVramToBytes $_.AdapterRAM } -Descending | Select-Object -First 1
             if ($bestWmi) {
                 if ($gpuName -eq "Detecting GPU...") { $gpuName = $bestWmi.Name.Trim() }
-                if ($gpuName -match 'NVIDIA') { $isNvidia = $true }
+                if (-not $pnpId -and $bestWmi.PNPDeviceID) { $pnpId = [string]$bestWmi.PNPDeviceID }
                 $wBytes = Convert-RegVramToBytes $bestWmi.AdapterRAM
-                if ($wBytes -gt 0) { $vramGb = [math]::Round(($wBytes / 1GB), 1) }
+                if ($vramGb -le 0 -and $wBytes -gt 0) { $vramGb = [math]::Round(($wBytes / 1GB), 1) }
             }
         } catch {}
+    }
+
+    # Classify NVIDIA via PCI VEN_10DE/DEV_xxxx fallback + Workstation RTX A / Ada / PRO Blackwell rules
+    $nvClass = Get-NvidiaGpuClassification -Name $gpuName -VendorId $vendorId -DeviceId $deviceId -PnpDeviceId $pnpId
+    if ($nvClass.IsNvidia) { $isNvidia = $true }
+    if ($nvClass.DetectedByPciFallback -and $nvClass.DisplayTag) {
+        $gpuName = "$gpuName [$($nvClass.DisplayTag)]"
     }
 
     if ($MockVramGb -gt 0) {
@@ -1859,6 +2792,13 @@ function Get-GpuSummary {
         IsNvidia        = $isNvidia
         Name            = $gpuName
         VramGb          = $vramGb
+        VendorId        = $nvClass.VendorId
+        DeviceId        = $nvClass.DeviceId
+        RtxSeries       = $nvClass.Series
+        Arch            = $nvClass.Arch
+        IsWorkstation   = $nvClass.IsWorkstation
+        IsUma           = $isUma
+        D3D12Adapters   = $d3dAdapters
         RecHeapMb       = $recHeapMb
         HeapOk          = $heapOk
         HeapLabel       = $heapLabel
@@ -1938,6 +2878,8 @@ function Get-FriendlyPresetName([string]$PresetId) {
         "seriess"     { return "Standard Series S" }
         "seriesx"     { return "Standard Series X" }
         "maxsettings" { return "Max Settings (1440p->4K)" }
+        "ps5pro"      { return "PS5 Pro Look (50-Option)" }
+        "uma"         { return "UMA Auto Mode (APU/iGPU)" }
         "ingame"      { return "In-Game Menu Selections" }
         default       { return $PresetId }
     }
@@ -2050,6 +2992,23 @@ function Get-PresetVramEstimate {
             $texDetail = "full"
             $isMaxPreset = $true
         }
+        "ps5pro" {
+            $console = "series-x"
+            $resStr = if ($GpuVramGb -gt 0 -and $GpuVramGb -lt 9.0) { "2560x1440" } else { "3840x2160" }
+            $upscaler = "dlss"
+            $scale = 0.6667
+            $rtMode = "default"
+            $texDetail = if ($GpuVramGb -gt 0 -and $GpuVramGb -lt 9.0) { "1" } else { "full" }
+        }
+        "uma" {
+            $console = "series-s"
+            $resStr = "1280x720"
+            $upscaler = "fsr"
+            $scale = 0.5
+            $rtMode = "reduced"
+            $texDetail = "1"
+            $compact6 = $true
+        }
         "ingame" {
             $console = if ($ig.ContainsKey("console") -and $ig["console"] -eq "series-s") { "series-s" } else { "series-x" }
             $defRes = if ($console -eq "series-s") { [string]$m.defaultResolution.'series-s' } else { [string]$m.defaultResolution.'series-x' }
@@ -2074,7 +3033,7 @@ function Get-PresetVramEstimate {
             if ($ig.ContainsKey("draw_scale") -and $ig["draw_scale"] -match '^(\d+)%?$') { $drawPct = [int]$Matches[1] }
             if ($ig.ContainsKey("crowd_density") -and $ig["crowd_density"] -match '^(\d+)%?$') { $crowdPct = [int]$Matches[1] }
             if ($ig.ContainsKey("traffic_density") -and $ig["traffic_density"] -match '^(\d+)%?$') { $trafficPct = [int]$Matches[1] }
-            foreach ($uKey in @("directional_shadow_quality", "global_illumination_quality", "reflection_quality", "volumetrics_quality")) {
+            foreach ($uKey in @("directional_shadow_quality", "global_illumination_quality", "reflection_quality", "volumetrics_quality", "ambient_lighting_quality", "particle_lighting_quality", "volumetrics_raymarch_quality")) {
                 if ($ig.ContainsKey($uKey)) {
                     $untestedDeltaMb += Get-ModelLookupNumber $m.untestedQualityDeltaMb $ig[$uKey] 0.0
                 }
@@ -2306,6 +3265,8 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
                 (Test-Path -LiteralPath (Join-Path $binDir "xess\libxell.dll") -PathType Leaf)
     $hasDitto = (Test-Path -LiteralPath (Join-Path $binDir "dittosr\amd_fidelityfx_dx12.dll") -PathType Leaf)
     $hasMfg   = (Test-Path -LiteralPath (Join-Path $binDir "mfg\MFGUnlocker.dll") -PathType Leaf)
+    $hasLatewarp = (Test-Path -LiteralPath (Join-Path $binDir "dlss\nvngx_latewarp.dll") -PathType Leaf)
+    $hasSdl3     = (Test-Path -LiteralPath (Join-Path $binDir "SDL3.dll") -PathType Leaf)
 
     $d3dStaleMsg = if ($d3dStale) {
         if ($null -ne $d3dMinor) { "STALE (1.$d3dMinor < 1.620)" } else { "STALE (< 1.620)" }
@@ -2402,6 +3363,32 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
             Stale        = $false
             StaleMessage = ""
             Required     = $false
+        },
+        [PSCustomObject]@{
+            Id           = "latewarp"
+            Name         = "NVIDIA Reflex 2 Frame Warp (nvngx_latewarp.dll 310.7)"
+            Files        = "bin\dlss\nvngx_latewarp.dll"
+            Source       = "skuza-oss/vodka-runtimes (Pinned SHA-256 + NVIDIA Signed)"
+            SizeHint     = "~0.9 MB"
+            GpuLock      = "NVIDIA RTX GPU ONLY (Optional)"
+            VendorLocked = (-not $IsNvidia)
+            Present      = $hasLatewarp
+            Stale        = $false
+            StaleMessage = ""
+            Required     = $false
+        },
+        [PSCustomObject]@{
+            Id           = "sdl3"
+            Name         = "SDL3 3.4.22 Gamepad Runtime (DualSense / DualShock 4)"
+            Files        = "bin\SDL3.dll"
+            Source       = "Official libsdl-org/SDL GitHub (Pinned SHA-256)"
+            SizeHint     = "~3.2 MB"
+            GpuLock      = "All Systems (Optional Controller Runtime)"
+            VendorLocked = $false
+            Present      = $hasSdl3
+            Stale        = $false
+            StaleMessage = ""
+            Required     = $false
         }
     )
 
@@ -2421,6 +3408,8 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
         HasXess         = $hasXess
         HasDitto        = $hasDitto
         HasMfg          = $hasMfg
+        HasLatewarp     = $hasLatewarp
+        HasSdl3         = $hasSdl3
         HasUpscaler     = $hasUpscaler
         MissingRequired = $missingReq
         MissingAny      = $missingAny
@@ -2606,14 +3595,15 @@ function Start-SelectedGame(
     [bool]$PerfOverlay,
     [bool]$SetHighPerfGpu,
     [string]$SelectedChannel = "release",
-    [switch]$PassThru
+    [switch]$PassThru,
+    [switch]$DisableMods
 ) {
     Save-GameDir $SelectedGameDir
     Save-Prefs $SelectedPreset $SelectedPipelineMode $PerfOverlay $SetHighPerfGpu
     $p = if ($script:prefs) { $script:prefs } else { Load-Prefs }
     $themeChoice = if ($p.PSObject.Properties['overlayTheme'] -and $p.overlayTheme) { [string]$p.overlayTheme } else { "buttercreme" }
     if ($NoLaunch) {
-        Write-Host "NO-LAUNCH DRY RUN: Channel=$SelectedChannel | Preset=$SelectedPreset | PipelineMode=$SelectedPipelineMode | GameDir=$SelectedGameDir | PerfOverlay=$PerfOverlay | HighPerfGpu=$SetHighPerfGpu | Theme=$themeChoice | Res=$($p.resolution) | KeptMips=$($p.keptMipsMb) | Draw=$($p.drawScale) | Crowd=$($p.crowdDensity) | Traffic=$($p.trafficDensity) | FOV=$($p.fov) | Ultimate=$($p.ultimateEdition)"
+        Write-Host "NO-LAUNCH DRY RUN: Channel=$SelectedChannel | Preset=$SelectedPreset | PipelineMode=$SelectedPipelineMode | GameDir=$SelectedGameDir | PerfOverlay=$PerfOverlay | HighPerfGpu=$SetHighPerfGpu | Theme=$themeChoice | Res=$($p.resolution) | KeptMips=$($p.keptMipsMb) | Draw=$($p.drawScale) | Crowd=$($p.crowdDensity) | Traffic=$($p.trafficDensity) | FOV=$($p.fov) | Ultimate=$($p.ultimateEdition) | DisableMods=$DisableMods"
         return $null
     }
     $argList = @(
@@ -2627,6 +3617,8 @@ function Start-SelectedGame(
         "-PerfOverlay", $(if ($PerfOverlay) { "1" } else { "0" })
     )
     if ($SetHighPerfGpu) { $argList += "-SetHighPerfGpu" }
+    if ($DisableMods) { $argList += "-DisableMods" }
+    if ($script:gpuInfo -and $script:gpuInfo.VramGb -gt 0 -and $script:gpuInfo.VramGb -lt 9.0) { $argList += "-LowVramGpu" }
     if ($SelectedPreset -eq "ingame") {
         $argList += "-NoLauncherSync"
     } else {
@@ -2647,6 +3639,9 @@ function Start-SelectedGame(
     if ($p.enableMfgUnlocker) { $argList += "-EnableMfgUnlocker" }
     if (-not [string]::IsNullOrWhiteSpace($p.savesDir) -and (Test-SafeDataDir $p.savesDir)) {
         $argList += @("-SavesDir", "`"$($p.savesDir)`"")
+    }
+    if ($p.PSObject.Properties['cacheDir'] -and -not [string]::IsNullOrWhiteSpace($p.cacheDir) -and (Test-SafeDataDir $p.cacheDir)) {
+        $argList += @("-CacheDir", "`"$($p.cacheDir)`"")
     }
 
     if ($PassThru) {
@@ -2739,6 +3734,8 @@ if ($Text) {
         Write-Host "    [4] Standard Series X         (Series X | Standard console defaults)"
         Write-Host "    [5] Max Settings (1440p->4K)  (Series X | 1440p upscaled to 4K | Full RT & Ultra)"
         Write-Host "    [6] Use In-Game Menu          (Unlocked F10 | Remembers all F10 choices & reboots)"
+        Write-Host "    [7] PS5 Pro Look (50-Option)  (Series X | Curated 50-option 4K Quality profile)"
+        Write-Host "    [8] UMA Auto Mode (APU/iGPU)  (Series S | Unified-memory handheld/APU profile)"
         Write-Host ""
         Write-Host "    [S] View Full System Requirements & Performance Boosts Report"
         Write-Host "    [P] Toggle Pipelines (Pre-compile at boot [Recommended] / Fast Mode)"
@@ -2805,6 +3802,8 @@ if ($Text) {
             "4" { "seriesx" }
             "5" { "maxsettings" }
             "6" { "ingame" }
+            "7" { "ps5pro" }
+            "8" { "uma" }
             default { "" }
         }
         if ($chosenPreset) {
@@ -3800,6 +4799,18 @@ $presetDefs = @(
         Desc  = "Renders internally at 2560x1440 and upscales to 4K (3840x2160) via DLSS/FSR Quality with Full Ray Tracing & Ultra Everything."
     },
     [PSCustomObject]@{
+        Id    = "ps5pro"
+        Title = "PS5 Pro Look (50-Option Profile)"
+        Tag   = "SERIES X  |  CURATED 50-OPTION QUALITY  |  4K/1440p QUALITY"
+        Desc  = "Curated 50-option PS5 Pro profile (4K Quality on 10+ GB GPUs, auto 1440p + Tex Drop 1 on 8 GB GPUs) with unlocked F10 scale."
+    },
+    [PSCustomObject]@{
+        Id    = "uma"
+        Title = "UMA Auto Mode (APU / Handheld)"
+        Tag   = "SERIES S  |  720p PERFORMANCE  |  REDUCED RT + RT MIN-MEM"
+        Desc  = "Built for Unified Memory APUs & handhelds (Strix Halo, ROG Ally, Legion Go). Enables UMA path, Reduced RT & Texture Drop 1."
+    },
+    [PSCustomObject]@{
         Id    = "ingame"
         Title = "Use In-Game Menu Selections"
         Tag   = "UNLOCKED F10 MENU  |  EDIT PRE-BOOT IN TAB 3 OR IN-GAME F10"
@@ -3812,8 +4823,23 @@ $pnlPresets.Location = New-Object System.Drawing.Point(0, 24)
 $pnlPresets.Size = New-Object System.Drawing.Size(1000, 270)
 $pnlPresets.BackColor = $colBg
 $pnlPresets.BorderStyle = [System.Windows.Forms.BorderStyle]::None
+$pnlPresets.AutoScroll = $true
+$pnlPresets.HorizontalScroll.Enabled = $false
+$pnlPresets.HorizontalScroll.Visible = $false
+$pnlPresets.AutoScrollMargin = New-Object System.Drawing.Size(0, 6)
 Set-DoubleBuffered $pnlPresets
 $tabPlay.Controls.Add($pnlPresets)
+
+$onPresetsWheel = {
+    param($s, $e)
+    try {
+        $step = -([int]($e.Delta / 120) * 46)
+        $maxV = [Math]::Max(0, $pnlPresets.VerticalScroll.Maximum - $pnlPresets.VerticalScroll.LargeChange + 1)
+        $nextV = [Math]::Max(0, [Math]::Min($maxV, $pnlPresets.VerticalScroll.Value + $step))
+        $pnlPresets.AutoScrollPosition = New-Object System.Drawing.Point(0, $nextV)
+    } catch {}
+}
+$pnlPresets.Add_MouseWheel($onPresetsWheel)
 
 $script:selectedPreset = $prefs.preset
 $script:selectedPipelineMode = if (-not [string]::IsNullOrWhiteSpace($PipelineMode)) { $PipelineMode } else { $prefs.pipelineMode }
@@ -3823,17 +4849,18 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $pDef = $presetDefs[$pi]
     $colIdx = $pi % 2
     $rowIdx = [int][Math]::Floor($pi / 2)
-    $cx = if ($colIdx -eq 0) { 0 } else { 508 }
+    $cx = if ($colIdx -eq 0) { 0 } else { 492 }
     $cy = $rowIdx * 91
 
     $card = New-Object System.Windows.Forms.Panel
     $card.Location = New-Object System.Drawing.Point($cx, $cy)
-    $card.Size = New-Object System.Drawing.Size(492, 86)
+    $card.Size = New-Object System.Drawing.Size(482, 86)
     $card.BackColor = $colCard
     $card.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $card.Cursor = [System.Windows.Forms.Cursors]::Hand
     $card.Tag = $pDef.Id
     Set-DoubleBuffered $card
+    $card.Add_MouseWheel($onPresetsWheel)
 
     $rb = New-Object System.Windows.Forms.RadioButton
     $rb.Location = New-Object System.Drawing.Point(12, 9)
@@ -3841,17 +4868,20 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $rb.Text = ""
     $rb.TabStop = $true
     $rb.Tag = $pDef.Id
+    $rb.Add_MouseWheel($onPresetsWheel)
     $card.Controls.Add($rb)
 
     $tLbl = New-Object System.Windows.Forms.Label
     $tLbl.UseMnemonic = $false
+    $tLbl.AutoEllipsis = $true
     $tLbl.Text = $pDef.Title
     $tLbl.Font = $fontCardTit
     $tLbl.ForeColor = $colText
     $tLbl.Location = New-Object System.Drawing.Point(36, 5)
-    $tLbl.AutoSize = $true
+    $tLbl.Size = New-Object System.Drawing.Size(292, 20)
     $tLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $tLbl.Tag = $pDef.Id
+    $tLbl.Add_MouseWheel($onPresetsWheel)
     $card.Controls.Add($tLbl)
 
     $vramLbl = New-Object System.Windows.Forms.Label
@@ -3860,10 +4890,11 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $vramLbl.Font = $fontCardTag
     $vramLbl.ForeColor = $colMuted
     $vramLbl.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-    $vramLbl.Location = New-Object System.Drawing.Point(340, 7)
+    $vramLbl.Location = New-Object System.Drawing.Point(330, 7)
     $vramLbl.Size = New-Object System.Drawing.Size(142, 17)
     $vramLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $vramLbl.Tag = $pDef.Id
+    $vramLbl.Add_MouseWheel($onPresetsWheel)
     $card.Controls.Add($vramLbl)
 
     $tagLbl = New-Object System.Windows.Forms.Label
@@ -3873,9 +4904,10 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $tagLbl.Font = $fontCardTag
     $tagLbl.ForeColor = $colAccent
     $tagLbl.Location = New-Object System.Drawing.Point(36, 27)
-    $tagLbl.Size = New-Object System.Drawing.Size(446, 16)
+    $tagLbl.Size = New-Object System.Drawing.Size(436, 16)
     $tagLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $tagLbl.Tag = $pDef.Id
+    $tagLbl.Add_MouseWheel($onPresetsWheel)
     $card.Controls.Add($tagLbl)
 
     $dLbl = New-Object System.Windows.Forms.Label
@@ -3884,9 +4916,10 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $dLbl.Font = $fontSmall
     $dLbl.ForeColor = $colMuted
     $dLbl.Location = New-Object System.Drawing.Point(36, 45)
-    $dLbl.Size = New-Object System.Drawing.Size(446, 36)
+    $dLbl.Size = New-Object System.Drawing.Size(436, 36)
     $dLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $dLbl.Tag = $pDef.Id
+    $dLbl.Add_MouseWheel($onPresetsWheel)
     $card.Controls.Add($dLbl)
 
     $pnlPresets.Controls.Add($card)
@@ -4186,10 +5219,13 @@ $inGameSections = @(
             @{ Store = "picture";  Key = "distant_rt_shadows";          Label = "Distant RT Shdw";  Default = "default"; Opts = @("default", "off", "on") },
             @{ Store = "picture";  Key = "texture_detail";              Label = "Texture Detail";   Default = "default"; Opts = @("default", "full", "1 level down", "2 levels down") },
             @{ Store = "picture";  Key = "texture_cache";               Label = "Texture Cache";    Default = "default"; Opts = @("default", "256mb", "512mb", "1gb", "2gb", "4gb", "no cap") },
-            @{ Store = "untested"; Key = "directional_shadow_quality";  Label = "Shadows Quality";  Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
-            @{ Store = "untested"; Key = "global_illumination_quality"; Label = "Global Illum.";    Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
-            @{ Store = "untested"; Key = "reflection_quality";          Label = "Refl. Quality";    Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
-            @{ Store = "untested"; Key = "volumetrics_quality";         Label = "Volumetrics";      Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") }
+            @{ Store = "untested"; Key = "directional_shadow_quality";   Label = "Shadows Quality";  Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
+            @{ Store = "untested"; Key = "global_illumination_quality";  Label = "Global Illum.";    Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
+            @{ Store = "untested"; Key = "reflection_quality";           Label = "Refl. Quality";    Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
+            @{ Store = "untested"; Key = "volumetrics_quality";          Label = "Volumetrics";      Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
+            @{ Store = "untested"; Key = "ambient_lighting_quality";     Label = "Ambient Lighting"; Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
+            @{ Store = "untested"; Key = "particle_lighting_quality";    Label = "Particle Light";   Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
+            @{ Store = "untested"; Key = "volumetrics_raymarch_quality"; Label = "Vol. Raymarch";    Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") }
         )
     },
     [PSCustomObject]@{
@@ -4491,8 +5527,8 @@ $pnlAdvOv.Controls.Add($lblAdvSaved)
 
 # Right Column Card B: Entitlements & Behavior
 $pnlAdvBeh = New-Object System.Windows.Forms.Panel
-$pnlAdvBeh.Location = New-Object System.Drawing.Point(570, 236)
-$pnlAdvBeh.Size = New-Object System.Drawing.Size(430, 128)
+$pnlAdvBeh.Location = New-Object System.Drawing.Point(570, 232)
+$pnlAdvBeh.Size = New-Object System.Drawing.Size(430, 112)
 $pnlAdvBeh.BackColor = $colCard
 $pnlAdvBeh.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 Set-DoubleBuffered $pnlAdvBeh
@@ -4503,7 +5539,7 @@ $lblAdvBehHdr.UseMnemonic = $false
 $lblAdvBehHdr.Text = "ENTITLEMENTS & LAUNCHER BEHAVIOR"
 $lblAdvBehHdr.Font = $fontSecTitle
 $lblAdvBehHdr.ForeColor = $colAccent
-$lblAdvBehHdr.Location = New-Object System.Drawing.Point(14, 8)
+$lblAdvBehHdr.Location = New-Object System.Drawing.Point(14, 6)
 $lblAdvBehHdr.AutoSize = $true
 $pnlAdvBeh.Controls.Add($lblAdvBehHdr)
 
@@ -4511,7 +5547,7 @@ $chkAdvUltimate = New-Object System.Windows.Forms.CheckBox
 $chkAdvUltimate.UseMnemonic = $false
 $chkAdvUltimate.Text = "Ultimate Edition Entitlement (LARP_OWNED)"
 $chkAdvUltimate.Font = $fontSmall; $chkAdvUltimate.ForeColor = $colText
-$chkAdvUltimate.Location = New-Object System.Drawing.Point(14, 30); $chkAdvUltimate.AutoSize = $true
+$chkAdvUltimate.Location = New-Object System.Drawing.Point(14, 25); $chkAdvUltimate.AutoSize = $true
 $chkAdvUltimate.Checked = [bool]$prefs.ultimateEdition
 $pnlAdvBeh.Controls.Add($chkAdvUltimate)
 
@@ -4519,7 +5555,7 @@ $chkAdvMfg = New-Object System.Windows.Forms.CheckBox
 $chkAdvMfg.UseMnemonic = $false
 $chkAdvMfg.Text = "Enable opt-in MFG-Unlocker (bin\mfg\MFGUnlocker.dll)"
 $chkAdvMfg.Font = $fontSmall; $chkAdvMfg.ForeColor = $colText
-$chkAdvMfg.Location = New-Object System.Drawing.Point(14, 53); $chkAdvMfg.AutoSize = $true
+$chkAdvMfg.Location = New-Object System.Drawing.Point(14, 46); $chkAdvMfg.AutoSize = $true
 $chkAdvMfg.Checked = [bool]$prefs.enableMfgUnlocker
 $pnlAdvBeh.Controls.Add($chkAdvMfg)
 
@@ -4527,7 +5563,7 @@ $chkAdvAutoMin = New-Object System.Windows.Forms.CheckBox
 $chkAdvAutoMin.UseMnemonic = $false
 $chkAdvAutoMin.Text = "Auto-minimize launcher while game runs"
 $chkAdvAutoMin.Font = $fontSmall; $chkAdvAutoMin.ForeColor = $colText
-$chkAdvAutoMin.Location = New-Object System.Drawing.Point(14, 76); $chkAdvAutoMin.AutoSize = $true
+$chkAdvAutoMin.Location = New-Object System.Drawing.Point(14, 67); $chkAdvAutoMin.AutoSize = $true
 $chkAdvAutoMin.Checked = [bool]$prefs.autoMinimize
 $pnlAdvBeh.Controls.Add($chkAdvAutoMin)
 
@@ -4535,14 +5571,14 @@ $chkAdvBypassSetup = New-Object System.Windows.Forms.CheckBox
 $chkAdvBypassSetup.UseMnemonic = $false
 $chkAdvBypassSetup.Text = "Always open to Play & Settings (skip Setup tab)"
 $chkAdvBypassSetup.Font = $fontSmall; $chkAdvBypassSetup.ForeColor = $colText
-$chkAdvBypassSetup.Location = New-Object System.Drawing.Point(14, 99); $chkAdvBypassSetup.AutoSize = $true
+$chkAdvBypassSetup.Location = New-Object System.Drawing.Point(14, 88); $chkAdvBypassSetup.AutoSize = $true
 $chkAdvBypassSetup.Checked = [bool]$prefs.bypassSetupTab
 $pnlAdvBeh.Controls.Add($chkAdvBypassSetup)
 
-# Right Column Card C: Power Tools & Config Files
+# Right Column Card C: Power Tools, Controls, HDR & Cache
 $pnlAdvTools = New-Object System.Windows.Forms.Panel
-$pnlAdvTools.Location = New-Object System.Drawing.Point(570, 372)
-$pnlAdvTools.Size = New-Object System.Drawing.Size(430, 116)
+$pnlAdvTools.Location = New-Object System.Drawing.Point(570, 350)
+$pnlAdvTools.Size = New-Object System.Drawing.Size(430, 140)
 $pnlAdvTools.BackColor = $colCard
 $pnlAdvTools.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 Set-DoubleBuffered $pnlAdvTools
@@ -4550,37 +5586,73 @@ $tabAdv.Controls.Add($pnlAdvTools)
 
 $lblAdvToolsHdr = New-Object System.Windows.Forms.Label
 $lblAdvToolsHdr.UseMnemonic = $false
-$lblAdvToolsHdr.Text = "POWER TOOLS & CONFIG FILES"
+$lblAdvToolsHdr.Text = "POWER TOOLS, CONTROLS, HDR & CACHE"
 $lblAdvToolsHdr.Font = $fontSecTitle
 $lblAdvToolsHdr.ForeColor = $colAccent
-$lblAdvToolsHdr.Location = New-Object System.Drawing.Point(14, 8)
+$lblAdvToolsHdr.Location = New-Object System.Drawing.Point(12, 6)
 $lblAdvToolsHdr.AutoSize = $true
 $pnlAdvTools.Controls.Add($lblAdvToolsHdr)
 
-$btnAdvEditEnv = New-Object System.Windows.Forms.Button
-$btnAdvEditEnv.Text = "Edit user.env"
-$btnAdvEditEnv.Font = $fontSmall
-$btnAdvEditEnv.Location = New-Object System.Drawing.Point(14, 34); $btnAdvEditEnv.Size = New-Object System.Drawing.Size(196, 32)
-$btnAdvEditEnv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnAdvEditEnv.FlatAppearance.BorderColor = $colBorder
-$btnAdvEditEnv.BackColor = $colBtnSec; $btnAdvEditEnv.ForeColor = $colText
-$btnAdvEditEnv.Cursor = [System.Windows.Forms.Cursors]::Hand
-$pnlAdvTools.Controls.Add($btnAdvEditEnv)
+$btnAdvControls = New-Object System.Windows.Forms.Button
+$btnAdvControls.UseMnemonic = $false
+$btnAdvControls.Text = "Controls Editor..."
+$btnAdvControls.Font = $fontSmall
+$btnAdvControls.Location = New-Object System.Drawing.Point(12, 27); $btnAdvControls.Size = New-Object System.Drawing.Size(132, 26)
+$btnAdvControls.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnAdvControls.FlatAppearance.BorderColor = $colAccent
+$btnAdvControls.BackColor = $colBtnBlue; $btnAdvControls.ForeColor = $colText
+$btnAdvControls.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlAdvTools.Controls.Add($btnAdvControls)
 
-$btnAdvOpenIni = New-Object System.Windows.Forms.Button
-$btnAdvOpenIni.Text = "Open settings.ini"
-$btnAdvOpenIni.Font = $fontSmall
-$btnAdvOpenIni.Location = New-Object System.Drawing.Point(220, 34); $btnAdvOpenIni.Size = New-Object System.Drawing.Size(196, 32)
-$btnAdvOpenIni.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnAdvOpenIni.FlatAppearance.BorderColor = $colBorder
-$btnAdvOpenIni.BackColor = $colBtnSec; $btnAdvOpenIni.ForeColor = $colText
-$btnAdvOpenIni.Cursor = [System.Windows.Forms.Cursors]::Hand
-$pnlAdvTools.Controls.Add($btnAdvOpenIni)
+$btnAdvHdr = New-Object System.Windows.Forms.Button
+$btnAdvHdr.UseMnemonic = $false
+$btnAdvHdr.Text = "HDR Calibrator..."
+$btnAdvHdr.Font = $fontSmall
+$btnAdvHdr.Location = New-Object System.Drawing.Point(150, 27); $btnAdvHdr.Size = New-Object System.Drawing.Size(132, 26)
+$btnAdvHdr.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnAdvHdr.FlatAppearance.BorderColor = $colAccent2
+$btnAdvHdr.BackColor = $colBtnBlue; $btnAdvHdr.ForeColor = $colText
+$btnAdvHdr.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlAdvTools.Controls.Add($btnAdvHdr)
+
+$btnAdvCarry = New-Object System.Windows.Forms.Button
+$btnAdvCarry.UseMnemonic = $false
+$btnAdvCarry.Text = "Import Saves..."
+$btnAdvCarry.Font = $fontSmall
+$btnAdvCarry.Location = New-Object System.Drawing.Point(288, 27); $btnAdvCarry.Size = New-Object System.Drawing.Size(130, 26)
+$btnAdvCarry.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnAdvCarry.FlatAppearance.BorderColor = $colAccent
+$btnAdvCarry.BackColor = $colBtnBlue; $btnAdvCarry.ForeColor = $colText
+$btnAdvCarry.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlAdvTools.Controls.Add($btnAdvCarry)
+
+$btnAdvCachePick = New-Object System.Windows.Forms.Button
+$btnAdvCachePick.UseMnemonic = $false
+$btnAdvCachePick.Text = "Cache Folder..."
+$btnAdvCachePick.Font = $fontSmall
+$btnAdvCachePick.Location = New-Object System.Drawing.Point(12, 59); $btnAdvCachePick.Size = New-Object System.Drawing.Size(132, 26)
+$btnAdvCachePick.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnAdvCachePick.FlatAppearance.BorderColor = $colBorder
+$btnAdvCachePick.BackColor = $colBtnSec; $btnAdvCachePick.ForeColor = $colText
+$btnAdvCachePick.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlAdvTools.Controls.Add($btnAdvCachePick)
+
+$btnAdvClearCache = New-Object System.Windows.Forms.Button
+$btnAdvClearCache.UseMnemonic = $false
+$btnAdvClearCache.Text = "Clear Shaders"
+$btnAdvClearCache.Font = $fontSmall
+$btnAdvClearCache.Location = New-Object System.Drawing.Point(150, 59); $btnAdvClearCache.Size = New-Object System.Drawing.Size(132, 26)
+$btnAdvClearCache.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnAdvClearCache.FlatAppearance.BorderColor = $colAccent2
+$btnAdvClearCache.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40); $btnAdvClearCache.ForeColor = $colText
+$btnAdvClearCache.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlAdvTools.Controls.Add($btnAdvClearCache)
 
 $btnAdvNvDx = New-Object System.Windows.Forms.Button
-$btnAdvNvDx.Text = "NVIDIA Heap + DXCache"
+$btnAdvNvDx.UseMnemonic = $false
+$btnAdvNvDx.Text = "NVIDIA Heap + DX"
 $btnAdvNvDx.Font = $fontSmall
-$btnAdvNvDx.Location = New-Object System.Drawing.Point(14, 74); $btnAdvNvDx.Size = New-Object System.Drawing.Size(196, 32)
+$btnAdvNvDx.Location = New-Object System.Drawing.Point(288, 59); $btnAdvNvDx.Size = New-Object System.Drawing.Size(130, 26)
 $btnAdvNvDx.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvNvDx.FlatAppearance.BorderColor = $colBorder
 $btnAdvNvDx.BackColor = $colBtnSec; $btnAdvNvDx.ForeColor = $colText
@@ -4588,15 +5660,36 @@ $btnAdvNvDx.Enabled = $script:gpuInfo.IsNvidia
 $btnAdvNvDx.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlAdvTools.Controls.Add($btnAdvNvDx)
 
-$btnAdvCarry = New-Object System.Windows.Forms.Button
-$btnAdvCarry.Text = "Import Saves / Carry Over..."
-$btnAdvCarry.Font = $fontSmall
-$btnAdvCarry.Location = New-Object System.Drawing.Point(220, 74); $btnAdvCarry.Size = New-Object System.Drawing.Size(196, 32)
-$btnAdvCarry.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnAdvCarry.FlatAppearance.BorderColor = $colAccent
-$btnAdvCarry.BackColor = $colBtnBlue; $btnAdvCarry.ForeColor = $colText
-$btnAdvCarry.Cursor = [System.Windows.Forms.Cursors]::Hand
-$pnlAdvTools.Controls.Add($btnAdvCarry)
+$btnAdvEditEnv = New-Object System.Windows.Forms.Button
+$btnAdvEditEnv.UseMnemonic = $false
+$btnAdvEditEnv.Text = "Edit user.env"
+$btnAdvEditEnv.Font = $fontSmall
+$btnAdvEditEnv.Location = New-Object System.Drawing.Point(12, 91); $btnAdvEditEnv.Size = New-Object System.Drawing.Size(199, 24)
+$btnAdvEditEnv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnAdvEditEnv.FlatAppearance.BorderColor = $colBorder
+$btnAdvEditEnv.BackColor = $colBtnSec; $btnAdvEditEnv.ForeColor = $colText
+$btnAdvEditEnv.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlAdvTools.Controls.Add($btnAdvEditEnv)
+
+$btnAdvOpenIni = New-Object System.Windows.Forms.Button
+$btnAdvOpenIni.UseMnemonic = $false
+$btnAdvOpenIni.Text = "Open settings.ini"
+$btnAdvOpenIni.Font = $fontSmall
+$btnAdvOpenIni.Location = New-Object System.Drawing.Point(219, 91); $btnAdvOpenIni.Size = New-Object System.Drawing.Size(199, 24)
+$btnAdvOpenIni.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnAdvOpenIni.FlatAppearance.BorderColor = $colBorder
+$btnAdvOpenIni.BackColor = $colBtnSec; $btnAdvOpenIni.ForeColor = $colText
+$btnAdvOpenIni.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlAdvTools.Controls.Add($btnAdvOpenIni)
+
+$lblAdvCacheInfo = New-Object System.Windows.Forms.Label
+$lblAdvCacheInfo.UseMnemonic = $false
+$lblAdvCacheInfo.AutoEllipsis = $true
+$lblAdvCacheInfo.Text = if ($prefs.PSObject.Properties['cacheDir'] -and -not [string]::IsNullOrWhiteSpace($prefs.cacheDir)) { "Cache: $($prefs.cacheDir)" } else { "Cache: .\cache\ (default)" }
+$lblAdvCacheInfo.Font = $fontSmall
+$lblAdvCacheInfo.ForeColor = $colMuted
+$lblAdvCacheInfo.Location = New-Object System.Drawing.Point(12, 119); $lblAdvCacheInfo.Size = New-Object System.Drawing.Size(406, 17)
+$pnlAdvTools.Controls.Add($lblAdvCacheInfo)
 
 # ==============================================================================
 # Persistent Live VRAM Budget Meter (visible across all tabs right above Launch)
@@ -4643,18 +5736,34 @@ $pnlVramBar.Controls.Add($lblVramStatus)
 
 $picVramMeter = New-Object System.Windows.Forms.Panel
 $picVramMeter.Location = New-Object System.Drawing.Point(12, 27)
-$picVramMeter.Size = New-Object System.Drawing.Size(814, 19)
+$picVramMeter.Size = New-Object System.Drawing.Size(690, 19)
 $picVramMeter.BackColor = $colBtnSec
 $picVramMeter.Cursor = [System.Windows.Forms.Cursors]::Hand
 Set-DoubleBuffered $picVramMeter
 $pnlVramBar.Controls.Add($picVramMeter)
 
+$script:vramTrimUndoState = $null
+
+$btnVramTrim = New-Object System.Windows.Forms.Button
+$btnVramTrim.UseMnemonic = $false
+$btnVramTrim.Text = "Trim to Fit"
+$btnVramTrim.Font = $fontSmall
+$btnVramTrim.Location = New-Object System.Drawing.Point(710, 24)
+$btnVramTrim.Size = New-Object System.Drawing.Size(128, 24)
+$btnVramTrim.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnVramTrim.FlatAppearance.BorderSize = 0
+$btnVramTrim.BackColor = $colLaunch
+$btnVramTrim.ForeColor = $colAccentFg
+$btnVramTrim.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnVramTrim.Visible = $false
+$pnlVramBar.Controls.Add($btnVramTrim)
+
 $btnVramAction = New-Object System.Windows.Forms.Button
 $btnVramAction.UseMnemonic = $false
 $btnVramAction.Text = "VRAM Breakdown..."
 $btnVramAction.Font = $fontSmall
-$btnVramAction.Location = New-Object System.Drawing.Point(834, 24)
-$btnVramAction.Size = New-Object System.Drawing.Size(152, 24)
+$btnVramAction.Location = New-Object System.Drawing.Point(844, 24)
+$btnVramAction.Size = New-Object System.Drawing.Size(142, 24)
 $btnVramAction.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnVramAction.FlatAppearance.BorderColor = $colBorder
 $btnVramAction.BackColor = $colBtnSec
@@ -4875,13 +5984,106 @@ function Select-LauncherTab([ValidateSet("setup", "play", "advanced")][string]$T
 
 $script:suppressVramEvents = $false
 
+function Invoke-VramTrimToFit {
+    $est = $script:lastVramEst
+    $gpuGb = if ($script:gpuInfo) { [double]$script:gpuInfo.VramGb } else { 0.0 }
+    if ($gpuGb -le 0) { return $false }
+
+    # Snapshot current settings for 1-click Undo (`01-vodka 164d9fa`)
+    $curIg = Get-LiveInGameSelectionMap
+    $igSnap = @{}
+    foreach ($k in @("frame_generation", "upscaler_mode", "texture_detail", "ray_tracing", "resolution", "graphics")) {
+        $igSnap[$k] = if ($curIg.ContainsKey($k)) { [string]$curIg[$k] } else { "default" }
+    }
+    $script:vramTrimUndoState = [PSCustomObject]@{
+        Preset            = $script:selectedPreset
+        Resolution        = [string]$script:prefs.resolution
+        KeptMipsMb        = [string]$script:prefs.keptMipsMb
+        DrawScale         = [int]$script:prefs.drawScale
+        CrowdDensity      = [int]$script:prefs.crowdDensity
+        TrafficDensity    = [int]$script:prefs.trafficDensity
+        EnableMfgUnlocker = [bool]$script:prefs.enableMfgUnlocker
+        Compact6Gb        = if ($script:prefs.PSObject.Properties['compact6Gb']) { [bool]$script:prefs.compact6Gb } else { $false }
+        InGamePicture     = $igSnap
+    }
+
+    if ($script:selectedPreset -eq "ingame") {
+        $picWork = @{}
+        foreach ($k in $igSnap.Keys) { $picWork[$k] = $igSnap[$k] }
+        $stepChanges = @(
+            @{ Key = "frame_generation"; Val = "off" },
+            @{ Key = "graphics";         Val = "default" },
+            @{ Key = "upscaler_mode";    Val = "balanced" },
+            @{ Key = "texture_detail";   Val = "1 level down" },
+            @{ Key = "ray_tracing";      Val = "reduced" },
+            @{ Key = "upscaler_mode";    Val = "performance" },
+            @{ Key = "texture_detail";   Val = "2 levels down" },
+            @{ Key = "resolution";       Val = "1920x1080" },
+            @{ Key = "ray_tracing";      Val = "off" }
+        )
+        $simIg = @{}
+        foreach ($k in $curIg.Keys) { $simIg[$k] = $curIg[$k] }
+        foreach ($st in $stepChanges) {
+            $checkNow = Get-PresetVramEstimate -PresetId "ingame" -GpuVramGb $gpuGb -InGameMap $simIg -SkipRecLookup
+            if ($checkNow.Severity -ne "over") { break }
+            $simIg[$st.Key] = $st.Val
+            $picWork[$st.Key] = $st.Val
+        }
+        try {
+            Save-SettingsIniSections -PictureUpdates $picWork -UntestedUpdates @{}
+            Reload-InGameSettingsControls
+        } catch {}
+    } else {
+        $script:prefs.enableMfgUnlocker = $false
+        $script:prefs.resolution = "default"
+        $script:prefs.keptMipsMb = "auto"
+        $script:prefs.drawScale = 100
+        $script:prefs.crowdDensity = 100
+        $script:prefs.trafficDensity = 100
+        Sync-AdvOverridesFromPrefs
+        $checkPreset = Get-PresetVramEstimate -PresetId $script:selectedPreset -GpuVramGb $gpuGb
+        if ($checkPreset.Severity -eq "over") {
+            $nextPreset = if ($checkPreset.RecommendedPreset) { $checkPreset.RecommendedPreset } else { "maxfps" }
+            if ($gpuGb -le 6.5) { $script:prefs.compact6Gb = $true }
+            Update-PresetCards $nextPreset
+        }
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    }
+    Update-VramBudgetUi
+    return $true
+}
+
+function Invoke-VramUndoTrim {
+    $snap = $script:vramTrimUndoState
+    if (-not $snap) { return $false }
+    $script:vramTrimUndoState = $null
+    $script:prefs.resolution = $snap.Resolution
+    $script:prefs.keptMipsMb = $snap.KeptMipsMb
+    $script:prefs.drawScale = $snap.DrawScale
+    $script:prefs.crowdDensity = $snap.CrowdDensity
+    $script:prefs.trafficDensity = $snap.TrafficDensity
+    $script:prefs.enableMfgUnlocker = $snap.EnableMfgUnlocker
+    if ($script:prefs.PSObject.Properties['compact6Gb']) { $script:prefs.compact6Gb = $snap.Compact6Gb }
+    if ($snap.Preset -eq "ingame" -and $snap.InGamePicture) {
+        try {
+            Save-SettingsIniSections -PictureUpdates $snap.InGamePicture -UntestedUpdates @{}
+            Reload-InGameSettingsControls
+        } catch {}
+    }
+    Sync-AdvOverridesFromPrefs
+    Update-PresetCards $snap.Preset
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    Update-VramBudgetUi
+    return $true
+}
+
 function Update-VramBudgetUi {
     if (-not $pnlVramBar) { return }
     $gpuGb = if ($script:gpuInfo) { [double]$script:gpuInfo.VramGb } else { 0.0 }
     $ov = Get-LivePresetOverridesObj
     $ig = Get-LiveInGameSelectionMap
 
-    # Update all 6 preset card VRAM pills at once so the user can compare every preset at a glance
+    # Update all preset card VRAM pills at once so the user can compare every preset at a glance
     if ($script:cardMap) {
         foreach ($pidKey in $script:cardMap.Keys) {
             $cEntry = $script:cardMap[$pidKey]
@@ -4909,12 +6111,12 @@ function Update-VramBudgetUi {
 
     $lblVramMeta.Text = $est.SummaryLine
     $lblVramStatus.Text = $est.StatusLine
+    $btnVramAction.Text = "VRAM Breakdown..."
     switch ($est.Severity) {
         "ok" {
             $pnlVramBar.BackColor = $colCard
             $lblVramTitle.ForeColor = $colAccent
             $lblVramStatus.ForeColor = $colOkFg
-            $btnVramAction.Text = "VRAM Breakdown..."
             $btnVramAction.BackColor = $colBtnSec
             $btnVramAction.ForeColor = $colText
             $btnVramAction.FlatAppearance.BorderColor = $colBorder
@@ -4923,7 +6125,6 @@ function Update-VramBudgetUi {
             $pnlVramBar.BackColor = $colWarnCard
             $lblVramTitle.ForeColor = $colWarnFg
             $lblVramStatus.ForeColor = $colWarnFg
-            $btnVramAction.Text = "VRAM Breakdown..."
             $btnVramAction.BackColor = $colWarnBg
             $btnVramAction.ForeColor = $colWarnFg
             $btnVramAction.FlatAppearance.BorderColor = $colWarnFg
@@ -4932,7 +6133,6 @@ function Update-VramBudgetUi {
             $pnlVramBar.BackColor = $colErrCard
             $lblVramTitle.ForeColor = $colErrFg
             $lblVramStatus.ForeColor = $colErrFg
-            $btnVramAction.Text = "Fit $gpuGb GB GPU ->"
             $btnVramAction.BackColor = $colBtnBlue
             $btnVramAction.ForeColor = $colAccent
             $btnVramAction.FlatAppearance.BorderColor = $colErrFg
@@ -4941,10 +6141,32 @@ function Update-VramBudgetUi {
             $pnlVramBar.BackColor = $colCard
             $lblVramTitle.ForeColor = $colAccent
             $lblVramStatus.ForeColor = $colMuted
-            $btnVramAction.Text = "VRAM Breakdown..."
             $btnVramAction.BackColor = $colBtnSec
             $btnVramAction.ForeColor = $colText
             $btnVramAction.FlatAppearance.BorderColor = $colBorder
+        }
+    }
+    if ($btnVramTrim) {
+        if ($null -ne $script:vramTrimUndoState) {
+            $btnVramTrim.Visible = $true
+            $btnVramTrim.Enabled = $true
+            $btnVramTrim.Text = "Undo Trim"
+            $btnVramTrim.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40)
+            $btnVramTrim.ForeColor = $colText
+            $btnVramTrim.FlatAppearance.BorderSize = 1
+            $btnVramTrim.FlatAppearance.BorderColor = $colAccent2
+            $picVramMeter.Size = New-Object System.Drawing.Size(690, 19)
+        } elseif ($est.Severity -eq "over" -and $est.GpuVramGb -gt 0) {
+            $btnVramTrim.Visible = $true
+            $btnVramTrim.Enabled = $true
+            $btnVramTrim.Text = "Trim to Fit"
+            $btnVramTrim.BackColor = $colLaunch
+            $btnVramTrim.ForeColor = $colAccentFg
+            $btnVramTrim.FlatAppearance.BorderSize = 0
+            $picVramMeter.Size = New-Object System.Drawing.Size(690, 19)
+        } else {
+            $btnVramTrim.Visible = $false
+            $picVramMeter.Size = New-Object System.Drawing.Size(824, 19)
         }
     }
     $lblVramTitle.BackColor = $pnlVramBar.BackColor
@@ -5164,15 +6386,7 @@ function Update-SetupReadinessState {
         $btnLaunchDiag.Visible = ($null -ne $script:buildState -and $script:buildState.HasDiag)
     }
 
-    $presetFriendly = switch ($script:selectedPreset) {
-        "maxfps"      { "Max FPS" }
-        "balanced"    { "Balanced (1440p)" }
-        "seriess"     { "Standard Series S" }
-        "seriesx"     { "Standard Series X" }
-        "maxsettings" { "Max Settings (1440p->4K)" }
-        "ingame"      { "In-Game Menu Selections" }
-        default       { $script:selectedPreset }
-    }
+    $presetFriendly = Get-FriendlyPresetName $script:selectedPreset
     $pipeFriendly = if ($script:selectedPipelineMode -eq "fast") { "Fast Mode" } else { "Pre-compile" }
     $vWarnPrefix = ""
     if ($script:lastVramEst -and $script:lastVramEst.Severity -eq "over" -and $script:lastVramEst.GpuVramGb -gt 0) {
@@ -5217,10 +6431,16 @@ function Reload-InGameSettingsControls {
     try {
         $sMap = Get-SettingsIniMap
         $mMap = Get-MenuStyleIniMap
-        $lblIniStatus.Text = if ($sMap.Exists) {
-            "Loaded settings.ini" + $(if ($mMap.Exists) { " & menu_style.ini" } else { "" }) + " (changes apply before boot)"
+        if (-not [string]::IsNullOrWhiteSpace($sMap.ReadError)) {
+            $lblIniStatus.Text = "ERROR: $($sMap.ReadError)"
+            $lblIniStatus.ForeColor = $colErrFg
         } else {
-            "No settings.ini yet - defaults shown; click 'Save In-Game Settings' to create it."
+            $lblIniStatus.Text = if ($sMap.Exists) {
+                "Loaded settings.ini" + $(if ($mMap.Exists) { " & menu_style.ini" } else { "" }) + " (changes apply before boot)"
+            } else {
+                "No settings.ini yet - defaults shown; click 'Save In-Game Settings' to create it."
+            }
+            $lblIniStatus.ForeColor = $colMuted
         }
         foreach ($ctl in $script:inGameControls) {
             $rawVal = $null
@@ -5259,8 +6479,15 @@ function Save-InGameSettingsFromControls([switch]$SwitchToInGamePreset) {
         elseif ($ctl.Store -eq "untested") { $untUpd[$ctl.Key] = $val }
         else { $picUpd[$ctl.Key] = $val }
     }
-    Save-SettingsIniSections -PictureUpdates $picUpd -UntestedUpdates $untUpd
-    Save-MenuStyleIniValues -Updates $menuUpd
+    try {
+        Save-SettingsIniSections -PictureUpdates $picUpd -UntestedUpdates $untUpd
+        Save-MenuStyleIniValues -Updates $menuUpd
+    } catch {
+        $lblIniStatus.Text = "Save blocked: $($_.Exception.Message)"
+        $lblIniStatus.ForeColor = $colErrFg
+        [System.Windows.Forms.MessageBox]::Show($form, $_.Exception.Message, "settings.ini Safety Protection", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        return
+    }
     if ($SwitchToInGamePreset) {
         Update-PresetCards "ingame"
         Save-Prefs "ingame" $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
@@ -5475,7 +6702,75 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "") {
             "highperf" {
                 if (Set-HighPerfGpuBothExes) {
                     $changed = $true
-                    [System.Windows.Forms.MessageBox]::Show($sdlg, "Registered both bin\larp.exe and bin\larp-diag.exe as High Performance GPU in Windows Graphics Settings.", "High-Perf GPU Registered", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                    [System.Windows.Forms.MessageBox]::Show($sdlg, "Registered bin\larp.exe, bin\larp-diag.exe (and bin\larp-bench.exe if present) as High Performance GPU in Windows Graphics Settings.", "High-Perf GPU Registered", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                }
+            }
+            "optimus_fix" {
+                if (Set-HighPerfGpuBothExes) {
+                    $changed = $true
+                    $dgpuName = if ($script:gpuInfo -and $script:gpuInfo.Name) { $script:gpuInfo.Name } else { "your discrete GPU" }
+                    [System.Windows.Forms.MessageBox]::Show($sdlg, "Optimus / Multi-GPU Fix applied!`r`n`r`nPinned bin\larp.exe, bin\larp-diag.exe, and bin\larp-bench.exe to High-Performance GPU (GpuPreference=2;) so Windows selects $dgpuName instead of the integrated GPU.", "Optimus GPU Preference Applied", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                }
+            }
+            "hugepages" {
+                $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Grant SeLockMemoryPrivilege ('Lock pages in memory') to your Windows account so ButterCreme can use 2 MiB Huge Pages for lower TLB miss overhead?`r`n`r`nRequires a one-time Administrator UAC prompt and a Windows sign-out / sign-in to take effect.", "Enable 2 MiB Huge Pages", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                    if (Invoke-GrantLargePagesPrivilege) {
+                        $changed = $true
+                        [System.Windows.Forms.MessageBox]::Show($sdlg, "SeLockMemoryPrivilege granted! Please sign out of Windows and sign back in once for 2 MiB Huge Pages to activate.", "Huge Pages Granted", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                    } else {
+                        [System.Windows.Forms.MessageBox]::Show($sdlg, "Could not grant SeLockMemoryPrivilege (UAC cancelled or policy blocked).", "Huge Pages", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                    }
+                }
+            }
+            "clean_foreign_ini" {
+                $fa = Test-ForeignSettingsIniAudit -GpuVramGb $script:gpuInfo.VramGb
+                if (-not $fa.IsClean -and -not $fa.IsCorrupt) {
+                    $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "$($fa.Summary)`r`n`r`nSave a SHA-256 byte-verified backup to data\backups\ and strip the foreign/risky keys from settings.ini?", "Clean Foreign settings.ini Keys", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                    if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                        $res = Invoke-CleanForeignSettingsIniWithBackup -GpuVramGb $script:gpuInfo.VramGb
+                        if ($res.Ok) {
+                            $changed = $true
+                            Reload-InGameSettingsControls
+                            Update-VramBudgetUi
+                            [System.Windows.Forms.MessageBox]::Show($sdlg, "Removed $($res.RemovedCount) foreign/risky key(s).`r`nSHA-256 verified backup saved to:`r`n$($res.BackupDir)", "settings.ini Cleaned", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                        } else {
+                            [System.Windows.Forms.MessageBox]::Show($sdlg, "Cleanup aborted (settings.ini untouched): $($res.Message)", "Cleanup Aborted", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+                        }
+                    }
+                }
+            }
+            "optiscaler_park" {
+                $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Park OptiScaler proxy DLL (.bc-off) so native ButterCreme upscalers run cleanly?`r`n`r`nYour OptiScaler.ini configuration will NOT be touched, and you can restore it anytime with 1 click.", "Park OptiScaler", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                    $res = Invoke-ToggleOptiScalerPark -Park $true
+                    if ($res.Ok) {
+                        $changed = $true
+                        [System.Windows.Forms.MessageBox]::Show($sdlg, $res.Message, "OptiScaler Parked", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                    } else {
+                        [System.Windows.Forms.MessageBox]::Show($sdlg, $res.Message, "OptiScaler Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                    }
+                }
+            }
+            "optiscaler_restore" {
+                $res = Invoke-ToggleOptiScalerPark -Park $false
+                if ($res.Ok) {
+                    $changed = $true
+                    [System.Windows.Forms.MessageBox]::Show($sdlg, $res.Message, "OptiScaler Restored", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                } else {
+                    [System.Windows.Forms.MessageBox]::Show($sdlg, $res.Message, "OptiScaler Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                }
+            }
+            "park_root_d3d12" {
+                $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Park foreign D3D12Core.dll sitting directly in bin\ to bin\D3D12Core.dll.bc-off so official bin\D3D12\D3D12Core.dll loads cleanly?", "Park Foreign Root D3D12Core.dll", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                    $res = Invoke-ParkForeignRootD3D12
+                    if ($res.Ok) {
+                        $changed = $true
+                        [System.Windows.Forms.MessageBox]::Show($sdlg, $res.Message, "Foreign D3D12 Parked", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                    } else {
+                        [System.Windows.Forms.MessageBox]::Show($sdlg, $res.Message, "Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                    }
                 }
             }
             "nvheap" {
@@ -6266,7 +7561,7 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
 
     $btnDlNow.Add_Click({
         $picked = @()
-        foreach ($id in @("d3d12", "dxc", "dlss", "skodar", "fsr", "xess", "dittosr")) {
+        foreach ($id in @("d3d12", "dxc", "dlss", "skodar", "fsr", "xess", "dittosr", "latewarp", "sdl3")) {
             if ($chkMap[$id] -and $chkMap[$id].Checked) { $picked += $id }
         }
         if ($picked.Count -eq 0) {
@@ -7969,13 +9264,26 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
     $btnRescan.Text = "Rescan All Repos"
     $btnRescan.Font = $fontSmall
     $btnRescan.Location = New-Object System.Drawing.Point(20, 448)
-    $btnRescan.Size = New-Object System.Drawing.Size(142, 36)
+    $btnRescan.Size = New-Object System.Drawing.Size(134, 36)
     $btnRescan.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnRescan.FlatAppearance.BorderColor = $colBorder
     $btnRescan.BackColor = $colBtnSec
     $btnRescan.ForeColor = $colText
     $btnRescan.Cursor = [System.Windows.Forms.Cursors]::Hand
     $cdlg.Controls.Add($btnRescan)
+
+    $btnImportZipSave = New-Object System.Windows.Forms.Button
+    $btnImportZipSave.UseMnemonic = $false
+    $btnImportZipSave.Text = "Import .zip / Safe Save..."
+    $btnImportZipSave.Font = $fontSmall
+    $btnImportZipSave.Location = New-Object System.Drawing.Point(162, 448)
+    $btnImportZipSave.Size = New-Object System.Drawing.Size(184, 36)
+    $btnImportZipSave.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnImportZipSave.FlatAppearance.BorderColor = $colAccent
+    $btnImportZipSave.BackColor = $colBtnBlue
+    $btnImportZipSave.ForeColor = $colText
+    $btnImportZipSave.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $cdlg.Controls.Add($btnImportZipSave)
 
     $btnApplyCarry = New-Object System.Windows.Forms.Button
     $btnApplyCarry.Text = "Import Selected"
@@ -8132,6 +9440,41 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
         } finally {
             $btnRescan.Enabled = $true
             $btnRescan.Text = "Rescan All Repos"
+        }
+    })
+
+    $btnImportZipSave.Add_Click({
+        if (Test-LarpProcessRunning) {
+            [System.Windows.Forms.MessageBox]::Show($cdlg, "Close running larp.exe / larp-diag.exe before importing saves.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        if (-not (Get-Command Import-LarpSaves -ErrorAction SilentlyContinue)) {
+            [System.Windows.Forms.MessageBox]::Show($cdlg, "Cross-fork safe save importer module (bin\saves.ps1) is not loaded.", "Module Missing", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        $ofd = New-Object System.Windows.Forms.OpenFileDialog
+        $ofd.Title = "Select a Game Save .zip Archive (or Cancel to pick a folder)"
+        $ofd.Filter = "Save Archives (*.zip)|*.zip|All Files (*.*)|*.*"
+        $pickedSource = ""
+        if ($ofd.ShowDialog($cdlg) -eq [System.Windows.Forms.DialogResult]::OK) {
+            $pickedSource = $ofd.FileName
+        } else {
+            $fbdZip = New-Object System.Windows.Forms.FolderBrowserDialog
+            $fbdZip.Description = "Select a Game Save folder (7952987A, saves\, or another fork's root folder)"
+            $fbdZip.ShowNewFolderButton = $false
+            if ($fbdZip.ShowDialog($cdlg) -eq [System.Windows.Forms.DialogResult]::OK) {
+                $pickedSource = $fbdZip.SelectedPath
+            }
+            $fbdZip.Dispose()
+        }
+        $ofd.Dispose()
+        if ([string]::IsNullOrWhiteSpace($pickedSource)) { return }
+        $impRes = Import-LarpSaves -Root $rootDir -Source $pickedSource -ForceKeepLocalSettings:($chkSkipSettingsSlot.Checked)
+        if ($impRes.Ok) {
+            $bkNote = if ($impRes.BackupPath) { "`r`nAuto-backup saved to: $($impRes.BackupPath)" } else { "" }
+            [System.Windows.Forms.MessageBox]::Show($cdlg, "$($impRes.Message)$bkNote`r`n`r`nYour settings.ini and controls.ini were NOT modified.", "Safe Save Import Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        } else {
+            [System.Windows.Forms.MessageBox]::Show($cdlg, $impRes.Message, "Safe Save Import", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         }
     })
 
@@ -9147,6 +10490,84 @@ function New-SanitizedBugReportZip($CrashReport = $null) {
     }
 }
 
+function Limit-Utf8Bytes([string]$Text, [int]$MaxBytes) {
+    if ([string]::IsNullOrEmpty($Text) -or $MaxBytes -le 0) { return "" }
+    $utf8 = [System.Text.Encoding]::UTF8
+    $bytes = $utf8.GetBytes($Text)
+    if ($bytes.Length -le $MaxBytes) { return $Text }
+    $ellipsis = "..."
+    $ellBytes = $utf8.GetByteCount($ellipsis)
+    $budget = [Math]::Max(0, $MaxBytes - $ellBytes)
+    $sb = New-Object System.Text.StringBuilder
+    $used = 0
+    for ($i = 0; $i -lt $Text.Length; $i++) {
+        $ch = $Text.Substring($i, 1)
+        $cb = $utf8.GetByteCount($ch)
+        if (($used + $cb) -gt $budget) { break }
+        [void]$sb.Append($ch)
+        $used += $cb
+    }
+    return ($sb.ToString() + $ellipsis)
+}
+
+function Build-GitHubIssueUrl {
+    param(
+        [string]$RepoSlug = "edwardteach247/ButterCream",
+        $CrashReport = $null,
+        [object]$GpuInfo = $null,
+        [double]$RamGb = 0.0,
+        [int]$MaxCrashBytes = 1200
+    )
+    if ([string]::IsNullOrWhiteSpace($RepoSlug)) { $RepoSlug = "edwardteach247/ButterCream" }
+    $baseUrl = "https://github.com/$RepoSlug/issues/new"
+    $parts = New-Object System.Collections.Generic.List[string]
+
+    if ($CrashReport -and $CrashReport.title) {
+        $codePart = if ($CrashReport.PSObject.Properties['exceptionHex'] -and $CrashReport.exceptionHex) {
+            [string]$CrashReport.exceptionHex
+        } elseif ($CrashReport.PSObject.Properties['exitHex'] -and $CrashReport.exitHex) {
+            [string]$CrashReport.exitHex
+        } else { "" }
+        $rawTitle = if ($codePart) { "Crash: $($CrashReport.title) ($codePart)" } else { "Crash: $($CrashReport.title)" }
+        $rawTitle = Limit-Utf8Bytes $rawTitle 180
+        $parts.Add("title=" + [Uri]::EscapeDataString($rawTitle))
+    }
+
+    $bodyLines = New-Object System.Collections.Generic.List[string]
+    if ($GpuInfo -and $GpuInfo.PSObject.Properties['Name'] -and $GpuInfo.Name) {
+        $vramPart = if ($GpuInfo.PSObject.Properties['VramGb'] -and [double]$GpuInfo.VramGb -gt 0) { " ($($GpuInfo.VramGb) GB VRAM)" } else { "" }
+        $ramPart = if ($RamGb -gt 0) { " | System RAM: $([math]::Round($RamGb, 1)) GB" } else { "" }
+        $bodyLines.Add("Hardware: GPU: $($GpuInfo.Name)$vramPart$ramPart")
+    } elseif ($RamGb -gt 0) {
+        $bodyLines.Add("Hardware: System RAM: $([math]::Round($RamGb, 1)) GB")
+    }
+
+    if ($CrashReport) {
+        $rawCrashLine = ""
+        if ($CrashReport.PSObject.Properties['primaryLine'] -and -not [string]::IsNullOrWhiteSpace([string]$CrashReport.primaryLine)) {
+            $rawCrashLine = [string]$CrashReport.primaryLine
+        } elseif ($CrashReport.PSObject.Properties['excerpt'] -and -not [string]::IsNullOrWhiteSpace([string]$CrashReport.excerpt)) {
+            $rawCrashLine = [string]$CrashReport.excerpt
+        }
+        if (-not [string]::IsNullOrWhiteSpace($rawCrashLine)) {
+            $cappedCrash = Limit-Utf8Bytes $rawCrashLine $MaxCrashBytes
+            $bodyLines.Add("Crash excerpt:")
+            $bodyLines.Add('```')
+            $bodyLines.Add($cappedCrash)
+            $bodyLines.Add('```')
+        }
+    }
+
+    if ($bodyLines.Count -gt 0) {
+        $rawBody = Limit-Utf8Bytes ($bodyLines -join "`n") ($MaxCrashBytes + 320)
+        $parts.Add("body=" + [Uri]::EscapeDataString($rawBody))
+    }
+    if ($parts.Count -gt 0) {
+        return ($baseUrl + "?" + ($parts -join "&"))
+    }
+    return $baseUrl
+}
+
 function Invoke-ReportBugHelper($OwnerForm = $form, $CrashReport = $null, [switch]$QuietZipOnly) {
     $res = New-SanitizedBugReportZip -CrashReport $CrashReport
     if (-not $res.Ok) {
@@ -9162,12 +10583,19 @@ function Invoke-ReportBugHelper($OwnerForm = $form, $CrashReport = $null, [switc
     # Highlight the generated .zip in Explorer so the user can drag-and-drop it straight into GitHub Issues
     try { Start-Process explorer.exe -ArgumentList ("/select,`"" + $res.ZipPath + "`"") } catch {}
 
-    $repoSlug = if ($script:launcherCfg -and $script:launcherCfg.githubRepo) { [string]$script:launcherCfg.githubRepo } else { "edwardteach247/ButterCream" }
-    $issueUrl = "https://github.com/$repoSlug/issues/new"
-    if ($CrashReport -and $CrashReport.title) {
-        $tEnc = [Uri]::EscapeDataString("Crash: $($CrashReport.title) ($($CrashReport.exitHex))")
-        $issueUrl += "?title=$tEnc"
+    $repoSlug = if ($script:launcherCfg -and $script:launcherCfg.PSObject.Properties['gameRepo'] -and $script:launcherCfg.gameRepo) {
+        [string]$script:launcherCfg.gameRepo
+    } elseif ($script:launcherCfg -and $script:launcherCfg.PSObject.Properties['githubRepo'] -and $script:launcherCfg.githubRepo) {
+        [string]$script:launcherCfg.githubRepo
+    } else {
+        "edwardteach247/ButterCream"
     }
+    $ramGbVal = 0.0
+    try {
+        $osCim = Get-CimInstance -ClassName "Win32_OperatingSystem" -ErrorAction SilentlyContinue
+        if ($osCim -and $osCim.TotalVisibleMemorySize) { $ramGbVal = [math]::Round(([double]$osCim.TotalVisibleMemorySize) / 1MB, 1) }
+    } catch {}
+    $issueUrl = Build-GitHubIssueUrl -RepoSlug $repoSlug -CrashReport $CrashReport -GpuInfo $script:gpuInfo -RamGb $ramGbVal -MaxCrashBytes 1200
     try { Start-Process $issueUrl } catch {}
 
     $fileListStr = ($res.Files -join ", ")
@@ -9243,19 +10671,66 @@ function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
                 [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Close the running game first before clearing the shader cache.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
                 return
             }
-            $cDir = Join-Path $rootDir "cache"
-            $ans = [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Delete the launcher shader cache folder (cache\) so broken/stale shaders rebuild cleanly on next launch?`r`n`r`nRecommended after AMD amdxc64 crashes or major GPU driver updates. Your saves and settings will NOT be touched.", "Clear Shader Cache", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+            $cDir = Get-ActiveCacheDir
+            $ans = [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Delete the shader & pipeline cache folder ($cDir) so broken/stale shaders rebuild cleanly on next launch?`r`n`r`nRecommended after AMD amdxc64 crashes or major GPU driver updates. Your saves and settings will NOT be touched.", "Clear Shader Cache", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
             if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
                 try {
                     if (Test-Path -LiteralPath $cDir -PathType Container) {
                         Remove-Item -LiteralPath $cDir -Recurse -Force -ErrorAction Stop
                     }
                     New-Item -ItemType Directory -Path $cDir -Force | Out-Null
-                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Shader cache cleared. Shaders will rebuild cleanly on your next launch.", "Cache Cleared", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Shader & pipeline cache cleared ($cDir). Shaders will rebuild cleanly on your next launch.", "Cache Cleared", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
                 } catch {
-                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Could not fully clear cache\: $($_.Exception.Message)", "Cache Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Could not fully clear cache: $($_.Exception.Message)", "Cache Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
                 }
             }
+        }
+        "retry_no_mods" {
+            $gNow = Update-GameFolderStatus
+            if (-not $gNow.Valid) {
+                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Select a valid v1.0.2.1 game files in Tab 1 first.", "Game Folder Missing", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                return
+            }
+            if ($OwnerForm -and $OwnerForm -ne $form) {
+                try { $OwnerForm.Close() } catch {}
+            }
+            Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $gNow.Path -OverlayFlag $chkOverlay.Checked -DisableMods
+        }
+        "optimus_fix" {
+            if (Set-HighPerfGpuBothExes) {
+                Update-SystemBar -Reprobe
+                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Optimus / Multi-GPU Fix applied (bin\larp.exe, bin\larp-diag.exe, bin\larp-bench.exe pinned to High-Performance GPU).", "High-Perf GPU Pinned", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            }
+        }
+        "hugepages" {
+            if ([System.Windows.Forms.MessageBox]::Show($OwnerForm, "Grant SeLockMemoryPrivilege (2 MiB Huge Pages) via Admin UAC?", "Enable Huge Pages", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question) -eq [System.Windows.Forms.DialogResult]::Yes) {
+                if (Invoke-GrantLargePagesPrivilege) {
+                    Update-SystemBar -Reprobe
+                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "SeLockMemoryPrivilege granted! Sign out and back in once to activate 2 MiB Huge Pages.", "Huge Pages Granted", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                }
+            }
+        }
+        "clean_foreign_ini" {
+            $res = Invoke-CleanForeignSettingsIniWithBackup -GpuVramGb $script:gpuInfo.VramGb
+            if ($res.Ok) {
+                Reload-InGameSettingsControls; Update-VramBudgetUi; Update-SystemBar -Reprobe
+                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Cleaned $($res.RemovedCount) key(s). Backup saved to: $($res.BackupDir)", "settings.ini Cleaned", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            }
+        }
+        "optiscaler_park" {
+            $res = Invoke-ToggleOptiScalerPark -Park $true
+            Update-SystemBar -Reprobe
+            [System.Windows.Forms.MessageBox]::Show($OwnerForm, $res.Message, "OptiScaler", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        }
+        "optiscaler_restore" {
+            $res = Invoke-ToggleOptiScalerPark -Park $false
+            Update-SystemBar -Reprobe
+            [System.Windows.Forms.MessageBox]::Show($OwnerForm, $res.Message, "OptiScaler", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        }
+        "park_root_d3d12" {
+            $res = Invoke-ParkForeignRootD3D12
+            Update-SystemBar -Reprobe
+            [System.Windows.Forms.MessageBox]::Show($OwnerForm, $res.Message, "Foreign D3D12", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
         }
         "lower_preset" {
             $targetP = if ($script:gpuInfo -and $script:gpuInfo.VramGb -gt 0 -and $script:gpuInfo.VramGb -lt 10.0) { "maxfps" } else { "seriess" }
@@ -9330,8 +10805,15 @@ function Get-FixActionButtonMeta([string]$ActionId) {
         "check_conflicts" { return [PSCustomObject]@{ Text = "Scan Conflicts"; Style = "gold" } }
         "dlls"            { return [PSCustomObject]@{ Text = "Check Runtime DLLs"; Style = "gold" } }
         "update_build"    { return [PSCustomObject]@{ Text = "Update Game Build"; Style = "gold" } }
-        "system_check"    { return [PSCustomObject]@{ Text = "Open System Check"; Style = "gold" } }
-        default           { return [PSCustomObject]@{ Text = "Open Fix Helper"; Style = "sec" } }
+        "system_check"       { return [PSCustomObject]@{ Text = "Open System Check"; Style = "gold" } }
+        "retry_no_mods"      { return [PSCustomObject]@{ Text = "Retry Without Mods"; Style = "berry" } }
+        "optimus_fix"        { return [PSCustomObject]@{ Text = "Fix Optimus dGPU"; Style = "gold" } }
+        "hugepages"          { return [PSCustomObject]@{ Text = "Enable Huge Pages"; Style = "gold" } }
+        "clean_foreign_ini"  { return [PSCustomObject]@{ Text = "Clean Foreign INI"; Style = "berry" } }
+        "optiscaler_park"    { return [PSCustomObject]@{ Text = "Park OptiScaler"; Style = "berry" } }
+        "optiscaler_restore" { return [PSCustomObject]@{ Text = "Restore OptiScaler"; Style = "gold" } }
+        "park_root_d3d12"    { return [PSCustomObject]@{ Text = "Park Root D3D12"; Style = "berry" } }
+        default              { return [PSCustomObject]@{ Text = "Open Fix Helper"; Style = "sec" } }
     }
 }
 
@@ -10140,11 +11622,11 @@ $script:gameWatchTimer.Add_Tick({
     }
 })
 
-function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePath, [bool]$OverlayFlag) {
+function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePath, [bool]$OverlayFlag, [switch]$DisableMods) {
     if (-not $NoLaunch) {
         $script:userStoppedGame = $false
         $script:watchedLaunchChannel = $SelectedChannel
-        $proc = Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $GamePath -PerfOverlay $OverlayFlag -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel $SelectedChannel -PassThru
+        $proc = Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $GamePath -PerfOverlay $OverlayFlag -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel $SelectedChannel -PassThru -DisableMods:$DisableMods
         if ($proc) {
             $script:watchedGameProc = $proc
             $btnLaunch.Enabled = $true
@@ -10158,7 +11640,7 @@ function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePa
             return
         }
     }
-    [void](Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $GamePath -PerfOverlay $OverlayFlag -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel $SelectedChannel)
+    [void](Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $GamePath -PerfOverlay $OverlayFlag -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel $SelectedChannel -DisableMods:$DisableMods)
     $form.Close()
 }
 
@@ -10287,22 +11769,15 @@ $numAdvTraffic.Add_ValueChanged($onAdvOverrideChanged)
 $numAdvStream.Add_ValueChanged($onAdvOverrideChanged)
 
 $picVramMeter.Add_Click({ Show-VramBreakdownDialog })
-$btnVramAction.Add_Click({
-    $est = $script:lastVramEst
-    if ($est -and $est.Severity -eq "over" -and $est.GpuVramGb -gt 0 -and $est.RecommendedPreset -ne $script:selectedPreset) {
-        Update-PresetCards $est.RecommendedPreset
-        if ($script:lastVramEst -and $script:lastVramEst.Severity -eq "over") {
-            $script:prefs.resolution = "default"
-            $script:prefs.keptMipsMb = "auto"
-            $script:prefs.drawScale = 100
-            Sync-AdvOverridesFromPrefs
-            Update-VramBudgetUi
-        }
-        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-        Select-LauncherTab "play" -UserClicked
+$btnVramTrim.Add_Click({
+    if ($null -ne $script:vramTrimUndoState) {
+        [void](Invoke-VramUndoTrim)
     } else {
-        Show-VramBreakdownDialog
+        [void](Invoke-VramTrimToFit)
     }
+})
+$btnVramAction.Add_Click({
+    Show-VramBreakdownDialog
 })
 
 $btnIniReload.Add_Click({
@@ -10399,6 +11874,61 @@ $btnAdvNvDx.Add_Click({
     }
 })
 $btnAdvCarry.Add_Click({ Show-CarryOverDialog })
+$btnAdvControls.Add_Click({
+    if (Get-Command Show-ControlsEditorDialog -ErrorAction SilentlyContinue) {
+        Show-ControlsEditorDialog -OwnerForm $form -RootDir $rootDir
+    } else {
+        [System.Windows.Forms.MessageBox]::Show($form, "Controls editor module (bin\controls-editor.ps1) is missing.", "Controls Editor", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+    }
+})
+$btnAdvHdr.Add_Click({
+    if (Get-Command Show-HdrCalibratorDialog -ErrorAction SilentlyContinue) {
+        Show-HdrCalibratorDialog -OwnerForm $form -RootDir $rootDir -OnSaveHdr {
+            param($hdrUpdates)
+            try {
+                Save-SettingsIniSections -PictureUpdates $hdrUpdates -UntestedUpdates @{}
+                Reload-InGameSettingsControls
+                Update-VramBudgetUi
+            } catch {
+                [System.Windows.Forms.MessageBox]::Show($form, "Could not save HDR settings: $($_.Exception.Message)", "HDR Save Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+            }
+        }
+    } else {
+        [System.Windows.Forms.MessageBox]::Show($form, "HDR calibrator module (bin\hdrshots.ps1) is missing.", "HDR Calibrator", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+    }
+})
+$btnAdvCachePick.Add_Click({
+    $curCache = Get-ActiveCacheDir
+    $isCustom = ($script:prefs.PSObject.Properties['cacheDir'] -and -not [string]::IsNullOrWhiteSpace($script:prefs.cacheDir))
+    if ($isCustom) {
+        $q = [System.Windows.Forms.MessageBox]::Show($form, "Current custom shader/pipeline cache folder:`r`n$curCache`r`n`r`nYes = Pick a different folder`r`nNo  = Reset back to default (.\cache\)`r`nCancel = Keep current", "Shader & Pipeline Cache Folder", [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Question)
+        if ($q -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
+        if ($q -eq [System.Windows.Forms.DialogResult]::No) {
+            $script:prefs.cacheDir = ""
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+            $lblAdvCacheInfo.Text = "Cache: .\cache\ (default)"
+            return
+        }
+    }
+    $fbdCache = New-Object System.Windows.Forms.FolderBrowserDialog
+    $fbdCache.Description = "Select a fast SSD/NVMe folder for ButterCreme shader & DirectStorage caches (LARP_CACHE_DIR)"
+    $fbdCache.ShowNewFolderButton = $true
+    if (Test-Path -LiteralPath $curCache -PathType Container) { $fbdCache.SelectedPath = $curCache }
+    if ($fbdCache.ShowDialog($form) -eq [System.Windows.Forms.DialogResult]::OK) {
+        $sel = Normalize-FolderPath $fbdCache.SelectedPath
+        if (-not (Test-SafeDataDir $sel)) {
+            [System.Windows.Forms.MessageBox]::Show($form, "Please pick a dedicated subfolder (not a drive root, Windows folder, or bare user profile folder).", "Unsafe Cache Folder", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        } else {
+            $script:prefs.cacheDir = $sel
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+            $lblAdvCacheInfo.Text = "Cache: $sel"
+        }
+    }
+    $fbdCache.Dispose()
+})
+$btnAdvClearCache.Add_Click({
+    Invoke-LauncherFixAction -ActionId "clear_cache" -OwnerForm $form
+})
 
 $btnLaunchDiag.Add_Click({
     $gNow = Update-GameFolderStatus
@@ -10439,7 +11969,7 @@ $btnPrecompile.Add_Click({
     }
     $ans = [System.Windows.Forms.MessageBox]::Show($form, "Precompile shaders offline using larp precompile --used-only --progress?`r`n`r`nYes = Fast warm (drawn graphics + all compute pipelines, recommended)`r`nNo  = Full warm (all recorded pipelines)`r`nCancel = Abort", "Offline Shader Precompilation", [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Question)
     if ($ans -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
-    [void](Invoke-PrecompileShaders -SelectedGameDir $gNow.Path -AllPipelines:($ans -eq [System.Windows.Forms.DialogResult]::No))
+    [void](Invoke-PrecompileShaders -SelectedGameDir $gNow.Path -AllPipelines:($ans -eq [System.Windows.Forms.DialogResult]::No) -OwnerForm $form)
 })
 $btnBrowse.Add_Click({ Open-GameFolderBrowser })
 $txtGameDir.Add_TextChanged({ [void](Update-GameFolderStatus -Persist) })
@@ -10957,6 +12487,12 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
             excerpt   = "ERROR larp_gpu: DXGI_ERROR_DEVICE_REMOVED (0x887A0005)`r`nERROR larp_gpu: DeviceRemovedReason = DXGI_ERROR_DEVICE_HUNG (0x887A0006)`r`n--- Last log lines ---`r`nButterCreme [release] exited with code -2005270523 (0x887A0005)."
         }
         Show-CrashHelperDialog -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "09-crash-helper.png")
+        if (Get-Command Show-ControlsEditorDialog -ErrorAction SilentlyContinue) {
+            Show-ControlsEditorDialog -OwnerForm $form -RootDir $rootDir -CaptureTo (Join-Path $CaptureDir "10-controls-editor.png")
+        }
+        if (Get-Command Show-HdrCalibratorDialog -ErrorAction SilentlyContinue) {
+            Show-HdrCalibratorDialog -OwnerForm $form -RootDir $rootDir -CaptureTo (Join-Path $CaptureDir "11-hdr-calibrator.png")
+        }
         $form.Close()
     })
 } elseif ($SelfTest) {

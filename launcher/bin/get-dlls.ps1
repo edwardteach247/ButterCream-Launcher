@@ -401,7 +401,7 @@ foreach ($p in $Packs) {
     }
 }
 
-$supportedPacks = @("d3d12", "dxc", "dlss", "skodar", "fsr", "xess", "dittosr", "mfg")
+$supportedPacks = @("d3d12", "dxc", "dlss", "latewarp", "skodar", "fsr", "xess", "dittosr", "sdl3", "mfg")
 $resolved = New-Object System.Collections.Generic.List[string]
 if ($requested.Contains("all")) {
     foreach ($x in @("d3d12", "dxc", "dlss", "skodar", "fsr", "xess")) { $resolved.Add($x) }
@@ -677,6 +677,61 @@ try {
                     }
                 } catch {
                     $errors.Add("DittoSR: $($_.Exception.Message)")
+                    Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
+                }
+                Write-Host ""
+            }
+
+            "latewarp" {
+                $lwOut = Join-Path $dlssDir "nvngx_latewarp.dll"
+                $lwSha = "4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2"
+                if (-not $Force -and (Test-AuthenticodeSigned $lwOut 'O=NVIDIA Corporation')) {
+                    $curSha = (Get-FileHash -LiteralPath $lwOut -Algorithm SHA256).Hash.ToLowerInvariant()
+                    if ($curSha -eq $lwSha) {
+                        Write-Host "[SKIP] NVIDIA Reflex 2 Frame Warp 310.7 (nvngx_latewarp.dll) already present & SHA-256 + NVIDIA-signed." -ForegroundColor DarkGray
+                        continue
+                    }
+                }
+                Write-Host "[OPT] NVIDIA Reflex 2 Frame Warp 310.7 (nvngx_latewarp.dll, pinned SHA-256) - NVIDIA RTX GPU only" -ForegroundColor Yellow
+                try {
+                    Invoke-StreamDownload `
+                        -Url "https://github.com/skuza-oss/vodka-runtimes/releases/download/latewarp-310.7/nvngx_latewarp.dll" `
+                        -DestPath $lwOut `
+                        -Label "nvngx_latewarp.dll (Reflex 2 Frame Warp 310.7)" `
+                        -ExpectedMagic "MZ" `
+                        -PublisherPattern 'O=NVIDIA Corporation' `
+                        -ExpectedSha256 $lwSha
+                } catch {
+                    $errors.Add("NVIDIA Latewarp (Frame Warp): $($_.Exception.Message)")
+                    Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
+                }
+                Write-Host ""
+            }
+
+            "sdl3" {
+                $sdlOut = Join-Path $binDir "SDL3.dll"
+                $sdlZipSha = "274a51d063f1e66dc4a529af80e52e5f9de382be3f045b84f0560d76b277f417"
+                if (-not $Force -and (Test-FileMagic $sdlOut "MZ")) {
+                    Write-Host "[SKIP] SDL3.dll (DualSense / DualShock 4 / Gamepad runtime) already present in bin\." -ForegroundColor DarkGray
+                    continue
+                }
+                Write-Host "[OPT] SDL3 3.4.22 (zlib license, pinned SHA-256) - DualSense / DualShock 4 / Gamepad support" -ForegroundColor Yellow
+                try {
+                    $sdlZip = Join-Path $tempDir "SDL3-3.4.22-win32-x64.zip"
+                    Invoke-StreamDownload `
+                        -Url "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22-win32-x64.zip" `
+                        -DestPath $sdlZip `
+                        -Label "SDL3-3.4.22-win32-x64.zip (Official libsdl-org/SDL)" `
+                        -ExpectedMagic "PK" `
+                        -ExpectedSha256 $sdlZipSha
+                    Extract-ZipEntries -ZipPath $sdlZip -FileMap @{
+                        "SDL3.dll" = $sdlOut
+                    }
+                    if (-not (Test-FileMagic $sdlOut "MZ")) {
+                        throw "SDL3.dll failed PE header (MZ) verification after extraction."
+                    }
+                } catch {
+                    $errors.Add("SDL3 3.4.22: $($_.Exception.Message)")
                     Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
                 }
                 Write-Host ""
