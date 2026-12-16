@@ -34,7 +34,7 @@ $versionFile = Join-Path $binDir "version.txt"
 
 function Load-LauncherConfig {
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.9.0"
+        launcherVersion     = "2.9.1"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -2230,10 +2230,17 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
     $hasDlss  = (Test-Path -LiteralPath (Join-Path $binDir "dlss\nvngx_dlss.dll") -PathType Leaf) -and
                 (Test-Path -LiteralPath (Join-Path $binDir "dlss\nvngx_dlssg.dll") -PathType Leaf)
     $hasDlssRr = (Test-Path -LiteralPath (Join-Path $binDir "dlss\nvngx_dlssd.dll") -PathType Leaf)
+    $hasSkodar = (Test-Path -LiteralPath (Join-Path $binDir "streamline\sl.interposer.dll") -PathType Leaf) -and
+                 (Test-Path -LiteralPath (Join-Path $binDir "streamline\sl.dlss_g.dll") -PathType Leaf) -and
+                 (Test-Path -LiteralPath (Join-Path $binDir "dlss\nvngx_dlssg.dll") -PathType Leaf)
     $hasFsr   = (Test-Path -LiteralPath (Join-Path $binDir "fsr\amd_fidelityfx_loader_dx12.dll") -PathType Leaf) -and
                 (Test-Path -LiteralPath (Join-Path $binDir "fsr\amd_fidelityfx_upscaler_dx12.dll") -PathType Leaf) -and
                 (Test-Path -LiteralPath (Join-Path $binDir "fsr\amd_fidelityfx_framegeneration_dx12.dll") -PathType Leaf)
     $hasFsrRr = (Test-Path -LiteralPath (Join-Path $binDir "fsr\amd_fidelityfx_denoiser_dx12.dll") -PathType Leaf)
+    $hasXess  = (Test-Path -LiteralPath (Join-Path $binDir "xess\libxess.dll") -PathType Leaf) -and
+                (Test-Path -LiteralPath (Join-Path $binDir "xess\libxess_fg.dll") -PathType Leaf) -and
+                (Test-Path -LiteralPath (Join-Path $binDir "xess\libxell.dll") -PathType Leaf)
+    $hasDitto = (Test-Path -LiteralPath (Join-Path $binDir "dittosr\amd_fidelityfx_dx12.dll") -PathType Leaf)
     $hasMfg   = (Test-Path -LiteralPath (Join-Path $binDir "mfg\MFGUnlocker.dll") -PathType Leaf)
 
     $d3dStaleMsg = if ($d3dStale) {
@@ -2246,7 +2253,9 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
             Name         = if ($d3dStale) { "D3D12 Agility SDK 1.620.2 ($d3dStaleMsg)" } else { "D3D12 Agility SDK 1.620.2" }
             Files        = "bin\D3D12\D3D12Core.dll"
             Source       = "Official Microsoft NuGet (api.nuget.org)"
-            SizeHint     = "~33 MB download"
+            SizeHint     = "~33 MB"
+            GpuLock      = "All DX12 GPUs"
+            VendorLocked = $false
             Present      = $hasD3D12
             Stale        = $d3dStale
             StaleMessage = $d3dStaleMsg
@@ -2257,7 +2266,9 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
             Name         = "DXC Shader Optimizer (Phase 2 -O3)"
             Files        = "bin\dxcompiler.dll + dxil.dll"
             Source       = "Official Microsoft DirectXShaderCompiler GitHub"
-            SizeHint     = "~31 MB download"
+            SizeHint     = "~31 MB"
+            GpuLock      = "All DX12 GPUs"
+            VendorLocked = $false
             Present      = $hasDxc
             Stale        = $false
             StaleMessage = ""
@@ -2265,31 +2276,74 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
         },
         [PSCustomObject]@{
             Id           = "dlss"
-            Name         = if ($hasDlss -and -not $hasDlssRr) { "NVIDIA DLSS + FG (missing Ray Recon nvngx_dlssd.dll)" } else { "NVIDIA DLSS, Frame Gen & Ray Reconstruction" }
+            Name         = if ($hasDlss -and -not $hasDlssRr) { "NVIDIA DLSS + FG (missing Ray Recon nvngx_dlssd.dll)" } else { "NVIDIA DLSS Upscaler, Frame Gen & Ray Reconstruction" }
             Files        = "bin\dlss\nvngx_dlss.dll + nvngx_dlssg.dll + nvngx_dlssd.dll"
             Source       = "Official NVIDIA/DLSS GitHub"
-            SizeHint     = "~115 MB download"
+            SizeHint     = "~115 MB"
+            GpuLock      = "NVIDIA RTX GPU ONLY (Locked)"
+            VendorLocked = (-not $IsNvidia)
             Present      = ($hasDlss -and $hasDlssRr)
             Stale        = ($hasDlss -and -not $hasDlssRr)
             StaleMessage = if ($hasDlss -and -not $hasDlssRr) { "Missing nvngx_dlssd.dll (Ray Reconstruction)" } else { "" }
             Required     = $IsNvidia
         },
         [PSCustomObject]@{
+            Id           = "skodar"
+            Name         = "NVIDIA Streamline Frame Gen (Skodar FG)"
+            Files        = "bin\streamline\sl.{interposer,common,dlss_g,reflex,pcl}.dll"
+            Source       = "Official NVIDIA-RTX/Streamline GitHub"
+            SizeHint     = "~263 MB"
+            GpuLock      = "NVIDIA RTX GPU ONLY (Locked)"
+            VendorLocked = (-not $IsNvidia)
+            Present      = $hasSkodar
+            Stale        = $false
+            StaleMessage = ""
+            Required     = $false
+        },
+        [PSCustomObject]@{
             Id           = "fsr"
-            Name         = if ($hasFsr -and -not $hasFsrRr) { "AMD FidelityFX FSR + FG (missing Ray Regen denoiser)" } else { "AMD FidelityFX FSR 3.1/4, Frame Gen & Ray Regen" }
+            Name         = if ($hasFsr -and -not $hasFsrRr) { "AMD FidelityFX FSR + FG (missing Ray Regen denoiser)" } else { "AMD FidelityFX FSR 3.1/4 Upscaler, Frame Gen & Ray Regen" }
             Files        = "bin\fsr\amd_fidelityfx_{loader,upscaler,fg,denoiser}_dx12.dll"
             Source       = "Official AMD GPUOpen FidelityFX-SDK GitHub"
-            SizeHint     = "~95 MB download"
+            SizeHint     = "~95 MB"
+            GpuLock      = "Any DX12 GPU (FSR 4 native on AMD RX 9000)"
+            VendorLocked = $false
             Present      = ($hasFsr -and $hasFsrRr)
             Stale        = ($hasFsr -and -not $hasFsrRr)
             StaleMessage = if ($hasFsr -and -not $hasFsrRr) { "Missing amd_fidelityfx_denoiser_dx12.dll (FSR-RR)" } else { "" }
             Required     = (-not $IsNvidia)
+        },
+        [PSCustomObject]@{
+            Id           = "xess"
+            Name         = "Intel XeSS Upscaler, Frame Gen (XeSS-FG) & XeLL"
+            Files        = "bin\xess\libxess.dll + libxess_fg.dll + libxell.dll"
+            Source       = "Official intel/xess GitHub"
+            SizeHint     = "~73 MB"
+            GpuLock      = "Any DX12 GPU (XMX on Intel Arc)"
+            VendorLocked = $false
+            Present      = $hasXess
+            Stale        = $false
+            StaleMessage = ""
+            Required     = $false
+        },
+        [PSCustomObject]@{
+            Id           = "dittosr"
+            Name         = "DittoSR Upscaler & Frame Gen (3rd-party open-source)"
+            Files        = "bin\dittosr\amd_fidelityfx_dx12.dll + dittosr.ini"
+            Source       = "Vancete/DittoSR GitHub (3rd-party)"
+            SizeHint     = "~4.5 MB"
+            GpuLock      = "Any DX12 GPU"
+            VendorLocked = $false
+            Present      = $hasDitto
+            Stale        = $false
+            StaleMessage = ""
+            Required     = $false
         }
     )
 
     $missingReq = @($packs | Where-Object { $_.Required -and -not $_.Present })
     $missingAny = @($packs | Where-Object { -not $_.Present })
-    $hasUpscaler = ($hasDlss -or $hasFsr)
+    $hasUpscaler = ($hasDlss -or $hasFsr -or $hasXess -or $hasDitto)
 
     return [PSCustomObject]@{
         Packs           = $packs
@@ -2298,7 +2352,10 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
         D3D12StaleMsg   = $d3dStaleMsg
         HasDxc          = $hasDxc
         HasDlss         = $hasDlss
+        HasSkodar       = $hasSkodar
         HasFsr          = $hasFsr
+        HasXess         = $hasXess
+        HasDitto        = $hasDitto
         HasMfg          = $hasMfg
         HasUpscaler     = $hasUpscaler
         MissingRequired = $missingReq
@@ -3991,7 +4048,7 @@ $inGameSections = @(
             @{ Store = "picture"; Key = "frame_cap";           Label = "Frame Cap";       Default = "default"; Opts = @("default", "off", "auto", "60", "90", "120", "144", "165", "240") },
             @{ Store = "picture"; Key = "frame_pacing";        Label = "Frame Pacing";    Default = "default"; Opts = @("default", "cap", "smooth") },
             @{ Store = "picture"; Key = "frame_generation";    Label = "Frame Gen";       Default = "default"; Opts = @("default", "off", "2x", "3x", "4x") },
-            @{ Store = "picture"; Key = "frame_generator";     Label = "Frame Generator"; Default = "default"; Opts = @("default", "dlss", "fsr", "xess", "mvfg") },
+            @{ Store = "picture"; Key = "frame_generator";     Label = "Frame Generator"; Default = "default"; Opts = @("default", "dlss", "fsr", "mvfg", "ditto", "skodar", "xess") },
             @{ Store = "picture"; Key = "reflex";              Label = "NVIDIA Reflex";   Default = "default"; Opts = @("default", "off", "on", "boost") },
             @{ Store = "picture"; Key = "anti_lag2";           Label = "AMD Anti-Lag 2";  Default = "default"; Opts = @("default", "off", "on") }
         )
@@ -4073,6 +4130,41 @@ foreach ($sec in $inGameSections) {
         $cb.ForeColor = $colText
         foreach ($o in $it.Opts) { [void]$cb.Items.Add($o) }
         $cb.SelectedIndex = 0
+        if ($it.Key -in @("upscaler", "frame_generator", "reflex", "anti_lag2")) {
+            $cb.Tag = $it.Key
+            $cb.Add_SelectedIndexChanged({
+                if ($script:suppressVramEvents) { return }
+                $kCheck = [string]$this.Tag
+                $picked = [string]$this.SelectedItem
+                $isNv = [bool]$script:gpuInfo.IsNvidia
+                $d = $script:dllState
+                $warn = $null
+                if ($picked -in @("dlss", "dlss-rr", "skodar") -or ($kCheck -eq "reflex" -and $picked -in @("on", "boost"))) {
+                    if (-not $isNv) {
+                        $warn = "GPU LOCK: '$picked' requires an NVIDIA RTX GPU (your GPU: $($script:gpuInfo.Name))."
+                    } elseif ($d -and (($picked -in @("dlss", "dlss-rr") -and -not $d.HasDlss) -or ($picked -eq "skodar" -and -not $d.HasSkodar))) {
+                        $warn = "Missing DLLs for '$picked' (NVIDIA RTX GPU only). Use Setup -> Download DLLs... first."
+                    }
+                } elseif ($kCheck -eq "anti_lag2" -and $picked -eq "on" -and $isNv) {
+                    $warn = "GPU LOCK: AMD Anti-Lag 2 is for AMD Radeon GPUs (use NVIDIA Reflex on NVIDIA)."
+                } elseif ($d) {
+                    if ($picked -eq "fsr" -and -not $d.HasFsr) {
+                        $warn = "Missing AMD FidelityFX FSR DLLs in bin\fsr\. Click Setup -> Download DLLs... to install."
+                    } elseif ($picked -eq "xess" -and -not $d.HasXess) {
+                        $warn = "Missing Intel XeSS DLLs in bin\xess\. Click Setup -> Download DLLs... to install."
+                    } elseif ($picked -in @("dittosr", "ditto") -and -not $d.HasDitto) {
+                        $warn = "Missing DittoSR DLL in bin\dittosr\. Click Setup -> Download DLLs... to install."
+                    }
+                }
+                if ($warn) {
+                    $lblIniStatus.Text = $warn
+                    $lblIniStatus.ForeColor = $colWarnFg
+                } else {
+                    $lblIniStatus.Text = "Ready (unsaved changes - click Save In-Game Settings to write settings.ini)"
+                    $lblIniStatus.ForeColor = $colMuted
+                }
+            })
+        }
         $pnlInGameScroll.Controls.Add($cb)
 
         $script:inGameControls.Add([PSCustomObject]@{
@@ -5672,11 +5764,20 @@ function Update-DllStatus {
     $script:dllState = Test-RuntimeDlls $script:gpuInfo.IsNvidia
     $tags = @()
     foreach ($p in $script:dllState.Packs) {
-        $mark = if ($p.Present) { "[OK]" } elseif ($p.Stale) { "[STALE]" } elseif ($p.Required) { "[MISSING]" } else { "[OPT]" }
-        $short = switch ($p.Id) { "d3d12" { "D3D12" } "dxc" { "DXC" } "dlss" { "DLSS" } "fsr" { "FSR" } }
+        $mark = if ($p.Present) { "[OK]" } elseif ($p.Stale) { "[STALE]" } elseif ($p.Required) { "[MISSING]" } elseif ($p.VendorLocked) { "[NV ONLY]" } else { "[OPT]" }
+        $short = switch ($p.Id) {
+            "d3d12"   { "D3D12" }
+            "dxc"     { "DXC" }
+            "dlss"    { "DLSS" }
+            "skodar"  { "Skodar" }
+            "fsr"     { "FSR" }
+            "xess"    { "XeSS" }
+            "dittosr" { "DittoSR" }
+            default   { $p.Id.ToUpperInvariant() }
+        }
         $tags += "$mark $short"
     }
-    $badgeLine = ($tags -join "   ")
+    $badgeLine = ($tags -join "  ")
 
     if ($script:dllState.AllRequiredOk) {
         $pnlDlls.BackColor = $colCard
@@ -5731,10 +5832,10 @@ function Update-GameFolderStatus([switch]$Persist) {
 
 function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $dlg = New-Object System.Windows.Forms.Form
-    $dlg.Text = if ($TriggeredByLaunch) { "Missing Required Runtime DLLs" } else { "Runtime DLLs Manager" }
+    $dlg.Text = if ($TriggeredByLaunch) { "Missing Required Runtime DLLs" } else { "Runtime DLLs & Upscaler / Frame Gen Manager" }
     $dlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $dlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $dlg.ClientSize = New-Object System.Drawing.Size(650, 540)
+    $dlg.ClientSize = New-Object System.Drawing.Size(700, 620)
     $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $dlg.MaximizeBox = $false
     $dlg.MinimizeBox = $false
@@ -5745,7 +5846,7 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
 
     $dTitle = New-Object System.Windows.Forms.Label
     $dTitle.UseMnemonic = $false
-    $dTitle.Text = if ($TriggeredByLaunch) { "Required Runtime DLLs Are Missing" } else { "Check or Download Official Runtime DLLs" }
+    $dTitle.Text = if ($TriggeredByLaunch) { "Required Runtime DLLs Are Missing" } else { "Download & Manage Upscalers, Frame Generators & Core SDKs" }
     $dTitle.Font = $fontCardTit
     $dTitle.ForeColor = if ($TriggeredByLaunch) { $colWarnFg } else { $colText }
     $dTitle.Location = New-Object System.Drawing.Point(20, 14)
@@ -5754,56 +5855,87 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
 
     $dIntro = New-Object System.Windows.Forms.Label
     $dIntro.UseMnemonic = $false
-    $dIntro.Text = "To keep this release slim (~43 MB), large third-party SDK DLLs are not pre-bundled. You can either copy the DLLs below into bin\ manually and click 'Check Again', or download them automatically from their official public sources (Microsoft, NVIDIA, AMD)."
+    $dIntro.Text = "Select any core SDK, upscaler, or frame generator below to download & verify into bin\. GPU manufacturer locks are noted per option. (Title TAAU and MVFG Frame Gen are built-in and need no download.)"
     $dIntro.Font = $fontSmall
     $dIntro.ForeColor = $colMuted
     $dIntro.Location = New-Object System.Drawing.Point(20, 40)
-    $dIntro.Size = New-Object System.Drawing.Size(610, 48)
+    $dIntro.Size = New-Object System.Drawing.Size(660, 38)
     $dlg.Controls.Add($dIntro)
+
+    $pnlPacks = New-Object System.Windows.Forms.Panel
+    $pnlPacks.Location = New-Object System.Drawing.Point(20, 84)
+    $pnlPacks.Size = New-Object System.Drawing.Size(660, 376)
+    $pnlPacks.BackColor = $colBg
+    $pnlPacks.AutoScroll = $true
+    $dlg.Controls.Add($pnlPacks)
 
     $chkMap = @{}
     $lblMap = @{}
-    $rowY = 98
+    $rowY = 2
     $curState = Test-RuntimeDlls $script:gpuInfo.IsNvidia
 
     foreach ($p in $curState.Packs) {
         $row = New-Object System.Windows.Forms.Panel
-        $row.Location = New-Object System.Drawing.Point(20, $rowY)
-        $row.Size = New-Object System.Drawing.Size(610, 64)
+        $row.Location = New-Object System.Drawing.Point(2, $rowY)
+        $row.Size = New-Object System.Drawing.Size(634, 68)
         $row.BackColor = $colCard
         $row.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 
         $cb = New-Object System.Windows.Forms.CheckBox
         $cb.UseMnemonic = $false
-        $cb.Location = New-Object System.Drawing.Point(12, 10)
-        $cb.Size = New-Object System.Drawing.Size(440, 22)
+        $cb.Location = New-Object System.Drawing.Point(10, 8)
+        $cb.Size = New-Object System.Drawing.Size(442, 22)
         $cb.Font = $fontBtn
-        $cb.ForeColor = $colText
+        $cb.ForeColor = if ($p.VendorLocked) { $colMuted } else { $colText }
         $cb.Text = $p.Name
         $cb.Checked = ($p.Required -and -not $p.Present)
+        if ($p.VendorLocked) {
+            $cb.Tag = $p.Name
+            $cb.Add_CheckedChanged({
+                if ($this.Checked) {
+                    $lockedPackName = [string]$this.Tag
+                    [System.Windows.Forms.MessageBox]::Show(
+                        $dlg,
+                        "$lockedPackName is GPU manufacturer locked to NVIDIA RTX GPUs (detected: $($script:gpuInfo.Name)).`r`n`r`nThe game menu will block selecting NVIDIA-only options on non-NVIDIA GPUs, though you can still pre-stage DLLs if needed.",
+                        "NVIDIA GPU Manufacturer Lock",
+                        [System.Windows.Forms.MessageBoxButtons]::OK,
+                        [System.Windows.Forms.MessageBoxIcon]::Warning
+                    ) | Out-Null
+                }
+            })
+        }
         $row.Controls.Add($cb)
 
         $st = New-Object System.Windows.Forms.Label
         $st.UseMnemonic = $false
-        $st.Location = New-Object System.Drawing.Point(456, 11)
-        $st.Size = New-Object System.Drawing.Size(142, 20)
+        $st.Location = New-Object System.Drawing.Point(454, 9)
+        $st.Size = New-Object System.Drawing.Size(170, 20)
         $st.Font = $fontCardTag
         $st.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
         $row.Controls.Add($st)
 
+        $lockTag = New-Object System.Windows.Forms.Label
+        $lockTag.UseMnemonic = $false
+        $lockTag.Location = New-Object System.Drawing.Point(28, 30)
+        $lockTag.Size = New-Object System.Drawing.Size(596, 16)
+        $lockTag.Font = $fontCardTag
+        $lockTag.ForeColor = if ($p.VendorLocked) { $colErrFg } elseif ($p.GpuLock -match 'NVIDIA') { $colWarnFg } else { $colAccent }
+        $lockTag.Text = "GPU Compatibility: " + $p.GpuLock + "   |   " + $p.Source + " (" + $p.SizeHint + ")"
+        $row.Controls.Add($lockTag)
+
         $info = New-Object System.Windows.Forms.Label
         $info.UseMnemonic = $false
-        $info.Location = New-Object System.Drawing.Point(32, 32)
-        $info.Size = New-Object System.Drawing.Size(566, 28)
+        $info.Location = New-Object System.Drawing.Point(28, 47)
+        $info.Size = New-Object System.Drawing.Size(596, 16)
         $info.Font = $fontSmall
         $info.ForeColor = $colMuted
-        $info.Text = ("Path: " + $p.Files + "   |   " + $p.Source + " (" + $p.SizeHint + ")")
+        $info.Text = "Files: " + $p.Files
         $row.Controls.Add($info)
 
-        $dlg.Controls.Add($row)
+        $pnlPacks.Controls.Add($row)
         $chkMap[$p.Id] = $cb
         $lblMap[$p.Id] = $st
-        $rowY += 72
+        $rowY += 74
     }
 
     $refreshDialog = {
@@ -5818,11 +5950,14 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
                 $stLbl.Text = $p.StaleMessage
                 $stLbl.ForeColor = $colWarnFg
                 $chkMap[$p.Id].Checked = $true
+            } elseif ($p.VendorLocked) {
+                $stLbl.Text = "LOCKED (NVIDIA GPU)"
+                $stLbl.ForeColor = $colErrFg
             } elseif ($p.Required) {
                 $stLbl.Text = "MISSING (REQUIRED)"
                 $stLbl.ForeColor = $colWarnFg
             } else {
-                $stLbl.Text = "OPTIONAL"
+                $stLbl.Text = "NOT INSTALLED (OPT)"
                 $stLbl.ForeColor = $colMuted
             }
         }
@@ -5832,25 +5967,25 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
 
     # Optional third-party MFG-Unlocker row (strictly opt-in)
     $pnlMfgOpt = New-Object System.Windows.Forms.Panel
-    $pnlMfgOpt.Location = New-Object System.Drawing.Point(20, 386)
-    $pnlMfgOpt.Size = New-Object System.Drawing.Size(610, 44)
+    $pnlMfgOpt.Location = New-Object System.Drawing.Point(20, 468)
+    $pnlMfgOpt.Size = New-Object System.Drawing.Size(660, 44)
     $pnlMfgOpt.BackColor = $colCard
     $pnlMfgOpt.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $dlg.Controls.Add($pnlMfgOpt)
 
     $lblMfgOpt = New-Object System.Windows.Forms.Label
     $lblMfgOpt.UseMnemonic = $false
-    $lblMfgOpt.Text = "Optional 3rd-party MIT Mod (RTX 40/30 DLSS MFG): SHA-256 verified from dashdogy/MFG-Unlocker"
+    $lblMfgOpt.Text = "Optional 3rd-party MIT Mod (NVIDIA RTX 30/40 ONLY · DLSS MFG): SHA-256 verified from dashdogy/MFG-Unlocker"
     $lblMfgOpt.Font = $fontSmall
     $lblMfgOpt.ForeColor = $colMuted
     $lblMfgOpt.Location = New-Object System.Drawing.Point(10, 6)
-    $lblMfgOpt.Size = New-Object System.Drawing.Size(340, 32)
+    $lblMfgOpt.Size = New-Object System.Drawing.Size(390, 32)
     $pnlMfgOpt.Controls.Add($lblMfgOpt)
 
     $btnDlMfg = New-Object System.Windows.Forms.Button
     $btnDlMfg.Text = "Download Optional MFG-Unlocker (MIT)..."
     $btnDlMfg.Font = $fontSmall
-    $btnDlMfg.Location = New-Object System.Drawing.Point(356, 7)
+    $btnDlMfg.Location = New-Object System.Drawing.Point(406, 7)
     $btnDlMfg.Size = New-Object System.Drawing.Size(244, 28)
     $btnDlMfg.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnDlMfg.FlatAppearance.BorderColor = $colBorder
@@ -5861,25 +5996,25 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
 
     # Local DLSS Game Importer row (NVIDIA Authenticode verified, Steam libraryfolders.vdf + custom folder)
     $pnlDlssImp = New-Object System.Windows.Forms.Panel
-    $pnlDlssImp.Location = New-Object System.Drawing.Point(20, 438)
-    $pnlDlssImp.Size = New-Object System.Drawing.Size(610, 40)
+    $pnlDlssImp.Location = New-Object System.Drawing.Point(20, 520)
+    $pnlDlssImp.Size = New-Object System.Drawing.Size(660, 40)
     $pnlDlssImp.BackColor = $colCard
     $pnlDlssImp.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $dlg.Controls.Add($pnlDlssImp)
 
     $lblDlssImp = New-Object System.Windows.Forms.Label
     $lblDlssImp.UseMnemonic = $false
-    $lblDlssImp.Text = "Have DLSS games installed? Import NVIDIA-signed nvngx_dlss/dlssd/dlssg locally:"
+    $lblDlssImp.Text = "Have DLSS games installed? Import NVIDIA-signed nvngx_dlss/dlssd/dlssg locally (NVIDIA RTX):"
     $lblDlssImp.Font = $fontSmall
     $lblDlssImp.ForeColor = $colMuted
     $lblDlssImp.Location = New-Object System.Drawing.Point(10, 5)
-    $lblDlssImp.Size = New-Object System.Drawing.Size(392, 30)
+    $lblDlssImp.Size = New-Object System.Drawing.Size(442, 30)
     $pnlDlssImp.Controls.Add($lblDlssImp)
 
     $btnImpLocalDlss = New-Object System.Windows.Forms.Button
     $btnImpLocalDlss.Text = "Import from Installed Games..."
     $btnImpLocalDlss.Font = $fontSmall
-    $btnImpLocalDlss.Location = New-Object System.Drawing.Point(406, 5)
+    $btnImpLocalDlss.Location = New-Object System.Drawing.Point(456, 5)
     $btnImpLocalDlss.Size = New-Object System.Drawing.Size(194, 28)
     $btnImpLocalDlss.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnImpLocalDlss.FlatAppearance.BorderColor = $colAccent
@@ -5891,7 +6026,7 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $btnOpenBin = New-Object System.Windows.Forms.Button
     $btnOpenBin.Text = "Open bin\ Folder"
     $btnOpenBin.Font = $fontSmall
-    $btnOpenBin.Location = New-Object System.Drawing.Point(20, 490)
+    $btnOpenBin.Location = New-Object System.Drawing.Point(20, 572)
     $btnOpenBin.Size = New-Object System.Drawing.Size(124, 34)
     $btnOpenBin.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnOpenBin.FlatAppearance.BorderColor = $colBorder
@@ -5903,7 +6038,7 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $btnRecheck = New-Object System.Windows.Forms.Button
     $btnRecheck.Text = "Check Again"
     $btnRecheck.Font = $fontBtn
-    $btnRecheck.Location = New-Object System.Drawing.Point(154, 490)
+    $btnRecheck.Location = New-Object System.Drawing.Point(154, 572)
     $btnRecheck.Size = New-Object System.Drawing.Size(114, 34)
     $btnRecheck.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnRecheck.FlatAppearance.BorderColor = $colBorder
@@ -5913,10 +6048,10 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $dlg.Controls.Add($btnRecheck)
 
     $btnDlNow = New-Object System.Windows.Forms.Button
-    $btnDlNow.Text = "Download from Public Sources"
+    $btnDlNow.Text = "Download Selected Packs"
     $btnDlNow.Font = $fontBtn
-    $btnDlNow.Location = New-Object System.Drawing.Point(278, 490)
-    $btnDlNow.Size = New-Object System.Drawing.Size(236, 34)
+    $btnDlNow.Location = New-Object System.Drawing.Point(278, 572)
+    $btnDlNow.Size = New-Object System.Drawing.Size(286, 34)
     $btnDlNow.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnDlNow.FlatAppearance.BorderSize = 0
     $btnDlNow.BackColor = $colLaunch
@@ -5927,7 +6062,7 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $btnClose = New-Object System.Windows.Forms.Button
     $btnClose.Text = "Close"
     $btnClose.Font = $fontSmall
-    $btnClose.Location = New-Object System.Drawing.Point(524, 490)
+    $btnClose.Location = New-Object System.Drawing.Point(574, 572)
     $btnClose.Size = New-Object System.Drawing.Size(106, 34)
     $btnClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnClose.FlatAppearance.BorderColor = $colBorder
@@ -5939,8 +6074,8 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $btnDlMfg.Add_Click({
         $ans = [System.Windows.Forms.MessageBox]::Show(
             $dlg,
-            "MFG-Unlocker (dashdogy/MFG-Unlocker) is an OPTIONAL third-party MIT-licensed mod, NOT an official NVIDIA file.`r`n`r`nIt will be SHA-256 verified and installed ONLY to bin\mfg\MFGUnlocker.dll (never active unless you enable it in Advanced / Tuning or F10).`r`n`r`nDownload and verify MFG-Unlocker now?",
-            "Optional Third-Party Mod (MIT)",
+            "MFG-Unlocker (dashdogy/MFG-Unlocker) is an OPTIONAL third-party MIT-licensed mod (NVIDIA RTX 30/40 GPUs ONLY), NOT an official NVIDIA file.`r`n`r`nIt will be SHA-256 verified and installed ONLY to bin\mfg\MFGUnlocker.dll (never active unless you enable it in Advanced / Tuning or F10).`r`n`r`nDownload and verify MFG-Unlocker now?",
+            "Optional Third-Party Mod (MIT · NVIDIA RTX 30/40 Only)",
             [System.Windows.Forms.MessageBoxButtons]::YesNo,
             [System.Windows.Forms.MessageBoxIcon]::Warning
         )
@@ -6007,8 +6142,8 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
 
     $btnDlNow.Add_Click({
         $picked = @()
-        foreach ($id in @("d3d12", "dxc", "dlss", "fsr")) {
-            if ($chkMap[$id].Checked) { $picked += $id }
+        foreach ($id in @("d3d12", "dxc", "dlss", "skodar", "fsr", "xess", "dittosr")) {
+            if ($chkMap[$id] -and $chkMap[$id].Checked) { $picked += $id }
         }
         if ($picked.Count -eq 0) {
             [System.Windows.Forms.MessageBox]::Show($dlg, "Check at least one DLL pack above to download, or click 'Check Again' if you placed the DLLs manually.", "Nothing Selected", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null

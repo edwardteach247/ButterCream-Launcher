@@ -172,6 +172,10 @@ foreach ($varName in @(
     "LARP_FAST_PLAY_BASE",
     "LARP_FSR_PATH",
     "LARP_DLSS_PATH",
+    "LARP_XESS_PATH",
+    "LARP_DITTOSR_PATH",
+    "LARP_SKODAR_PATH",
+    "LARP_STREAMLINE_PATH",
     "LARP_DXC_DLL",
     "LARP_SDL_PATH",
     "LARP_STREAMLINE_DIR",
@@ -238,6 +242,18 @@ if (Test-Path -LiteralPath (Join-Path $fsrDir "amd_fidelityfx_loader_dx12.dll") 
 $dlssDir = Join-Path $binDir "dlss"
 if (Test-Path -LiteralPath (Join-Path $dlssDir "nvngx_dlss.dll") -PathType Leaf) {
     $env:LARP_DLSS_PATH = $dlssDir
+}
+$xessDir = Join-Path $binDir "xess"
+if (Test-Path -LiteralPath (Join-Path $xessDir "libxess.dll") -PathType Leaf) {
+    $env:LARP_XESS_PATH = $xessDir
+}
+$dittoDir = Join-Path $binDir "dittosr"
+if (Test-Path -LiteralPath (Join-Path $dittoDir "amd_fidelityfx_dx12.dll") -PathType Leaf) {
+    $env:LARP_DITTOSR_PATH = $dittoDir
+}
+$streamlineDir = Join-Path $binDir "streamline"
+if (Test-Path -LiteralPath (Join-Path $streamlineDir "sl.interposer.dll") -PathType Leaf) {
+    $env:LARP_STREAMLINE_DIR = $streamlineDir
 }
 $dxcPath = Join-Path $binDir "dxcompiler.dll"
 if (Test-Path -LiteralPath $dxcPath -PathType Leaf) {
