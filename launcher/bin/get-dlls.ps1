@@ -591,7 +591,7 @@ try {
                     Write-Host "[SKIP] NVIDIA Streamline SDK (Skodar FG) + nvngx_dlssg.dll already present & NVIDIA-signed." -ForegroundColor DarkGray
                     continue
                 }
-                Write-Host "[OPT] NVIDIA Streamline Frame Gen (Skodar) — GPU Lock: NVIDIA RTX GPU only" -ForegroundColor Yellow
+                Write-Host "[OPT] NVIDIA Streamline Frame Gen (Skodar) - GPU Lock: NVIDIA RTX GPU only" -ForegroundColor Yellow
                 try {
                     $slUrl = Get-LatestGitHubReleaseAsset -Repo "NVIDIA-RTX/Streamline" -AssetRegex '^streamline-sdk-v[0-9.]+\.zip$' -FallbackUrl "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip"
                     $slZip = Join-Path $tempDir "streamline-sdk.zip"
@@ -628,7 +628,7 @@ try {
                     Write-Host "[SKIP] Intel XeSS Upscaler, Frame Gen & XeLL already present & Intel-signed." -ForegroundColor DarkGray
                     continue
                 }
-                Write-Host "[OPT] Intel XeSS SDK (Upscaler + Frame Gen + XeLL) — Any DX12 GPU (XMX on Intel Arc)" -ForegroundColor Yellow
+                Write-Host "[OPT] Intel XeSS SDK (Upscaler + Frame Gen + XeLL) - Any DX12 GPU (XMX on Intel Arc)" -ForegroundColor Yellow
                 try {
                     $xessUrl = Get-LatestGitHubReleaseAsset -Repo "intel/xess" -AssetRegex '^XeSS_SDK_.*\.zip$' -FallbackUrl "https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip"
                     $xessZip = Join-Path $tempDir "xess-sdk.zip"
@@ -659,7 +659,7 @@ try {
                     Write-Host "[SKIP] DittoSR (amd_fidelityfx_dx12.dll + dittosr.ini) already present." -ForegroundColor DarkGray
                     continue
                 }
-                Write-Host "[OPT] DittoSR Upscaler & Frame Gen (3rd-party Vancete/DittoSR) — Any DX12 GPU" -ForegroundColor Yellow
+                Write-Host "[OPT] DittoSR Upscaler & Frame Gen (3rd-party Vancete/DittoSR) - Any DX12 GPU" -ForegroundColor Yellow
                 try {
                     $dittoUrl = Get-LatestGitHubReleaseAsset -Repo "Vancete/DittoSR" -AssetRegex '^DittoSR.*\.zip$' -FallbackUrl "https://github.com/Vancete/DittoSR/releases/download/v0.7.1/DittoSR.zip"
                     $dittoZip = Join-Path $tempDir "dittosr.zip"
