@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ingame")]
+    [ValidateSet("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")]
     [string]$Preset,
 
     [Parameter(Mandatory = $true)]
@@ -24,10 +24,16 @@ param(
     [int]$TrafficDensity = 100,
     [int]$Fov = 0,
     [string]$SavesDir = "",
+    [string]$CacheDir = "",
     [int]$StreamBudgetMb = 0,
     [string]$OverlayTheme = "",
+    [string]$AmbientLightingQuality = "",
+    [string]$ParticleLightingQuality = "",
+    [string]$VolumetricsRaymarchQuality = "",
     [switch]$Compact8GbAmd,
     [switch]$Compact6Gb,
+    [switch]$LowVramGpu,
+    [switch]$DisableMods,
     [switch]$NoLauncherSync,
     [switch]$UltimateEdition,
     [switch]$EnableMfgUnlocker,
@@ -48,7 +54,7 @@ $larpExe = Join-Path $binDir $exeName
 $cleanGameDir = $GameDir.Trim().Trim('"').TrimEnd('\', '/')
 $gameExe = Join-Path $cleanGameDir "game_scarlett_master.exe"
 
-if (-not (Test-Path -LiteralPath $larpExe -PathType Leaf)) {
+if (-not $NoLaunch -and -not (Test-Path -LiteralPath $larpExe -PathType Leaf)) {
     if ($isDiag) {
         Write-Host "[ERROR] Diagnostic build not installed: $larpExe" -ForegroundColor Red
         Write-Host "        Open the launcher -> 'Diagnostics...' -> 'Download / Switch Diag...'." -ForegroundColor Yellow
@@ -68,7 +74,7 @@ if (-not (Test-Path -LiteralPath $gameExe -PathType Leaf)) {
 }
 
 $d3d12Core = Join-Path $binDir "D3D12\D3D12Core.dll"
-if (-not (Test-Path -LiteralPath $d3d12Core -PathType Leaf)) {
+if (-not $NoLaunch -and -not (Test-Path -LiteralPath $d3d12Core -PathType Leaf)) {
     Write-Host "[ERROR] Missing D3D12 Agility SDK: $d3d12Core" -ForegroundColor Red
     Write-Host "        Use the launcher's 'Download DLLs...' button (or copy D3D12Core.dll into bin\D3D12\)." -ForegroundColor Yellow
     if (-not $NoPauseOnError) { Read-Host "Press Enter to close" }
@@ -76,12 +82,14 @@ if (-not (Test-Path -LiteralPath $d3d12Core -PathType Leaf)) {
 }
 
 $startupWarnings = New-Object System.Collections.Generic.List[string]
-try {
-    $d3dVi = (Get-Item -LiteralPath $d3d12Core).VersionInfo
-    if ($d3dVi.FileMajorPart -ne 1 -or $d3dVi.FileMinorPart -lt 620) {
-        $startupWarnings.Add(("Stale D3D12Core.dll ({0}.{1}) detected - Agility SDK 1.620+ is recommended! Use 'Download DLLs...' to upgrade." -f $d3dVi.FileMajorPart, $d3dVi.FileMinorPart))
-    }
-} catch {}
+if (Test-Path -LiteralPath $d3d12Core -PathType Leaf) {
+    try {
+        $d3dVi = (Get-Item -LiteralPath $d3d12Core -ErrorAction Stop).VersionInfo
+        if ($d3dVi.FileMajorPart -ne 1 -or $d3dVi.FileMinorPart -lt 620) {
+            $startupWarnings.Add(("Stale D3D12Core.dll ({0}.{1}) detected - Agility SDK 1.620+ is recommended! Use 'Download DLLs...' to upgrade." -f $d3dVi.FileMajorPart, $d3dVi.FileMinorPart))
+        }
+    } catch {}
+}
 
 # Foreign shader-replace check against shipped-shaders.txt
 try {
@@ -143,10 +151,167 @@ if ($SetHighPerfGpu) {
 }
 
 $dataDir = Join-Path $rootDir "data"
-$cacheDir = Join-Path $rootDir "cache"
+$cacheDir = if (-not [string]::IsNullOrWhiteSpace($CacheDir)) {
+    $CacheDir.Trim().Trim('"').TrimEnd('\', '/')
+} else {
+    Join-Path $rootDir "cache"
+}
 $logsDir = Join-Path $rootDir "logs"
 $modsDir = Join-Path $rootDir "mods"
-New-Item -ItemType Directory -Path $dataDir, $cacheDir, $logsDir, $modsDir -Force | Out-Null
+if (-not $NoLaunch) {
+    New-Item -ItemType Directory -Path $dataDir, $cacheDir, $logsDir, $modsDir -Force | Out-Null
+}
+
+function Write-SettingsIniAtomic {
+    param(
+        [Parameter(Mandatory = $true)][string]$IniPath,
+        [hashtable]$PictureUpdates = @{},
+        [hashtable]$UntestedUpdates = @{}
+    )
+    if ((-not $PictureUpdates -or $PictureUpdates.Count -eq 0) -and (-not $UntestedUpdates -or $UntestedUpdates.Count -eq 0)) {
+        return $true
+    }
+    $iniDir = Split-Path -Parent $IniPath
+    if ($iniDir -and -not (Test-Path -LiteralPath $iniDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $iniDir -Force | Out-Null
+    }
+
+    $existingLines = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $IniPath -PathType Leaf) {
+        # Refuse to overwrite an unreadable or corrupt (binary/NUL) settings.ini (`18-larpcity-neo ec3880a`)
+        try {
+            $rawBytes = [System.IO.File]::ReadAllBytes($IniPath)
+        } catch {
+            throw "Refusing to overwrite unreadable settings.ini ($IniPath): $($_.Exception.Message)"
+        }
+        foreach ($b in $rawBytes) {
+            if ($b -eq 0) {
+                throw "Refusing to overwrite corrupt settings.ini containing NUL bytes: $IniPath"
+            }
+        }
+        $strictUtf8 = New-Object System.Text.UTF8Encoding($false, $true)
+        try {
+            $rawText = $strictUtf8.GetString($rawBytes)
+        } catch {
+            throw "Refusing to overwrite corrupt non-UTF-8 settings.ini: $IniPath"
+        }
+        if ($rawText.Length -gt 0 -and $rawText[0] -eq [char]0xFEFF) { $rawText = $rawText.Substring(1) }
+        $bakPath = Join-Path $iniDir "settings.before-launcher.ini"
+        if (-not (Test-Path -LiteralPath $bakPath -PathType Leaf)) {
+            try { Copy-Item -LiteralPath $IniPath -Destination $bakPath -Force } catch {}
+        }
+        foreach ($ln in ($rawText -split "`r?`n")) {
+            $existingLines.Add($ln)
+        }
+        while ($existingLines.Count -gt 0 -and $existingLines[$existingLines.Count - 1] -eq "") {
+            $existingLines.RemoveAt($existingLines.Count - 1)
+        }
+    }
+
+    $sectionUpdates = @{
+        "picture"  = (New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::OrdinalIgnoreCase))
+        "untested" = (New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::OrdinalIgnoreCase))
+    }
+    if ($PictureUpdates) {
+        foreach ($k in $PictureUpdates.Keys) { $sectionUpdates["picture"][[string]$k] = [string]$PictureUpdates[$k] }
+    }
+    if ($UntestedUpdates) {
+        foreach ($k in $UntestedUpdates.Keys) { $sectionUpdates["untested"][[string]$k] = [string]$UntestedUpdates[$k] }
+    }
+    $written = @{
+        "picture"  = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase))
+        "untested" = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase))
+    }
+
+    $outLines = New-Object System.Collections.Generic.List[string]
+    $curSec = ""
+    $flushSec = {
+        param([string]$SecName)
+        if ($SecName -and $sectionUpdates.ContainsKey($SecName)) {
+            $map = $sectionUpdates[$SecName]
+            $doneSet = $written[$SecName]
+            foreach ($kv in $map.GetEnumerator()) {
+                if (-not $doneSet.Contains($kv.Key)) {
+                    $valTrim = $kv.Value.Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($valTrim) -and -not $valTrim.Equals("default", [System.StringComparison]::OrdinalIgnoreCase)) {
+                        $outLines.Add("$($kv.Key) = $valTrim")
+                    }
+                    [void]$doneSet.Add($kv.Key)
+                }
+            }
+        }
+    }
+    $seenSections = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($raw in $existingLines) {
+        $tr = $raw.Trim()
+        if ($tr -match '^\[([^\]]+)\]$') {
+            & $flushSec $curSec
+            $curSec = $Matches[1].Trim().ToLowerInvariant()
+            [void]$seenSections.Add($curSec)
+            $outLines.Add($raw)
+            continue
+        }
+        if ($curSec -and $sectionUpdates.ContainsKey($curSec) -and $tr -match '^([^#;=][^=]*?)\s*=\s*(.*)$') {
+            $k = $Matches[1].Trim()
+            if ($sectionUpdates[$curSec].ContainsKey($k)) {
+                $newVal = $sectionUpdates[$curSec][$k].Trim()
+                [void]$written[$curSec].Add($k)
+                if ([string]::IsNullOrWhiteSpace($newVal) -or $newVal.Equals("default", [System.StringComparison]::OrdinalIgnoreCase)) {
+                    continue
+                }
+                $outLines.Add("$k = $newVal")
+                continue
+            }
+        }
+        $outLines.Add($raw)
+    }
+    & $flushSec $curSec
+
+    foreach ($secName in @("picture", "untested")) {
+        if (-not $seenSections.Contains($secName)) {
+            $pending = New-Object System.Collections.Generic.List[string]
+            foreach ($kv in $sectionUpdates[$secName].GetEnumerator()) {
+                $valTrim = $kv.Value.Trim()
+                if (-not [string]::IsNullOrWhiteSpace($valTrim) -and -not $valTrim.Equals("default", [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $pending.Add("$($kv.Key) = $valTrim")
+                }
+            }
+            if ($pending.Count -gt 0) {
+                if ($outLines.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($outLines[$outLines.Count - 1])) {
+                    $outLines.Add("")
+                }
+                $outLines.Add("[$secName]")
+                foreach ($pl in $pending) { $outLines.Add($pl) }
+            }
+        }
+    }
+
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $textOut = if ($outLines.Count -gt 0) { ($outLines -join "`r`n") + "`r`n" } else { "[picture]`r`n" }
+    $tmp = $IniPath + ".tmp." + $PID
+    [System.IO.File]::WriteAllText($tmp, $textOut, $utf8NoBom)
+
+    # Atomic replace with 20x25ms retry on Defender/AV PermissionDenied or sharing violation (`01-vodka 30e05ef`)
+    $maxRetries = 20
+    for ($attempt = 0; $attempt -le $maxRetries; $attempt++) {
+        try {
+            Move-Item -LiteralPath $tmp -Destination $IniPath -Force -ErrorAction Stop
+            return $true
+        } catch {
+            $ex = $_.Exception
+            $isTransient = ($ex -is [System.UnauthorizedAccessException]) -or ($ex -is [System.IO.IOException])
+            if ($isTransient -and $attempt -lt $maxRetries) {
+                Start-Sleep -Milliseconds 25
+                continue
+            }
+            if (Test-Path -LiteralPath $tmp -PathType Leaf) {
+                Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+            }
+            throw
+        }
+    }
+    return $true
+}
 
 # Clear any previous crash report so the launcher only surfaces crashes from this session
 $lastCrashJsonPath = Join-Path $logsDir "last-crash.json"
@@ -179,7 +344,8 @@ foreach ($varName in @(
     "LARP_DXC_DLL",
     "LARP_SDL_PATH",
     "LARP_STREAMLINE_DIR",
-    "LARP_DITTOSR_PATH",
+    "LARP_NO_MODS",
+    "LARP_PRECOMPILE_PROGRESS",
     "LARP_BENCH",
     "LARP_ZROX",
     "LARP_LOG",
@@ -259,6 +425,10 @@ $dxcPath = Join-Path $binDir "dxcompiler.dll"
 if (Test-Path -LiteralPath $dxcPath -PathType Leaf) {
     $env:LARP_DXC_DLL = $dxcPath
 }
+$sdlPath = Join-Path $binDir "SDL3.dll"
+if (Test-Path -LiteralPath $sdlPath -PathType Leaf) {
+    $env:LARP_SDL_PATH = $sdlPath
+}
 if ($Preset -ne "ingame" -or $isDiag) {
     $env:LARP_PERF_OVERLAY = if ($PerfOverlay -ne 0 -or $isDiag) { "1" } else { "0" }
 }
@@ -280,25 +450,28 @@ if ($PipelineMode -eq "fast") {
 $consoleArg = ""
 $presetTitle = ""
 $presetSummary = ""
+# Preset settings written to settings.ini [picture]/[untested] so F10 stays unlocked (`12-funk-larp 684472ad`)
+$presetPictureIni = @{}
+$presetUntestedIni = @{}
 
 switch ($Preset) {
     "maxfps" {
         $consoleArg = "series-s"
         $env:LARP_RESOLUTION = "1280x720"
         $env:LARP_FRAME_RATE = "144"
-        $env:LARP_UPSCALER_SCALE = "0.333"
+        $presetPictureIni["upscaler_mode"] = "ultra performance"
         $env:LARP_REFLEX = "off"
         $presetTitle = "Max FPS (Series S / 720p Ultra-Performance)"
-        $presetSummary = "--console series-s | 1280x720 | scale=0.333 (DLSS/FSR) | 144 FPS cap | Reflex=off"
+        $presetSummary = "--console series-s | 1280x720 | upscaler_mode=ultra performance (F10 unlocked) | 144 FPS cap | Reflex=off"
     }
     "balanced" {
         $consoleArg = "series-x"
         $env:LARP_RESOLUTION = "2560x1440"
-        $env:LARP_UPSCALER_SCALE = "0.58"
+        $presetPictureIni["upscaler_mode"] = "balanced"
         $env:LARP_FRAME_RATE = "60"
         $env:LARP_REFLEX = "off"
         $presetTitle = "Balanced (Series X / 1440p Balanced DLSS/FSR / 60 FPS Cap)"
-        $presetSummary = "--console series-x | 2560x1440 | scale=0.58 Balanced (DLSS/FSR) | 60 FPS cap | Reflex=off"
+        $presetSummary = "--console series-x | 2560x1440 | upscaler_mode=balanced (F10 unlocked) | 60 FPS cap | Reflex=off"
     }
     "seriess" {
         $consoleArg = "series-s"
@@ -313,14 +486,96 @@ switch ($Preset) {
     "maxsettings" {
         $consoleArg = "series-x"
         $env:LARP_RESOLUTION = "3840x2160"
-        $env:LARP_UPSCALER_SCALE = "0.6667"
+        $presetPictureIni["upscaler_mode"] = "quality"
         $env:LARP_RAY_TRACING = "full"
         $env:LARP_TEXTURE_DETAIL = "full"
         $env:LARP_MAX_SETTINGS = "1"
         $env:LARP_FRAME_RATE = "144"
         $env:LARP_REFLEX = "off"
         $presetTitle = "Max Settings (1440p Upscaled to 4K / Full RT / Ultra Everything)"
-        $presetSummary = "--console series-x | 3840x2160 output (2560x1440 render, scale=0.6667 Quality DLSS/FSR) | RT=full | MaxSettings=1 | 144 FPS cap"
+        $presetSummary = "--console series-x | 3840x2160 output (upscaler_mode=quality, F10 unlocked) | RT=full | MaxSettings=1 | 144 FPS cap"
+    }
+    "ps5pro" {
+        # PS5 Pro 50-option graphics profile (`47-clancy-larp 0e20e3c`): Series X, 60 FPS, Quality upscaler, FG off
+        $consoleArg = "series-x"
+        $env:LARP_FRAME_RATE = "60"
+        $presetPictureIni["upscaler_mode"] = "quality"
+        $presetPictureIni["frame_generation"] = "off"
+        $presetPictureIni["motion_blur"] = "off"
+        $presetPictureIni["texture_detail"] = if ($LowVramGpu) { "1 level down" } else { "full" }
+        $ps5ProUntested = @{
+            bvh_quality                                = "ultra"
+            rt_directional_shadows                     = "low"
+            rt_lod_light_shadows                       = "on"
+            rt_dynamic_shadows                         = "on"
+            global_illumination_quality                = "high"
+            reflection_quality                         = "high"
+            mirror_quality                             = "high"
+            directional_shadow_quality                 = "medium"
+            local_shadow_quality                       = "low"
+            shadow_soft_shadows                        = "low"
+            directional_screen_space_shadow_quality    = "2"
+            desired_fps                                = "60"
+            graphics_quality_preset                    = "3"
+            lighting_quality                           = "high"
+            particle_quality                           = "high"
+            subsurface_scatter_quality                 = "high"
+            tessellation                               = "high"
+            texture_quality                            = "high"
+            volumetrics_quality                        = "medium"
+            water_quality                              = "high"
+            async_compute_enabled                      = "on"
+            damage_models_enabled                      = "on"
+            decal_quality                              = "high"
+            decoration_texture_shift                   = "0"
+            deepsurface_quality                        = "high"
+            fur_display_quality                        = "high"
+            hair_gpu_memory_budget                     = "high"
+            hair_simulation_quality                    = "high"
+            texture_streaming_quality                  = "medium"
+            people_texture_limit                       = "high"
+            people_props_texture_limit                 = "high"
+            pom_quality                                = "high"
+            shadow_alpha_shadow_quality                = "high"
+            shadow_alpha_tinted_shadows                = "on"
+            shadow_grass_shadows                       = "high"
+            shadow_long_shadows                        = "on"
+            shadow_particle_shadows                    = "on"
+            tree_tessellation_enabled                  = "on"
+            vehicle_texture_limit                      = "ultra"
+            vehicle_hd_count                           = "2"
+            volumetrics_lighting_quality               = "medium"
+            volumetrics_raymarch_resolution_unclamped  = "on"
+            water_lighting_quality                     = "high"
+            water_simulation_quality                   = "high"
+            water_surface_wave_sim_quality             = "high"
+            weapon_texture_limit                       = "medium"
+            map_msaa                                   = "on"
+            vrs_enabled                                = "on"
+            timecycle_quality                          = "medium"
+        }
+        foreach ($pk in $ps5ProUntested.Keys) { $presetUntestedIni[$pk] = $ps5ProUntested[$pk] }
+        $presetTitle = "PS5 Pro Look (50-Option Profile / 60 FPS / Quality)"
+        $presetSummary = "--console series-x | PS5 Pro 50-option settings.ini profile | upscaler_mode=quality (F10 unlocked) | 60 FPS | FG=off"
+    }
+    "uma" {
+        # UMA Auto Mode (`38-neon-tequila 1fcbf04`): shared-memory APUs / handhelds / iGPUs
+        $consoleArg = "series-s"
+        $env:LARP_RESOLUTION = "1280x720"
+        $env:LARP_FRAME_RATE = "60"
+        $env:LARP_RAY_TRACING = "reduced"
+        $env:LARP_TEXTURE_DETAIL = "1"
+        $env:LARP_RT_MINIMIZE_MEMORY = "1"
+        $env:LARP_REFLEX = "off"
+        $presetPictureIni["upscaler_mode"] = "performance"
+        $presetUntestedIni["volumetrics_lighting_quality"] = "medium"
+        $presetUntestedIni["volumetrics_raymarch_quality"] = "low"
+        $presetUntestedIni["ambient_lighting_quality"] = "low"
+        $presetUntestedIni["particle_lighting_quality"] = "low"
+        $presetUntestedIni["water_reflection_res_x"] = "512"
+        $presetUntestedIni["water_reflection_res_y"] = "256"
+        $presetTitle = "UMA Auto Mode (APU / Handheld / Shared-RAM iGPU)"
+        $presetSummary = "--console series-s | 1280x720 | upscaler_mode=performance (F10 unlocked) | RT=reduced + MinMem | Tex=-1 | 60 FPS"
     }
     "ingame" {
         $consoleArg = ""
@@ -357,9 +612,9 @@ if ($Preset -ne "ingame") {
         $tuningNotes.Add("FOV=" + $Fov)
     }
     if ($Compact8GbAmd) {
-        # Compact <=8 GB AMD GPU safe profile (`08-victory-xmem` / `17-revive`: Anti-Lag 2 stays OFF).
+        # Compact <=8 GB AMD GPU safe profile (`08-victory-xmem` / `17-revive`: Anti-Lag 2 stays OFF; scale via settings.ini so F10 stays unlocked).
         $env:LARP_RESOLUTION = "1920x1080"
-        $env:LARP_UPSCALER_SCALE = "0.5"
+        $presetPictureIni["upscaler_mode"] = "performance"
         $env:LARP_RAY_TRACING = "reduced"
         $env:LARP_TEXTURE_DETAIL = "1"
         [Environment]::SetEnvironmentVariable("LARP_ANTILAG2", $null, "Process")
@@ -374,6 +629,32 @@ if ($Preset -ne "ingame") {
     if ($StreamBudgetMb -gt 0) {
         $ExtraArgs = @("--stream-budget", "$StreamBudgetMb") + @($ExtraArgs)
         $tuningNotes.Add("StreamBudget=" + $StreamBudgetMb + "MB")
+    }
+    foreach ($w8ePair in @(
+        @{ Key = "ambient_lighting_quality";     Val = $AmbientLightingQuality;     Lbl = "AmbientLight" },
+        @{ Key = "particle_lighting_quality";    Val = $ParticleLightingQuality;    Lbl = "ParticleLight" },
+        @{ Key = "volumetrics_raymarch_quality"; Val = $VolumetricsRaymarchQuality; Lbl = "VolRaymarch" }
+    )) {
+        if (-not [string]::IsNullOrWhiteSpace($w8ePair.Val)) {
+            $cleanW8 = $w8ePair.Val.Trim().ToLowerInvariant()
+            if ($cleanW8 -in @("low", "medium", "high", "ultra")) {
+                $presetUntestedIni[$w8ePair.Key] = $cleanW8
+                $tuningNotes.Add("$($w8ePair.Lbl)=$cleanW8")
+            }
+        }
+    }
+}
+if ($DisableMods) {
+    $env:LARP_NO_MODS = "1"
+    $tuningNotes.Add("Mods=DISABLED (LARP_NO_MODS=1)")
+}
+# Apply preset settings.ini updates (unlocked F10 upscaler_mode + PS5 Pro / UMA / W8E-1 keys)
+$settingsIniPath = Join-Path $dataDir "7952987A\settings.ini"
+if (-not $NoLaunch -and ($presetPictureIni.Count -gt 0 -or $presetUntestedIni.Count -gt 0)) {
+    try {
+        [void](Write-SettingsIniAtomic -IniPath $settingsIniPath -PictureUpdates $presetPictureIni -UntestedUpdates $presetUntestedIni)
+    } catch {
+        $startupWarnings.Add("Could not update settings.ini before launch: $($_.Exception.Message)")
     }
 }
 if ($Preset -ne "ingame" -and -not [string]::IsNullOrWhiteSpace($OverlayTheme)) {
@@ -469,12 +750,15 @@ try {
 } catch {}
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-$writer = New-Object System.IO.StreamWriter($logFile, $false, $utf8NoBom)
-$writer.AutoFlush = $true
+$writer = $null
+if (-not $NoLaunch) {
+    $writer = New-Object System.IO.StreamWriter($logFile, $false, $utf8NoBom)
+    $writer.AutoFlush = $true
+}
 
 function Write-Both([string]$Line, [ConsoleColor]$Color = [ConsoleColor]::Gray) {
     Write-Host $Line -ForegroundColor $Color
-    $writer.WriteLine($Line)
+    if ($writer) { $writer.WriteLine($Line) }
 }
 
 Write-Both "======================================================================" $(if ($isDiag) { [ConsoleColor]::Magenta } else { [ConsoleColor]::Yellow })
@@ -558,8 +842,12 @@ try {
 
     if ($NoLaunch) {
         $larpVars = Get-ChildItem Env:LARP_* -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }
+        $iniPairs = New-Object System.Collections.Generic.List[string]
+        foreach ($k in ($presetPictureIni.Keys | Sort-Object)) { $iniPairs.Add("picture.$k=$($presetPictureIni[$k])") }
+        foreach ($k in ($presetUntestedIni.Keys | Sort-Object)) { $iniPairs.Add("untested.$k=$($presetUntestedIni[$k])") }
         Write-Both ("DRYRUN_ARGS=" + ($runArgs -join " ")) White
         Write-Both ("DRYRUN_ENV=" + ($larpVars -join ";")) Gray
+        Write-Both ("DRYRUN_SETTINGS_INI=" + ($iniPairs -join ";")) Gray
         $exitCode = 0
     } else {
         do {
@@ -577,12 +865,16 @@ try {
         } while ($exitCode -eq 82)
     }
 } finally {
-    $writer.Flush()
-    $writer.Dispose()
+    if ($writer) {
+        $writer.Flush()
+        $writer.Dispose()
+    }
 }
 
 if ($NoLaunch) {
-    Remove-Item -LiteralPath $logFile -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $logFile -PathType Leaf) {
+        Remove-Item -LiteralPath $logFile -Force -ErrorAction SilentlyContinue
+    }
     exit 0
 }
 
@@ -592,26 +884,140 @@ if ($isDiag -and (Test-Path -LiteralPath $frameCsv -PathType Leaf)) {
     Write-Host "Frametime CSV saved to: $frameCsv" -ForegroundColor Yellow
 }
 
-function Get-CrashDiagnosis([int]$Code, [string]$SessionLogPath) {
-    $hexStr = ("0x{0:X8}" -f ($Code -band 0xFFFFFFFF))
-    $tailLines = @()
-    try {
-        if (Test-Path -LiteralPath $SessionLogPath -PathType Leaf) {
-            $tailLines = @(Get-Content -LiteralPath $SessionLogPath -Tail 400 -ErrorAction SilentlyContinue)
-        }
-    } catch {}
-    $crashLogPath = Join-Path $dataDir "7952987A\crashes.log"
-    $recentCrashText = ""
-    try {
-        if (Test-Path -LiteralPath $crashLogPath -PathType Leaf) {
-            $fi = Get-Item -LiteralPath $crashLogPath
-            if (((Get-Date) - $fi.LastWriteTime).TotalSeconds -le 120) {
-                $recentCrashText = (Get-Content -LiteralPath $crashLogPath -Tail 120 -ErrorAction SilentlyContinue) -join "`n"
+function Get-PrimaryUnhandledException([string[]]$Lines) {
+    # Scan from the bottom so the last real unhandled exception header wins (`01-vodka 0f3cfc6` #2624).
+    # Ignore first-chance exceptions and quoted title output lines.
+    if (-not $Lines -or $Lines.Count -eq 0) { return $null }
+    for ($i = $Lines.Count - 1; $i -ge 0; $i--) {
+        $ln = [string]$Lines[$i]
+        if ([string]::IsNullOrWhiteSpace($ln)) { continue }
+        $tr = $ln.Trim()
+        if ($tr -match '(?i)first-chance' -or $tr -match '(?i)^title said:') { continue }
+        if ($tr -match '(?i)(?:^|\s)(?:larp:\s*)?unhandled exception 0x([0-9a-f]+) at ([^\s+]+)\+0x([0-9a-f]+)') {
+            $hexDigits = $Matches[1]
+            $modName = $Matches[2].Trim()
+            $offHex = $Matches[3]
+            if ($hexDigits.Length -le 8 -and $modName.Length -le 120 -and $modName -match '^[A-Za-z0-9._-]+$') {
+                try {
+                    $u32 = [System.Convert]::ToUInt32($hexDigits, 16)
+                    $i32 = [System.BitConverter]::ToInt32([System.BitConverter]::GetBytes($u32), 0)
+                    return [PSCustomObject]@{
+                        Code      = $i32
+                        Hex       = ("0x{0:X8}" -f $u32)
+                        Module    = $modName
+                        OffsetHex = ("0x" + $offHex.ToLowerInvariant())
+                        Site      = ($modName + "+0x" + $offHex.ToLowerInvariant())
+                        RawLine   = $tr
+                    }
+                } catch {}
+            }
+        } elseif ($tr -match '(?i)(?:^|\s)(?:larp:\s*)?unhandled exception 0x([0-9a-f]+) at (0x[0-9a-f]+)') {
+            $hexDigits = $Matches[1]
+            $addrHex = $Matches[2]
+            if ($hexDigits.Length -le 8) {
+                try {
+                    $u32 = [System.Convert]::ToUInt32($hexDigits, 16)
+                    $i32 = [System.BitConverter]::ToInt32([System.BitConverter]::GetBytes($u32), 0)
+                    return [PSCustomObject]@{
+                        Code      = $i32
+                        Hex       = ("0x{0:X8}" -f $u32)
+                        Module    = ""
+                        OffsetHex = $addrHex.ToLowerInvariant()
+                        Site      = $addrHex.ToLowerInvariant()
+                        RawLine   = $tr
+                    }
+                } catch {}
             }
         }
-    } catch {}
+    }
+    return $null
+}
 
-    $combined = (($tailLines -join "`n") + "`n" + $recentCrashText)
+function Get-LoadedModsFromLines([string[]]$Lines) {
+    # Extract mods announced as `Mod <name> loaded (<path>).` (`26-mandy aef848ae9` / `34ae4c2fa`).
+    $mods = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    if (-not $Lines) { return @() }
+    foreach ($ln in $Lines) {
+        if ([string]::IsNullOrWhiteSpace($ln)) { continue }
+        if ($ln -match '(?i)(?:^|\s)Mod\s+(.+?)\s+loaded\s+\(') {
+            $name = $Matches[1].Trim()
+            if ($name -and $mods.Count -lt 20 -and $seen.Add($name)) {
+                $mods.Add($name)
+            }
+        }
+    }
+    return $mods.ToArray()
+}
+
+function Get-CrashDiagnosis(
+    [int]$Code,
+    [string]$SessionLogPath = "",
+    [string]$DataDirPath = "",
+    [string]$ExeFileName = "",
+    [string]$ChannelName = "",
+    [string]$PresetName = "",
+    [string]$BuildMeta = "",
+    [string[]]$RawLogLines = $null
+) {
+    $effDataDir = if ($DataDirPath) { $DataDirPath } else { $dataDir }
+    $effExeName = if ($ExeFileName) { $ExeFileName } else { $exeName }
+    $effChannel = if ($ChannelName) { $ChannelName } else { $Channel }
+    $effPreset  = if ($PresetName)  { $PresetName }  else { $Preset }
+    $effBuild   = if ($BuildMeta)   { $BuildMeta }   else { $buildMetaText }
+
+    $hexStr = ("0x{0:X8}" -f ($Code -band 0xFFFFFFFF))
+    $headLines = @()
+    $tailLines = @()
+    if ($null -ne $RawLogLines) {
+        $tailLines = @($RawLogLines)
+        $headLines = @($RawLogLines)
+    } else {
+        try {
+            if ($SessionLogPath -and (Test-Path -LiteralPath $SessionLogPath -PathType Leaf)) {
+                $headLines = @(Get-Content -LiteralPath $SessionLogPath -TotalCount 600 -ErrorAction SilentlyContinue)
+                $tailLines = @(Get-Content -LiteralPath $SessionLogPath -Tail 400 -ErrorAction SilentlyContinue)
+            }
+        } catch {}
+    }
+
+    $recentCrashLines = @()
+    $recentCrashText = ""
+    if ($effDataDir) {
+        $crashLogPath = Join-Path $effDataDir "7952987A\crashes.log"
+        try {
+            if (Test-Path -LiteralPath $crashLogPath -PathType Leaf) {
+                $fi = Get-Item -LiteralPath $crashLogPath
+                if (((Get-Date) - $fi.LastWriteTime).TotalSeconds -le 120) {
+                    $recentCrashLines = @(Get-Content -LiteralPath $crashLogPath -Tail 120 -ErrorAction SilentlyContinue)
+                    $recentCrashText = $recentCrashLines -join "`n"
+                }
+            }
+        } catch {}
+    }
+
+    $combinedLines = @($tailLines) + @($recentCrashLines)
+    $combined = ($combinedLines -join "`n")
+    $loadedMods = @(Get-LoadedModsFromLines (@($headLines) + @($tailLines)))
+    $primaryExc = Get-PrimaryUnhandledException $combinedLines
+
+    # P0 Fix (`01-vodka 0f3cfc6` #2624): parse `larp: unhandled exception 0x... at <mod>+0x<off>` BEFORE
+    # switching on fail-fast exit code 0xC0000409 so driver 0xC0000005 crashes are NEVER misdiagnosed as OOM/iGPU!
+    $effectiveCode = $Code
+    $exceptionCode = $null
+    $exceptionHex = ""
+    $faultingModule = ""
+    $faultingOffset = ""
+    if ($primaryExc) {
+        $exceptionCode = $primaryExc.Code
+        $exceptionHex = $primaryExc.Hex
+        $faultingModule = $primaryExc.Module
+        $faultingOffset = $primaryExc.OffsetHex
+        if ($Code -eq -1073740791 -and $primaryExc.Code -ne $Code) {
+            $effectiveCode = $primaryExc.Code
+        }
+    }
+
     $hints = New-Object System.Collections.Generic.List[string]
     $fixes = New-Object System.Collections.Generic.List[string]
     $title = ""
@@ -628,7 +1034,7 @@ function Get-CrashDiagnosis([int]$Code, [string]$SessionLogPath) {
     # Priority 2: Missing replacement shaders folder
     if (-not $title -and $combined -match '(?i)no replacement shaders') {
         $title = "Missing Replacement Shaders (bin\shader-replace\)"
-        $hints.Add("ButterCreme could not find its shader-replace\ folder next to bin\$exeName.")
+        $hints.Add("ButterCreme could not find its shader-replace\ folder next to bin\$effExeName.")
         $hints.Add("Re-download/re-install the Normal game build from Versions & Download, or clean foreign shaders.")
         $fixes.Add("update_build"); $fixes.Add("clean_shaders")
     }
@@ -641,7 +1047,16 @@ function Get-CrashDiagnosis([int]$Code, [string]$SessionLogPath) {
         $fixes.Add("highperf_dev"); $fixes.Add("lower_preset")
     }
 
-    # Priority 4: Rust panic
+    # Priority 4: MSVCP140 / VCRUNTIME140 old/corrupt VC++ Redistributable (`47-clancy-larp 82ca75c`)
+    if (-not $title -and (($faultingModule -match '(?i)^(msvcp140|vcruntime140)') -or ($combined -match '(?i)\b(msvcp140|vcruntime140)[^\s]*\.dll'))) {
+        $siteTag = if ($faultingModule) { " ($faultingModule+$faultingOffset)" } else { "" }
+        $title = "Outdated or Corrupt Visual C++ Runtime$siteTag"
+        $hints.Add("Crash inside Microsoft Visual C++ runtime (MSVCP140 / VCRUNTIME140). Install or repair the latest Microsoft Visual C++ 2015-2022 Redistributable (x64): https://aka.ms/vs/17/release/vc_redist.x64.exe")
+        $hints.Add("After installing VC++ Redistributable, restart Windows and re-run 'Check Runtime DLLs'.")
+        $fixes.Add("dlls"); $fixes.Add("update_build")
+    }
+
+    # Priority 5: Rust panic
     if (-not $title) {
         $panicLine = $tailLines | Where-Object { $_ -match "^thread '.*' (\(\d+\) )?panicked at " -and $_ -notmatch 'cannot unwind' } | Select-Object -Last 1
         if ($panicLine) {
@@ -652,8 +1067,8 @@ function Get-CrashDiagnosis([int]$Code, [string]$SessionLogPath) {
         }
     }
 
-    # Priority 5: CLI Error block on exit code 1
-    if (-not $title -and $Code -eq 1) {
+    # Priority 6: CLI Error block on exit code 1
+    if (-not $title -and $effectiveCode -eq 1) {
         $errLine = $tailLines | Where-Object { $_ -match '^\s*Error:\s*' } | Select-Object -Last 1
         if ($errLine) {
             $title = "Startup / Configuration Error"
@@ -663,14 +1078,14 @@ function Get-CrashDiagnosis([int]$Code, [string]$SessionLogPath) {
         }
     }
 
-    # Priority 6: C++ exception (0xE06D7363 = -529697949)
-    if (-not $title -and $Code -eq -529697949) {
+    # Priority 7: C++ exception (0xE06D7363 = -529697949)
+    if (-not $title -and $effectiveCode -eq -529697949) {
         $title = "C++ Exception (0xE06D7363)"
         $ctxLine = $tailLines | Where-Object { $_ -match '(?i)(title said:|C\+\+ .* thrown)' } | Select-Object -Last 1
         if ($ctxLine) { $hints.Add($ctxLine.Trim()) }
         if ($combined -match '(?i)887a0005') {
-            $hints.Add("GPU Device Removed (0x887A0005): Apply NVIDIA Shader Heap fix + Raise TDR (10s).")
-            $fixes.Add("gpu_heap"); $fixes.Add("tdr")
+            $hints.Add("GPU Device Removed (0x887A0005): Apply NVIDIA Shader Heap fix, try textures 1 level lower, and update GPU driver. (A longer TDR timeout only helps slow shaders, not a stopped card.)")
+            $fixes.Add("gpu_heap"); $fixes.Add("lower_preset")
         } elseif ($combined -match '(?i)887e0003') {
             $hints.Add("D3D12 Agility SDK mismatch (0x887E0003): Run 'Check Runtime DLLs' to refresh D3D12Core.dll 1.620+.")
             $fixes.Add("dlls")
@@ -681,55 +1096,63 @@ function Get-CrashDiagnosis([int]$Code, [string]$SessionLogPath) {
             $hints.Add("Crash inside DLSS / Streamline / MFGUnlocker: Disable MFGUnlocker in Tab 3 or refresh DLSS DLLs.")
             $fixes.Add("dlls")
         } else {
-            $hints.Add("Check Runtime DLLs, NVIDIA Shader Heap / TDR, or submit the zipped log via Report Bug.")
+            $hints.Add("Check Runtime DLLs, NVIDIA Shader Heap, or submit the zipped log via Report Bug.")
             $fixes.Add("gpu_heap"); $fixes.Add("dlls")
         }
     }
 
-    # Priority 7: Known NTSTATUS / HRESULT exit codes
+    # Priority 8: Known NTSTATUS / HRESULT codes (using $effectiveCode so primary exception wins over 0xC0000409!)
     if (-not $title) {
-        switch ($Code) {
+        $siteSuffix = if ($faultingModule) { " in $faultingModule+$faultingOffset" } else { "" }
+        switch ($effectiveCode) {
             -1073741819 {
-                $title = "Access Violation (0xC0000005)"
-                if ($combined -match '(?i)amdxc64\.dll') {
+                $title = "Access Violation (0xC0000005)$siteSuffix"
+                if ($Code -eq -1073740791) {
+                    $hints.Add("Primary fault was 0xC0000005$siteSuffix (process then terminated via fail-fast 0xC0000409).")
+                }
+                if ($faultingModule -match '(?i)amdxc64\.dll' -or $combined -match '(?i)amdxc64\.dll') {
                     $hints.Add("AMD driver shader compiler crash (amdxc64.dll): Clear the shader cache so broken cached DXIL is rebuilt, and make sure you are on the latest ButterCreme release and AMD Adrenalin driver.")
                     $fixes.Add("clear_cache"); $fixes.Add("update_build")
                 }
-                if ($combined -match '(?i)nvwgf2umx\.dll') {
-                    $hints.Add("NVIDIA driver crash (nvwgf2umx.dll): Apply NVIDIA Shader Heap + DXCache Isolation and close overlays (RTSS / Afterburner / OBS).")
+                if ($faultingModule -match '(?i)nvwgf2umx\.dll' -or $combined -match '(?i)nvwgf2umx\.dll') {
+                    $hints.Add("NVIDIA driver crash (nvwgf2umx.dll): Apply NVIDIA Shader Heap + DXCache Isolation, update your NVIDIA driver, and close overlays (RTSS / Afterburner / OBS).")
                     $fixes.Add("gpu_heap"); $fixes.Add("check_conflicts")
                 }
-                if ($combined -match '(?i)(\+0x2215c35|\+0x23cf683)') {
-                    $hints.Add("Game watchdog timeout hit while compiling shaders or loading. Use Pre-compile mode and Raise TDR (10s).")
-                    $fixes.Add("tdr")
+                if ($faultingModule -match '(?i)(igd12|igc|igd)' -or $combined -match '(?i)igd12(um|dxva|umd)') {
+                    $hints.Add("Intel GPU driver crash ($faultingModule): Update your Intel Arc/Iris graphics driver and clear the shader cache.")
+                    $fixes.Add("clear_cache"); $fixes.Add("update_build")
                 }
-                if ($hints.Count -eq 0) {
-                    $hints.Add("Often caused by conflicting overlays (MSI Afterburner / RTSS / OBS), foreign shaders, or stale AMD shader cache.")
+                if ($combined -match '(?i)(\+0x2215c35|\+0x23cf683)') {
+                    $hints.Add("Game 30s watchdog timeout hit while compiling shaders or after the GPU stopped responding. Use Pre-compile mode; during play, lower textures or update the GPU driver (longer TDR does not fix a stopped card).")
+                    $fixes.Add("lower_preset"); $fixes.Add("gpu_heap")
+                }
+                if ($hints.Count -eq 0 -or ($hints.Count -eq 1 -and $Code -eq -1073740791)) {
+                    $hints.Add("Often caused by conflicting overlays (MSI Afterburner / RTSS / OBS), foreign shaders, or stale GPU shader cache.")
                     $hints.Add("Close overlays, audit foreign shaders, or clear the shader cache and retry.")
                     $fixes.Add("clean_shaders"); $fixes.Add("clear_cache"); $fixes.Add("check_conflicts")
                 }
             }
             -2005270523 {
                 $title = "GPU Device Removed (0x887A0005)"
-                $hints.Add("NVIDIA GPU: Click 'Fix GPU Heap / TDR' to apply Shader Heap + Isolated DXCache.")
-                $hints.Add("Raise Windows GPU timeout (TDR 10s) if crashes happen during heavy RT or shader compilation.")
+                $hints.Add("The GPU stopped responding (device removed). NVIDIA: Apply Shader Heap + Isolated DXCache; update your GPU driver.")
                 $hints.Add("On 8-12 GB VRAM GPUs, switch to Max FPS / Standard Series S or lower Ray Tracing / Texture Detail.")
-                $fixes.Add("gpu_heap"); $fixes.Add("tdr"); $fixes.Add("lower_preset")
+                $hints.Add("Note: Raising Windows TDR timeout only helps slow shader/RT compilation - it does not fix a stopped card (can turn a stop into a 30s freeze).")
+                $fixes.Add("gpu_heap"); $fixes.Add("lower_preset")
             }
             -2005270522 {
                 $title = "GPU Device Hung / Timeout (0x887A0006)"
-                $hints.Add("Windows TDR reset the GPU while executing a long shader/frame. Click 'Raise TDR (10s)' (reboot required).")
+                $hints.Add("Windows TDR reset the GPU while executing a long shader/frame. Raise TDR (10s) if this happens during heavy compilation/RT, or lower textures/RT if the card itself stopped.")
                 $hints.Add("On NVIDIA GPUs, apply Shader Heap fix and close overlays (RTSS / Afterburner).")
                 $fixes.Add("tdr"); $fixes.Add("gpu_heap")
             }
             -1073740791 {
-                $title = "Fatal GPU / Stack Allocation Error (0xC0000409)"
-                $hints.Add("Usually caused by running on integrated graphics (laptops) or running out of VRAM.")
-                $hints.Add("Click 'Fix High-Perf GPU' to force your dedicated GPU, and switch to Max FPS / Series S on 8-12 GB GPUs.")
-                $fixes.Add("highperf_dev"); $fixes.Add("lower_preset")
+                $title = "Fail-Fast / Fatal Error (0xC0000409)$siteSuffix"
+                $hints.Add("Process terminated with fail-fast (0xC0000409). Common causes: running on integrated graphics (laptops), out of VRAM/pagefile, or an unlogged driver/runtime abort.")
+                $hints.Add("Click 'Fix High-Perf GPU' to force your dedicated GPU, ensure Pagefile is System Managed, and try Max FPS / Series S on 8-12 GB GPUs.")
+                $fixes.Add("highperf_dev"); $fixes.Add("lower_preset"); $fixes.Add("pagefile")
             }
             -2147483645 {
-                $title = "Title Assert / Breakpoint (0x80000003)"
+                $title = "Title Assert / Breakpoint (0x80000003)$siteSuffix"
                 if ($combined -match '(?i)\+0x3e42541') {
                     $hints.Add("Missing texture DB file! Verify '<game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf' exists (34,411,776 bytes).")
                     $fixes.Add("verify_game")
@@ -749,7 +1172,7 @@ function Get-CrashDiagnosis([int]$Code, [string]$SessionLogPath) {
             }
             -1073741515 {
                 $title = "Missing System DLL / VC++ Runtime (0xC0000135)"
-                $hints.Add("A required runtime DLL could not be loaded. Click 'Check Runtime DLLs' or install the Microsoft Visual C++ 2015-2022 x64 Redistributable.")
+                $hints.Add("A required runtime DLL could not be loaded. Click 'Check Runtime DLLs' or install the Microsoft Visual C++ 2015-2022 x64 Redistributable (aka.ms/vs/17/release/vc_redist.x64.exe).")
                 $fixes.Add("dlls"); $fixes.Add("update_build")
             }
             -1073741795 {
@@ -766,7 +1189,7 @@ function Get-CrashDiagnosis([int]$Code, [string]$SessionLogPath) {
         }
     }
 
-    # Priority 8: Generic fallback helper for any other unexpected exit
+    # Priority 9: Generic fallback helper for any other unexpected exit
     if (-not $title) {
         $title = "Unexpected Exit (Code $Code / $hexStr)"
         $hints.Add("ButterCreme exited unexpectedly without matching a known crash signature.")
@@ -775,8 +1198,19 @@ function Get-CrashDiagnosis([int]$Code, [string]$SessionLogPath) {
         $fixes.Add("gpu_heap"); $fixes.Add("dlls"); $fixes.Add("clean_shaders")
     }
 
+    # Prepend loaded-mods hint & retry-without-mods fix first when mods were active (`26-mandy aef848ae9` / `34ae4c2fa`)
+    if ($loadedMods.Count -gt 0) {
+        $modPreview = if ($loadedMods.Count -gt 5) {
+            (($loadedMods | Select-Object -First 5) -join ", ") + " and $($loadedMods.Count - 5) more"
+        } else {
+            ($loadedMods -join ", ")
+        }
+        $hints.Insert(0, "Mods were loaded ($modPreview): try launching once without mods first (LARP_NO_MODS=1) - a mod runs in the game process and can look like a game or GPU driver crash.")
+        $fixes.Insert(0, "retry_no_mods")
+    }
+
     # Build a concise, relevant log excerpt (up to 28 lines)
-    $errMatches = @($tailLines | Where-Object { $_ -match '(?i)(error|panic|assert|exception|fatal|0x[0-9a-f]{6,}|removed|hung|failed|WaterTarget|amdxc64|nvwgf2umx|ttdb_graphics)' } | Select-Object -Last 12)
+    $errMatches = @($tailLines | Where-Object { $_ -match '(?i)(error|panic|assert|exception|fatal|0x[0-9a-f]{6,}|removed|hung|failed|WaterTarget|amdxc64|nvwgf2umx|msvcp140|vcruntime140|ttdb_graphics)' } | Select-Object -Last 12)
     $endTail = @($tailLines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 16)
     $exList = New-Object System.Collections.Generic.List[string]
     foreach ($ln in $errMatches) {
@@ -791,18 +1225,26 @@ function Get-CrashDiagnosis([int]$Code, [string]$SessionLogPath) {
         $excerpt = ($excerpt + "`r`n--- crashes.log ---`r`n" + $recentCrashText.Trim()).Trim()
     }
 
+    $primaryLine = if ($primaryExc) { $primaryExc.RawLine } elseif ($errMatches.Count -gt 0) { [string]$errMatches[$errMatches.Count - 1] } else { "" }
+
     return [PSCustomObject]@{
-        timestamp = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
-        exitCode  = $Code
-        exitHex   = $hexStr
-        channel   = $Channel
-        preset    = $Preset
-        build     = $buildMetaText
-        title     = $title
-        hints     = @($hints)
-        fixes     = @($fixes | Select-Object -Unique)
-        logFile   = $SessionLogPath
-        excerpt   = $excerpt
+        timestamp      = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+        exitCode       = $Code
+        exitHex        = $hexStr
+        exceptionCode  = $exceptionCode
+        exceptionHex   = $exceptionHex
+        faultingModule = $faultingModule
+        faultingOffset = $faultingOffset
+        loadedMods     = @($loadedMods)
+        primaryLine    = $primaryLine
+        channel        = $effChannel
+        preset         = $effPreset
+        build          = $effBuild
+        title          = $title
+        hints          = @($hints)
+        fixes          = @($fixes | Select-Object -Unique)
+        logFile        = $SessionLogPath
+        excerpt        = $excerpt
     }
 }
 
