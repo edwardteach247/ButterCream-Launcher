@@ -34,7 +34,7 @@ $versionFile = Join-Path $binDir "version.txt"
 
 function Load-LauncherConfig {
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.9.1"
+        launcherVersion     = "2.9.2"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -590,6 +590,70 @@ public static class BcNativeProbe {
 
     [DllImport("user32.dll")]
     public static extern bool DestroyIcon(IntPtr hIcon);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr LoadImageW(IntPtr hInst, string name, uint type, int cx, int cy, uint fuLoad);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SetCurrentProcessExplicitAppUserModelID(string AppID);
+
+    [DllImport("shell32.dll")]
+    static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid iid, out IPropertyStore propertyStore);
+
+    [DllImport("ole32.dll")]
+    static extern int PropVariantClear(ref PropVariant pvar);
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct PropertyKey {
+        public Guid fmtid;
+        public uint pid;
+        public PropertyKey(string guid, uint id) { fmtid = new Guid(guid); pid = id; }
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    struct PropVariant {
+        [FieldOffset(0)] public ushort vt;
+        [FieldOffset(8)] public IntPtr ptr;
+        [FieldOffset(16)] public IntPtr pad;
+    }
+
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPropertyStore {
+        int GetCount(out uint cProps);
+        int GetAt(uint iProp, out PropertyKey pkey);
+        int GetValue(ref PropertyKey key, out PropVariant pv);
+        int SetValue(ref PropertyKey key, ref PropVariant pv);
+        int Commit();
+    }
+
+    static void SetStrProp(IPropertyStore store, PropertyKey key, string value) {
+        PropVariant pv = new PropVariant();
+        pv.vt = 31; // VT_LPWSTR
+        pv.ptr = Marshal.StringToCoTaskMemUni(value);
+        try {
+            store.SetValue(ref key, ref pv);
+        } finally {
+            PropVariantClear(ref pv);
+        }
+    }
+
+    public static int ApplyWindowAppIdentity(IntPtr hwnd, string appId, string displayName, string iconResource, string relaunchCmd) {
+        if (hwnd == IntPtr.Zero) return -1;
+        Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+        IPropertyStore store;
+        int hr = SHGetPropertyStoreForWindow(hwnd, ref iid, out store);
+        if (hr != 0 || store == null) return hr;
+        try {
+            const string fmt = "9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3";
+            if (!string.IsNullOrEmpty(appId)) SetStrProp(store, new PropertyKey(fmt, 5), appId);
+            if (!string.IsNullOrEmpty(relaunchCmd)) SetStrProp(store, new PropertyKey(fmt, 2), relaunchCmd);
+            if (!string.IsNullOrEmpty(iconResource)) SetStrProp(store, new PropertyKey(fmt, 3), iconResource);
+            if (!string.IsNullOrEmpty(displayName)) SetStrProp(store, new PropertyKey(fmt, 4), displayName);
+            return store.Commit();
+        } finally {
+            Marshal.ReleaseComObject(store);
+        }
+    }
 
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -2769,7 +2833,10 @@ Add-Type -AssemblyName System.Drawing
 
 Ensure-NativeProbe
 try {
-    if ("BcNativeProbe" -as [type]) { [void][BcNativeProbe]::SetProcessDPIAware() }
+    if ("BcNativeProbe" -as [type]) {
+        [void][BcNativeProbe]::SetProcessDPIAware()
+        [void][BcNativeProbe]::SetCurrentProcessExplicitAppUserModelID("ButterCreme.Launcher")
+    }
 } catch {}
 
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -2821,8 +2888,10 @@ $form.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
 $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
 $form.ClientSize = New-Object System.Drawing.Size(1040, 742)
 $form.MinimumSize = New-Object System.Drawing.Size(1040, 742)
-$form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+$form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
 $form.MaximizeBox = $false
+$form.ShowIcon = $true
+$form.ShowInTaskbar = $true
 $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
 $form.BackColor = $colBg
 $form.ForeColor = $colText
@@ -2992,11 +3061,14 @@ function Ensure-ButterCremeIconFile {
 }
 
 $script:CupcakeHIcon = [IntPtr]::Zero
+$script:CupcakeHIconBig = [IntPtr]::Zero
+$script:CupcakeHIconSmall = [IntPtr]::Zero
 $script:CupcakeIcon = $null
 function New-CupcakeWindowIcon {
+    $ensuredIco = Ensure-ButterCremeIconFile
     try {
-        if ($buttercremeIcoFile -and (Test-Path -LiteralPath $buttercremeIcoFile -PathType Leaf)) {
-            $script:CupcakeIcon = New-Object System.Drawing.Icon($buttercremeIcoFile)
+        if ($ensuredIco -and (Test-Path -LiteralPath $ensuredIco -PathType Leaf)) {
+            $script:CupcakeIcon = New-Object System.Drawing.Icon($ensuredIco)
             return $script:CupcakeIcon
         }
     } catch {}
@@ -3021,6 +3093,52 @@ function New-CupcakeWindowIcon {
 
 $cupcakeWinIcon = New-CupcakeWindowIcon
 if ($cupcakeWinIcon) { $form.Icon = $cupcakeWinIcon }
+
+function Enable-ButterCremeTaskbarIdentity($WinForm) {
+    if (-not ("BcNativeProbe" -as [type])) { return }
+    $applyId = {
+        param($s, $e)
+        try {
+            $icoPath = Ensure-ButterCremeIconFile
+            if (-not [string]::IsNullOrWhiteSpace($icoPath) -and (Test-Path -LiteralPath $icoPath -PathType Leaf)) {
+                $conhostPath = Join-Path $env:SystemRoot "System32\conhost.exe"
+                $launcherPs1Path = Join-Path $binDir "launcher.ps1"
+                $relaunchCmd = if (Test-Path -LiteralPath $conhostPath -PathType Leaf) {
+                    "`"$conhostPath`" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$launcherPs1Path`""
+                } else {
+                    "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$launcherPs1Path`""
+                }
+                [void][BcNativeProbe]::ApplyWindowAppIdentity(
+                    $s.Handle,
+                    "ButterCreme.Launcher",
+                    "ButterCreme Launcher",
+                    "$icoPath,0",
+                    $relaunchCmd
+                )
+                if ($script:CupcakeHIconBig -eq [IntPtr]::Zero) {
+                    $script:CupcakeHIconBig = [BcNativeProbe]::LoadImageW([IntPtr]::Zero, $icoPath, 1, 48, 48, 0x0010)
+                }
+                if ($script:CupcakeHIconSmall -eq [IntPtr]::Zero) {
+                    $script:CupcakeHIconSmall = [BcNativeProbe]::LoadImageW([IntPtr]::Zero, $icoPath, 1, 16, 16, 0x0010)
+                }
+                if ($script:CupcakeHIconBig -ne [IntPtr]::Zero) {
+                    [void][BcNativeProbe]::SendMessage($s.Handle, 0x0080, [IntPtr]1, $script:CupcakeHIconBig)
+                }
+                if ($script:CupcakeHIconSmall -ne [IntPtr]::Zero) {
+                    [void][BcNativeProbe]::SendMessage($s.Handle, 0x0080, [IntPtr]0, $script:CupcakeHIconSmall)
+                }
+            }
+        } catch {}
+    }
+    if ($WinForm.IsHandleCreated) {
+        & $applyId $WinForm $null
+    } else {
+        $WinForm.Add_HandleCreated($applyId)
+    }
+    $WinForm.Add_Shown($applyId)
+}
+
+Enable-ButterCremeTaskbarIdentity $form
 
 # Cached Format32bppPArgb background decor layer painted only over VisibleClipBounds (zero-flicker)
 $script:DecorBmp = $null
@@ -3069,9 +3187,15 @@ $form.Add_Paint({
 $form.Add_FormClosed({
     if ($script:DecorBmp) { $script:DecorBmp.Dispose(); $script:DecorBmp = $null }
     if ($script:CupcakeIcon) { $script:CupcakeIcon.Dispose(); $script:CupcakeIcon = $null }
-    if ($script:CupcakeHIcon -ne [IntPtr]::Zero -and ("BcNativeProbe" -as [type])) {
-        try { [void][BcNativeProbe]::DestroyIcon($script:CupcakeHIcon) } catch {}
+    if ("BcNativeProbe" -as [type]) {
+        foreach ($hPtr in @($script:CupcakeHIcon, $script:CupcakeHIconBig, $script:CupcakeHIconSmall)) {
+            if ($hPtr -ne [IntPtr]::Zero) {
+                try { [void][BcNativeProbe]::DestroyIcon($hPtr) } catch {}
+            }
+        }
         $script:CupcakeHIcon = [IntPtr]::Zero
+        $script:CupcakeHIconBig = [IntPtr]::Zero
+        $script:CupcakeHIconSmall = [IntPtr]::Zero
     }
 })
 
@@ -5975,7 +6099,7 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
 
     $lblMfgOpt = New-Object System.Windows.Forms.Label
     $lblMfgOpt.UseMnemonic = $false
-    $lblMfgOpt.Text = "Optional 3rd-party MIT Mod (NVIDIA RTX 30/40 ONLY · DLSS MFG): SHA-256 verified from dashdogy/MFG-Unlocker"
+    $lblMfgOpt.Text = "Optional 3rd-party MIT Mod (NVIDIA RTX 30/40 ONLY | DLSS MFG): SHA-256 verified from dashdogy/MFG-Unlocker"
     $lblMfgOpt.Font = $fontSmall
     $lblMfgOpt.ForeColor = $colMuted
     $lblMfgOpt.Location = New-Object System.Drawing.Point(10, 6)
@@ -6075,7 +6199,7 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
         $ans = [System.Windows.Forms.MessageBox]::Show(
             $dlg,
             "MFG-Unlocker (dashdogy/MFG-Unlocker) is an OPTIONAL third-party MIT-licensed mod (NVIDIA RTX 30/40 GPUs ONLY), NOT an official NVIDIA file.`r`n`r`nIt will be SHA-256 verified and installed ONLY to bin\mfg\MFGUnlocker.dll (never active unless you enable it in Advanced / Tuning or F10).`r`n`r`nDownload and verify MFG-Unlocker now?",
-            "Optional Third-Party Mod (MIT · NVIDIA RTX 30/40 Only)",
+            "Optional Third-Party Mod (MIT | NVIDIA RTX 30/40 Only)",
             [System.Windows.Forms.MessageBoxButtons]::YesNo,
             [System.Windows.Forms.MessageBoxIcon]::Warning
         )
