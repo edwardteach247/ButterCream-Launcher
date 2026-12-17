@@ -315,7 +315,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.15.0"
+        launcherVersion     = "2.16.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -11620,13 +11620,18 @@ public sealed class BcBugReportPacker {
     private volatile int _fileCount;
     private volatile string _step = "Preparing...";
     private volatile string _currentFile = "";
+    private volatile bool _logsPacked;
     private volatile bool _done;
     private volatile bool _ok;
     private volatile bool _cancelled;
     private volatile string _error = "";
+    private volatile string _userReportText;
     public volatile bool CancelRequested;
     private readonly List<string> _included = new List<string>();
     private readonly object _incLock = new object();
+    private readonly object _evLock = new object();
+    private ManualResetEventSlim _submitEvent;
+    private bool _evDisposed;
 
     public long BytesTotal { get { return Interlocked.Read(ref _bytesTotal); } }
     public long BytesDone  { get { return Interlocked.Read(ref _bytesDone); } }
@@ -11635,6 +11640,7 @@ public sealed class BcBugReportPacker {
     public int FileCount   { get { return _fileCount; } }
     public string Step        { get { return _step; } }
     public string CurrentFile { get { return _currentFile; } }
+    public bool LogsPacked { get { return _logsPacked; } }
     public bool Done       { get { return _done; } }
     public bool Ok         { get { return _ok; } }
     public bool Cancelled  { get { return _cancelled; } }
@@ -11644,8 +11650,31 @@ public sealed class BcBugReportPacker {
         lock (_incLock) { return _included.ToArray(); }
     }
 
+    public void Complete(string userReportText) {
+        _userReportText = userReportText ?? "";
+        lock (_evLock) {
+            if (!_evDisposed && _submitEvent != null) { _submitEvent.Set(); }
+        }
+    }
+
+    public void Cancel() {
+        CancelRequested = true;
+        lock (_evLock) {
+            if (!_evDisposed && _submitEvent != null) { _submitEvent.Set(); }
+        }
+    }
+
     public Thread StartAsync(string zipPath, string summaryText, string[] srcPaths, string[] entryNames, string userName, string userProfile) {
-        var t = new Thread(() => Run(zipPath, summaryText, srcPaths, entryNames, userName, userProfile));
+        return StartAsync(zipPath, summaryText, srcPaths, entryNames, userName, userProfile, false);
+    }
+
+    public Thread StartAsync(string zipPath, string summaryText, string[] srcPaths, string[] entryNames, string userName, string userProfile, bool holdForUserReport) {
+        if (holdForUserReport) {
+            lock (_evLock) {
+                if (_submitEvent == null && !_evDisposed) { _submitEvent = new ManualResetEventSlim(false); }
+            }
+        }
+        var t = new Thread(() => Run(zipPath, summaryText, srcPaths, entryNames, userName, userProfile, holdForUserReport));
         t.IsBackground = true;
         t.Priority = ThreadPriority.BelowNormal;
         t.Start();
@@ -11653,6 +11682,22 @@ public sealed class BcBugReportPacker {
     }
 
     public void Run(string zipPath, string summaryText, string[] srcPaths, string[] entryNames, string userName, string userProfile) {
+        Run(zipPath, summaryText, srcPaths, entryNames, userName, userProfile, false);
+    }
+
+    private static string ScrubLine(string line, string userName, string userProfile, Regex rxUserPath, Regex rxUserWord, Regex rxUserProf) {
+        if (string.IsNullOrEmpty(line)) return line;
+        bool maybeUser = !string.IsNullOrEmpty(userName) && line.IndexOf(userName, StringComparison.OrdinalIgnoreCase) >= 0;
+        bool maybeProf = !string.IsNullOrEmpty(userProfile) && line.IndexOf(userProfile, StringComparison.OrdinalIgnoreCase) >= 0;
+        if (maybeUser || maybeProf) {
+            if (rxUserPath != null) line = rxUserPath.Replace(line, "${1}<USER>${2}");
+            if (rxUserWord != null) line = rxUserWord.Replace(line, "<USER>");
+            if (rxUserProf != null) line = rxUserProf.Replace(line, @"C:\Users\<USER>");
+        }
+        return line;
+    }
+
+    public void Run(string zipPath, string summaryText, string[] srcPaths, string[] entryNames, string userName, string userProfile, bool holdForUserReport) {
         var utf8NoBom = new UTF8Encoding(false);
         Regex rxUserPath = null, rxUserWord = null, rxUserProf = null;
         try {
@@ -11666,6 +11711,12 @@ public sealed class BcBugReportPacker {
                 rxUserProf = new Regex(escP, RegexOptions.IgnoreCase | RegexOptions.Compiled);
             }
         } catch {}
+
+        if (holdForUserReport) {
+            lock (_evLock) {
+                if (_submitEvent == null && !_evDisposed) { _submitEvent = new ManualResetEventSlim(false); }
+            }
+        }
 
         int count = (srcPaths != null) ? srcPaths.Length : 0;
         _fileCount = count;
@@ -11682,13 +11733,15 @@ public sealed class BcBugReportPacker {
         }
         Interlocked.Exchange(ref _bytesTotal, total);
 
+        string partPath = zipPath + ".part";
         bool removePartial = false;
         try {
             string parentDir = Path.GetDirectoryName(zipPath);
             if (!string.IsNullOrEmpty(parentDir)) Directory.CreateDirectory(parentDir);
+            if (File.Exists(partPath)) File.Delete(partPath);
             if (File.Exists(zipPath)) File.Delete(zipPath);
 
-            using (var zfs = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+            using (var zfs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
             using (var zip = new ZipArchive(zfs, ZipArchiveMode.Create, false, utf8NoBom)) {
                 _step = "Writing system summary...";
                 var sumEntry = zip.CreateEntry("system-summary.txt", CompressionLevel.Fastest);
@@ -11715,14 +11768,7 @@ public sealed class BcBugReportPacker {
                                 string line;
                                 int lineNum = 0;
                                 while ((line = sr.ReadLine()) != null) {
-                                    bool maybeUser = !string.IsNullOrEmpty(userName) && line.IndexOf(userName, StringComparison.OrdinalIgnoreCase) >= 0;
-                                    bool maybeProf = !string.IsNullOrEmpty(userProfile) && line.IndexOf(userProfile, StringComparison.OrdinalIgnoreCase) >= 0;
-                                    if (maybeUser || maybeProf) {
-                                        if (rxUserPath != null) line = rxUserPath.Replace(line, "${1}<USER>${2}");
-                                        if (rxUserWord != null) line = rxUserWord.Replace(line, "<USER>");
-                                        if (rxUserProf != null) line = rxUserProf.Replace(line, @"C:\Users\<USER>");
-                                    }
-                                    sw.Write(line);
+                                    sw.Write(ScrubLine(line, userName, userProfile, rxUserPath, rxUserWord, rxUserProf));
                                     sw.Write('\n');
                                     lineNum++;
                                     if ((lineNum & 255) == 0) {
@@ -11743,9 +11789,35 @@ public sealed class BcBugReportPacker {
                 }
 
                 if (CancelRequested) { removePartial = true; _cancelled = true; return; }
+                try { zfs.Flush(); Interlocked.Exchange(ref _zipBytes, zfs.Position); } catch {}
+                _logsPacked = true;
+
+                if (holdForUserReport) {
+                    _step = "Ready";
+                    ManualResetEventSlim ev = null;
+                    lock (_evLock) { ev = _submitEvent; }
+                    if (ev != null) { ev.Wait(); }
+                    if (CancelRequested) { removePartial = true; _cancelled = true; return; }
+                }
+
+                string uRep = _userReportText;
+                if (!string.IsNullOrWhiteSpace(uRep)) {
+                    _step = "Adding your notes...";
+                    string cleanRep = ScrubLine(uRep, userName, userProfile, rxUserPath, rxUserWord, rxUserProf);
+                    var urEntry = zip.CreateEntry("user-report.txt", CompressionLevel.Fastest);
+                    using (var sw = new StreamWriter(urEntry.Open(), utf8NoBom, 8192)) {
+                        sw.Write(cleanRep);
+                        if (!cleanRep.EndsWith("\n")) sw.Write('\n');
+                    }
+                    lock (_incLock) { _included.Add("user-report.txt"); }
+                }
+
+                if (CancelRequested) { removePartial = true; _cancelled = true; return; }
                 _step = "Finalizing zip archive...";
             }
 
+            if (File.Exists(zipPath)) File.Delete(zipPath);
+            File.Move(partPath, zipPath);
             try { Interlocked.Exchange(ref _zipBytes, new FileInfo(zipPath).Length); } catch {}
             _ok = true;
         } catch (Exception ex) {
@@ -11753,7 +11825,15 @@ public sealed class BcBugReportPacker {
             _error = ex.Message;
         } finally {
             if (removePartial) {
+                try { if (File.Exists(partPath)) File.Delete(partPath); } catch {}
                 try { if (File.Exists(zipPath)) File.Delete(zipPath); } catch {}
+            }
+            lock (_evLock) {
+                _evDisposed = true;
+                if (_submitEvent != null) {
+                    try { _submitEvent.Dispose(); } catch {}
+                    _submitEvent = null;
+                }
             }
             _done = true;
         }
@@ -11959,6 +12039,7 @@ function Get-BugReportInputs($CrashReport = $null) {
 
     $usedNames = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     [void]$usedNames.Add("system-summary.txt")
+    [void]$usedNames.Add("user-report.txt")
     $srcPaths = New-Object System.Collections.Generic.List[string]
     $entryNames = New-Object System.Collections.Generic.List[string]
     foreach ($pf in $pickedFiles) {
@@ -11983,12 +12064,13 @@ function Get-BugReportInputs($CrashReport = $null) {
     }
 }
 
-function New-SanitizedBugReportZip($CrashReport = $null) {
+function New-SanitizedBugReportZip($CrashReport = $null, [string]$UserReportText = "") {
     $hasPacker = Initialize-BugReportPacker
     $inp = Get-BugReportInputs -CrashReport $CrashReport
     if ($hasPacker) {
         $packer = New-Object BcBugReportPacker
-        $packer.Run($inp.ZipPath, $inp.SummaryText, $inp.SrcPaths, $inp.EntryNames, [string]$env:USERNAME, [string]$env:USERPROFILE)
+        if (-not [string]::IsNullOrWhiteSpace($UserReportText)) { $packer.Complete($UserReportText) }
+        $packer.Run($inp.ZipPath, $inp.SummaryText, $inp.SrcPaths, $inp.EntryNames, [string]$env:USERNAME, [string]$env:USERPROFILE, $false)
         return [PSCustomObject]@{
             Ok        = [bool]$packer.Ok
             Cancelled = [bool]$packer.Cancelled
@@ -12009,6 +12091,10 @@ function New-SanitizedBugReportZip($CrashReport = $null) {
     try {
         [System.IO.File]::WriteAllText((Join-Path $stageDir "system-summary.txt"), $inp.SummaryText, $utf8NoBom)
         $included.Add("system-summary.txt")
+        if (-not [string]::IsNullOrWhiteSpace($UserReportText)) {
+            [System.IO.File]::WriteAllText((Join-Path $stageDir "user-report.txt"), ((Scrub-LogTextForPrivacy $UserReportText).TrimEnd() + "`n"), $utf8NoBom)
+            $included.Add("user-report.txt")
+        }
         for ($i = 0; $i -lt $inp.SrcPaths.Count; $i++) {
             try {
                 $raw = Get-Content -LiteralPath $inp.SrcPaths[$i] -Raw -ErrorAction Stop
@@ -12027,62 +12113,154 @@ function New-SanitizedBugReportZip($CrashReport = $null) {
     }
 }
 
-function Show-BugReportProgressDialog($OwnerForm = $form, $CrashReport = $null, [string]$CaptureTo = "") {
-    $pdlg = New-Object System.Windows.Forms.Form
-    $pdlg.Text = "Preparing Bug Report..."
-    $pdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
-    $pdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $pdlg.ClientSize = New-Object System.Drawing.Size(476, 152)
-    $pdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
-    $pdlg.MaximizeBox = $false
-    $pdlg.MinimizeBox = $false
-    $pdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
-    $pdlg.BackColor = $colBg
-    $pdlg.ForeColor = $colText
-    Enable-DarkTitleBar $pdlg
-    Set-DoubleBuffered $pdlg
+function Show-BugReportComposerDialog($OwnerForm = $form, $CrashReport = $null, [string]$CaptureTo = "", [hashtable]$CaptureMock = $null) {
+    $initTitle = ""
+    if ($CrashReport -and $CrashReport.title) {
+        $codePart = if ($CrashReport.PSObject.Properties['exceptionHex'] -and $CrashReport.exceptionHex) {
+            [string]$CrashReport.exceptionHex
+        } elseif ($CrashReport.PSObject.Properties['exitHex'] -and $CrashReport.exitHex) {
+            [string]$CrashReport.exitHex
+        } else { "" }
+        $tClean = Scrub-LogTextForPrivacy ([string]$CrashReport.title).Trim()
+        $initTitle = if ($codePart -and ($tClean -notlike "*$codePart*")) { "Crash: $tClean ($codePart)" } else { "Crash: $tClean" }
+        $initTitle = Limit-Utf8Bytes $initTitle 180
+    }
+
+    $cdlg = New-Object System.Windows.Forms.Form
+    $cdlg.Text = "Create Bug Report"
+    $cdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $cdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $cdlg.ClientSize = New-Object System.Drawing.Size(576, 406)
+    $cdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $cdlg.MaximizeBox = $false
+    $cdlg.MinimizeBox = $false
+    $cdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $cdlg.BackColor = $colBg
+    $cdlg.ForeColor = $colText
+    Enable-DarkTitleBar $cdlg
+    Set-DoubleBuffered $cdlg
 
     $lblHdr = New-Object System.Windows.Forms.Label
     $lblHdr.UseMnemonic = $false
-    $lblHdr.Text = "Creating Bug Report Bundle..."
+    $lblHdr.Text = "Create Bug Report"
     $lblHdr.Font = $fontCardTit
     $lblHdr.ForeColor = $colAccent
     $lblHdr.Location = New-Object System.Drawing.Point(20, 16)
-    $lblHdr.Size = New-Object System.Drawing.Size(436, 22)
-    $pdlg.Controls.Add($lblHdr)
+    $lblHdr.Size = New-Object System.Drawing.Size(536, 22)
+    $cdlg.Controls.Add($lblHdr)
 
-    $lblStep = New-Object System.Windows.Forms.Label
-    $lblStep.UseMnemonic = $false
-    $lblStep.AutoEllipsis = $true
-    $lblStep.Text = "Scanning recent logs..."
-    $lblStep.Font = $fontSmall
-    $lblStep.ForeColor = $colText
-    $lblStep.Location = New-Object System.Drawing.Point(20, 44)
-    $lblStep.Size = New-Object System.Drawing.Size(378, 18)
-    $pdlg.Controls.Add($lblStep)
+    $lblSub = New-Object System.Windows.Forms.Label
+    $lblSub.UseMnemonic = $false
+    $lblSub.Text = "Add quick context below while we prepare your sanitized log bundle in the background."
+    $lblSub.Font = $fontSmall
+    $lblSub.ForeColor = $colMuted
+    $lblSub.Location = New-Object System.Drawing.Point(20, 40)
+    $lblSub.Size = New-Object System.Drawing.Size(536, 16)
+    $cdlg.Controls.Add($lblSub)
 
-    $lblPct = New-Object System.Windows.Forms.Label
-    $lblPct.UseMnemonic = $false
-    $lblPct.Text = "..."
-    $lblPct.Font = $fontCardTag
-    $lblPct.ForeColor = $colAccent
-    $lblPct.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-    $lblPct.Location = New-Object System.Drawing.Point(400, 43)
-    $lblPct.Size = New-Object System.Drawing.Size(56, 18)
-    $pdlg.Controls.Add($lblPct)
+    $lblTit = New-Object System.Windows.Forms.Label
+    $lblTit.UseMnemonic = $false
+    $lblTit.Text = "ISSUE TITLE (OPTIONAL)"
+    $lblTit.Font = $fontCardTag
+    $lblTit.ForeColor = $colAccent
+    $lblTit.Location = New-Object System.Drawing.Point(20, 66)
+    $lblTit.Size = New-Object System.Drawing.Size(536, 16)
+    $cdlg.Controls.Add($lblTit)
 
-    $script:brProgState = @{
-        Frac          = 0.0
-        Indeterminate = $true
-        Shimmer       = 0.0
-        Packer        = $null
-        Inputs        = $null
-        Result        = $null
+    $txtTitle = New-Object System.Windows.Forms.TextBox
+    $txtTitle.Location = New-Object System.Drawing.Point(20, 85)
+    $txtTitle.Size = New-Object System.Drawing.Size(536, 24)
+    $txtTitle.Font = $fontBody
+    $txtTitle.BackColor = $colInputBg
+    $txtTitle.ForeColor = $colText
+    $txtTitle.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $txtTitle.MaxLength = 180
+    $txtTitle.Text = $initTitle
+    $cdlg.Controls.Add($txtTitle)
+
+    $lblNotes = New-Object System.Windows.Forms.Label
+    $lblNotes.UseMnemonic = $false
+    $lblNotes.Text = "WHAT HAPPENED / WHAT DID YOU SEE? (OPTIONAL)"
+    $lblNotes.Font = $fontCardTag
+    $lblNotes.ForeColor = $colAccent
+    $lblNotes.Location = New-Object System.Drawing.Point(20, 119)
+    $lblNotes.Size = New-Object System.Drawing.Size(536, 16)
+    $cdlg.Controls.Add($lblNotes)
+
+    $lblNotesHint = New-Object System.Windows.Forms.Label
+    $lblNotesHint.UseMnemonic = $false
+    $lblNotesHint.Text = "e.g., where you were, what triggered it, any stutters or visual glitches, and how long you played."
+    $lblNotesHint.Font = $fontSmall
+    $lblNotesHint.ForeColor = $colMuted
+    $lblNotesHint.Location = New-Object System.Drawing.Point(20, 136)
+    $lblNotesHint.Size = New-Object System.Drawing.Size(536, 16)
+    $cdlg.Controls.Add($lblNotesHint)
+
+    $txtNotes = New-Object System.Windows.Forms.TextBox
+    $txtNotes.Location = New-Object System.Drawing.Point(20, 156)
+    $txtNotes.Size = New-Object System.Drawing.Size(536, 122)
+    $txtNotes.Multiline = $true
+    $txtNotes.AcceptsReturn = $true
+    $txtNotes.WordWrap = $true
+    $txtNotes.ScrollBars = [System.Windows.Forms.ScrollBars]::Vertical
+    $txtNotes.Font = $fontBody
+    $txtNotes.BackColor = $colInputBg
+    $txtNotes.ForeColor = $colText
+    $txtNotes.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $cdlg.Controls.Add($txtNotes)
+
+    $defaultFitText = "System specs, build info & crash summary are included automatically. (Ctrl+Enter to submit)"
+    $lblFitHint = New-Object System.Windows.Forms.Label
+    $lblFitHint.UseMnemonic = $false
+    $lblFitHint.AutoEllipsis = $true
+    $lblFitHint.Text = $defaultFitText
+    $lblFitHint.Font = $fontSmall
+    $lblFitHint.ForeColor = $colMuted
+    $lblFitHint.Location = New-Object System.Drawing.Point(20, 283)
+    $lblFitHint.Size = New-Object System.Drawing.Size(536, 18)
+    $cdlg.Controls.Add($lblFitHint)
+
+    $lblPackStep = New-Object System.Windows.Forms.Label
+    $lblPackStep.UseMnemonic = $false
+    $lblPackStep.AutoEllipsis = $true
+    $lblPackStep.Text = "Scanning recent logs..."
+    $lblPackStep.Font = $fontSmall
+    $lblPackStep.ForeColor = $colText
+    $lblPackStep.Location = New-Object System.Drawing.Point(20, 310)
+    $lblPackStep.Size = New-Object System.Drawing.Size(468, 16)
+    $cdlg.Controls.Add($lblPackStep)
+
+    $lblPackPct = New-Object System.Windows.Forms.Label
+    $lblPackPct.UseMnemonic = $false
+    $lblPackPct.Text = "..."
+    $lblPackPct.Font = $fontCardTag
+    $lblPackPct.ForeColor = $colAccent
+    $lblPackPct.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+    $lblPackPct.Location = New-Object System.Drawing.Point(492, 309)
+    $lblPackPct.Size = New-Object System.Drawing.Size(64, 16)
+    $cdlg.Controls.Add($lblPackPct)
+
+    $script:brCompState = @{
+        Frac            = 0.0
+        Indeterminate   = $true
+        Ready           = $false
+        Failed          = $false
+        Shimmer         = 0.0
+        Packer          = $null
+        Inputs          = $null
+        FallbackMode    = $false
+        SubmitRequested = $false
+        CancelRequested = $false
+        PendingUserDoc  = ""
+        UserNotes       = ""
+        UserTitle       = ""
+        InitTitle       = $initTitle
+        Result          = $null
     }
 
     $bar = New-Object System.Windows.Forms.Panel
-    $bar.Location = New-Object System.Drawing.Point(20, 68)
-    $bar.Size = New-Object System.Drawing.Size(436, 18)
+    $bar.Location = New-Object System.Drawing.Point(20, 329)
+    $bar.Size = New-Object System.Drawing.Size(536, 12)
     $bar.BackColor = $colBtnSec
     Set-DoubleBuffered $bar
     $bar.Add_Paint({
@@ -12090,12 +12268,15 @@ function Show-BugReportProgressDialog($OwnerForm = $form, $CrashReport = $null, 
         $g = $e.Graphics
         $w = $s.ClientSize.Width; $h = $s.ClientSize.Height
         $innerH = [Math]::Max(2, ($h - 2))
-        $st = $script:brProgState
+        $st = $script:brCompState
         $bBg = New-Object System.Drawing.SolidBrush($colBtnSec)
         $pBd = New-Object System.Drawing.Pen($colBorder, 1)
         try {
             $g.FillRectangle($bBg, 0, 0, $w, $h)
-            if ($st.Indeterminate) {
+            if ($st.Failed) {
+                $bErr = New-Object System.Drawing.SolidBrush($colErrFg)
+                try { $g.FillRectangle($bErr, 1, 1, [Math]::Max(2, ($w - 2)), $innerH) } finally { $bErr.Dispose() }
+            } elseif ($st.Indeterminate) {
                 $seg = [Math]::Max(64, [int]($w * 0.28))
                 $pos = [int](($st.Shimmer * ($w + $seg)) - $seg)
                 $x0 = [Math]::Max(1, $pos); $x1 = [Math]::Min(($w - 1), ($pos + $seg))
@@ -12108,7 +12289,8 @@ function Show-BugReportProgressDialog($OwnerForm = $form, $CrashReport = $null, 
                 $fw = [int](($w - 2) * [Math]::Max(0.0, [Math]::Min(1.0, [double]$st.Frac)))
                 if ($fw -gt 2) {
                     $fRect = New-Object System.Drawing.Rectangle(1, 1, $fw, $innerH)
-                    $gb = New-Object System.Drawing.Drawing2D.LinearGradientBrush($fRect, $colAccent, $colAccent2, 0.0)
+                    $endCol = if ($st.Ready) { $colOkFg } else { $colAccent2 }
+                    $gb = New-Object System.Drawing.Drawing2D.LinearGradientBrush($fRect, $colAccent, $endCol, 0.0)
                     try { $g.FillRectangle($gb, 1, 1, $fw, $innerH) } finally { $gb.Dispose() }
                 }
             }
@@ -12117,56 +12299,130 @@ function Show-BugReportProgressDialog($OwnerForm = $form, $CrashReport = $null, 
             $pBd.Dispose(); $bBg.Dispose()
         }
     })
-    $pdlg.Controls.Add($bar)
+    $cdlg.Controls.Add($bar)
 
-    $lblSub = New-Object System.Windows.Forms.Label
-    $lblSub.UseMnemonic = $false
-    $lblSub.Text = "Scrubbing Windows username & compressing logs..."
-    $lblSub.Font = $fontSmall
-    $lblSub.ForeColor = $colMuted
-    $lblSub.Location = New-Object System.Drawing.Point(20, 108)
-    $lblSub.Size = New-Object System.Drawing.Size(330, 18)
-    $pdlg.Controls.Add($lblSub)
+    $btnCreate = New-Object System.Windows.Forms.Button
+    $btnCreate.UseMnemonic = $false
+    $btnCreate.Text = "Create GitHub Issue"
+    $btnCreate.Font = $fontBtn
+    $btnCreate.Location = New-Object System.Drawing.Point(20, 354)
+    $btnCreate.Size = New-Object System.Drawing.Size(216, 34)
+    $btnCreate.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnCreate.FlatAppearance.BorderSize = 0
+    $btnCreate.BackColor = $colLaunch
+    $btnCreate.ForeColor = $colAccentFg
+    $btnCreate.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $cdlg.Controls.Add($btnCreate)
 
-    $btnCan = New-Object System.Windows.Forms.Button
-    $btnCan.Text = "Cancel"
-    $btnCan.Font = $fontBtn
-    $btnCan.Location = New-Object System.Drawing.Point(362, 100)
-    $btnCan.Size = New-Object System.Drawing.Size(94, 32)
-    $btnCan.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnCan.FlatAppearance.BorderColor = $colBorder
-    $btnCan.BackColor = $colBtnSec
-    $btnCan.ForeColor = $colText
-    $btnCan.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $btnCan.Add_Click({
-        if ($script:brProgState.Packer) { $script:brProgState.Packer.CancelRequested = $true }
-        $btnCan.Enabled = $false
-        $btnCan.Text = "Cancelling..."
-        $lblStep.Text = "Cancelling and cleaning up..."
+    $lblSavedNote = New-Object System.Windows.Forms.Label
+    $lblSavedNote.UseMnemonic = $false
+    $lblSavedNote.Text = "Saved in .zip & copied to clipboard."
+    $lblSavedNote.Font = $fontSmall
+    $lblSavedNote.ForeColor = $colMuted
+    $lblSavedNote.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+    $lblSavedNote.Location = New-Object System.Drawing.Point(246, 354)
+    $lblSavedNote.Size = New-Object System.Drawing.Size(206, 34)
+    $cdlg.Controls.Add($lblSavedNote)
+
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Text = "Cancel"
+    $btnCancel.Font = $fontBtn
+    $btnCancel.Location = New-Object System.Drawing.Point(460, 354)
+    $btnCancel.Size = New-Object System.Drawing.Size(96, 34)
+    $btnCancel.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnCancel.FlatAppearance.BorderColor = $colBorder
+    $btnCancel.BackColor = $colBtnSec
+    $btnCancel.ForeColor = $colText
+    $btnCancel.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $cdlg.Controls.Add($btnCancel)
+
+    $cdlg.AcceptButton = $btnCreate
+    $cdlg.CancelButton = $btnCancel
+    $cdlg.ActiveControl = $txtNotes
+
+    $updateFitHint = {
+        try {
+            $st = $script:brCompState
+            $sumMd = if ($st.Inputs) { $st.Inputs.SummaryText.Trim() } else { "" }
+            $ramV = if ($st.Inputs) { [double]$st.Inputs.RamGb } else { 0.0 }
+            $chk = Build-GitHubIssueUrl -CrashReport $CrashReport -GpuInfo $script:gpuInfo -RamGb $ramV -MaxCrashBytes 1200 -SummaryMarkdown $sumMd -UserNotes $txtNotes.Text -TitleOverride $txtTitle.Text -PassThruInfo
+            if ($chk.NotesTrimmed -or $chk.HeaderTrimmed) {
+                $lblFitHint.Text = "Very long note - full text will be saved in the .zip & clipboard (press Ctrl+A, Ctrl+V on GitHub)."
+                $lblFitHint.ForeColor = $colWarnFg
+            } elseif ($chk.ExcerptTrimmed) {
+                $lblFitHint.Text = "Long note - inline crash excerpt will be shortened in the link (full logs stay in the .zip & clipboard)."
+                $lblFitHint.ForeColor = $colWarnFg
+            } else {
+                $lblFitHint.Text = $defaultFitText
+                $lblFitHint.ForeColor = $colMuted
+            }
+        } catch {}
+    }
+    $txtNotes.Add_TextChanged($updateFitHint)
+    $txtTitle.Add_TextChanged($updateFitHint)
+    $txtNotes.Add_KeyDown({
+        param($s, $e)
+        if ($e.Control -and $e.KeyCode -eq [System.Windows.Forms.Keys]::Enter) {
+            $e.SuppressKeyPress = $true
+            if ($btnCreate.Enabled) { $btnCreate.PerformClick() }
+        }
     })
-    $pdlg.Controls.Add($btnCan)
-    $pdlg.CancelButton = $btnCan
+
+    $buildFinalResult = {
+        $st = $script:brCompState
+        $pk = $st.Packer
+        $inp = $st.Inputs
+        return [PSCustomObject]@{
+            Ok        = [bool]($pk -and $pk.Ok)
+            Cancelled = [bool]($st.CancelRequested -or ($pk -and $pk.Cancelled))
+            ZipPath   = if ($pk -and $pk.Ok -and $inp) { $inp.ZipPath } else { "" }
+            ZipBytes  = if ($pk) { [long]$pk.ZipBytes } else { [long]0 }
+            Files     = if ($pk) { @($pk.GetIncludedFiles()) } else { @() }
+            Markdown  = if ($inp) { $inp.SummaryText.Trim() } else { "" }
+            RamGb     = if ($inp) { [double]$inp.RamGb } else { 0.0 }
+            UserNotes = [string]$st.UserNotes
+            UserTitle = [string]$st.UserTitle
+            Error     = if ($pk) { [string]$pk.Error } else { "" }
+        }
+    }
 
     $tmr = New-Object System.Windows.Forms.Timer
-    $tmr.Interval = 60
+    $tmr.Interval = 50
     $tmr.Add_Tick({
-        $st = $script:brProgState
+        $st = $script:brCompState
         $pk = $st.Packer
         if (-not $pk) { return }
         if ($pk.Done) {
             $tmr.Stop()
-            $inp = $st.Inputs
-            $st.Result = [PSCustomObject]@{
-                Ok        = [bool]$pk.Ok
-                Cancelled = [bool]$pk.Cancelled
-                ZipPath   = if ($pk.Ok -and $inp) { $inp.ZipPath } else { "" }
-                ZipBytes  = [long]$pk.ZipBytes
-                Files     = @($pk.GetIncludedFiles())
-                Markdown  = if ($inp) { $inp.SummaryText.Trim() } else { "" }
-                RamGb     = if ($inp) { [double]$inp.RamGb } else { 0.0 }
-                Error     = [string]$pk.Error
+            if ($st.SubmitRequested -or $st.CancelRequested) {
+                $st.Result = & $buildFinalResult
+                $cdlg.Close()
+                return
             }
-            $pdlg.Close()
+            if (-not $pk.Ok -and -not $pk.Cancelled) {
+                $st.Failed = $true
+                $st.Indeterminate = $false
+                $lblPackStep.Text = "Could not create zip: $($pk.Error)"
+                $lblPackStep.ForeColor = $colErrFg
+                $lblPackPct.Text = "Error"
+                $lblPackPct.ForeColor = $colErrFg
+                $bar.Invalidate()
+            }
+            return
+        }
+        if ($pk.LogsPacked -and -not $st.SubmitRequested -and -not $st.CancelRequested) {
+            if (-not $st.Ready) {
+                $st.Ready = $true
+                $st.Indeterminate = $false
+                $st.Frac = 1.0
+                $szTxt = if ($pk.ZipBytes -gt 0) { " (" + (Format-CompactBytes $pk.ZipBytes) + ")" } else { "" }
+                $lblPackStep.Text = "Log bundle ready$szTxt - username scrubbed"
+                $lblPackStep.ForeColor = $colOkFg
+                $lblPackPct.Text = "Ready"
+                $lblPackPct.ForeColor = $colOkFg
+                $bar.Invalidate()
+            }
+            $tmr.Stop()
             return
         }
         $tot = $pk.BytesTotal
@@ -12174,72 +12430,182 @@ function Show-BugReportProgressDialog($OwnerForm = $form, $CrashReport = $null, 
         if ($pk.Step -eq "Packing" -and $tot -gt 0) {
             $st.Indeterminate = $false
             $st.Frac = [Math]::Min(0.99, ($done / [double]$tot))
-            $lblPct.Text = ("{0:0}%" -f ($st.Frac * 100.0))
-            $lblStep.Text = "Packing $($pk.CurrentFile) ($($pk.FileIndex)/$($pk.FileCount)) - $(Format-CompactBytes $done) / $(Format-CompactBytes $tot)"
+            $lblPackPct.Text = ("{0:0}%" -f ($st.Frac * 100.0))
+            $lblPackStep.Text = "Packing $($pk.CurrentFile) ($($pk.FileIndex)/$($pk.FileCount)) - $(Format-CompactBytes $done) / $(Format-CompactBytes $tot)"
         } else {
             $st.Indeterminate = $true
             $st.Shimmer = ($st.Shimmer + 0.045)
             if ($st.Shimmer -gt 1.0) { $st.Shimmer -= 1.0 }
-            $lblPct.Text = "..."
-            $lblStep.Text = $pk.Step
+            $lblPackPct.Text = "..."
+            $lblPackStep.Text = $pk.Step
         }
         $bar.Invalidate()
     })
 
-    $pdlg.Add_FormClosing({
+    $btnCreate.Add_Click({
+        $st = $script:brCompState
+        if ($st.SubmitRequested -or $st.CancelRequested) { return }
+        $notesTrim = ($txtNotes.Text -replace "`r`n", "`n").Trim()
+        $titleTrim = $txtTitle.Text.Trim()
+        $titleChanged = (-not [string]::IsNullOrWhiteSpace($titleTrim)) -and ($titleTrim -ne $st.InitTitle)
+        $uDoc = ""
+        if ($notesTrim -or $titleChanged) {
+            $docParts = New-Object System.Collections.Generic.List[string]
+            if ($titleTrim) { $docParts.Add("Title: $titleTrim") }
+            if ($notesTrim) { $docParts.Add("What Happened / What You Saw:`n$notesTrim") }
+            $uDoc = ($docParts -join "`n`n")
+        }
+        $st.UserNotes = $notesTrim
+        $st.UserTitle = $titleTrim
+        $st.PendingUserDoc = $uDoc
+        $st.SubmitRequested = $true
+        $btnCreate.Enabled = $false
+        $txtTitle.ReadOnly = $true
+        $txtNotes.ReadOnly = $true
+        $btnCreate.Text = "Finishing zip..."
+
+        if ($st.FallbackMode) {
+            $lblPackStep.Text = "Packing sanitized logs..."
+            $cdlg.Refresh()
+            [System.Windows.Forms.Application]::DoEvents()
+            $fb = New-SanitizedBugReportZip -CrashReport $CrashReport -UserReportText $uDoc
+            $st.Result = [PSCustomObject]@{
+                Ok        = [bool]$fb.Ok
+                Cancelled = [bool]$fb.Cancelled
+                ZipPath   = [string]$fb.ZipPath
+                ZipBytes  = [long]$fb.ZipBytes
+                Files     = @($fb.Files)
+                Markdown  = [string]$fb.Markdown
+                RamGb     = [double]$fb.RamGb
+                UserNotes = $notesTrim
+                UserTitle = $titleTrim
+                Error     = [string]$fb.Error
+            }
+            $cdlg.Close()
+            return
+        }
+        if ($st.Packer) {
+            if ($st.Packer.Done) {
+                $st.Result = & $buildFinalResult
+                $cdlg.Close()
+                return
+            }
+            $st.Packer.Complete($uDoc)
+            if (-not $tmr.Enabled) { $tmr.Start() }
+        }
+    })
+
+    $btnCancel.Add_Click({
+        $st = $script:brCompState
+        $st.CancelRequested = $true
+        $btnCreate.Enabled = $false
+        $btnCancel.Enabled = $false
+        $btnCancel.Text = "Cancelling..."
+        $lblPackStep.Text = "Cancelling and cleaning up..."
+        if ($st.Packer -and -not $st.Packer.Done) {
+            $st.Packer.Cancel()
+            if (-not $tmr.Enabled) { $tmr.Start() }
+        } else {
+            $cdlg.Close()
+        }
+    })
+
+    $cdlg.Add_FormClosing({
         param($s, $e)
-        $pk = $script:brProgState.Packer
+        $st = $script:brCompState
+        $pk = $st.Packer
         if ($pk -and -not $pk.Done) {
-            $pk.CancelRequested = $true
-            $btnCan.Enabled = $false
-            $btnCan.Text = "Cancelling..."
+            $st.CancelRequested = $true
+            $btnCreate.Enabled = $false
+            $btnCancel.Enabled = $false
+            $btnCancel.Text = "Cancelling..."
+            $pk.Cancel()
+            if (-not $tmr.Enabled) { $tmr.Start() }
             $e.Cancel = $true
         }
     })
 
     if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
-        $pdlg.Add_Shown({
-            $script:brProgState.Indeterminate = $false
-            $script:brProgState.Frac = 0.62
-            $lblStep.Text = "Packing larp-diag-20261217.log (1/3) - 134.2 MB / 216.5 MB"
-            $lblPct.Text = "62%"
+        $cdlg.Add_Shown({
+            $st = $script:brCompState
+            $st.Indeterminate = $false
+            $st.Ready = [bool]($CaptureMock -and $CaptureMock.Ready)
+            $st.Frac = if ($CaptureMock -and $null -ne $CaptureMock.Frac) { [double]$CaptureMock.Frac } else { 1.0 }
+            $lblPackStep.Text = if ($CaptureMock -and $CaptureMock.Step) { [string]$CaptureMock.Step } else { "Log bundle ready (4.2 MB) - username scrubbed" }
+            $lblPackPct.Text = if ($CaptureMock -and $CaptureMock.Pct) { [string]$CaptureMock.Pct } else { "Ready" }
+            if ($st.Ready) {
+                $lblPackStep.ForeColor = $colOkFg
+                $lblPackPct.ForeColor = $colOkFg
+            }
+            if ($CaptureMock -and $CaptureMock.Notes) {
+                $txtNotes.Text = [string]$CaptureMock.Notes
+                $txtNotes.SelectionStart = $txtNotes.Text.Length
+                $txtNotes.SelectionLength = 0
+            }
+            $txtTitle.SelectionLength = 0
+            [void]$txtNotes.Focus()
             $bar.Refresh()
             [System.Windows.Forms.Application]::DoEvents()
             Start-Sleep -Milliseconds 120
-            $bmp = New-Object System.Drawing.Bitmap($pdlg.Width, $pdlg.Height)
-            $pdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $pdlg.Width, $pdlg.Height)))
+            $bmp = New-Object System.Drawing.Bitmap($cdlg.Width, $cdlg.Height)
+            $cdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $cdlg.Width, $cdlg.Height)))
             $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
             $bmp.Dispose()
-            $pdlg.Close()
+            $cdlg.Close()
         })
     } else {
-        $pdlg.Add_Shown({
-            $pdlg.Refresh()
+        $cdlg.Add_Shown({
+            [void]$txtNotes.Focus()
+            $cdlg.Refresh()
             [System.Windows.Forms.Application]::DoEvents()
+            $st = $script:brCompState
+            if ($st.CancelRequested) { $cdlg.Close(); return }
             if (Initialize-BugReportPacker) {
-                $lblStep.Text = "Gathering system info & recent logs..."
-                $pdlg.Refresh()
+                $lblPackStep.Text = "Gathering system info & recent logs..."
+                $cdlg.Refresh()
                 [System.Windows.Forms.Application]::DoEvents()
+                if ($st.CancelRequested) { $cdlg.Close(); return }
                 $inp = Get-BugReportInputs -CrashReport $CrashReport
                 $pk = New-Object BcBugReportPacker
-                $script:brProgState.Inputs = $inp
-                $script:brProgState.Packer = $pk
-                [void]$pk.StartAsync($inp.ZipPath, $inp.SummaryText, $inp.SrcPaths, $inp.EntryNames, [string]$env:USERNAME, [string]$env:USERPROFILE)
+                $st.Inputs = $inp
+                $st.Packer = $pk
+                & $updateFitHint
+                [void]$pk.StartAsync($inp.ZipPath, $inp.SummaryText, $inp.SrcPaths, $inp.EntryNames, [string]$env:USERNAME, [string]$env:USERPROFILE, $true)
+                if ($st.CancelRequested) {
+                    $pk.Cancel()
+                } elseif ($st.SubmitRequested) {
+                    $pk.Complete($st.PendingUserDoc)
+                }
                 $tmr.Start()
             } else {
-                $script:brProgState.Result = New-SanitizedBugReportZip -CrashReport $CrashReport
-                $pdlg.Close()
+                $st.FallbackMode = $true
+                $st.Indeterminate = $false
+                $st.Frac = 0.0
+                $lblPackStep.Text = "Logs will be packed when you click Create GitHub Issue."
+                $lblPackStep.ForeColor = $colMuted
+                $lblPackPct.Text = ""
+                $bar.Invalidate()
+                if ($st.SubmitRequested) {
+                    $fb = New-SanitizedBugReportZip -CrashReport $CrashReport -UserReportText $st.PendingUserDoc
+                    $st.Result = [PSCustomObject]@{
+                        Ok = [bool]$fb.Ok; Cancelled = [bool]$fb.Cancelled; ZipPath = [string]$fb.ZipPath
+                        ZipBytes = [long]$fb.ZipBytes; Files = @($fb.Files); Markdown = [string]$fb.Markdown
+                        RamGb = [double]$fb.RamGb; UserNotes = [string]$st.UserNotes; UserTitle = [string]$st.UserTitle
+                        Error = [string]$fb.Error
+                    }
+                    $cdlg.Close()
+                }
             }
         })
     }
 
     $parentWin = if ($OwnerForm) { $OwnerForm } else { $form }
-    [void]$pdlg.ShowDialog($parentWin)
+    [void]$cdlg.ShowDialog($parentWin)
     try { $tmr.Stop(); $tmr.Dispose() } catch {}
-    $outRes = $script:brProgState.Result
-    $pdlg.Dispose()
+    $outRes = $script:brCompState.Result
+    $cdlg.Dispose()
     if (-not $outRes) {
-        return [PSCustomObject]@{ Ok = $false; Cancelled = $true; ZipPath = ""; ZipBytes = [long]0; Files = @(); Markdown = ""; RamGb = 0.0; Error = "" }
+        return [PSCustomObject]@{ Ok = $false; Cancelled = $true; ZipPath = ""; ZipBytes = [long]0; Files = @(); Markdown = ""; RamGb = 0.0; UserNotes = ""; UserTitle = ""; Error = "" }
     }
     return $outRes
 }
@@ -12272,6 +12638,8 @@ function Build-GitHubIssueUrl {
         [double]$RamGb = 0.0,
         [int]$MaxCrashBytes = 1200,
         [string]$SummaryMarkdown = "",
+        [string]$UserNotes = "",
+        [string]$TitleOverride = "",
         [int]$MaxEncodedUrlLen = 6000,
         [switch]$PassThruInfo
     )
@@ -12279,8 +12647,11 @@ function Build-GitHubIssueUrl {
     $baseUrl = "https://github.com/$RepoSlug/issues/new"
     $canScrub = [bool](Get-Command Scrub-LogTextForPrivacy -ErrorAction SilentlyContinue)
 
-    $escTitle = ""
-    if ($CrashReport -and $CrashReport.title) {
+    $rawTitle = ""
+    if (-not [string]::IsNullOrWhiteSpace($TitleOverride)) {
+        $rawTitle = $TitleOverride.Trim()
+        if ($canScrub) { $rawTitle = Scrub-LogTextForPrivacy $rawTitle }
+    } elseif ($CrashReport -and $CrashReport.title) {
         $codePart = if ($CrashReport.PSObject.Properties['exceptionHex'] -and $CrashReport.exceptionHex) {
             [string]$CrashReport.exceptionHex
         } elseif ($CrashReport.PSObject.Properties['exitHex'] -and $CrashReport.exitHex) {
@@ -12289,8 +12660,13 @@ function Build-GitHubIssueUrl {
         $tClean = ([string]$CrashReport.title).Trim()
         if ($canScrub) { $tClean = Scrub-LogTextForPrivacy $tClean }
         $rawTitle = if ($codePart -and ($tClean -notlike "*$codePart*")) { "Crash: $tClean ($codePart)" } else { "Crash: $tClean" }
-        $rawTitle = Limit-Utf8Bytes $rawTitle 180
-        $escTitle = [Uri]::EscapeDataString($rawTitle)
+    }
+    $escTitle = if ($rawTitle) { [Uri]::EscapeDataString((Limit-Utf8Bytes $rawTitle 180)) } else { "" }
+
+    $cleanNotes = ""
+    if (-not [string]::IsNullOrWhiteSpace($UserNotes)) {
+        $cleanNotes = ($UserNotes.Replace("`r`n", "`n")).Trim()
+        if ($canScrub) { $cleanNotes = Scrub-LogTextForPrivacy $cleanNotes }
     }
 
     $headerBlock = ""
@@ -12322,8 +12698,7 @@ function Build-GitHubIssueUrl {
         }
     }
 
-    # Placed last so the cursor lands directly underneath when typing or after Ctrl+V
-    $userPromptBlock = @(
+    $emptyPromptBlock = @(
         "## What Happened / What You Saw",
         "*(Tell us what you were doing right before it happened, and what you saw or experienced during play and during the crash. Drag & drop the highlighted .zip file here too.)*",
         "",
@@ -12331,33 +12706,42 @@ function Build-GitHubIssueUrl {
     ) -join "`n"
 
     $composeBody = {
-        param([string]$Hdr, [string]$CrashText, [int]$CrashCap)
+        param([string]$NotesText, [string]$Hdr, [string]$CrashText, [int]$CrashCap, [bool]$IncludeEmptyPrompt)
         $segs = New-Object System.Collections.Generic.List[string]
+        if (-not [string]::IsNullOrWhiteSpace($NotesText)) {
+            $segs.Add("## What Happened / What You Saw`n$NotesText")
+        }
         if (-not [string]::IsNullOrWhiteSpace($Hdr)) { $segs.Add($Hdr) }
         if (-not [string]::IsNullOrWhiteSpace($CrashText) -and $CrashCap -gt 0) {
             $capped = Limit-Utf8Bytes $CrashText $CrashCap
             $segs.Add("### Crash Excerpt`n" + '```' + "`n$capped`n" + '```')
         }
-        $segs.Add($userPromptBlock)
+        if ([string]::IsNullOrWhiteSpace($NotesText) -and $IncludeEmptyPrompt) {
+            $segs.Add($emptyPromptBlock)
+        }
         return ($segs -join "`n`n")
     }
 
-    $fullBody = & $composeBody $headerBlock $rawCrashLine $MaxCrashBytes
+    $hasUserNotes = (-not [string]::IsNullOrWhiteSpace($cleanNotes))
+    $fullBody = & $composeBody $cleanNotes $headerBlock $rawCrashLine $MaxCrashBytes (-not $hasUserNotes)
     $prefix = if ($escTitle) { "$baseUrl`?title=$escTitle&body=" } else { "$baseUrl`?body=" }
     $bodyUrlBudget = [Math]::Max(512, ($MaxEncodedUrlLen - $prefix.Length))
 
     $urlBody = $fullBody
-    $urlTruncated = $false
+    $excerptTrimmed = $false
+    $headerTrimmed = $false
+    $notesTrimmed = $false
+
     if ([Uri]::EscapeDataString($urlBody).Length -gt $bodyUrlBudget) {
-        $urlTruncated = $true
-        # Binary-search crash excerpt byte cap first so System Info + Crash Summary + User Explanation stay intact
+        # Priority 1: shrink/drop inline Crash Excerpt first (full logs are already in the .zip)
         if (-not [string]::IsNullOrWhiteSpace($rawCrashLine) -and $MaxCrashBytes -gt 0) {
+            $excerptTrimmed = $true
             $lo = 0
             $hi = [Math]::Min($MaxCrashBytes, [System.Text.Encoding]::UTF8.GetByteCount($rawCrashLine))
             $bestCap = 0
             while ($lo -le $hi) {
                 $mid = [int][Math]::Floor(($lo + $hi) / 2)
-                $cand = & $composeBody $headerBlock $rawCrashLine $mid
+                $cand = & $composeBody $cleanNotes $headerBlock $rawCrashLine $mid (-not $hasUserNotes)
                 if ([Uri]::EscapeDataString($cand).Length -le $bodyUrlBudget) {
                     $bestCap = $mid
                     $lo = $mid + 1
@@ -12365,17 +12749,18 @@ function Build-GitHubIssueUrl {
                     $hi = $mid - 1
                 }
             }
-            $urlBody = & $composeBody $headerBlock $rawCrashLine $bestCap
+            $urlBody = & $composeBody $cleanNotes $headerBlock $rawCrashLine $bestCap (-not $hasUserNotes)
         }
-        # If even without crash excerpt it exceeds budget (e.g. huge engine-switches list), shrink header while preserving user prompt
+        # Priority 2: shrink header/specs while keeping the user's written explanation intact
         if ([Uri]::EscapeDataString($urlBody).Length -gt $bodyUrlBudget) {
+            $headerTrimmed = $true
             $lo = 0
             $hi = [System.Text.Encoding]::UTF8.GetByteCount($headerBlock)
             $bestHdr = ""
             while ($lo -le $hi) {
                 $mid = [int][Math]::Floor(($lo + $hi) / 2)
                 $hCand = Limit-Utf8Bytes $headerBlock $mid
-                $cand = & $composeBody $hCand "" 0
+                $cand = & $composeBody $cleanNotes $hCand "" 0 (-not $hasUserNotes)
                 if ([Uri]::EscapeDataString($cand).Length -le $bodyUrlBudget) {
                     $bestHdr = $hCand
                     $lo = $mid + 1
@@ -12383,23 +12768,46 @@ function Build-GitHubIssueUrl {
                     $hi = $mid - 1
                 }
             }
-            $urlBody = & $composeBody $bestHdr "" 0
+            $urlBody = & $composeBody $cleanNotes $bestHdr "" 0 (-not $hasUserNotes)
+        }
+        # Priority 3 (last resort): shrink user notes in the URL (full copy stays in clipboard & user-report.txt)
+        if ($hasUserNotes -and [Uri]::EscapeDataString($urlBody).Length -gt $bodyUrlBudget) {
+            $notesTrimmed = $true
+            $lo = 0
+            $hi = [System.Text.Encoding]::UTF8.GetByteCount($cleanNotes)
+            $bestNotes = ""
+            while ($lo -le $hi) {
+                $mid = [int][Math]::Floor(($lo + $hi) / 2)
+                $nCand = Limit-Utf8Bytes $cleanNotes $mid
+                $cand = & $composeBody $nCand "" "" 0 $false
+                if ([Uri]::EscapeDataString($cand).Length -le $bodyUrlBudget) {
+                    $bestNotes = $nCand
+                    $lo = $mid + 1
+                } else {
+                    $hi = $mid - 1
+                }
+            }
+            $urlBody = & $composeBody $bestNotes "" "" 0 $false
         }
     }
 
+    $urlTruncated = ($excerptTrimmed -or $headerTrimmed -or $notesTrimmed)
     $finalUrl = $prefix + [Uri]::EscapeDataString($urlBody)
     if ($PassThruInfo) {
         return [PSCustomObject]@{
-            Url          = $finalUrl
-            FullBody     = $fullBody
-            UrlBody      = $urlBody
-            UrlTruncated = $urlTruncated
+            Url            = $finalUrl
+            FullBody       = $fullBody
+            UrlBody        = $urlBody
+            UrlTruncated   = $urlTruncated
+            ExcerptTrimmed = $excerptTrimmed
+            HeaderTrimmed  = $headerTrimmed
+            NotesTrimmed   = $notesTrimmed
         }
     }
     return $finalUrl
 }
 
-function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [long]$ZipBytes = 0, [bool]$UrlTruncated = $false, [string]$CaptureTo = "") {
+function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [long]$ZipBytes = 0, [bool]$UrlTruncated = $false, [bool]$ExcerptOnlyTrimmed = $false, [bool]$HasUserNotes = $true, [string]$CaptureTo = "") {
     $zipName = if ($ZipPath) { [System.IO.Path]::GetFileName($ZipPath) } else { "buttercreme-bugreport.zip" }
     $sizeStr = if ($ZipBytes -gt 0) { "  (" + (Format-CompactBytes $ZipBytes) + ")" } else { "" }
     $tooBig = ($ZipBytes -gt 24MB)
@@ -12411,7 +12819,7 @@ function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [l
     $rdlg.Text = "Bug Report Ready"
     $rdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $rdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $rdlg.ClientSize = New-Object System.Drawing.Size(504, (254 + $extraH))
+    $rdlg.ClientSize = New-Object System.Drawing.Size(504, (248 + $extraH))
     $rdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $rdlg.MaximizeBox = $false
     $rdlg.MinimizeBox = $false
@@ -12449,7 +12857,11 @@ function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [l
 
     $lblPriv = New-Object System.Windows.Forms.Label
     $lblPriv.UseMnemonic = $false
-    $lblPriv.Text = "Your Windows username was automatically scrubbed for privacy."
+    $lblPriv.Text = if ($HasUserNotes) {
+        "Your notes were saved inside the .zip. Windows username was scrubbed."
+    } else {
+        "Your Windows username was automatically scrubbed for privacy."
+    }
     $lblPriv.Font = $fontSmall
     $lblPriv.ForeColor = $colMuted
     $lblPriv.Location = New-Object System.Drawing.Point(12, 24)
@@ -12465,10 +12877,14 @@ function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [l
     $lblNextHdr.Size = New-Object System.Drawing.Size(464, 16)
     $rdlg.Controls.Add($lblNextHdr)
 
+    $step2 = if ($HasUserNotes) {
+        "2.  Review & click ""Submit new issue"" on GitHub."
+    } else {
+        "2.  Add any extra notes if needed, then click ""Submit new issue""."
+    }
     $stepsTxt = @(
         "1.  Drag & drop the highlighted .zip into the GitHub issue box.",
-        "2.  Fill in ""What Happened / What You Saw"" at the bottom.",
-        "3.  Click ""Submit new issue"" on GitHub."
+        $step2
     ) -join "`r`n"
     $lblSteps = New-Object System.Windows.Forms.Label
     $lblSteps.UseMnemonic = $false
@@ -12477,14 +12893,16 @@ function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [l
     $lblSteps.Font = $fontBody
     $lblSteps.ForeColor = $colText
     $lblSteps.Location = New-Object System.Drawing.Point(20, 122)
-    $lblSteps.Size = New-Object System.Drawing.Size(464, 52)
+    $lblSteps.Size = New-Object System.Drawing.Size(464, 38)
     $rdlg.Controls.Add($lblSteps)
 
     $tipLines = New-Object System.Collections.Generic.List[string]
-    if ($UrlTruncated) {
-        $tipLines.Add("Note: Long details were trimmed for the browser link. Press Ctrl+A then Ctrl+V in GitHub to paste the full version from your clipboard.")
+    if ($UrlTruncated -and -not $ExcerptOnlyTrimmed) {
+        $tipLines.Add("Note: Report was trimmed for the browser link - press Ctrl+A then Ctrl+V on GitHub for the full copy from your clipboard (also inside the .zip).")
+    } elseif ($UrlTruncated -and $ExcerptOnlyTrimmed) {
+        $tipLines.Add("Note: Inline crash excerpt was shortened to keep your full note in the link. Full logs are in the .zip, and full text is on your clipboard.")
     } else {
-        $tipLines.Add("Tip: Your details are already pre-filled (and copied to clipboard just in case).")
+        $tipLines.Add("Tip: Already pre-filled (and copied to clipboard if GitHub asks to sign in).")
     }
     if ($tooBig) {
         $tipLines.Add("Note: Zip exceeds GitHub's 25 MB limit - upload it to a file host and paste the link if rejected.")
@@ -12495,8 +12913,8 @@ function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [l
     $lblTip.Text = ($tipLines -join "`r`n")
     $lblTip.Font = $fontSmall
     $lblTip.ForeColor = if ($UrlTruncated -or $tooBig) { $colWarnFg } else { $colMuted }
-    $lblTip.Location = New-Object System.Drawing.Point(20, 178)
-    $lblTip.Size = New-Object System.Drawing.Size(464, (20 + $extraH))
+    $lblTip.Location = New-Object System.Drawing.Point(20, 160)
+    $lblTip.Size = New-Object System.Drawing.Size(464, (36 + $extraH))
     $rdlg.Controls.Add($lblTip)
 
     $btnY = $rdlg.ClientSize.Height - 48
@@ -12551,7 +12969,7 @@ function Invoke-ReportBugHelper($OwnerForm = $form, $CrashReport = $null, [switc
     $res = if ($QuietZipOnly) {
         New-SanitizedBugReportZip -CrashReport $CrashReport
     } else {
-        Show-BugReportProgressDialog -OwnerForm $OwnerForm -CrashReport $CrashReport
+        Show-BugReportComposerDialog -OwnerForm $OwnerForm -CrashReport $CrashReport
     }
     if ($res.Cancelled) { return $res }
     if (-not $res.Ok) {
@@ -12569,7 +12987,9 @@ function Invoke-ReportBugHelper($OwnerForm = $form, $CrashReport = $null, [switc
     } else {
         "edwardteach247/ButterCream"
     }
-    $issueInfo = Build-GitHubIssueUrl -RepoSlug $repoSlug -CrashReport $CrashReport -GpuInfo $script:gpuInfo -RamGb $res.RamGb -MaxCrashBytes 1200 -SummaryMarkdown $res.Markdown -PassThruInfo
+    $uNotes = if ($res.PSObject.Properties['UserNotes']) { [string]$res.UserNotes } else { "" }
+    $uTitle = if ($res.PSObject.Properties['UserTitle']) { [string]$res.UserTitle } else { "" }
+    $issueInfo = Build-GitHubIssueUrl -RepoSlug $repoSlug -CrashReport $CrashReport -GpuInfo $script:gpuInfo -RamGb $res.RamGb -MaxCrashBytes 1200 -SummaryMarkdown $res.Markdown -UserNotes $uNotes -TitleOverride $uTitle -PassThruInfo
 
     # Always copy the full issue description to clipboard as a backup
     try { [System.Windows.Forms.Clipboard]::SetText($issueInfo.FullBody) } catch {}
@@ -12579,7 +12999,8 @@ function Invoke-ReportBugHelper($OwnerForm = $form, $CrashReport = $null, [switc
 
     try { Start-Process $issueInfo.Url } catch {}
 
-    Show-BugReportReadyDialog -OwnerForm $OwnerForm -ZipPath $res.ZipPath -ZipBytes $res.ZipBytes -UrlTruncated $issueInfo.UrlTruncated
+    $excerptOnly = ($issueInfo.ExcerptTrimmed -and -not $issueInfo.HeaderTrimmed -and -not $issueInfo.NotesTrimmed)
+    Show-BugReportReadyDialog -OwnerForm $OwnerForm -ZipPath $res.ZipPath -ZipBytes $res.ZipBytes -UrlTruncated $issueInfo.UrlTruncated -ExcerptOnlyTrimmed $excerptOnly -HasUserNotes (-not [string]::IsNullOrWhiteSpace($uNotes))
     return $res
 }
 
@@ -14589,8 +15010,9 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         $mockMmSlim = Get-BuildChannelMismatch $mockBsSlim
         $mockDaNo = [PSCustomObject]@{ Checked = $true; Found = $true; HasDiag = $false; SizeMb = 0; File = ""; Error = ""; SourceDir = "" }
         [void](Show-DiagVersionMismatchDialog -Mismatch $mockMmSlim -DiagAssetInfo $mockDaNo -ActionVerb "Launch" -IncludeDontAsk -Owner $form -CaptureTo (Join-Path $CaptureDir "14b-diag-mismatch-slim.png"))
-        [void](Show-BugReportProgressDialog -OwnerForm $form -CaptureTo (Join-Path $CaptureDir "15-bugreport-progress.png"))
-        Show-BugReportReadyDialog -OwnerForm $form -ZipPath "C:\ButterCreme\logs\buttercreme-bugreport-20261217-115200.zip" -ZipBytes 4404019 -UrlTruncated $false -CaptureTo (Join-Path $CaptureDir "16-bugreport-ready.png")
+        [void](Show-BugReportComposerDialog -OwnerForm $form -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "15-bugreport-composer-packing.png") -CaptureMock @{ Ready = $false; Frac = 0.62; Step = "Packing larp-diag-20261217.log (1/3) - 134.2 MB / 216.5 MB"; Pct = "62%"; Notes = "Driving down Vice Beach at night with rain after turning DLSS-FG 2x on. Ran smooth for ~20s, then froze for a couple seconds and closed." })
+        [void](Show-BugReportComposerDialog -OwnerForm $form -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "15b-bugreport-composer-ready.png") -CaptureMock @{ Ready = $true; Frac = 1.0; Step = "Log bundle ready (4.2 MB) - username scrubbed"; Pct = "Ready"; Notes = "Driving down Vice Beach at night with rain after turning DLSS-FG 2x on. Ran smooth for ~20s, then froze for a couple seconds and closed." })
+        Show-BugReportReadyDialog -OwnerForm $form -ZipPath "C:\ButterCreme\logs\buttercreme-bugreport-20261217-115200.zip" -ZipBytes 4404019 -UrlTruncated $false -HasUserNotes $true -CaptureTo (Join-Path $CaptureDir "16-bugreport-ready.png")
         $savedBsCap = $script:buildState
         try {
             $script:buildState = $mockBsOldDiag
