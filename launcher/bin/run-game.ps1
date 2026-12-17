@@ -134,22 +134,6 @@ try {
     }
 } catch {}
 
-if ($SetHighPerfGpu) {
-    try {
-        $regPath = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
-        if (-not (Test-Path -LiteralPath $regPath)) {
-            New-Item -Path $regPath -Force | Out-Null
-        }
-        foreach ($candExe in @((Join-Path $binDir "larp.exe"), (Join-Path $binDir "larp-diag.exe"))) {
-            if (-not (Test-Path -LiteralPath $candExe -PathType Leaf)) { continue }
-            $currentVal = (Get-ItemProperty -LiteralPath $regPath -Name $candExe -ErrorAction SilentlyContinue).$candExe
-            if ($currentVal -ne "GpuPreference=2;") {
-                Set-ItemProperty -LiteralPath $regPath -Name $candExe -Value "GpuPreference=2;" -Type String
-            }
-        }
-    } catch {}
-}
-
 $dataDir = Join-Path $rootDir "data"
 $cacheDir = if (-not [string]::IsNullOrWhiteSpace($CacheDir)) {
     $CacheDir.Trim().Trim('"').TrimEnd('\', '/')
@@ -313,6 +297,147 @@ function Write-SettingsIniAtomic {
     return $true
 }
 
+function Get-BlockedEngineSwitchNames {
+    $set = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($n in @(
+        "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "WINDIR",
+        "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+        "PROGRAMDATA", "PROGRAMFILES", "OS", "PSMODULEPATH",
+        "USERNAME", "USERDOMAIN", "COMPUTERNAME", "HOMEDRIVE", "HOMEPATH"
+    )) {
+        [void]$set.Add($n)
+    }
+    return ,$set
+}
+
+function Format-EngineSwitchDisplay([string]$Key, [string]$Value, [bool]$IsUnset) {
+    if ($IsUnset) { return "$Key=<unset>" }
+    if ($Key.Equals("LARP_OWNED", [System.StringComparison]::OrdinalIgnoreCase)) { return "$Key=<set>" }
+    return "$Key=$Value"
+}
+
+function Get-ExplicitProcessEnvNames([string[]]$ExcludeNames = @()) {
+    $excl = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($ex in $ExcludeNames) {
+        if (-not [string]::IsNullOrEmpty($ex)) { [void]$excl.Add($ex) }
+    }
+    $set = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($de in ([Environment]::GetEnvironmentVariables("Process").GetEnumerator())) {
+        $k = [string]$de.Key
+        $v = [string]$de.Value
+        if (-not [string]::IsNullOrEmpty($k) -and -not [string]::IsNullOrEmpty($v) -and -not $excl.Contains($k)) {
+            [void]$set.Add($k)
+        }
+    }
+    return ,$set
+}
+
+function Read-EngineSwitches([string]$TargetBinDir) {
+    $path = Join-Path $TargetBinDir "engine-switches.txt"
+    $entries = New-Object 'System.Collections.Specialized.OrderedDictionary' ([System.StringComparer]::OrdinalIgnoreCase)
+    $warnings = New-Object System.Collections.Generic.List[string]
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        return [PSCustomObject]@{ Path = $path; Exists = $false; Entries = @(); Warnings = @() }
+    }
+    $rawText = $null
+    try {
+        $fs = [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try {
+            $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8, $true)
+            try { $rawText = $sr.ReadToEnd() } finally { $sr.Dispose() }
+        } finally {
+            $fs.Dispose()
+        }
+    } catch {
+        $warnings.Add(("Could not read bin\engine-switches.txt: {0}" -f $_.Exception.Message))
+        return [PSCustomObject]@{ Path = $path; Exists = $true; Entries = @(); Warnings = $warnings.ToArray() }
+    }
+    if ($null -eq $rawText) { $rawText = "" }
+    if ($rawText.IndexOf([char]0) -ge 0) {
+        $warnings.Add("bin\engine-switches.txt contains NUL bytes (binary/corrupt) - ignoring file.")
+        return [PSCustomObject]@{ Path = $path; Exists = $true; Entries = @(); Warnings = $warnings.ToArray() }
+    }
+    if ($rawText.Length -gt 0 -and $rawText[0] -eq [char]0xFEFF) {
+        $rawText = $rawText.Substring(1)
+    }
+
+    $blocked = Get-BlockedEngineSwitchNames
+    $lines = $rawText -split "\r\n|\n|\r"
+    for ($idx = 0; $idx -lt $lines.Length; $idx++) {
+        $lineNum = $idx + 1
+        $trimmed = $lines[$idx].Trim()
+        if ([string]::IsNullOrEmpty($trimmed)) { continue }
+        if ($trimmed.StartsWith("#")) { continue }
+
+        $preview = if ($trimmed.Length -gt 80) { $trimmed.Substring(0, 80) + "..." } else { $trimmed }
+        $eqIdx = $trimmed.IndexOf('=')
+        if ($eqIdx -lt 0) {
+            $warnings.Add(("bin\engine-switches.txt line {0}: ignored malformed line (expected KEY=VALUE): {1}" -f $lineNum, $preview))
+            continue
+        }
+        $key = $trimmed.Substring(0, $eqIdx).Trim()
+        $rhs = $trimmed.Substring($eqIdx + 1).Trim()
+        if ($key -cnotmatch '^[A-Za-z_][A-Za-z0-9_]*\z') {
+            $warnings.Add(("bin\engine-switches.txt line {0}: ignored invalid variable name '{1}'" -f $lineNum, $key))
+            continue
+        }
+        if ($blocked.Contains($key)) {
+            $warnings.Add(("bin\engine-switches.txt line {0}: refused protected system variable '{1}'" -f $lineNum, $key))
+            continue
+        }
+
+        $val = ""
+        if ($rhs.Length -gt 0) {
+            $firstCh = $rhs[0]
+            if ($firstCh -eq '"' -or $firstCh -eq "'") {
+                $closeIdx = $rhs.IndexOf($firstCh, 1)
+                if ($closeIdx -lt 0) {
+                    $warnings.Add(("bin\engine-switches.txt line {0}: ignored line with unclosed quote for '{1}'" -f $lineNum, $key))
+                    continue
+                }
+                $tail = $rhs.Substring($closeIdx + 1).Trim()
+                if ($tail.Length -gt 0 -and -not $tail.StartsWith("#")) {
+                    $warnings.Add(("bin\engine-switches.txt line {0}: ignored trailing text after closing quote for '{1}'" -f $lineNum, $key))
+                    continue
+                }
+                $val = $rhs.Substring(1, $closeIdx - 1)
+            } else {
+                $commentIdx = -1
+                for ($ci = 0; $ci -lt $rhs.Length; $ci++) {
+                    if ($rhs[$ci] -eq '#' -and ($ci -eq 0 -or [char]::IsWhiteSpace($rhs[$ci - 1]))) {
+                        $commentIdx = $ci
+                        break
+                    }
+                }
+                if ($commentIdx -ge 0) {
+                    $rhs = $rhs.Substring(0, $commentIdx)
+                }
+                $val = $rhs.Trim()
+            }
+        }
+
+        $entry = [PSCustomObject]@{
+            Key     = $key
+            Value   = $val
+            IsUnset = [string]::IsNullOrEmpty($val)
+            Line    = $lineNum
+        }
+        if ($entries.Contains($key)) {
+            $entries.Remove($key)
+        }
+        $entries.Add($key, $entry)
+    }
+
+    $outList = New-Object System.Collections.Generic.List[object]
+    foreach ($ev in $entries.Values) { $outList.Add($ev) }
+    return [PSCustomObject]@{
+        Path     = $path
+        Exists   = $true
+        Entries  = $outList.ToArray()
+        Warnings = $warnings.ToArray()
+    }
+}
+
 # Clear any previous crash report so the launcher only surfaces crashes from this session
 $lastCrashJsonPath = Join-Path $logsDir "last-crash.json"
 if (Test-Path -LiteralPath $lastCrashJsonPath -PathType Leaf) {
@@ -375,6 +500,11 @@ foreach ($varName in @(
 )) {
     [Environment]::SetEnvironmentVariable($varName, $null, "Process")
 }
+
+# Snapshot caller's non-empty process env vars (after clearing isolated preset/path vars above)
+# so explicit shell env vars stay above bin\engine-switches.txt, while engine-switches.txt wins
+# over all launcher/preset defaults (`L6-extrasousacy f7bb8603`, `64adc719`).
+$explicitProcessEnv = Get-ExplicitProcessEnvNames
 
 # Core portable runtime paths (shared seamlessly between bin\larp.exe and bin\larp-diag.exe)
 $env:LARP_GAME_DIR = $cleanGameDir
@@ -677,6 +807,36 @@ if ($EnableMfgUnlocker) {
     }
 }
 
+$ts = Get-Date -Format "yyyyMMdd-HHmmss"
+$logPrefix = if ($isDiag) { "buttercreme-DIAG-$Preset" } else { "buttercreme-$Preset" }
+$logFile = Join-Path $logsDir ($logPrefix + "-" + $ts + ".log")
+$frameCsv = ""
+if ($isDiag) {
+    $frameCsv = Join-Path $logsDir ("buttercreme-DIAG-$Preset-$ts-frametimes.csv")
+    $env:LARP_FRAME_TIMES_FILE = $frameCsv
+}
+
+# Update-safe user overrides (lowest -> highest):
+#   launcher/preset defaults < bin\engine-switches.txt < explicit process env < root\user.env < root\user.ps1
+$engineSwitchKeys = New-Object System.Collections.Generic.List[string]
+$engineSwitchSkipped = New-Object System.Collections.Generic.List[string]
+$engineSwitches = Read-EngineSwitches -TargetBinDir $binDir
+foreach ($esWarn in @($engineSwitches.Warnings)) {
+    $startupWarnings.Add($esWarn)
+}
+foreach ($esEntry in @($engineSwitches.Entries)) {
+    if ($explicitProcessEnv.Contains($esEntry.Key)) {
+        $engineSwitchSkipped.Add("$($esEntry.Key) (kept process env)")
+        continue
+    }
+    if ($esEntry.IsUnset) {
+        [Environment]::SetEnvironmentVariable($esEntry.Key, $null, "Process")
+    } else {
+        [Environment]::SetEnvironmentVariable($esEntry.Key, $esEntry.Value, "Process")
+    }
+    $engineSwitchKeys.Add((Format-EngineSwitchDisplay -Key $esEntry.Key -Value $esEntry.Value -IsUnset ([bool]$esEntry.IsUnset)))
+}
+
 # Update-safe user overrides: root\user.env then root\user.ps1
 $userEnvKeys = New-Object System.Collections.Generic.List[string]
 $userEnvPath = Join-Path $rootDir "user.env"
@@ -717,6 +877,37 @@ if (Test-Path -LiteralPath $userPs1Path -PathType Leaf) {
     }
 }
 
+# Apply automatic High-Performance GPU pin AFTER overrides so LARP_DEDICATED_GPU=0 or LARP_ADAPTER=default skips it
+if ($SetHighPerfGpu) {
+    $dedGpuOff = ($env:LARP_DEDICATED_GPU -eq "0") -or ([string]$env:LARP_ADAPTER).Trim().Equals("default", [System.StringComparison]::OrdinalIgnoreCase)
+    if ($dedGpuOff) {
+        $tuningNotes.Add("HighPerfGpu=SKIPPED (LARP_DEDICATED_GPU/LARP_ADAPTER override)")
+    } elseif (-not $NoLaunch) {
+        try {
+            $regPath = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
+            if (-not (Test-Path -LiteralPath $regPath)) {
+                New-Item -Path $regPath -Force | Out-Null
+            }
+            foreach ($candExe in @((Join-Path $binDir "larp.exe"), (Join-Path $binDir "larp-diag.exe"))) {
+                if (-not (Test-Path -LiteralPath $candExe -PathType Leaf)) { continue }
+                $currentVal = (Get-ItemProperty -LiteralPath $regPath -Name $candExe -ErrorAction SilentlyContinue).$candExe
+                if ($currentVal -ne "GpuPreference=2;") {
+                    Set-ItemProperty -LiteralPath $regPath -Name $candExe -Value "GpuPreference=2;" -Type String
+                }
+            }
+        } catch {}
+    }
+}
+
+# Reflect effective LARP_FAST_PLAY state if overridden by engine-switches.txt / user.env / user.ps1
+$effFastPlay = ($env:LARP_FAST_PLAY -eq "1")
+if ($PipelineMode -eq "fast" -and -not $effFastPlay) {
+    $fpDisp = if ($null -ne $env:LARP_FAST_PLAY) { $env:LARP_FAST_PLAY } else { "<unset>" }
+    $pipelineSummary = "Pre-compile at boot (Fast Mode disabled via override: LARP_FAST_PLAY=$fpDisp)"
+} elseif ($PipelineMode -ne "fast" -and $effFastPlay) {
+    $pipelineSummary = "Fast Mode (enabled via override: LARP_FAST_PLAY=1)"
+}
+
 # Read installed build metadata for traceable logs / PDB lookup
 $buildMetaText = "local"
 $installedFile = Join-Path $binDir "installed-builds.json"
@@ -730,14 +921,6 @@ if (Test-Path -LiteralPath $installedFile -PathType Leaf) {
             if ($chMeta.symbolsFile) { $buildMetaText += " symbols=$($chMeta.symbolsFile)" }
         }
     } catch {}
-}
-
-$ts = Get-Date -Format "yyyyMMdd-HHmmss"
-$logPrefix = if ($isDiag) { "buttercreme-DIAG-$Preset" } else { "buttercreme-$Preset" }
-$logFile = Join-Path $logsDir ($logPrefix + "-" + $ts + ".log")
-if ($isDiag) {
-    $frameCsv = Join-Path $logsDir ("buttercreme-DIAG-$Preset-$ts-frametimes.csv")
-    $env:LARP_FRAME_TIMES_FILE = $frameCsv
 }
 
 $chanBanner = if ($isDiag) { "DIAGNOSTIC (Debug/Profiling Only)" } else { "Normal (Release)" }
@@ -770,6 +953,12 @@ Write-Both ("  Mode   : " + $presetSummary) Gray
 if ($tuningNotes.Count -gt 0) {
     Write-Both ("  Tuning : " + ($tuningNotes -join " | ")) Magenta
 }
+if ($engineSwitchKeys.Count -gt 0) {
+    Write-Both ("  engine-switches.txt: " + ($engineSwitchKeys -join ", ")) DarkYellow
+}
+if ($engineSwitchSkipped.Count -gt 0) {
+    Write-Both ("  engine-switches.txt (skipped): " + ($engineSwitchSkipped -join ", ")) DarkGray
+}
 if ($userEnvKeys.Count -gt 0) {
     Write-Both ("  user.env: " + ($userEnvKeys -join ", ")) DarkYellow
 }
@@ -778,17 +967,21 @@ if ($userPs1Applied) {
 } elseif ($userPs1Err) {
     Write-Both ("  [WARN] user.ps1 error: " + $userPs1Err) Yellow
 }
-Write-Both ("  Shaders: " + $pipelineSummary) $(if ($PipelineMode -eq "fast") { [ConsoleColor]::Yellow } else { [ConsoleColor]::Gray })
+Write-Both ("  Shaders: " + $pipelineSummary) $(if ($effFastPlay) { [ConsoleColor]::Yellow } else { [ConsoleColor]::Gray })
 Write-Both ("  Game   : " + $gameExe) Gray
 Write-Both ("  Data   : " + $dataDir) Gray
 Write-Both ("  Cache  : " + $cacheDir) Gray
 Write-Both ("  Log    : " + $logFile) Gray
 if ($isDiag) {
-    Write-Both "  Diag   : LARP_CARD_TIMES=1 | LARP_HITCH_MS=40 | LARP_MEM_MAP=0 | LARP_PERF_OVERLAY=1" Yellow
+    $dCard = if ($null -ne $env:LARP_CARD_TIMES) { $env:LARP_CARD_TIMES } else { "<unset>" }
+    $dHitch = if ($null -ne $env:LARP_HITCH_MS) { $env:LARP_HITCH_MS } else { "<unset>" }
+    $dMem = if ($null -ne $env:LARP_MEM_MAP) { $env:LARP_MEM_MAP } else { "<unset>" }
+    $dOv = if ($null -ne $env:LARP_PERF_OVERLAY) { $env:LARP_PERF_OVERLAY } else { "<unset>" }
+    Write-Both "  Diag   : LARP_CARD_TIMES=$dCard | LARP_HITCH_MS=$dHitch | LARP_MEM_MAP=$dMem | LARP_PERF_OVERLAY=$dOv" Yellow
     Write-Both "  Note   : DIAGNOSTIC BUILD (~35-45% CPU overhead vs Normal). For debugging/profiling only." Yellow
 }
 Write-Both "  Keys   : F9 = Perf Overlay | F10 = Settings Menu | F7 = First Person" Yellow
-if ($PipelineMode -eq "fast") {
+if ($effFastPlay) {
     Write-Both "  Note   : Fast Mode active - boots faster, but expect stutters as shaders compile in-game." Yellow
 } else {
     Write-Both "  Note   : On first launch, wait for the top shader compilation bar to reach 100%." Yellow
@@ -880,8 +1073,9 @@ if ($NoLaunch) {
 
 Write-Host ""
 Write-Host "Session log saved to: $logFile" -ForegroundColor Yellow
-if ($isDiag -and (Test-Path -LiteralPath $frameCsv -PathType Leaf)) {
-    Write-Host "Frametime CSV saved to: $frameCsv" -ForegroundColor Yellow
+$effFrameCsv = $env:LARP_FRAME_TIMES_FILE
+if ($isDiag -and $effFrameCsv -and (Test-Path -LiteralPath $effFrameCsv -PathType Leaf)) {
+    Write-Host "Frametime CSV saved to: $effFrameCsv" -ForegroundColor Yellow
 }
 
 function Get-PrimaryUnhandledException([string[]]$Lines) {
