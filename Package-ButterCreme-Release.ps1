@@ -569,7 +569,7 @@ try {
     # Docs & licenses
     $controlsSrc = Join-Path $repoFull "docs\controls.example.ini"
     if (Test-Path -LiteralPath $controlsSrc -PathType Leaf) { Copy-Item -LiteralPath $controlsSrc -Destination (Join-Path $stRel "controls.example.ini") -Force }
-    foreach ($doc in @("LICENSE", "NOTICE-ZROX.md")) {
+    foreach ($doc in @("LICENSE", "NOTICE-ZROX.md", "CREDITS.md", "README.md")) {
         $dSrc = Join-Path $repoFull $doc
         if (Test-Path -LiteralPath $dSrc -PathType Leaf) { Copy-Item -LiteralPath $dSrc -Destination (Join-Path $stRel $doc) -Force }
     }
