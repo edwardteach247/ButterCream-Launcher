@@ -315,7 +315,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.12.0"
+        launcherVersion     = "2.13.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -3450,10 +3450,10 @@ function Get-FriendlyPresetName([string]$PresetId) {
         "balanced"    { return "Balanced (1440p)" }
         "seriess"     { return "Standard Series S" }
         "seriesx"     { return "Standard Series X" }
-        "maxsettings" { return "Max Settings (1440p->4K)" }
+        "maxsettings" { return "PC Max Settings (1440p->4K)" }
         "ps5pro"      { return "PS5 Pro Look (50-Option)" }
         "uma"         { return "UMA Auto Mode (APU/iGPU)" }
-        "ingame"      { return "In-Game Menu Selections" }
+        "ingame"      { return "User-Defined (In-Game Menu)" }
         default       { return $PresetId }
     }
 }
@@ -4301,15 +4301,15 @@ if ($Text) {
         Write-Host ("  Runtime DLLs  : " + $(if ($dlls.AllRequiredOk) { "READY" } else { "MISSING: " + (($dlls.MissingRequired | ForEach-Object { $_.Name }) -join ", ") })) -ForegroundColor $(if ($dlls.AllRequiredOk) { "Green" } else { "Yellow" })
         Write-Host ("  Pipelines     : " + $pipeDesc) -ForegroundColor $(if ($textPipe -eq "fast") { "Yellow" } else { "Green" })
         Write-Host ""
-        Write-Host "  Select a preset to launch:" -ForegroundColor White
-        Write-Host "    [1] Max FPS                   (Series S | 720p 0.333x | 144 FPS cap)"
-        Write-Host "    [2] Balanced (1440p)          (Series X | 1440p 0.58x Balanced | 60 FPS cap)"
-        Write-Host "    [3] Standard Series S         (Series S | Lighter RT/GI/shadows | Auto DLSS/FSR)"
-        Write-Host "    [4] Standard Series X         (Series X | Standard console defaults)"
-        Write-Host "    [5] Max Settings (1440p->4K)  (Series X | 1440p upscaled to 4K | Full RT & Ultra)"
-        Write-Host "    [6] Use In-Game Menu          (Unlocked F10 | Remembers all F10 choices & reboots)"
+        Write-Host "  Select a preset to launch (User-Defined, then lowest -> highest VRAM):" -ForegroundColor White
+        Write-Host "    [1] User-Defined (In-Game)    (Unlocked F10 | Remembers all F10 choices & reboots)"
+        Write-Host "    [2] UMA Auto Mode (APU/iGPU)  (Series S | 720p Perf | Reduced RT + MinMem | Lowest VRAM)"
+        Write-Host "    [3] Max FPS                   (Series S | 720p 0.333x | 144 FPS cap)"
+        Write-Host "    [4] Standard Series S         (Series S | 1080p console defaults | Auto DLSS/FSR)"
+        Write-Host "    [5] Balanced (1440p)          (Series X | 1440p 0.58x Balanced | 60 FPS cap)"
+        Write-Host "    [6] Standard Series X         (Series X | Standard console defaults | Auto DLSS/FSR)"
         Write-Host "    [7] PS5 Pro Look (50-Option)  (Series X | Curated 50-option 4K Quality profile)"
-        Write-Host "    [8] UMA Auto Mode (APU/iGPU)  (Series S | Unified-memory handheld/APU profile)"
+        Write-Host "    [8] PC Max Settings (1440p->4K) (Series X | 1440p upscaled to 4K | Full RT & Ultra)"
         Write-Host ""
         Write-Host "    [S] View Full System Requirements & Performance Boosts Report"
         Write-Host "    [P] Toggle Pipelines (Pre-compile at boot [Recommended] / Fast Mode)"
@@ -4370,14 +4370,14 @@ if ($Text) {
             continue
         }
         $chosenPreset = switch ($pick) {
-            "1" { "maxfps" }
-            "2" { "balanced" }
-            "3" { "seriess" }
-            "4" { "seriesx" }
-            "5" { "maxsettings" }
-            "6" { "ingame" }
+            "1" { "ingame" }
+            "2" { "uma" }
+            "3" { "maxfps" }
+            "4" { "seriess" }
+            "5" { "balanced" }
+            "6" { "seriesx" }
             "7" { "ps5pro" }
-            "8" { "uma" }
+            "8" { "maxsettings" }
             default { "" }
         }
         if ($chosenPreset) {
@@ -5324,7 +5324,7 @@ $btnGoPlay.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlSetupFoot.Controls.Add($btnGoPlay)
 
 # ==============================================================================
-# TAB 2: PLAY & SETTINGS (6-Preset Widescreen 2x3 Grid + Shaders + Options)
+# TAB 2: PLAY & SETTINGS (Single-File Scrollable Preset List + Shaders + Options)
 # ==============================================================================
 $lblPresetHeader = New-Object System.Windows.Forms.Label
 $lblPresetHeader.UseMnemonic = $false
@@ -5337,12 +5337,12 @@ $tabPlay.Controls.Add($lblPresetHeader)
 
 $lblPresetScrollHint = New-Object System.Windows.Forms.Label
 $lblPresetScrollHint.UseMnemonic = $false
-$lblPresetScrollHint.Text = "Tip: Pick 'Use In-Game Menu Selections' to customize every F10 option in Tab 3 before boot"
+$lblPresetScrollHint.Text = "Scroll: User-Defined first, then lowest to highest VRAM / graphics (8 presets)"
 $lblPresetScrollHint.Font = $fontSmall
 $lblPresetScrollHint.ForeColor = $colMuted
 $lblPresetScrollHint.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-$lblPresetScrollHint.Location = New-Object System.Drawing.Point(450, 5)
-$lblPresetScrollHint.Size = New-Object System.Drawing.Size(550, 16)
+$lblPresetScrollHint.Location = New-Object System.Drawing.Point(400, 5)
+$lblPresetScrollHint.Size = New-Object System.Drawing.Size(600, 16)
 $tabPlay.Controls.Add($lblPresetScrollHint)
 
 $savedSettingsIniPath = Join-Path $rootDir "data\7952987A\settings.ini"
@@ -5352,18 +5352,25 @@ $ingameDesc = if (Test-Path -LiteralPath $savedSettingsIniPath -PathType Leaf) {
     "Starts with every F10 option unlocked - edit settings before boot in Tab 3 or press F10 in-game (all choices persist)."
 }
 
+# Ordered: User-Defined first, then strictly lowest -> highest baseline VRAM / graphics tier
 $presetDefs = @(
+    [PSCustomObject]@{
+        Id    = "ingame"
+        Title = "User-Defined (In-Game Menu Selections)"
+        Tag   = "USER-DEFINED  |  UNLOCKED F10 MENU  |  EDIT PRE-BOOT IN TAB 3 OR IN-GAME F10"
+        Desc  = $ingameDesc
+    },
+    [PSCustomObject]@{
+        Id    = "uma"
+        Title = "UMA Auto Mode (APU / Handheld)"
+        Tag   = "SERIES S  |  720p PERFORMANCE  |  REDUCED RT + RT MIN-MEM  |  LOWEST VRAM"
+        Desc  = "Built for Unified Memory APUs & handhelds (Strix Halo, ROG Ally, Legion Go). Enables UMA path, Reduced RT & Texture Drop 1."
+    },
     [PSCustomObject]@{
         Id    = "maxfps"
         Title = "Max FPS"
         Tag   = "SERIES S  |  720p ULTRA-PERF (0.333x)  |  144 FPS CAP"
         Desc  = "Lighter Series S RT/GI/shadow budgets at 1280x720 with 0.333x DLSS/FSR upscaling and Reflex off. Built for maximum framerate."
-    },
-    [PSCustomObject]@{
-        Id    = "balanced"
-        Title = "Balanced (1440p)"
-        Tag   = "SERIES X  |  1440p BALANCED (0.58x DLSS/FSR)  |  60 FPS CAP"
-        Desc  = "Series X visuals at 2560x1440 with 0.58x Balanced DLSS/FSR upscaling and a smooth 60 FPS cap."
     },
     [PSCustomObject]@{
         Id    = "seriess"
@@ -5372,53 +5379,49 @@ $presetDefs = @(
         Desc  = "Standard Xbox Series S profile with lighter RT/GI/shadow budgets and unlocked upscaler defaults. Great for 8-10 GB GPUs."
     },
     [PSCustomObject]@{
+        Id    = "balanced"
+        Title = "Balanced (1440p)"
+        Tag   = "SERIES X  |  1440p BALANCED (0.58x DLSS/FSR)  |  60 FPS CAP"
+        Desc  = "Series X visuals at 2560x1440 with 0.58x Balanced DLSS/FSR upscaling and a smooth 60 FPS cap."
+    },
+    [PSCustomObject]@{
         Id    = "seriesx"
         Title = "Standard Series X"
         Tag   = "SERIES X  |  STANDARD CONSOLE PROFILE  |  AUTO DLSS / FSR"
         Desc  = "Standard Xbox Series X visual profile & default resolution with automatic DLSS/FSR upscaling. Recommended 12 GB+ baseline."
     },
     [PSCustomObject]@{
-        Id    = "maxsettings"
-        Title = "Max Settings (1440p -> 4K)"
-        Tag   = "SERIES X  |  2560x1440 -> 4K (0.667x QUALITY)  |  FULL RT & ULTRA"
-        Desc  = "Renders internally at 2560x1440 and upscales to 4K (3840x2160) via DLSS/FSR Quality with Full Ray Tracing & Ultra Everything."
-    },
-    [PSCustomObject]@{
         Id    = "ps5pro"
         Title = "PS5 Pro Look (50-Option Profile)"
-        Tag   = "SERIES X  |  CURATED 50-OPTION QUALITY  |  4K/1440p QUALITY"
+        Tag   = "SERIES X  |  CURATED 50-OPTION QUALITY  |  4K QUALITY (AUTO 1440p ON 8 GB)"
         Desc  = "Curated 50-option PS5 Pro profile (4K Quality on 10+ GB GPUs, auto 1440p + Tex Drop 1 on 8 GB GPUs) with unlocked F10 scale."
     },
     [PSCustomObject]@{
-        Id    = "uma"
-        Title = "UMA Auto Mode (APU / Handheld)"
-        Tag   = "SERIES S  |  720p PERFORMANCE  |  REDUCED RT + RT MIN-MEM"
-        Desc  = "Built for Unified Memory APUs & handhelds (Strix Halo, ROG Ally, Legion Go). Enables UMA path, Reduced RT & Texture Drop 1."
-    },
-    [PSCustomObject]@{
-        Id    = "ingame"
-        Title = "Use In-Game Menu Selections"
-        Tag   = "UNLOCKED F10 MENU  |  EDIT PRE-BOOT IN TAB 3 OR IN-GAME F10"
-        Desc  = $ingameDesc
+        Id    = "maxsettings"
+        Title = "PC Max Settings (1440p -> 4K)"
+        Tag   = "SERIES X  |  2560x1440 -> 4K (0.667x QUALITY)  |  FULL RT & ULTRA"
+        Desc  = "Renders internally at 2560x1440 and upscales to 4K (3840x2160) via DLSS/FSR Quality with Full Ray Tracing & Ultra Everything."
     }
 )
 
 $pnlPresets = New-Object System.Windows.Forms.Panel
 $pnlPresets.Location = New-Object System.Drawing.Point(0, 24)
-$pnlPresets.Size = New-Object System.Drawing.Size(1000, 270)
+$pnlPresets.Size = New-Object System.Drawing.Size(1000, 271)
 $pnlPresets.BackColor = $colBg
 $pnlPresets.BorderStyle = [System.Windows.Forms.BorderStyle]::None
 $pnlPresets.AutoScroll = $true
+$pnlPresets.HorizontalScroll.Maximum = 0
 $pnlPresets.HorizontalScroll.Enabled = $false
 $pnlPresets.HorizontalScroll.Visible = $false
-$pnlPresets.AutoScrollMargin = New-Object System.Drawing.Size(0, 6)
+$pnlPresets.AutoScrollMargin = New-Object System.Drawing.Size(0, 0)
 Set-DoubleBuffered $pnlPresets
 $tabPlay.Controls.Add($pnlPresets)
 
 $onPresetsWheel = {
     param($s, $e)
     try {
-        $step = -([int]($e.Delta / 120) * 46)
+        if ($e -is [System.Windows.Forms.HandledMouseEventArgs]) { $e.Handled = $true }
+        $step = -([int]($e.Delta / 120) * 69)
         $maxV = [Math]::Max(0, $pnlPresets.VerticalScroll.Maximum - $pnlPresets.VerticalScroll.LargeChange + 1)
         $nextV = [Math]::Max(0, [Math]::Min($maxV, $pnlPresets.VerticalScroll.Value + $step))
         $pnlPresets.AutoScrollPosition = New-Object System.Drawing.Point(0, $nextV)
@@ -5430,16 +5433,18 @@ $script:selectedPreset = $prefs.preset
 $script:selectedPipelineMode = if (-not [string]::IsNullOrWhiteSpace($PipelineMode)) { $PipelineMode } else { $prefs.pipelineMode }
 $script:cardMap = @{}
 
+$sbW = [System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth
+$presetCardW = [Math]::Max(600, (1000 - $sbW - 9))
+$presetCardH = 64
+$presetRowPitch = 69
+
 for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $pDef = $presetDefs[$pi]
-    $colIdx = $pi % 2
-    $rowIdx = [int][Math]::Floor($pi / 2)
-    $cx = if ($colIdx -eq 0) { 0 } else { 492 }
-    $cy = $rowIdx * 91
+    $cy = $pi * $presetRowPitch
 
     $card = New-Object System.Windows.Forms.Panel
-    $card.Location = New-Object System.Drawing.Point($cx, $cy)
-    $card.Size = New-Object System.Drawing.Size(482, 86)
+    $card.Location = New-Object System.Drawing.Point(0, $cy)
+    $card.Size = New-Object System.Drawing.Size($presetCardW, $presetCardH)
     $card.BackColor = $colCard
     $card.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $card.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -5448,7 +5453,7 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $card.Add_MouseWheel($onPresetsWheel)
 
     $rb = New-Object System.Windows.Forms.RadioButton
-    $rb.Location = New-Object System.Drawing.Point(12, 9)
+    $rb.Location = New-Object System.Drawing.Point(14, 22)
     $rb.Size = New-Object System.Drawing.Size(20, 20)
     $rb.Text = ""
     $rb.TabStop = $true
@@ -5456,14 +5461,15 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $rb.Add_MouseWheel($onPresetsWheel)
     $card.Controls.Add($rb)
 
+    $vramW = 158
     $tLbl = New-Object System.Windows.Forms.Label
     $tLbl.UseMnemonic = $false
     $tLbl.AutoEllipsis = $true
     $tLbl.Text = $pDef.Title
     $tLbl.Font = $fontCardTit
     $tLbl.ForeColor = $colText
-    $tLbl.Location = New-Object System.Drawing.Point(36, 5)
-    $tLbl.Size = New-Object System.Drawing.Size(292, 20)
+    $tLbl.Location = New-Object System.Drawing.Point(40, 5)
+    $tLbl.Size = New-Object System.Drawing.Size(($presetCardW - 40 - $vramW - 22), 20)
     $tLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $tLbl.Tag = $pDef.Id
     $tLbl.Add_MouseWheel($onPresetsWheel)
@@ -5475,8 +5481,8 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $vramLbl.Font = $fontCardTag
     $vramLbl.ForeColor = $colMuted
     $vramLbl.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-    $vramLbl.Location = New-Object System.Drawing.Point(330, 7)
-    $vramLbl.Size = New-Object System.Drawing.Size(142, 17)
+    $vramLbl.Location = New-Object System.Drawing.Point(($presetCardW - $vramW - 14), 7)
+    $vramLbl.Size = New-Object System.Drawing.Size($vramW, 18)
     $vramLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $vramLbl.Tag = $pDef.Id
     $vramLbl.Add_MouseWheel($onPresetsWheel)
@@ -5488,8 +5494,8 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $tagLbl.Text = $pDef.Tag
     $tagLbl.Font = $fontCardTag
     $tagLbl.ForeColor = $colAccent
-    $tagLbl.Location = New-Object System.Drawing.Point(36, 27)
-    $tagLbl.Size = New-Object System.Drawing.Size(436, 16)
+    $tagLbl.Location = New-Object System.Drawing.Point(40, 26)
+    $tagLbl.Size = New-Object System.Drawing.Size(($presetCardW - 54), 16)
     $tagLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $tagLbl.Tag = $pDef.Id
     $tagLbl.Add_MouseWheel($onPresetsWheel)
@@ -5497,11 +5503,12 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
 
     $dLbl = New-Object System.Windows.Forms.Label
     $dLbl.UseMnemonic = $false
+    $dLbl.AutoEllipsis = $true
     $dLbl.Text = $pDef.Desc
     $dLbl.Font = $fontSmall
     $dLbl.ForeColor = $colMuted
-    $dLbl.Location = New-Object System.Drawing.Point(36, 45)
-    $dLbl.Size = New-Object System.Drawing.Size(436, 36)
+    $dLbl.Location = New-Object System.Drawing.Point(40, 43)
+    $dLbl.Size = New-Object System.Drawing.Size(($presetCardW - 54), 16)
     $dLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $dLbl.Tag = $pDef.Id
     $dLbl.Add_MouseWheel($onPresetsWheel)
@@ -13146,8 +13153,9 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         $bmp1.Save((Join-Path $CaptureDir "01-tab-setup.png"), [System.Drawing.Imaging.ImageFormat]::Png)
         $bmp1.Dispose()
 
-        # Capture Tab 2: Play & Settings (Max FPS / balanced view + Max Settings overflow view)
+        # Capture Tab 2: Play & Settings (top of single-file list + bottom scrolled view)
         Select-LauncherTab "play"
+        $pnlPresets.AutoScrollPosition = New-Object System.Drawing.Point(0, 0)
         Update-PresetCards "maxfps"
         [System.Windows.Forms.Application]::DoEvents()
         Start-Sleep -Milliseconds 150
