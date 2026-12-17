@@ -315,7 +315,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.13.1"
+        launcherVersion     = "2.14.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -385,7 +385,13 @@ function Get-InstalledBuildState {
             $cPart = if ($diagMeta.commit) { " ($($diagMeta.commit))" } else { "" }
             $diagLabel = "$($diagMeta.tag)$cPart"
         } else {
-            $diagLabel = "Installed (local)"
+            $diagVerPath = Join-Path $binDir "diag-version.txt"
+            if (Test-Path -LiteralPath $diagVerPath -PathType Leaf) {
+                $dvp = ((Get-Content -LiteralPath $diagVerPath -TotalCount 1 -ErrorAction SilentlyContinue) -split '\|')
+                $diagLabel = if ($dvp.Count -ge 1 -and $dvp[0]) { "local ($($dvp[0].Trim()))" } else { "Installed (local)" }
+            } else {
+                $diagLabel = "Installed (local)"
+            }
         }
     }
 
@@ -513,6 +519,7 @@ function Load-Prefs {
         vramWarningDismissed         = $false
         precompileHandledBuild       = ""
         skipNewBuildPrecompilePrompt = $false
+        ignoredDiagMismatchPair      = ""
     }
     if (Test-Path -LiteralPath $prefsFile -PathType Leaf) {
         try {
@@ -544,6 +551,7 @@ function Load-Prefs {
             if ($null -ne $parsed.vramWarningDismissed) { $defaults.vramWarningDismissed = [bool]$parsed.vramWarningDismissed }
             if ($null -ne $parsed.precompileHandledBuild) { $defaults.precompileHandledBuild = [string]$parsed.precompileHandledBuild }
             if ($null -ne $parsed.skipNewBuildPrecompilePrompt) { $defaults.skipNewBuildPrecompilePrompt = [bool]$parsed.skipNewBuildPrecompilePrompt }
+            if ($null -ne $parsed.ignoredDiagMismatchPair) { $defaults.ignoredDiagMismatchPair = [string]$parsed.ignoredDiagMismatchPair }
         } catch {}
     }
     return $defaults
@@ -560,6 +568,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curVramWarnDismissed = if ($p.PSObject.Properties['vramWarningDismissed']) { [bool]$p.vramWarningDismissed } else { $false }
         $curPcHandled = if ($p.PSObject.Properties['precompileHandledBuild']) { [string]$p.precompileHandledBuild } else { "" }
         $curSkipPcPrompt = if ($p.PSObject.Properties['skipNewBuildPrecompilePrompt']) { [bool]$p.skipNewBuildPrecompilePrompt } else { $false }
+        $curIgnDiagPair = if ($p.PSObject.Properties['ignoredDiagMismatchPair']) { [string]$p.ignoredDiagMismatchPair } else { "" }
         $curCacheDir = if ($p.PSObject.Properties['cacheDir']) { [string]$p.cacheDir } else { "" }
         $obj = [PSCustomObject]@{
             preset               = $SelectedPreset
@@ -589,6 +598,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             vramWarningDismissed         = $curVramWarnDismissed
             precompileHandledBuild       = $curPcHandled
             skipNewBuildPrecompilePrompt = $curSkipPcPrompt
+            ignoredDiagMismatchPair      = $curIgnDiagPair
         }
         $json = $obj | ConvertTo-Json -Depth 3
         [void](Write-TextFileAtomicWithRetry -FilePath $prefsFile -Content $json -MaxWaitMs 2000)
@@ -6992,7 +7002,39 @@ function Update-SetupReadinessState {
     }
 
     if ($btnLaunchDiag) {
-        $btnLaunchDiag.Visible = ($null -ne $script:buildState -and $script:buildState.HasDiag)
+        $hasD = ($null -ne $script:buildState -and $script:buildState.HasDiag)
+        $btnLaunchDiag.Visible = $hasD
+        if ($hasD) {
+            $dMm = if (Get-Command Get-BuildChannelMismatch -ErrorAction SilentlyContinue) { Get-BuildChannelMismatch $script:buildState } else { $null }
+            $dShort = if ($script:buildState.DiagMeta -and $script:buildState.DiagMeta.tag) { Format-ShortBuildTag ([string]$script:buildState.DiagMeta.tag) 10 } else { "" }
+            if ($dMm -and $dMm.IsMismatch) {
+                $subLine = if ($dShort) { "$dShort ($($dMm.Badge))" } else { "local ($($dMm.Badge))" }
+                $btnLaunchDiag.Text = "LAUNCH DIAG [!]`r`n$subLine"
+                $btnLaunchDiag.Font = $fontCardTag
+                if ($dMm.Kind -eq "diag_older") {
+                    $btnLaunchDiag.BackColor = [System.Drawing.Color]::FromArgb(62, 24, 32)
+                    $btnLaunchDiag.ForeColor = $colErrFg
+                    $btnLaunchDiag.FlatAppearance.BorderColor = $colErrFg
+                } else {
+                    $btnLaunchDiag.BackColor = $colWarnBg
+                    $btnLaunchDiag.ForeColor = $colWarnFg
+                    $btnLaunchDiag.FlatAppearance.BorderColor = $colWarnFg
+                }
+                if ($script:advToolTip) {
+                    $script:advToolTip.SetToolTip($btnLaunchDiag, "Version mismatch: $($dMm.ShortNote). Click to update Diagnostic or launch anyway.")
+                }
+            } else {
+                $btnLaunchDiag.Text = if ($dShort) { "LAUNCH DIAG`r`n$dShort" } else { "LAUNCH DIAG" }
+                $btnLaunchDiag.Font = if ($dShort) { $fontCardTag } else { $fontBtn }
+                $btnLaunchDiag.BackColor = $colWarnBg
+                $btnLaunchDiag.ForeColor = $colWarnFg
+                $btnLaunchDiag.FlatAppearance.BorderColor = $colWarnFg
+                if ($script:advToolTip) {
+                    $matchTxt = if ($script:buildState.HasNormal) { " (matches Normal build)" } else { "" }
+                    $script:advToolTip.SetToolTip($btnLaunchDiag, "Launch Diagnostic build: $($script:buildState.DiagLabel)$matchTxt")
+                }
+            }
+        }
     }
 
     $presetFriendly = Get-FriendlyPresetName $script:selectedPreset
@@ -8225,6 +8267,440 @@ function Compare-SimpleSemVer([string]$A, [string]$B) {
     return 0
 }
 
+$script:diagAssetCache = @{}
+
+function Format-ShortBuildTag([string]$Tag, [int]$MaxLen = 10) {
+    if ([string]::IsNullOrWhiteSpace($Tag)) { return "local" }
+    $t = $Tag.Trim()
+    if ($t.Length -le $MaxLen) { return $t }
+    return ($t.Substring(0, [Math]::Max(3, $MaxLen - 2)) + "..")
+}
+
+function Get-BuildChannelMismatch($BuildState = $null) {
+    $bs = if ($BuildState) { $BuildState } else { Get-InstalledBuildState }
+    $empty = [PSCustomObject]@{
+        IsMismatch   = $false
+        Kind         = "match"
+        Badge        = ""
+        NormalTag    = ""
+        NormalCommit = ""
+        NormalLabel  = if ($bs) { [string]$bs.NormalLabel } else { "Not installed" }
+        DiagTag      = ""
+        DiagCommit   = ""
+        DiagLabel    = if ($bs) { [string]$bs.DiagLabel } else { "Not installed" }
+        PairKey      = ""
+        ShortNote    = ""
+    }
+    if (-not $bs -or -not $bs.HasNormal -or -not $bs.HasDiag) { return $empty }
+
+    $nTag = if ($bs.NormalMeta -and $bs.NormalMeta.tag) { ([string]$bs.NormalMeta.tag).Trim() } else { "" }
+    $dTag = if ($bs.DiagMeta -and $bs.DiagMeta.tag) { ([string]$bs.DiagMeta.tag).Trim() } else { "" }
+    $nCommit = if ($bs.NormalMeta -and $bs.NormalMeta.commit) { ([string]$bs.NormalMeta.commit).Trim() } else { "" }
+    $dCommit = if ($bs.DiagMeta -and $bs.DiagMeta.commit) { ([string]$bs.DiagMeta.commit).Trim() } else { "" }
+    if (-not $nCommit -and $bs.NormalLabel -match '\(([0-9a-fA-F]{6,40})\)') { $nCommit = $Matches[1] }
+    if (-not $dCommit -and $bs.DiagLabel -match '\(([0-9a-fA-F]{6,40})\)') { $dCommit = $Matches[1] }
+
+    $ntKey = ($nTag -replace '^[vV]', '').ToLowerInvariant()
+    $dtKey = ($dTag -replace '^[vV]', '').ToLowerInvariant()
+    $ncKey = $nCommit.ToLowerInvariant()
+    $dcKey = $dCommit.ToLowerInvariant()
+
+    $isMismatch = $false
+    $kind = "match"
+    if ($ntKey -and $dtKey) {
+        if ($ntKey -ne $dtKey) {
+            $isMismatch = $true
+            $cmp = Compare-SimpleSemVer $ntKey $dtKey
+            if ($cmp -gt 0) { $kind = "diag_older" }
+            elseif ($cmp -lt 0) { $kind = "diag_newer" }
+            else { $kind = "different" }
+        } elseif ($ncKey -and $dcKey -and $ncKey -ne $dcKey) {
+            $isMismatch = $true
+            $kind = "different"
+        }
+    } elseif ($ntKey -or $dtKey) {
+        if (-not ($ncKey -and $dcKey -and $ncKey -eq $dcKey)) {
+            $isMismatch = $true
+            $kind = "different"
+        }
+    } elseif ($ncKey -and $dcKey -and $ncKey -ne $dcKey) {
+        $isMismatch = $true
+        $kind = "different"
+    }
+
+    $badge = switch ($kind) {
+        "diag_older" { "OLD" }
+        "diag_newer" { "NEW" }
+        "different"  { "DIFF" }
+        default      { "" }
+    }
+    $nDisp = if ($nTag) { $nTag } elseif ($nCommit) { $nCommit } else { "local" }
+    $dDisp = if ($dTag) { $dTag } elseif ($dCommit) { $dCommit } else { "local" }
+    $shortNote = switch ($kind) {
+        "diag_older" { "Diagnostic ($dDisp) is older than Normal ($nDisp)" }
+        "diag_newer" { "Diagnostic ($dDisp) is newer than Normal ($nDisp)" }
+        "different"  { "Diagnostic ($dDisp) differs from Normal ($nDisp)" }
+        default      { "Matches Normal ($nDisp)" }
+    }
+    $pairKey = if ($isMismatch) { "$ntKey`:$ncKey|$dtKey`:$dcKey" } else { "" }
+
+    return [PSCustomObject]@{
+        IsMismatch   = $isMismatch
+        Kind         = $kind
+        Badge        = $badge
+        NormalTag    = $nTag
+        NormalCommit = $nCommit
+        NormalLabel  = [string]$bs.NormalLabel
+        DiagTag      = $dTag
+        DiagCommit   = $dCommit
+        DiagLabel    = [string]$bs.DiagLabel
+        PairKey      = $pairKey
+        ShortNote    = $shortNote
+    }
+}
+
+function Get-PreferredSourceForNormalBuild($BuildState = $null) {
+    $bs = if ($BuildState) { $BuildState } else { $script:buildState }
+    if ($bs -and $bs.NormalMeta) {
+        $src = if ($bs.NormalMeta.PSObject.Properties['source']) { [string]$bs.NormalMeta.source } else { "" }
+        $ld = if ($bs.NormalMeta.PSObject.Properties['localDir']) { Normalize-FolderPath ([string]$bs.NormalMeta.localDir) } else { "" }
+        if ($src -eq "local" -and $ld -and (Test-Path -LiteralPath $ld -PathType Container)) { return $ld }
+        if ($src -eq "github") { return "" }
+    }
+    if ($script:prefs -and -not [string]::IsNullOrWhiteSpace($script:prefs.localReleaseSource)) {
+        $pLoc = Normalize-FolderPath ([string]$script:prefs.localReleaseSource)
+        if ($pLoc -and (Test-Path -LiteralPath $pLoc -PathType Container)) { return $pLoc }
+    }
+    return ""
+}
+
+function Test-TagHasDiagAsset([string]$Tag, [string]$LocalSourceDir = "", [switch]$ForceRefresh) {
+    if ([string]::IsNullOrWhiteSpace($Tag)) {
+        return [PSCustomObject]@{ Checked = $false; Found = $false; HasDiag = $false; SizeMb = 0; File = ""; Error = "No release tag"; SourceDir = $LocalSourceDir }
+    }
+    $cacheKey = ($Tag.Trim() + "|" + $LocalSourceDir.Trim()).ToLowerInvariant()
+    if (-not $ForceRefresh -and $script:diagAssetCache -and $script:diagAssetCache.ContainsKey($cacheKey)) {
+        return $script:diagAssetCache[$cacheKey]
+    }
+    $mArgs = @("-Action", "manifest", "-Tag", $Tag.Trim())
+    if (-not [string]::IsNullOrWhiteSpace($LocalSourceDir)) { $mArgs += @("-LocalSource", $LocalSourceDir.Trim()) }
+    $mfRes = Invoke-BuildJson $mArgs
+    if (-not $mfRes) {
+        return [PSCustomObject]@{ Checked = $false; Found = $false; HasDiag = $false; SizeMb = 0; File = ""; Error = "Could not query manifest.json"; SourceDir = $LocalSourceDir }
+    }
+    $hasDiag = $false
+    $sizeMb = 0
+    $file = ""
+    if ($mfRes.found -and $mfRes.manifest -and $mfRes.manifest.assets -and $mfRes.manifest.assets.diag -and -not [string]::IsNullOrWhiteSpace($mfRes.manifest.assets.diag.file)) {
+        $hasDiag = $true
+        $file = [string]$mfRes.manifest.assets.diag.file
+        if ($mfRes.manifest.assets.diag.sizeMb) { $sizeMb = [double]$mfRes.manifest.assets.diag.sizeMb }
+    }
+    $out = [PSCustomObject]@{
+        Checked   = $true
+        Found     = [bool]$mfRes.found
+        HasDiag   = $hasDiag
+        SizeMb    = $sizeMb
+        File      = $file
+        Error     = if ($mfRes.error) { [string]$mfRes.error } else { "" }
+        SourceDir = $LocalSourceDir
+    }
+    if ($script:diagAssetCache) { $script:diagAssetCache[$cacheKey] = $out }
+    return $out
+}
+
+function Show-DiagVersionMismatchDialog($Mismatch, $DiagAssetInfo = $null, [string]$ActionVerb = "Launch", [switch]$IncludeDontAsk, $Owner = $null, [string]$CaptureTo = "") {
+    $isOlder = ($Mismatch.Kind -eq "diag_older")
+    $isNewer = ($Mismatch.Kind -eq "diag_newer")
+    $hasMatchDiag = ($null -ne $DiagAssetInfo -and [bool]$DiagAssetInfo.HasDiag -and -not [string]::IsNullOrWhiteSpace($Mismatch.NormalTag))
+    $shortVerb = if ($ActionVerb -match 'Trace') { "Trace" } else { "Launch" }
+    $shortNorm = Format-ShortBuildTag $Mismatch.NormalTag 10
+    $shortDiag = Format-ShortBuildTag $Mismatch.DiagTag 10
+    $normTitle = if ($Mismatch.NormalTag) { $Mismatch.NormalTag } else { $Mismatch.NormalLabel }
+    $badgeWord = if ($isOlder) { "[OLDER]" } elseif ($isNewer) { "[NEWER]" } else { "[DIFFERENT]" }
+
+    $dlgH = if ($IncludeDontAsk) { 306 } else { 278 }
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "Diagnostic Build Version Mismatch"
+    $dlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $dlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $dlg.ClientSize = New-Object System.Drawing.Size(564, $dlgH)
+    $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $dlg.BackColor = $colBg
+    $dlg.ForeColor = $colText
+    Enable-DarkTitleBar $dlg
+    Set-DoubleBuffered $dlg
+
+    $hdr = New-Object System.Windows.Forms.Label
+    $hdr.UseMnemonic = $false
+    $hdr.AutoEllipsis = $true
+    $hdr.Text = if ($isOlder) {
+        "Diagnostic Build Is Older Than Your Normal Build"
+    } elseif ($isNewer) {
+        "Diagnostic Build Is Newer Than Your Normal Build"
+    } else {
+        "Diagnostic and Normal Builds Do Not Match"
+    }
+    $hdr.Font = $fontCardTit
+    $hdr.ForeColor = if ($isOlder) { $colErrFg } else { $colWarnFg }
+    $hdr.Location = New-Object System.Drawing.Point(20, 16)
+    $hdr.Size = New-Object System.Drawing.Size(524, 22)
+    $dlg.Controls.Add($hdr)
+
+    $box = New-Object System.Windows.Forms.Panel
+    $box.Location = New-Object System.Drawing.Point(20, 46)
+    $box.Size = New-Object System.Drawing.Size(524, 62)
+    $box.BackColor = $colWarnCard
+    $box.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $dlg.Controls.Add($box)
+
+    $lblN = New-Object System.Windows.Forms.Label
+    $lblN.UseMnemonic = $false
+    $lblN.AutoEllipsis = $true
+    $lblN.Text = "Normal Build     :  $($Mismatch.NormalLabel)"
+    $lblN.Font = New-Object System.Drawing.Font("Consolas", 9.5)
+    $lblN.ForeColor = $colOkFg
+    $lblN.Location = New-Object System.Drawing.Point(12, 10)
+    $lblN.Size = New-Object System.Drawing.Size(498, 20)
+    $box.Controls.Add($lblN)
+
+    $lblD = New-Object System.Windows.Forms.Label
+    $lblD.UseMnemonic = $false
+    $lblD.AutoEllipsis = $true
+    $lblD.Text = "Diagnostic Build :  $($Mismatch.DiagLabel)   $badgeWord"
+    $lblD.Font = New-Object System.Drawing.Font("Consolas", 9.5, [System.Drawing.FontStyle]::Bold)
+    $lblD.ForeColor = if ($isOlder) { $colErrFg } else { $colWarnFg }
+    $lblD.Location = New-Object System.Drawing.Point(12, 34)
+    $lblD.Size = New-Object System.Drawing.Size(498, 20)
+    $box.Controls.Add($lblD)
+
+    $leadTxt = if ($isOlder) {
+        "Normal and Diagnostic builds update independently and are allowed to differ, but launching an older Diagnostic build will not include fixes from $normTitle."
+    } elseif ($isNewer) {
+        "Normal and Diagnostic builds update independently and are allowed to differ. Double-check this is intentional before comparing runs or collecting bug reports."
+    } else {
+        "Normal and Diagnostic builds update independently and are allowed to differ. Double-check this is intentional before collecting logs or bug reports."
+    }
+    $availTxt = if ($hasMatchDiag) {
+        $szPart = if ($DiagAssetInfo.SizeMb -gt 0) { " ({0:N1} MB)" -f $DiagAssetInfo.SizeMb } else { "" }
+        "A matching Diagnostic package for $($Mismatch.NormalTag) is available$szPart."
+    } elseif ($DiagAssetInfo -and $DiagAssetInfo.Checked -and $DiagAssetInfo.Found -and -not $DiagAssetInfo.HasDiag) {
+        "Note: Release $($Mismatch.NormalTag) is a slim release and does not include a buttercreme-diag.zip package. You can still continue with $shortDiag or check Versions & Download."
+    } elseif (-not [string]::IsNullOrWhiteSpace($Mismatch.NormalTag)) {
+        "Could not check whether release $($Mismatch.NormalTag) includes a matching Diagnostic package (offline or unavailable). Open Versions & Download to inspect releases."
+    } else {
+        "Your Normal build has no release tag (local build). Open Versions & Download if you want to install a different Diagnostic release."
+    }
+
+    $lblBody = New-Object System.Windows.Forms.Label
+    $lblBody.UseMnemonic = $false
+    $lblBody.UseCompatibleTextRendering = $false
+    $lblBody.Text = "$leadTxt`r`n`r`n$availTxt"
+    $lblBody.Font = $fontBody
+    $lblBody.ForeColor = $colText
+    $lblBody.Location = New-Object System.Drawing.Point(20, 118)
+    $lblBody.Size = New-Object System.Drawing.Size(524, 90)
+    $dlg.Controls.Add($lblBody)
+
+    $chkDontAsk = New-Object System.Windows.Forms.CheckBox
+    $chkDontAsk.UseMnemonic = $false
+    $chkDontAsk.Text = "Don't warn again for this exact version pair (re-alerts after any update)"
+    $chkDontAsk.Font = $fontSmall
+    $chkDontAsk.ForeColor = $colMuted
+    $chkDontAsk.Location = New-Object System.Drawing.Point(20, 214)
+    $chkDontAsk.AutoSize = $true
+    $chkDontAsk.Checked = $false
+    $chkDontAsk.Visible = [bool]$IncludeDontAsk
+    $dlg.Controls.Add($chkDontAsk)
+
+    $btnY = $dlgH - 54
+    $script:diagMmChoice = "cancel"
+
+    if ($hasMatchDiag) {
+        $chgWord = if ($isNewer) { "Switch" } else { "Update" }
+        $priTxt = if ($Mismatch.NormalTag.Length -le 9) { "$chgWord Diag to $($Mismatch.NormalTag) & $shortVerb" } else { "$chgWord Diag & $shortVerb" }
+        $secTxt = if ($shortDiag -ne "local" -and $shortDiag.Length -le 9) { "$shortVerb $shortDiag Anyway" } else { "$shortVerb Diag Anyway" }
+
+        $btnPri = New-Object System.Windows.Forms.Button
+        $btnPri.UseMnemonic = $false
+        $btnPri.Text = $priTxt
+        $btnPri.Font = $fontBtn
+        $btnPri.Location = New-Object System.Drawing.Point(20, $btnY)
+        $btnPri.Size = New-Object System.Drawing.Size(244, 34)
+        $btnPri.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnPri.FlatAppearance.BorderSize = 0
+        $btnPri.BackColor = $colLaunch
+        $btnPri.ForeColor = $colAccentFg
+        $btnPri.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnPri.Add_Click({ $script:diagMmChoice = "update"; $dlg.Close() })
+        $dlg.Controls.Add($btnPri)
+
+        $btnSec = New-Object System.Windows.Forms.Button
+        $btnSec.UseMnemonic = $false
+        $btnSec.Text = $secTxt
+        $btnSec.Font = $fontBtn
+        $btnSec.Location = New-Object System.Drawing.Point(274, $btnY)
+        $btnSec.Size = New-Object System.Drawing.Size(166, 34)
+        $btnSec.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnSec.FlatAppearance.BorderColor = $colAccent
+        $btnSec.BackColor = $colBtnBlue
+        $btnSec.ForeColor = $colText
+        $btnSec.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnSec.Add_Click({ $script:diagMmChoice = "launch"; $dlg.Close() })
+        $dlg.Controls.Add($btnSec)
+
+        $btnCan = New-Object System.Windows.Forms.Button
+        $btnCan.Text = "Cancel"
+        $btnCan.Font = $fontBtn
+        $btnCan.Location = New-Object System.Drawing.Point(450, $btnY)
+        $btnCan.Size = New-Object System.Drawing.Size(94, 34)
+        $btnCan.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnCan.FlatAppearance.BorderColor = $colBorder
+        $btnCan.BackColor = $colBtnSec
+        $btnCan.ForeColor = $colText
+        $btnCan.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnCan.Add_Click({ $script:diagMmChoice = "cancel"; $dlg.Close() })
+        $dlg.Controls.Add($btnCan)
+        $dlg.AcceptButton = $btnPri
+        $dlg.CancelButton = $btnCan
+    } else {
+        $priTxt = if ($shortDiag -ne "local" -and $shortDiag.Length -le 9) { "$shortVerb $shortDiag Anyway" } else { "$shortVerb Diag Anyway" }
+
+        $btnPri = New-Object System.Windows.Forms.Button
+        $btnPri.UseMnemonic = $false
+        $btnPri.Text = $priTxt
+        $btnPri.Font = $fontBtn
+        $btnPri.Location = New-Object System.Drawing.Point(20, $btnY)
+        $btnPri.Size = New-Object System.Drawing.Size(196, 34)
+        $btnPri.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnPri.FlatAppearance.BorderColor = $colWarnFg
+        $btnPri.BackColor = $colWarnBg
+        $btnPri.ForeColor = $colWarnFg
+        $btnPri.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnPri.Add_Click({ $script:diagMmChoice = "launch"; $dlg.Close() })
+        $dlg.Controls.Add($btnPri)
+
+        $btnVer = New-Object System.Windows.Forms.Button
+        $btnVer.UseMnemonic = $false
+        $btnVer.Text = "Open Versions & Download..."
+        $btnVer.Font = $fontBtn
+        $btnVer.Location = New-Object System.Drawing.Point(226, $btnY)
+        $btnVer.Size = New-Object System.Drawing.Size(214, 34)
+        $btnVer.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnVer.FlatAppearance.BorderColor = $colAccent
+        $btnVer.BackColor = $colBtnBlue
+        $btnVer.ForeColor = $colText
+        $btnVer.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnVer.Add_Click({ $script:diagMmChoice = "versions"; $dlg.Close() })
+        $dlg.Controls.Add($btnVer)
+
+        $btnCan = New-Object System.Windows.Forms.Button
+        $btnCan.Text = "Cancel"
+        $btnCan.Font = $fontBtn
+        $btnCan.Location = New-Object System.Drawing.Point(450, $btnY)
+        $btnCan.Size = New-Object System.Drawing.Size(94, 34)
+        $btnCan.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnCan.FlatAppearance.BorderColor = $colBorder
+        $btnCan.BackColor = $colBtnSec
+        $btnCan.ForeColor = $colText
+        $btnCan.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnCan.Add_Click({ $script:diagMmChoice = "cancel"; $dlg.Close() })
+        $dlg.Controls.Add($btnCan)
+        $dlg.AcceptButton = $btnPri
+        $dlg.CancelButton = $btnCan
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $dlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($dlg.Width, $dlg.Height)
+            $dlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $dlg.Width, $dlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $dlg.Close()
+        })
+    }
+    $parentWin = if ($Owner) { $Owner } else { $form }
+    [void]$dlg.ShowDialog($parentWin)
+    $res = [PSCustomObject]@{
+        Action      = $script:diagMmChoice
+        DontAskPair = [bool]$chkDontAsk.Checked
+    }
+    $dlg.Dispose()
+    return $res
+}
+
+function Confirm-DiagLaunchVersion($Owner = $null, [string]$ActionVerb = "Launch") {
+    if ($NoLaunch -or $SelfTest) { return $true }
+    $bs = Update-BuildStatus
+    $mm = Get-BuildChannelMismatch $bs
+    if (-not $mm.IsMismatch) { return $true }
+    if ($script:prefs -and -not [string]::IsNullOrWhiteSpace($mm.PairKey) -and ([string]$script:prefs.ignoredDiagMismatchPair) -eq $mm.PairKey) {
+        return $true
+    }
+
+    $parentWin = if ($Owner) { $Owner } else { $form }
+    $loc = Get-PreferredSourceForNormalBuild $bs
+    $da = $null
+    if (-not [string]::IsNullOrWhiteSpace($mm.NormalTag)) {
+        $prevCur = $parentWin.Cursor
+        $prevFoot = if ($lblFooterStatus) { $lblFooterStatus.Text } else { "" }
+        $prevFootCol = if ($lblFooterStatus) { $lblFooterStatus.ForeColor } else { $colAccent }
+        try {
+            $parentWin.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+            if ($lblFooterStatus -and $parentWin -eq $form) {
+                $lblFooterStatus.Text = "Checking if release $($mm.NormalTag) has a matching Diagnostic package..."
+                $lblFooterStatus.ForeColor = $colAccent
+            }
+            [System.Windows.Forms.Application]::DoEvents()
+            $da = Test-TagHasDiagAsset -Tag $mm.NormalTag -LocalSourceDir $loc
+        } finally {
+            $parentWin.Cursor = $prevCur
+            if ($lblFooterStatus -and $parentWin -eq $form) {
+                $lblFooterStatus.Text = $prevFoot
+                $lblFooterStatus.ForeColor = $prevFootCol
+            }
+        }
+    }
+
+    $choice = Show-DiagVersionMismatchDialog -Mismatch $mm -DiagAssetInfo $da -ActionVerb $ActionVerb -IncludeDontAsk -Owner $parentWin
+    switch ($choice.Action) {
+        "launch" {
+            if ($choice.DontAskPair -and $script:prefs) {
+                $script:prefs.ignoredDiagMismatchPair = $mm.PairKey
+                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+            }
+            return $true
+        }
+        "versions" {
+            Show-BuildsDialog -FocusDiag -InitialTag $mm.NormalTag
+            [void](Update-BuildStatus)
+            return $false
+        }
+        "update" {
+            $ok = Invoke-BuildInstallConsole -ChannelName "diag" -TagName $mm.NormalTag -LocalSourceDir $(if ($da) { $da.SourceDir } else { $loc })
+            $bsNow = Update-BuildStatus
+            if ($ok) {
+                $mmNow = Get-BuildChannelMismatch $bsNow
+                if (-not $mmNow.IsMismatch -and $script:prefs -and $script:prefs.ignoredDiagMismatchPair) {
+                    $script:prefs.ignoredDiagMismatchPair = ""
+                    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                }
+                return $true
+            }
+            [System.Windows.Forms.MessageBox]::Show($parentWin, "Diagnostic update to $($mm.NormalTag) did not complete. Your previous Diagnostic build ($($bsNow.DiagLabel)) was left untouched.", "Diagnostic Update Not Completed", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return $false
+        }
+        default {
+            return $false
+        }
+    }
+}
+
 function Update-GameUpdateButton {
     if (-not $btnGameUpd) { return }
     $bs = if ($script:buildState) { $script:buildState } else { Get-InstalledBuildState }
@@ -8313,11 +8789,21 @@ function Update-BuildStatus {
     }
 
     if ($script:buildState.HasDiag) {
-        $lblBuildDiag.ForeColor = $colWarnFg
-        $lblBuildDiag.Text = "Diagnostic Build: " + $script:buildState.DiagLabel + " (bin\larp-diag.exe ready)"
-        $btnDiag.BackColor = $colWarnBg
-        $btnDiag.ForeColor = $colWarnFg
-        $btnDiag.FlatAppearance.BorderColor = $colWarnFg
+        $dMm = Get-BuildChannelMismatch $script:buildState
+        if ($dMm.IsMismatch) {
+            $lblBuildDiag.ForeColor = if ($dMm.Kind -eq "diag_older") { $colErrFg } else { $colWarnFg }
+            $lblBuildDiag.Text = "[MISMATCH] Diag: $($script:buildState.DiagLabel) - $($dMm.ShortNote)"
+            $btnDiag.BackColor = if ($dMm.Kind -eq "diag_older") { [System.Drawing.Color]::FromArgb(62, 24, 32) } else { $colWarnBg }
+            $btnDiag.ForeColor = if ($dMm.Kind -eq "diag_older") { $colErrFg } else { $colWarnFg }
+            $btnDiag.FlatAppearance.BorderColor = if ($dMm.Kind -eq "diag_older") { $colErrFg } else { $colWarnFg }
+        } else {
+            $lblBuildDiag.ForeColor = $colWarnFg
+            $matchNote = if ($script:buildState.HasNormal) { "matches Normal" } else { "bin\larp-diag.exe ready" }
+            $lblBuildDiag.Text = "Diagnostic Build: " + $script:buildState.DiagLabel + " ($matchNote)"
+            $btnDiag.BackColor = $colWarnBg
+            $btnDiag.ForeColor = $colWarnFg
+            $btnDiag.FlatAppearance.BorderColor = $colWarnFg
+        }
     } else {
         $lblBuildDiag.ForeColor = $colMuted
         $lblBuildDiag.Text = "Diagnostic Build: Not installed (optional - only download if helping debug)"
@@ -8330,7 +8816,7 @@ function Update-BuildStatus {
     return $script:buildState
 }
 
-function Show-BuildsDialog([switch]$FocusDiag, [string]$CaptureTo = "") {
+function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string]$CaptureTo = "") {
     $bdlg = New-Object System.Windows.Forms.Form
     $bdlg.Text = "ButterCreme Releases & Version Manager"
     $bdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
@@ -8574,7 +9060,14 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$CaptureTo = "") {
 
     $refreshCurInstalled = {
         $bs = Update-BuildStatus
-        $lblCurInstalled.Text = "Currently Installed:`r`n  Normal: $($bs.NormalLabel)   |   Diagnostic: $($bs.DiagLabel)"
+        $mmCur = Get-BuildChannelMismatch $bs
+        if ($mmCur.IsMismatch) {
+            $lblCurInstalled.Text = "Currently Installed [MISMATCH - Diag is $($mmCur.Badge)]:`r`n  Normal: $($bs.NormalLabel)   |   Diagnostic: $($bs.DiagLabel)"
+            $lblCurInstalled.ForeColor = if ($mmCur.Kind -eq "diag_older") { $colErrFg } else { $colWarnFg }
+        } else {
+            $lblCurInstalled.Text = "Currently Installed:`r`n  Normal: $($bs.NormalLabel)   |   Diagnostic: $($bs.DiagLabel)"
+            $lblCurInstalled.ForeColor = $colMuted
+        }
         if ($bs.PrevReleaseTag) {
             $btnRollback.Text = "Rollback to $($bs.PrevReleaseTag)"
             $btnRollback.Enabled = $true
@@ -8634,6 +9127,18 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$CaptureTo = "") {
         $dlgState.CurrentManifest = $mf
         $hasRelAsset = ($null -ne $mf.assets -and $null -ne $mf.assets.release -and -not [string]::IsNullOrWhiteSpace($mf.assets.release.file))
         $hasDiagAsset = ($null -ne $mf.assets -and $null -ne $mf.assets.diag -and -not [string]::IsNullOrWhiteSpace($mf.assets.diag.file))
+        if ($script:diagAssetCache) {
+            $ck = ($TagValue.Trim() + "|" + $loc.Trim()).ToLowerInvariant()
+            $script:diagAssetCache[$ck] = [PSCustomObject]@{
+                Checked   = $true
+                Found     = $true
+                HasDiag   = $hasDiagAsset
+                SizeMb    = if ($hasDiagAsset -and $mf.assets.diag.sizeMb) { [double]$mf.assets.diag.sizeMb } else { 0 }
+                File      = if ($hasDiagAsset) { [string]$mf.assets.diag.file } else { "" }
+                Error     = ""
+                SourceDir = $loc
+            }
+        }
         $btnInstNormal.Enabled = $hasRelAsset
         $btnInstDiag.Enabled = $hasDiagAsset
 
@@ -8697,7 +9202,13 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$CaptureTo = "") {
             [void]$cmbReleases.Items.Add($disp)
         }
         if ($cmbReleases.Items.Count -gt 0) {
-            $cmbReleases.SelectedIndex = 0
+            $pickIdx = 0
+            if (-not [string]::IsNullOrWhiteSpace($InitialTag)) {
+                for ($ri = 0; $ri -lt $dlgState.Releases.Count; $ri++) {
+                    if (([string]$dlgState.Releases[$ri].tag) -ieq $InitialTag.Trim()) { $pickIdx = $ri; break }
+                }
+            }
+            $cmbReleases.SelectedIndex = $pickIdx
         }
     }
 
@@ -8735,7 +9246,26 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$CaptureTo = "") {
             & $refreshCurInstalled
             Update-NvidiaBadge
             if ($ok) {
-                [System.Windows.Forms.MessageBox]::Show($bdlg, "Rolled back Normal build to $prevTag!", "Rollback Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                $bsAfterRb = Get-InstalledBuildState
+                $mmAfterRb = Get-BuildChannelMismatch $bsAfterRb
+                if ($mmAfterRb.IsMismatch) {
+                    $daRb = Test-TagHasDiagAsset -Tag $prevTag -LocalSourceDir $loc
+                    if ($daRb.HasDiag) {
+                        $szRb = if ($daRb.SizeMb -gt 0) { " ({0:N1} MB)" -f $daRb.SizeMb } else { "" }
+                        $rbDiagAns = [System.Windows.Forms.MessageBox]::Show($bdlg, "Rolled back Normal build to $prevTag!`r`n`r`nNote: Your installed Diagnostic build is still $($bsAfterRb.DiagLabel). Release $prevTag includes a matching Diagnostic package$szRb.`r`n`r`nSwitch Diagnostic to $prevTag now too? (Choose No to keep them on different versions.)", "Rollback Complete - Update Diagnostic?", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                        if ($rbDiagAns -eq [System.Windows.Forms.DialogResult]::Yes) {
+                            $okRbDiag = Invoke-BuildInstallConsole -ChannelName "diag" -TagName $prevTag -LocalSourceDir $loc
+                            & $refreshCurInstalled
+                            if ($okRbDiag) {
+                                [System.Windows.Forms.MessageBox]::Show($bdlg, "Normal and Diagnostic are now both on $prevTag!", "Rollback Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                            }
+                        }
+                    } else {
+                        [System.Windows.Forms.MessageBox]::Show($bdlg, "Rolled back Normal build to $prevTag!`r`n`r`nNote: Your installed Diagnostic build is still $($bsAfterRb.DiagLabel). Release $prevTag does not include a matching Diagnostic package, so your existing Diagnostic build was kept separate.", "Rollback Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                    }
+                } else {
+                    [System.Windows.Forms.MessageBox]::Show($bdlg, "Rolled back Normal build to $prevTag!", "Rollback Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                }
             }
         } finally {
             & $refreshCurInstalled
@@ -8786,12 +9316,44 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$CaptureTo = "") {
         $loc = & $getActiveLocal
         $btnInstNormal.Enabled = $false
         $btnInstDiag.Enabled = $false
+        $curMfSnap = $dlgState.CurrentManifest
+        $hasDiagInMf = ($null -ne $curMfSnap -and $null -ne $curMfSnap.assets -and $null -ne $curMfSnap.assets.diag -and -not [string]::IsNullOrWhiteSpace($curMfSnap.assets.diag.file))
+        $diagMfSizeMb = if ($hasDiagInMf -and $curMfSnap.assets.diag.sizeMb) { [double]$curMfSnap.assets.diag.sizeMb } else { 0 }
         try {
             $ok = Invoke-BuildInstallConsole -ChannelName "release" -TagName $t -LocalSourceDir $loc
             & $refreshCurInstalled
             Update-NvidiaBadge
             if ($ok) {
-                [System.Windows.Forms.MessageBox]::Show($bdlg, "Normal build ($t) installed and SHA-256 verified!", "Install Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                $bsAfter = Get-InstalledBuildState
+                $mmAfter = Get-BuildChannelMismatch $bsAfter
+                if ($mmAfter.IsMismatch) {
+                    if ($hasDiagInMf) {
+                        $szStr = if ($diagMfSizeMb -gt 0) { " ({0:N1} MB)" -f $diagMfSizeMb } else { "" }
+                        $updDiagAns = [System.Windows.Forms.MessageBox]::Show($bdlg, "Normal build ($t) installed and SHA-256 verified!`r`n`r`nNote: Your installed Diagnostic build is still $($bsAfter.DiagLabel). Release $t includes a matching Diagnostic package$szStr.`r`n`r`nUpdate Diagnostic to $t now too? (Choose No to keep them on different versions.)", "Install Complete - Update Diagnostic?", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                        if ($updDiagAns -eq [System.Windows.Forms.DialogResult]::Yes) {
+                            $okDiag = Invoke-BuildInstallConsole -ChannelName "diag" -TagName $t -LocalSourceDir $loc
+                            & $refreshCurInstalled
+                            if ($okDiag) {
+                                if ($script:prefs -and $script:prefs.ignoredDiagMismatchPair) {
+                                    $script:prefs.ignoredDiagMismatchPair = ""
+                                    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                                }
+                                [System.Windows.Forms.MessageBox]::Show($bdlg, "Normal and Diagnostic builds ($t) are now both installed and SHA-256 verified!", "Install Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                            } else {
+                                $bsNow = Get-InstalledBuildState
+                                [System.Windows.Forms.MessageBox]::Show($bdlg, "Normal build ($t) succeeded, but Diagnostic update did not complete (still $($bsNow.DiagLabel)).", "Diagnostic Update Not Completed", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                            }
+                        }
+                    } else {
+                        [System.Windows.Forms.MessageBox]::Show($bdlg, "Normal build ($t) installed and SHA-256 verified!`r`n`r`nNote: Your installed Diagnostic build is still $($bsAfter.DiagLabel). Release $t is a slim release with no matching Diagnostic package, so your existing Diagnostic build was kept separate.", "Install Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                    }
+                } else {
+                    if ($script:prefs -and $script:prefs.ignoredDiagMismatchPair) {
+                        $script:prefs.ignoredDiagMismatchPair = ""
+                        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                    }
+                    [System.Windows.Forms.MessageBox]::Show($bdlg, "Normal build ($t) installed and SHA-256 verified!", "Install Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                }
             }
         } finally {
             & $loadManifestForTag $t
@@ -8808,7 +9370,18 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$CaptureTo = "") {
             $ok = Invoke-BuildInstallConsole -ChannelName "diag" -TagName $t -LocalSourceDir $loc
             & $refreshCurInstalled
             if ($ok) {
-                [System.Windows.Forms.MessageBox]::Show($bdlg, "Diagnostic package ($t) installed to bin\larp-diag.exe!`r`n`r`nYour Normal build and SDK DLLs were not modified. Open 'Diagnostics...' from the main launcher to run Diagnostic Mode or collect a perf trace.", "Diagnostic Installed", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                $bsAfterD = Get-InstalledBuildState
+                $mmAfterD = Get-BuildChannelMismatch $bsAfterD
+                $mmNote = if ($mmAfterD.IsMismatch) {
+                    "`r`n`r`nNote: $($mmAfterD.ShortNote). That is allowed, and the launcher will remind you when launching Diagnostic."
+                } else {
+                    if ($script:prefs -and $script:prefs.ignoredDiagMismatchPair) {
+                        $script:prefs.ignoredDiagMismatchPair = ""
+                        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                    }
+                    ""
+                }
+                [System.Windows.Forms.MessageBox]::Show($bdlg, "Diagnostic package ($t) installed to bin\larp-diag.exe!`r`n`r`nYour Normal build and SDK DLLs were not modified. Open 'Diagnostics...' from the main launcher to run Diagnostic Mode or collect a perf trace.$mmNote", "Diagnostic Installed", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
             }
         } finally {
             & $loadManifestForTag $t
@@ -9040,8 +9613,22 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
         } else {
             "Not installed"
         }
-        $lblDiagStat.Text = "Diagnostic Build : $($bs.DiagLabel)`r`nNormal Build     : $($bs.NormalLabel)`r`nDev Symbols PDB  : $symInfo"
-        $lblDiagStat.ForeColor = if ($bs.HasDiag) { $colText } else { $colMuted }
+        $mmD = Get-BuildChannelMismatch $bs
+        $mmSuffix = if ($mmD.IsMismatch) {
+            if ($mmD.Kind -eq "diag_older") { "   [OLDER THAN NORMAL - update recommended]" }
+            elseif ($mmD.Kind -eq "diag_newer") { "   [NEWER THAN NORMAL]" }
+            else { "   [DIFFERS FROM NORMAL]" }
+        } elseif ($bs.HasDiag -and $bs.HasNormal) {
+            "   [matches Normal]"
+        } else { "" }
+        $lblDiagStat.Text = "Diagnostic Build : $($bs.DiagLabel)$mmSuffix`r`nNormal Build     : $($bs.NormalLabel)`r`nDev Symbols PDB  : $symInfo"
+        $pStat.BackColor = if ($mmD.IsMismatch) { $colWarnCard } else { $colCard }
+        $lblDiagStat.ForeColor = if ($mmD.IsMismatch -and $mmD.Kind -eq "diag_older") { $colErrFg } elseif ($mmD.IsMismatch) { $colWarnFg } elseif ($bs.HasDiag) { $colText } else { $colMuted }
+        $dShortRun = if ($bs.DiagMeta -and $bs.DiagMeta.tag) { Format-ShortBuildTag ([string]$bs.DiagMeta.tag) 10 } else { "local" }
+        $btnRunDiag.Text = if ($mmD.IsMismatch) { "Launch Diag ($dShortRun) [!]" } else { "Launch Diagnostic Build" }
+        $btnRunDiag.FlatAppearance.BorderColor = if ($mmD.IsMismatch -and $mmD.Kind -eq "diag_older") { $colErrFg } else { $colWarnFg }
+        $btnRunDiag.ForeColor = if ($mmD.IsMismatch -and $mmD.Kind -eq "diag_older") { $colErrFg } else { $colWarnFg }
+        $btnRunDiag.BackColor = if ($mmD.IsMismatch -and $mmD.Kind -eq "diag_older") { [System.Drawing.Color]::FromArgb(62, 24, 32) } else { $colWarnBg }
         $btnRunDiag.Enabled = $bs.HasDiag
         $btnRmDiag.Enabled = ($bs.HasDiag -or $bs.HasProfiler)
         $btnTrace.Enabled = ($bs.HasDiag -and $bs.HasProfiler)
@@ -9049,7 +9636,9 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     }
 
     $btnDlDiag.Add_Click({
-        Show-BuildsDialog -FocusDiag
+        $bsPick = Get-InstalledBuildState
+        $initTag = if ($bsPick.HasNormal -and $bsPick.NormalMeta -and $bsPick.NormalMeta.tag) { [string]$bsPick.NormalMeta.tag } else { "" }
+        Show-BuildsDialog -FocusDiag -InitialTag $initTag
         & $refreshDiagUi
     })
 
@@ -9064,6 +9653,7 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
             [System.Windows.Forms.MessageBox]::Show($ddlg, "Required runtime DLLs are missing. Use 'Download DLLs...' in Step 3 first.", "DLLs Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
             return
         }
+        if (-not (Confirm-DiagLaunchVersion -Owner $ddlg -ActionVerb "Launch")) { & $refreshDiagUi; return }
         Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $gStatus.Path -PerfOverlay $true -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel "diag"
         $ddlg.Close()
     })
@@ -9087,6 +9677,7 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
             [System.Windows.Forms.MessageBox]::Show($ddlg, "Profiling script missing. Re-install the Diagnostic Package first.", "Missing Profiler", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
             return
         }
+        if (-not (Confirm-DiagLaunchVersion -Owner $ddlg -ActionVerb "Run Trace")) { & $refreshDiagUi; return }
         $modeArg = switch ($script:selectedPreset) { "maxfps" { "maxfps" } "seriess" { "maxfps" } default { "1440p" } }
         $cmdArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$profPs1`" -Tool tester -Mode $modeArg -Label tester -GameDir `"$($gStatus.Path)`""
         try {
@@ -12604,6 +13195,7 @@ $btnLaunchDiag.Add_Click({
     if (-not $gNow.Valid) { Select-LauncherTab "setup"; [void]$btnBrowse.Focus(); return }
     $dNow = Update-DllStatus
     if (-not $dNow.AllRequiredOk) { Select-LauncherTab "setup"; [void](Show-RuntimeDllsDialog -TriggeredByLaunch); return }
+    if (-not (Confirm-DiagLaunchVersion -Owner $form -ActionVerb "Launch")) { return }
     Invoke-LaunchWithAutoMinimize -SelectedChannel "diag" -GamePath $gNow.Path -OverlayFlag $true
 })
 
@@ -13216,6 +13808,45 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         }
         $mockPcCheck = [PSCustomObject]@{ HasCatalog = $true; Exact = $true; NeedsRebuild = $true; Listed = 93868; Selected = 6985; Cached = 6643; ToCompile = 342; Unresolved = 0; Reason = "exact_rebuild" }
         [void](Show-NewBuildPrecompileDialog -BuildLabel "2.5.0 (772276c)" -CheckResult $mockPcCheck -CaptureTo (Join-Path $CaptureDir "12-precompile-prompt.png"))
+        $mockBsOldDiag = [PSCustomObject]@{
+            HasNormal = $true; HasDiag = $true; HasProfiler = $true
+            NormalMeta = [PSCustomObject]@{ tag = "3.6.0"; commit = "ff129b2" }
+            DiagMeta   = [PSCustomObject]@{ tag = "3.2.0"; commit = "9671a99" }
+            PrevReleaseTag = ""; PrevDiagTag = ""
+            NormalLabel = "3.6.0 (ff129b2)"; DiagLabel = "3.2.0 (9671a99)"
+        }
+        $mockMmUpd = Get-BuildChannelMismatch $mockBsOldDiag
+        $mockDaYes = [PSCustomObject]@{ Checked = $true; Found = $true; HasDiag = $true; SizeMb = 18.88; File = "buttercreme-diag.zip"; Error = ""; SourceDir = "" }
+        [void](Show-DiagVersionMismatchDialog -Mismatch $mockMmUpd -DiagAssetInfo $mockDaYes -ActionVerb "Launch" -IncludeDontAsk -Owner $form -CaptureTo (Join-Path $CaptureDir "14-diag-mismatch-update.png"))
+        $mockBsSlim = [PSCustomObject]@{
+            HasNormal = $true; HasDiag = $true; HasProfiler = $true
+            NormalMeta = [PSCustomObject]@{ tag = "3.5.0"; commit = "fb325bd" }
+            DiagMeta   = [PSCustomObject]@{ tag = "3.2.0"; commit = "9671a99" }
+            PrevReleaseTag = ""; PrevDiagTag = ""
+            NormalLabel = "3.5.0 (fb325bd)"; DiagLabel = "3.2.0 (9671a99)"
+        }
+        $mockMmSlim = Get-BuildChannelMismatch $mockBsSlim
+        $mockDaNo = [PSCustomObject]@{ Checked = $true; Found = $true; HasDiag = $false; SizeMb = 0; File = ""; Error = ""; SourceDir = "" }
+        [void](Show-DiagVersionMismatchDialog -Mismatch $mockMmSlim -DiagAssetInfo $mockDaNo -ActionVerb "Launch" -IncludeDontAsk -Owner $form -CaptureTo (Join-Path $CaptureDir "14b-diag-mismatch-slim.png"))
+        $savedBsCap = $script:buildState
+        try {
+            $script:buildState = $mockBsOldDiag
+            Select-LauncherTab "setup"
+            $lblBuildNormal.ForeColor = $colOkFg
+            $lblBuildNormal.Text = "[OK] Normal Build: 3.6.0 (ff129b2)"
+            $lblBuildDiag.ForeColor = $colErrFg
+            $lblBuildDiag.Text = "[MISMATCH] Diag: 3.2.0 (9671a99) - $($mockMmUpd.ShortNote)"
+            Update-SetupReadinessState
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $mmBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($mmBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $mmBmp.Save((Join-Path $CaptureDir "14c-diag-mismatch-footer.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+            $mmBmp.Dispose()
+        } finally {
+            $script:buildState = $savedBsCap
+            [void](Update-BuildStatus)
+        }
         if (Get-Command Show-BuildView -ErrorAction SilentlyContinue) {
             Show-BuildView -Parent $form -RootDir $rootDir -IsAlive { $true }
             $script:bv.Watch.Restart()
