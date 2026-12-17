@@ -315,7 +315,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.13.0"
+        launcherVersion     = "2.13.1"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -1790,12 +1790,13 @@ function Get-HagsStatus {
         $raw = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" -Name "HwSchMode" -ErrorAction SilentlyContinue).HwSchMode
         if ($null -ne $raw -and [int]$raw -eq 2) { $enabled = $true }
     } catch {}
+    $isDefault = ($null -eq $raw)
     return [PSCustomObject]@{
         Enabled  = $enabled
         RawValue = $raw
         Status   = if ($enabled) { "OK" } else { "TIP" }
-        Value    = if ($enabled) { "Enabled (HwSchMode=2)" } else { "Disabled (HwSchMode=" + $(if ($null -ne $raw) { [int]$raw } else { "Default" }) + ")" }
-        Note     = if ($enabled) { "Enables GPU-managed scheduling for DLSS Frame Generation and lower present latency. Click 'Disable HAGS' if you hit driver/overlay stutter (Admin UAC + reboot required)." } else { "Disabled. Enabling HAGS unlocks DLSS Frame Generation and lowers present latency; keeping it off can help some older drivers (Admin UAC + reboot required)." }
+        Value    = if ($enabled) { "Enabled (HwSchMode=2)" } elseif ($isDefault) { "OS Default (HwSchMode unset)" } else { "Disabled (HwSchMode=$([int]$raw))" }
+        Note     = if ($enabled) { "Enables GPU-managed scheduling for DLSS Frame Generation and lower present latency. Click 'Disable HAGS' if you hit driver/overlay stutter (Admin UAC + reboot required)." } elseif ($isDefault) { "Registry value unset (Windows 11 often runs HAGS ON by default; check larp's startup log). Click 'Enable HAGS' to pin HwSchMode=2 explicitly (Admin UAC + reboot required)." } else { "Disabled. Enabling HAGS unlocks DLSS Frame Generation and lowers present latency; keeping it off can help some older drivers (Admin UAC + reboot required)." }
     }
 }
 
@@ -3943,7 +3944,7 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
             Files        = "bin\dlss\nvngx_latewarp.dll"
             Source       = "skuza-oss/vodka-runtimes (Pinned SHA-256 + NVIDIA Signed)"
             SizeHint     = "~0.9 MB"
-            GpuLock      = "NVIDIA RTX GPU ONLY (Optional)"
+            GpuLock      = "NVIDIA RTX GPU ONLY (Optional - not yet loaded by runtime)"
             VendorLocked = (-not $IsNvidia)
             Present      = $hasLatewarp
             Stale        = $false

@@ -557,6 +557,8 @@ try {
     $stShaderDest = Join-Path $stRelBin "shader-replace"
     New-Item -ItemType Directory -Path $stShaderDest -Force | Out-Null
     Copy-Item -Path (Join-Path (Get-Item -LiteralPath $shaderSrc).FullName "*") -Destination $stShaderDest -Recurse -Force
+    # Drop raw generated .hlsl sidecars (e.g. *.pixel.quad.hlsl) - runtime loads compiled .dxil and .quad markers only
+    Get-ChildItem -LiteralPath $stShaderDest -Recurse -File -Filter "*.hlsl" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     $shippedShaders = @(
         Get-ChildItem -LiteralPath $stShaderDest -Recurse -File |
             Where-Object { $_.Extension -in @(".dxil", ".views", ".interface") } |
