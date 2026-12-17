@@ -315,7 +315,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.16.1"
+        launcherVersion     = "2.17.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -11618,6 +11618,8 @@ public sealed class BcBugReportPacker {
     private long _zipBytes;
     private volatile int _fileIndex;
     private volatile int _fileCount;
+    private volatile int _partCount;
+    private volatile bool _highCompression;
     private volatile string _step = "Preparing...";
     private volatile string _currentFile = "";
     private volatile bool _logsPacked;
@@ -11628,16 +11630,23 @@ public sealed class BcBugReportPacker {
     private volatile string _userReportText;
     public volatile bool CancelRequested;
     private readonly List<string> _included = new List<string>();
+    private readonly List<string> _zipPaths = new List<string>();
+    private readonly List<long> _zipSizes = new List<long>();
     private readonly object _incLock = new object();
     private readonly object _evLock = new object();
     private ManualResetEventSlim _submitEvent;
     private bool _evDisposed;
+
+    public const long DefaultMaxPartBytes = 23L * 1024 * 1024;
+    public const long HighCompressionThresholdBytes = 40L * 1024 * 1024;
 
     public long BytesTotal { get { return Interlocked.Read(ref _bytesTotal); } }
     public long BytesDone  { get { return Interlocked.Read(ref _bytesDone); } }
     public long ZipBytes   { get { return Interlocked.Read(ref _zipBytes); } }
     public int FileIndex   { get { return _fileIndex; } }
     public int FileCount   { get { return _fileCount; } }
+    public int PartCount   { get { return _partCount; } }
+    public bool HighCompression { get { return _highCompression; } }
     public string Step        { get { return _step; } }
     public string CurrentFile { get { return _currentFile; } }
     public bool LogsPacked { get { return _logsPacked; } }
@@ -11648,6 +11657,14 @@ public sealed class BcBugReportPacker {
 
     public string[] GetIncludedFiles() {
         lock (_incLock) { return _included.ToArray(); }
+    }
+
+    public string[] GetZipPaths() {
+        lock (_incLock) { return _zipPaths.ToArray(); }
+    }
+
+    public long[] GetZipSizes() {
+        lock (_incLock) { return _zipSizes.ToArray(); }
     }
 
     public void Complete(string userReportText) {
@@ -11669,12 +11686,16 @@ public sealed class BcBugReportPacker {
     }
 
     public Thread StartAsync(string zipPath, string summaryText, string[] srcPaths, string[] entryNames, string userName, string userProfile, bool holdForUserReport) {
+        return StartAsync(zipPath, summaryText, srcPaths, entryNames, userName, userProfile, holdForUserReport, DefaultMaxPartBytes);
+    }
+
+    public Thread StartAsync(string zipPath, string summaryText, string[] srcPaths, string[] entryNames, string userName, string userProfile, bool holdForUserReport, long maxPartBytes) {
         if (holdForUserReport) {
             lock (_evLock) {
                 if (_submitEvent == null && !_evDisposed) { _submitEvent = new ManualResetEventSlim(false); }
             }
         }
-        var t = new Thread(() => Run(zipPath, summaryText, srcPaths, entryNames, userName, userProfile, holdForUserReport));
+        var t = new Thread(() => Run(zipPath, summaryText, srcPaths, entryNames, userName, userProfile, holdForUserReport, maxPartBytes));
         t.IsBackground = true;
         t.Priority = ThreadPriority.BelowNormal;
         t.Start();
@@ -11682,7 +11703,11 @@ public sealed class BcBugReportPacker {
     }
 
     public void Run(string zipPath, string summaryText, string[] srcPaths, string[] entryNames, string userName, string userProfile) {
-        Run(zipPath, summaryText, srcPaths, entryNames, userName, userProfile, false);
+        Run(zipPath, summaryText, srcPaths, entryNames, userName, userProfile, false, DefaultMaxPartBytes);
+    }
+
+    public void Run(string zipPath, string summaryText, string[] srcPaths, string[] entryNames, string userName, string userProfile, bool holdForUserReport) {
+        Run(zipPath, summaryText, srcPaths, entryNames, userName, userProfile, holdForUserReport, DefaultMaxPartBytes);
     }
 
     private static string ScrubLine(string line, string userName, string userProfile, Regex rxUserPath, Regex rxUserWord, Regex rxUserProf) {
@@ -11697,7 +11722,7 @@ public sealed class BcBugReportPacker {
         return line;
     }
 
-    public void Run(string zipPath, string summaryText, string[] srcPaths, string[] entryNames, string userName, string userProfile, bool holdForUserReport) {
+    public void Run(string zipPath, string summaryText, string[] srcPaths, string[] entryNames, string userName, string userProfile, bool holdForUserReport, long maxPartBytes) {
         var utf8NoBom = new UTF8Encoding(false);
         Regex rxUserPath = null, rxUserWord = null, rxUserProf = null;
         try {
@@ -11718,6 +11743,11 @@ public sealed class BcBugReportPacker {
             }
         }
 
+        if (maxPartBytes <= 0) maxPartBytes = DefaultMaxPartBytes;
+        if (maxPartBytes < 256L * 1024) maxPartBytes = 256L * 1024;
+        long flushMargin = Math.Min(1024L * 1024, Math.Max(64L * 1024, maxPartBytes / 12));
+        long softSplit = Math.Max(128L * 1024, maxPartBytes - flushMargin);
+
         int count = (srcPaths != null) ? srcPaths.Length : 0;
         _fileCount = count;
         long total = 0;
@@ -11733,100 +11763,224 @@ public sealed class BcBugReportPacker {
         }
         Interlocked.Exchange(ref _bytesTotal, total);
 
-        string partPath = zipPath + ".part";
+        bool useOptimal = (total > HighCompressionThresholdBytes);
+        _highCompression = useOptimal;
+        CompressionLevel compLevel = useOptimal ? CompressionLevel.Optimal : CompressionLevel.Fastest;
+
+        string parentDir = Path.GetDirectoryName(zipPath) ?? "";
+        string stem = Path.GetFileNameWithoutExtension(zipPath);
+        string ext = Path.GetExtension(zipPath);
+        if (string.IsNullOrEmpty(ext)) ext = ".zip";
+
+        var partTempPaths = new List<string>();
+        var finalPaths = new List<string>();
+        var finalSizes = new List<long>();
+        long closedPartsBytes = 0;
+        FileStream zfs = null;
+        ZipArchive zip = null;
         bool removePartial = false;
+
+        Action openNextPart = () => {
+            int nextIdx = partTempPaths.Count + 1;
+            string pPath = Path.Combine(parentDir, stem + ".p" + nextIdx + ".part");
+            if (File.Exists(pPath)) File.Delete(pPath);
+            partTempPaths.Add(pPath);
+            _partCount = nextIdx;
+            zfs = new FileStream(pPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536);
+            zip = new ZipArchive(zfs, ZipArchiveMode.Create, false, utf8NoBom);
+        };
+
+        Action closeCurrentPart = () => {
+            if (zip != null) { zip.Dispose(); zip = null; }
+            if (zfs != null) { zfs.Dispose(); zfs = null; }
+            if (partTempPaths.Count > 0) {
+                string lastP = partTempPaths[partTempPaths.Count - 1];
+                try { if (File.Exists(lastP)) closedPartsBytes += new FileInfo(lastP).Length; } catch {}
+            }
+            Interlocked.Exchange(ref _zipBytes, closedPartsBytes);
+        };
+
         try {
-            string parentDir = Path.GetDirectoryName(zipPath);
             if (!string.IsNullOrEmpty(parentDir)) Directory.CreateDirectory(parentDir);
-            if (File.Exists(partPath)) File.Delete(partPath);
-            if (File.Exists(zipPath)) File.Delete(zipPath);
+            openNextPart();
 
-            using (var zfs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
-            using (var zip = new ZipArchive(zfs, ZipArchiveMode.Create, false, utf8NoBom)) {
-                _step = "Writing system summary...";
-                var sumEntry = zip.CreateEntry("system-summary.txt", CompressionLevel.Fastest);
-                using (var sw = new StreamWriter(sumEntry.Open(), utf8NoBom, 16384)) {
-                    sw.Write(summaryText ?? "");
+            _step = "Writing system summary...";
+            var sumEntry = zip.CreateEntry("system-summary.txt", compLevel);
+            using (var sw = new StreamWriter(sumEntry.Open(), utf8NoBom, 16384)) {
+                sw.Write(summaryText ?? "");
+            }
+            lock (_incLock) { _included.Add("system-summary.txt"); }
+
+            long baseBytes = 0;
+            for (int i = 0; i < count; i++) {
+                if (CancelRequested) { removePartial = true; _cancelled = true; return; }
+                string sp = srcPaths[i];
+                string en = (entryNames != null && i < entryNames.Length) ? entryNames[i] : Path.GetFileName(sp);
+                string enBase = Path.GetFileNameWithoutExtension(en);
+                string enExt = Path.GetExtension(en);
+                long fLen = lengths[i];
+                _fileIndex = i + 1;
+                _currentFile = en;
+                _step = "Packing";
+
+                if (zfs.Position >= softSplit) {
+                    closeCurrentPart();
+                    openNextPart();
                 }
-                lock (_incLock) { _included.Add("system-summary.txt"); }
 
-                long baseBytes = 0;
-                for (int i = 0; i < count; i++) {
-                    if (CancelRequested) { removePartial = true; _cancelled = true; return; }
-                    string sp = srcPaths[i];
-                    string en = (entryNames != null && i < entryNames.Length) ? entryNames[i] : Path.GetFileName(sp);
-                    long fLen = lengths[i];
-                    _fileIndex = i + 1;
-                    _currentFile = en;
-                    _step = "Packing";
-                    try {
-                        using (var fs = new FileStream(sp, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 131072))
-                        using (var sr = new StreamReader(fs, Encoding.UTF8, true, 65536)) {
-                            var entry = zip.CreateEntry(en, CompressionLevel.Fastest);
-                            using (var es = entry.Open())
-                            using (var sw = new StreamWriter(es, utf8NoBom, 65536)) {
-                                string line;
-                                int lineNum = 0;
-                                while ((line = sr.ReadLine()) != null) {
-                                    sw.Write(ScrubLine(line, userName, userProfile, rxUserPath, rxUserWord, rxUserProf));
-                                    sw.Write('\n');
-                                    lineNum++;
-                                    if ((lineNum & 255) == 0) {
-                                        long curPos = baseBytes + fs.Position;
-                                        if (curPos > total && total > 0) curPos = total;
-                                        Interlocked.Exchange(ref _bytesDone, curPos);
-                                        if (CancelRequested) { removePartial = true; _cancelled = true; return; }
+                try {
+                    using (var fs = new FileStream(sp, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 131072))
+                    using (var sr = new StreamReader(fs, Encoding.UTF8, true, 65536)) {
+                        int chunkIdx = 1;
+                        string curEntryName = en;
+                        Stream es = zip.CreateEntry(curEntryName, compLevel).Open();
+                        StreamWriter sw = new StreamWriter(es, utf8NoBom, 65536);
+                        try {
+                            string line;
+                            int lineNum = 0;
+                            while ((line = sr.ReadLine()) != null) {
+                                sw.Write(ScrubLine(line, userName, userProfile, rxUserPath, rxUserWord, rxUserProf));
+                                sw.Write('\n');
+                                lineNum++;
+                                bool checkNow = ((lineNum & 255) == 0) || (zfs.Position >= (softSplit - flushMargin / 2) && (lineNum & 15) == 0);
+                                if (checkNow) {
+                                    long curPos = baseBytes + fs.Position;
+                                    if (curPos > total && total > 0) curPos = total;
+                                    Interlocked.Exchange(ref _bytesDone, curPos);
+                                    Interlocked.Exchange(ref _zipBytes, closedPartsBytes + zfs.Position);
+                                    if (CancelRequested) { removePartial = true; _cancelled = true; return; }
+                                    if (zfs.Position >= (softSplit - flushMargin / 2)) {
+                                        sw.Flush();
+                                    }
+                                    if (zfs.Position >= softSplit) {
+                                        sw.Dispose(); sw = null;
+                                        es.Dispose(); es = null;
+                                        lock (_incLock) { _included.Add(curEntryName); }
+                                        closeCurrentPart();
+                                        openNextPart();
+                                        chunkIdx++;
+                                        curEntryName = enBase + ".part" + chunkIdx + enExt;
+                                        es = zip.CreateEntry(curEntryName, compLevel).Open();
+                                        sw = new StreamWriter(es, utf8NoBom, 65536);
                                     }
                                 }
                             }
+                        } finally {
+                            if (sw != null) sw.Dispose();
+                            if (es != null) es.Dispose();
                         }
-                        lock (_incLock) { _included.Add(en); }
-                    } catch {
-                        if (CancelRequested) { removePartial = true; _cancelled = true; return; }
+                        lock (_incLock) { _included.Add(curEntryName); }
                     }
-                    baseBytes += fLen;
-                    Interlocked.Exchange(ref _bytesDone, baseBytes);
-                }
-
-                if (CancelRequested) { removePartial = true; _cancelled = true; return; }
-                try { zfs.Flush(); Interlocked.Exchange(ref _zipBytes, zfs.Position); } catch {}
-                _logsPacked = true;
-
-                if (holdForUserReport) {
-                    _step = "Ready";
-                    ManualResetEventSlim ev = null;
-                    lock (_evLock) { ev = _submitEvent; }
-                    if (ev != null) { ev.Wait(); }
+                } catch {
                     if (CancelRequested) { removePartial = true; _cancelled = true; return; }
                 }
-
-                string uRep = _userReportText;
-                if (!string.IsNullOrWhiteSpace(uRep)) {
-                    _step = "Adding your notes...";
-                    string cleanRep = ScrubLine(uRep, userName, userProfile, rxUserPath, rxUserWord, rxUserProf);
-                    var urEntry = zip.CreateEntry("user-report.txt", CompressionLevel.Fastest);
-                    using (var sw = new StreamWriter(urEntry.Open(), utf8NoBom, 8192)) {
-                        sw.Write(cleanRep);
-                        if (!cleanRep.EndsWith("\n")) sw.Write('\n');
-                    }
-                    lock (_incLock) { _included.Add("user-report.txt"); }
-                }
-
-                if (CancelRequested) { removePartial = true; _cancelled = true; return; }
-                _step = "Finalizing zip archive...";
+                baseBytes += fLen;
+                Interlocked.Exchange(ref _bytesDone, baseBytes);
             }
 
-            if (File.Exists(zipPath)) File.Delete(zipPath);
-            File.Move(partPath, zipPath);
-            try { Interlocked.Exchange(ref _zipBytes, new FileInfo(zipPath).Length); } catch {}
+            if (CancelRequested) { removePartial = true; _cancelled = true; return; }
+            try { zfs.Flush(); Interlocked.Exchange(ref _zipBytes, closedPartsBytes + zfs.Position); } catch {}
+            _logsPacked = true;
+
+            if (holdForUserReport) {
+                _step = "Ready";
+                ManualResetEventSlim ev = null;
+                lock (_evLock) { ev = _submitEvent; }
+                if (ev != null) { ev.Wait(); }
+                if (CancelRequested) { removePartial = true; _cancelled = true; return; }
+            }
+
+            string cleanRep = null;
+            string uRep = _userReportText;
+            if (!string.IsNullOrWhiteSpace(uRep)) {
+                cleanRep = ScrubLine(uRep, userName, userProfile, rxUserPath, rxUserWord, rxUserProf);
+            }
+
+            int totalParts = partTempPaths.Count;
+            if (totalParts > 1) {
+                var piSb = new StringBuilder();
+                piSb.AppendLine("This bug report was automatically split into " + totalParts + " standalone .zip files so each stays under GitHub's 25 MB upload limit.");
+                piSb.AppendLine("Parts:");
+                for (int k = 1; k <= totalParts; k++) {
+                    piSb.AppendLine("  - " + stem + "-part" + k + "of" + totalParts + ext);
+                }
+                if (cleanRep != null) {
+                    piSb.AppendLine();
+                    piSb.AppendLine("user-report.txt is included in this part (and in part 1 when space permits).");
+                }
+                var piEntry = zip.CreateEntry("PARTS-INFO.txt", CompressionLevel.Fastest);
+                using (var sw = new StreamWriter(piEntry.Open(), utf8NoBom, 4096)) { sw.Write(piSb.ToString()); }
+                lock (_incLock) { _included.Add("PARTS-INFO.txt"); }
+            }
+
+            if (cleanRep != null) {
+                _step = "Adding your notes...";
+                var urEntry = zip.CreateEntry("user-report.txt", CompressionLevel.Fastest);
+                using (var sw = new StreamWriter(urEntry.Open(), utf8NoBom, 8192)) {
+                    sw.Write(cleanRep);
+                    if (!cleanRep.EndsWith("\n")) sw.Write('\n');
+                }
+                lock (_incLock) { _included.Add("user-report.txt"); }
+            }
+
+            if (CancelRequested) { removePartial = true; _cancelled = true; return; }
+            _step = "Finalizing zip archive...";
+            closeCurrentPart();
+
+            for (int k = 0; k < totalParts; k++) {
+                string dst = (totalParts == 1)
+                    ? zipPath
+                    : Path.Combine(parentDir, stem + "-part" + (k + 1) + "of" + totalParts + ext);
+                if (File.Exists(dst)) File.Delete(dst);
+                File.Move(partTempPaths[k], dst);
+                finalPaths.Add(dst);
+            }
+
+            // When split across multiple zips, also place a copy of user-report.txt in part 1 if it fits safely
+            if (totalParts > 1 && cleanRep != null && finalPaths.Count > 0) {
+                try {
+                    long p1Len = new FileInfo(finalPaths[0]).Length;
+                    long repBytes = utf8NoBom.GetByteCount(cleanRep);
+                    if (p1Len + repBytes + 8192L < maxPartBytes) {
+                        using (var z1 = ZipFile.Open(finalPaths[0], ZipArchiveMode.Update)) {
+                            var existing = z1.GetEntry("user-report.txt");
+                            if (existing != null) existing.Delete();
+                            var ur1 = z1.CreateEntry("user-report.txt", CompressionLevel.Fastest);
+                            using (var sw1 = new StreamWriter(ur1.Open(), utf8NoBom, 8192)) {
+                                sw1.Write(cleanRep);
+                                if (!cleanRep.EndsWith("\n")) sw1.Write('\n');
+                            }
+                        }
+                    }
+                } catch {}
+            }
+
+            long grandTotal = 0;
+            for (int k = 0; k < finalPaths.Count; k++) {
+                long sz = 0;
+                try { sz = new FileInfo(finalPaths[k]).Length; } catch {}
+                finalSizes.Add(sz);
+                grandTotal += sz;
+            }
+            lock (_incLock) {
+                _zipPaths.Clear(); _zipPaths.AddRange(finalPaths);
+                _zipSizes.Clear(); _zipSizes.AddRange(finalSizes);
+            }
+            Interlocked.Exchange(ref _zipBytes, grandTotal);
             _ok = true;
         } catch (Exception ex) {
             removePartial = true;
             _error = ex.Message;
         } finally {
+            try { if (zip != null) zip.Dispose(); } catch {}
+            try { if (zfs != null) zfs.Dispose(); } catch {}
             if (removePartial) {
-                try { if (File.Exists(partPath)) File.Delete(partPath); } catch {}
-                try { if (File.Exists(zipPath)) File.Delete(zipPath); } catch {}
+                foreach (string pp in partTempPaths) {
+                    try { if (File.Exists(pp)) File.Delete(pp); } catch {}
+                }
+                foreach (string fp in finalPaths) {
+                    try { if (File.Exists(fp)) File.Delete(fp); } catch {}
+                }
             }
             lock (_evLock) {
                 _evDisposed = true;
@@ -11914,6 +12068,43 @@ public sealed class BcBugReportPacker {
             if (fullPidl != IntPtr.Zero) ILFree(fullPidl);
         }
     }
+
+    public static bool RevealFilesInExplorer(string[] fullPaths) {
+        if (fullPaths == null || fullPaths.Length == 0) return false;
+        if (fullPaths.Length == 1) return RevealInExplorer(fullPaths[0], true);
+        var allocPidls = new List<IntPtr>();
+        var childPidls = new List<IntPtr>();
+        IntPtr folderPidl = IntPtr.Zero;
+        try {
+            string baseDir = null;
+            foreach (string raw in fullPaths) {
+                if (string.IsNullOrWhiteSpace(raw) || !File.Exists(raw)) continue;
+                string d = Path.GetDirectoryName(raw) ?? "";
+                if (baseDir == null) { baseDir = d; }
+                else if (!string.Equals(baseDir, d, StringComparison.OrdinalIgnoreCase)) { continue; }
+                SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, raw, IntPtr.Zero);
+                IntPtr p; uint sfgao;
+                if (SHParseDisplayName(raw, IntPtr.Zero, out p, 0, out sfgao) == 0 && p != IntPtr.Zero) {
+                    allocPidls.Add(p);
+                    if (folderPidl == IntPtr.Zero) {
+                        folderPidl = ILClone(p);
+                        if (folderPidl != IntPtr.Zero && !ILRemoveLastID(folderPidl)) {
+                            ILFree(folderPidl); folderPidl = IntPtr.Zero;
+                        }
+                    }
+                    IntPtr last = ILFindLastID(p);
+                    if (last != IntPtr.Zero) childPidls.Add(last);
+                }
+            }
+            if (folderPidl == IntPtr.Zero || childPidls.Count == 0) return false;
+            return SHOpenFolderAndSelectItems(folderPidl, (uint)childPidls.Count, childPidls.ToArray(), 0) == 0;
+        } catch {
+            return false;
+        } finally {
+            if (folderPidl != IntPtr.Zero) ILFree(folderPidl);
+            foreach (IntPtr p in allocPidls) { try { ILFree(p); } catch {} }
+        }
+    }
 }
 '@
         Add-Type -TypeDefinition $src -ReferencedAssemblies @("System.IO.Compression", "System.IO.Compression.FileSystem") -ErrorAction Stop
@@ -11923,7 +12114,17 @@ public sealed class BcBugReportPacker {
     }
 }
 
-function Show-InExplorer([string]$TargetPath, [switch]$SelectFile) {
+function Show-InExplorer([string]$TargetPath = "", [switch]$SelectFile, [string[]]$SelectFiles = $null) {
+    $multi = @($SelectFiles | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($multi.Count -gt 0) {
+        try {
+            if ((Initialize-BugReportPacker) -and [BcBugReportPacker]::RevealFilesInExplorer($multi)) {
+                return
+            }
+        } catch {}
+        try { Start-Process explorer.exe -ArgumentList ("/select,`"" + $multi[0] + "`"") } catch {}
+        return
+    }
     if ([string]::IsNullOrWhiteSpace($TargetPath)) { return }
     try {
         if ((Initialize-BugReportPacker) -and [BcBugReportPacker]::RevealInExplorer($TargetPath, [bool]$SelectFile)) {
@@ -12056,6 +12257,7 @@ function Get-BugReportInputs($CrashReport = $null) {
     $usedNames = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     [void]$usedNames.Add("system-summary.txt")
     [void]$usedNames.Add("user-report.txt")
+    [void]$usedNames.Add("PARTS-INFO.txt")
     $srcPaths = New-Object System.Collections.Generic.List[string]
     $entryNames = New-Object System.Collections.Generic.List[string]
     foreach ($pf in $pickedFiles) {
@@ -12087,10 +12289,15 @@ function New-SanitizedBugReportZip($CrashReport = $null, [string]$UserReportText
         $packer = New-Object BcBugReportPacker
         if (-not [string]::IsNullOrWhiteSpace($UserReportText)) { $packer.Complete($UserReportText) }
         $packer.Run($inp.ZipPath, $inp.SummaryText, $inp.SrcPaths, $inp.EntryNames, [string]$env:USERNAME, [string]$env:USERPROFILE, $false)
+        $zPaths = if ($packer.Ok) { [string[]]@($packer.GetZipPaths()) } else { [string[]]@() }
+        $zSizes = if ($packer.Ok) { [long[]]@($packer.GetZipSizes()) } else { [long[]]@() }
+        $firstZip = if ($zPaths.Count -gt 0) { $zPaths[0] } elseif ($packer.Ok) { $inp.ZipPath } else { "" }
         return [PSCustomObject]@{
             Ok        = [bool]$packer.Ok
             Cancelled = [bool]$packer.Cancelled
-            ZipPath   = if ($packer.Ok) { $inp.ZipPath } else { "" }
+            ZipPath   = $firstZip
+            ZipPaths  = $zPaths
+            ZipSizes  = $zSizes
             ZipBytes  = [long]$packer.ZipBytes
             Files     = @($packer.GetIncludedFiles())
             Markdown  = $inp.SummaryText.Trim()
@@ -12121,9 +12328,9 @@ function New-SanitizedBugReportZip($CrashReport = $null, [string]$UserReportText
         if (Test-Path -LiteralPath $inp.ZipPath -PathType Leaf) { Remove-Item -LiteralPath $inp.ZipPath -Force -ErrorAction SilentlyContinue }
         [System.IO.Compression.ZipFile]::CreateFromDirectory($stageDir, $inp.ZipPath, [System.IO.Compression.CompressionLevel]::Fastest, $false)
         $zLen = try { (Get-Item -LiteralPath $inp.ZipPath).Length } catch { 0 }
-        return [PSCustomObject]@{ Ok = $true; Cancelled = $false; ZipPath = $inp.ZipPath; ZipBytes = [long]$zLen; Files = @($included); Markdown = $inp.SummaryText.Trim(); RamGb = [double]$inp.RamGb; Error = "" }
+        return [PSCustomObject]@{ Ok = $true; Cancelled = $false; ZipPath = $inp.ZipPath; ZipPaths = [string[]]@($inp.ZipPath); ZipSizes = [long[]]@([long]$zLen); ZipBytes = [long]$zLen; Files = @($included); Markdown = $inp.SummaryText.Trim(); RamGb = [double]$inp.RamGb; Error = "" }
     } catch {
-        return [PSCustomObject]@{ Ok = $false; Cancelled = $false; ZipPath = ""; ZipBytes = [long]0; Files = @(); Markdown = ""; RamGb = [double]$inp.RamGb; Error = $_.Exception.Message }
+        return [PSCustomObject]@{ Ok = $false; Cancelled = $false; ZipPath = ""; ZipPaths = [string[]]@(); ZipSizes = [long[]]@(); ZipBytes = [long]0; Files = @(); Markdown = ""; RamGb = [double]$inp.RamGb; Error = $_.Exception.Message }
     } finally {
         if (Test-Path -LiteralPath $stageDir -PathType Container) { Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue }
     }
@@ -12414,10 +12621,15 @@ function Show-BugReportComposerDialog($OwnerForm = $form, $CrashReport = $null, 
         $st = $script:brCompState
         $pk = $st.Packer
         $inp = $st.Inputs
+        $zp = if ($pk -and $pk.Ok) { [string[]]@($pk.GetZipPaths()) } else { [string[]]@() }
+        $zs = if ($pk -and $pk.Ok) { [long[]]@($pk.GetZipSizes()) } else { [long[]]@() }
+        $firstZ = if ($zp.Count -gt 0) { $zp[0] } elseif ($pk -and $pk.Ok -and $inp) { $inp.ZipPath } else { "" }
         return [PSCustomObject]@{
             Ok        = [bool]($pk -and $pk.Ok)
             Cancelled = [bool]($st.CancelRequested -or ($pk -and $pk.Cancelled))
-            ZipPath   = if ($pk -and $pk.Ok -and $inp) { $inp.ZipPath } else { "" }
+            ZipPath   = $firstZ
+            ZipPaths  = $zp
+            ZipSizes  = $zs
             ZipBytes  = if ($pk) { [long]$pk.ZipBytes } else { [long]0 }
             Files     = if ($pk) { @($pk.GetIncludedFiles()) } else { @() }
             Markdown  = if ($inp) { $inp.SummaryText.Trim() } else { "" }
@@ -12457,11 +12669,20 @@ function Show-BugReportComposerDialog($OwnerForm = $form, $CrashReport = $null, 
                 $st.Ready = $true
                 $st.Indeterminate = $false
                 $st.Frac = 1.0
-                $szTxt = if ($pk.ZipBytes -gt 0) { " (" + (Format-CompactBytes $pk.ZipBytes) + ")" } else { "" }
-                $lblPackStep.Text = "Log bundle ready$szTxt - username scrubbed"
-                $lblPackStep.ForeColor = $colOkFg
-                $lblPackPct.Text = "Ready"
-                $lblPackPct.ForeColor = $colOkFg
+                $szTxt = if ($pk.ZipBytes -gt 0) { Format-CompactBytes $pk.ZipBytes } else { "" }
+                if ($pk.PartCount -gt 1) {
+                    $szPart = if ($szTxt) { " ($szTxt total, each under 25 MB)" } else { " (each under 25 MB)" }
+                    $lblPackStep.Text = "Split into $($pk.PartCount) .zip parts$szPart - username scrubbed"
+                    $lblPackStep.ForeColor = $colWarnFg
+                    $lblPackPct.Text = "$($pk.PartCount) parts"
+                    $lblPackPct.ForeColor = $colWarnFg
+                } else {
+                    $szPart = if ($szTxt) { " ($szTxt)" } else { "" }
+                    $lblPackStep.Text = "Log bundle ready$szPart - username scrubbed"
+                    $lblPackStep.ForeColor = $colOkFg
+                    $lblPackPct.Text = "Ready"
+                    $lblPackPct.ForeColor = $colOkFg
+                }
                 $bar.Invalidate()
             }
             $tmr.Stop()
@@ -12473,7 +12694,11 @@ function Show-BugReportComposerDialog($OwnerForm = $form, $CrashReport = $null, 
             $st.Indeterminate = $false
             $st.Frac = [Math]::Min(0.99, ($done / [double]$tot))
             $lblPackPct.Text = ("{0:0}%" -f ($st.Frac * 100.0))
-            $lblPackStep.Text = "Packing $($pk.CurrentFile) ($($pk.FileIndex)/$($pk.FileCount)) - $(Format-CompactBytes $done) / $(Format-CompactBytes $tot)"
+            $tags = New-Object System.Collections.Generic.List[string]
+            $tags.Add("$($pk.FileIndex)/$($pk.FileCount)")
+            if ($pk.PartCount -gt 1) { $tags.Add("part $($pk.PartCount)") }
+            if ($pk.HighCompression) { $tags.Add("high compression") }
+            $lblPackStep.Text = "Packing $($pk.CurrentFile) ($($tags -join ', ')) - $(Format-CompactBytes $done) / $(Format-CompactBytes $tot)"
         } else {
             $st.Indeterminate = $true
             $st.Shimmer = ($st.Shimmer + 0.045)
@@ -12874,19 +13099,41 @@ function Build-GitHubIssueUrl {
     return $finalUrl
 }
 
-function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [long]$ZipBytes = 0, [bool]$UrlTruncated = $false, [bool]$ExcerptOnlyTrimmed = $false, [bool]$HasUserNotes = $true, [string]$CaptureTo = "") {
-    $zipName = if ($ZipPath) { [System.IO.Path]::GetFileName($ZipPath) } else { "buttercreme-bugreport.zip" }
-    $sizeStr = if ($ZipBytes -gt 0) { "  (" + (Format-CompactBytes $ZipBytes) + ")" } else { "" }
-    $tooBig = ($ZipBytes -gt 24MB)
+function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [long]$ZipBytes = 0, [string[]]$ZipPaths = @(), [long[]]$ZipSizes = @(), [bool]$UrlTruncated = $false, [bool]$ExcerptOnlyTrimmed = $false, [bool]$HasUserNotes = $true, [string]$CaptureTo = "") {
+    $allPaths = @($ZipPaths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($allPaths.Count -eq 0 -and -not [string]::IsNullOrWhiteSpace($ZipPath)) { $allPaths = @($ZipPath) }
+    $allSizes = @($ZipSizes)
+    if ($allSizes.Count -lt $allPaths.Count) {
+        $padded = New-Object System.Collections.Generic.List[long]
+        for ($i = 0; $i -lt $allPaths.Count; $i++) {
+            if ($i -lt $allSizes.Count) { $padded.Add([long]$allSizes[$i]) }
+            elseif ($allPaths.Count -eq 1 -and $ZipBytes -gt 0) { $padded.Add([long]$ZipBytes) }
+            else {
+                $szF = try { (Get-Item -LiteralPath $allPaths[$i] -ErrorAction Stop).Length } catch { 0 }
+                $padded.Add([long]$szF)
+            }
+        }
+        $allSizes = @($padded)
+    }
+    $partCount = [Math]::Max(1, $allPaths.Count)
+    $isSplit = ($allPaths.Count -gt 1)
+    [long]$maxPartSz = if ($allSizes.Count -gt 0) { [long](($allSizes | Measure-Object -Maximum).Maximum) } else { [long]$ZipBytes }
+    $tooBig = ($maxPartSz -gt 24MB)
+
+    $boxH = if ($isSplit) {
+        $visRows = [Math]::Min(5, $partCount)
+        (14 + ($visRows * 16) + 26)
+    } else { 46 }
     $extraH = 0
     if ($UrlTruncated) { $extraH += 18 }
     if ($tooBig) { $extraH += 18 }
+    $dlgH = 44 + $boxH + 12 + 16 + 4 + 38 + 4 + (36 + $extraH) + 8 + 32 + 16
 
     $rdlg = New-Object System.Windows.Forms.Form
     $rdlg.Text = "Bug Report Ready"
     $rdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $rdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $rdlg.ClientSize = New-Object System.Drawing.Size(504, (248 + $extraH))
+    $rdlg.ClientSize = New-Object System.Drawing.Size(520, $dlgH)
     $rdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $rdlg.MaximizeBox = $false
     $rdlg.MinimizeBox = $false
@@ -12896,73 +13143,116 @@ function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [l
     Enable-DarkTitleBar $rdlg
     Set-DoubleBuffered $rdlg
 
+    $contentW = 480
     $lblHdr = New-Object System.Windows.Forms.Label
     $lblHdr.UseMnemonic = $false
-    $lblHdr.Text = "Bug Report Ready"
+    $lblHdr.Text = if ($isSplit) { "Bug Report Ready ($partCount Split .zip Files)" } else { "Bug Report Ready" }
     $lblHdr.Font = $fontCardTit
     $lblHdr.ForeColor = $colOkFg
     $lblHdr.Location = New-Object System.Drawing.Point(20, 16)
-    $lblHdr.Size = New-Object System.Drawing.Size(464, 22)
+    $lblHdr.Size = New-Object System.Drawing.Size($contentW, 22)
     $rdlg.Controls.Add($lblHdr)
 
     $box = New-Object System.Windows.Forms.Panel
     $box.Location = New-Object System.Drawing.Point(20, 44)
-    $box.Size = New-Object System.Drawing.Size(464, 46)
-    $box.BackColor = $colCard
+    $box.Size = New-Object System.Drawing.Size($contentW, $boxH)
+    $box.BackColor = if ($isSplit) { $colWarnCard } else { $colCard }
     $box.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $rdlg.Controls.Add($box)
 
-    $lblZip = New-Object System.Windows.Forms.Label
-    $lblZip.UseMnemonic = $false
-    $lblZip.AutoEllipsis = $true
-    $lblZip.Text = "$zipName$sizeStr"
-    $lblZip.Font = New-Object System.Drawing.Font("Consolas", 9.0, [System.Drawing.FontStyle]::Bold)
-    $lblZip.ForeColor = $colText
-    $lblZip.Location = New-Object System.Drawing.Point(12, 7)
-    $lblZip.Size = New-Object System.Drawing.Size(438, 17)
-    $box.Controls.Add($lblZip)
+    if ($isSplit) {
+        $visRows = [Math]::Min(5, $partCount)
+        $listLines = New-Object System.Collections.Generic.List[string]
+        for ($i = 0; $i -lt $allPaths.Count; $i++) {
+            $nm = [System.IO.Path]::GetFileName($allPaths[$i])
+            $szS = if ($allSizes[$i] -gt 0) { "  (" + (Format-CompactBytes $allSizes[$i]) + ")" } else { "" }
+            $listLines.Add("$nm$szS")
+        }
+        $txtParts = New-Object System.Windows.Forms.TextBox
+        $txtParts.Location = New-Object System.Drawing.Point(10, 7)
+        $txtParts.Size = New-Object System.Drawing.Size(($contentW - 22), ($visRows * 16 + 2))
+        $txtParts.Multiline = $true
+        $txtParts.ReadOnly = $true
+        $txtParts.TabStop = $false
+        $txtParts.WordWrap = $false
+        $txtParts.BorderStyle = [System.Windows.Forms.BorderStyle]::None
+        $txtParts.ScrollBars = if ($partCount -gt 5) { [System.Windows.Forms.ScrollBars]::Vertical } else { [System.Windows.Forms.ScrollBars]::None }
+        $txtParts.BackColor = $colWarnCard
+        $txtParts.ForeColor = $colText
+        $txtParts.Font = New-Object System.Drawing.Font("Consolas", 8.5, [System.Drawing.FontStyle]::Bold)
+        $txtParts.Text = ($listLines -join "`r`n")
+        $box.Controls.Add($txtParts)
 
-    $lblPriv = New-Object System.Windows.Forms.Label
-    $lblPriv.UseMnemonic = $false
-    $lblPriv.Text = if ($HasUserNotes) {
-        "Your notes were saved inside the .zip. Windows username was scrubbed."
+        $lblPriv = New-Object System.Windows.Forms.Label
+        $lblPriv.UseMnemonic = $false
+        $lblPriv.Text = "Split for GitHub's 25 MB upload limit (each file is under 25 MB). Username scrubbed."
+        $lblPriv.Font = $fontSmall
+        $lblPriv.ForeColor = $colWarnFg
+        $lblPriv.Location = New-Object System.Drawing.Point(10, ($boxH - 22))
+        $lblPriv.Size = New-Object System.Drawing.Size(($contentW - 22), 16)
+        $box.Controls.Add($lblPriv)
     } else {
-        "Your Windows username was automatically scrubbed for privacy."
-    }
-    $lblPriv.Font = $fontSmall
-    $lblPriv.ForeColor = $colMuted
-    $lblPriv.Location = New-Object System.Drawing.Point(12, 24)
-    $lblPriv.Size = New-Object System.Drawing.Size(438, 16)
-    $box.Controls.Add($lblPriv)
+        $zipName = if ($allPaths.Count -gt 0) { [System.IO.Path]::GetFileName($allPaths[0]) } else { "buttercreme-bugreport.zip" }
+        $sizeStr = if ($maxPartSz -gt 0) { "  (" + (Format-CompactBytes $maxPartSz) + ")" } else { "" }
+        $lblZip = New-Object System.Windows.Forms.Label
+        $lblZip.UseMnemonic = $false
+        $lblZip.AutoEllipsis = $true
+        $lblZip.Text = "$zipName$sizeStr"
+        $lblZip.Font = New-Object System.Drawing.Font("Consolas", 9.0, [System.Drawing.FontStyle]::Bold)
+        $lblZip.ForeColor = $colText
+        $lblZip.Location = New-Object System.Drawing.Point(12, 7)
+        $lblZip.Size = New-Object System.Drawing.Size(($contentW - 26), 17)
+        $box.Controls.Add($lblZip)
 
+        $lblPriv = New-Object System.Windows.Forms.Label
+        $lblPriv.UseMnemonic = $false
+        $lblPriv.Text = if ($HasUserNotes) {
+            "Your notes were saved inside the .zip. Windows username was scrubbed."
+        } else {
+            "Your Windows username was automatically scrubbed for privacy."
+        }
+        $lblPriv.Font = $fontSmall
+        $lblPriv.ForeColor = $colMuted
+        $lblPriv.Location = New-Object System.Drawing.Point(12, 24)
+        $lblPriv.Size = New-Object System.Drawing.Size(($contentW - 26), 16)
+        $box.Controls.Add($lblPriv)
+    }
+
+    $yCur = 44 + $boxH + 12
     $lblNextHdr = New-Object System.Windows.Forms.Label
     $lblNextHdr.UseMnemonic = $false
     $lblNextHdr.Text = "WHAT TO DO NEXT"
     $lblNextHdr.Font = $fontCardTag
     $lblNextHdr.ForeColor = $colAccent
-    $lblNextHdr.Location = New-Object System.Drawing.Point(20, 102)
-    $lblNextHdr.Size = New-Object System.Drawing.Size(464, 16)
+    $lblNextHdr.Location = New-Object System.Drawing.Point(20, $yCur)
+    $lblNextHdr.Size = New-Object System.Drawing.Size($contentW, 16)
     $rdlg.Controls.Add($lblNextHdr)
 
-    $step2 = if ($HasUserNotes) {
+    $yCur += 20
+    $step1 = if ($isSplit) {
+        "1.  Drag & drop ALL $partCount highlighted .zip files into the GitHub issue box."
+    } else {
+        "1.  Drag & drop the highlighted .zip into the GitHub issue box."
+    }
+    $step2 = if ($isSplit) {
+        if ($HasUserNotes) { "2.  Wait for all $partCount uploads to finish, then click ""Submit new issue""." }
+        else { "2.  Add any extra notes, wait for all $partCount uploads, then submit." }
+    } elseif ($HasUserNotes) {
         "2.  Review & click ""Submit new issue"" on GitHub."
     } else {
         "2.  Add any extra notes if needed, then click ""Submit new issue""."
     }
-    $stepsTxt = @(
-        "1.  Drag & drop the highlighted .zip into the GitHub issue box.",
-        $step2
-    ) -join "`r`n"
     $lblSteps = New-Object System.Windows.Forms.Label
     $lblSteps.UseMnemonic = $false
     $lblSteps.UseCompatibleTextRendering = $false
-    $lblSteps.Text = $stepsTxt
+    $lblSteps.Text = "$step1`r`n$step2"
     $lblSteps.Font = $fontBody
     $lblSteps.ForeColor = $colText
-    $lblSteps.Location = New-Object System.Drawing.Point(20, 122)
-    $lblSteps.Size = New-Object System.Drawing.Size(464, 38)
+    $lblSteps.Location = New-Object System.Drawing.Point(20, $yCur)
+    $lblSteps.Size = New-Object System.Drawing.Size($contentW, 38)
     $rdlg.Controls.Add($lblSteps)
 
+    $yCur += 42
     $tipLines = New-Object System.Collections.Generic.List[string]
     if ($UrlTruncated -and -not $ExcerptOnlyTrimmed) {
         $tipLines.Add("Note: Report was trimmed for the browser link - press Ctrl+A then Ctrl+V on GitHub for the full copy from your clipboard (also inside the .zip).")
@@ -12972,7 +13262,7 @@ function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [l
         $tipLines.Add("Tip: Already pre-filled (and copied to clipboard if GitHub asks to sign in).")
     }
     if ($tooBig) {
-        $tipLines.Add("Note: Zip exceeds GitHub's 25 MB limit - upload it to a file host and paste the link if rejected.")
+        $tipLines.Add("Note: A zip part still exceeds GitHub's 25 MB limit - upload it to a file host and paste the link if rejected.")
     }
     $lblTip = New-Object System.Windows.Forms.Label
     $lblTip.UseMnemonic = $false
@@ -12980,31 +13270,31 @@ function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [l
     $lblTip.Text = ($tipLines -join "`r`n")
     $lblTip.Font = $fontSmall
     $lblTip.ForeColor = if ($UrlTruncated -or $tooBig) { $colWarnFg } else { $colMuted }
-    $lblTip.Location = New-Object System.Drawing.Point(20, 160)
-    $lblTip.Size = New-Object System.Drawing.Size(464, (36 + $extraH))
+    $lblTip.Location = New-Object System.Drawing.Point(20, $yCur)
+    $lblTip.Size = New-Object System.Drawing.Size($contentW, (36 + $extraH))
     $rdlg.Controls.Add($lblTip)
 
     $btnY = $rdlg.ClientSize.Height - 48
     $btnShow = New-Object System.Windows.Forms.Button
     $btnShow.UseMnemonic = $false
-    $btnShow.Text = "Show .zip in Explorer"
+    $btnShow.Text = if ($isSplit) { "Show all $partCount .zips in Explorer" } else { "Show .zip in Explorer" }
     $btnShow.Font = $fontBtn
     $btnShow.Location = New-Object System.Drawing.Point(20, $btnY)
-    $btnShow.Size = New-Object System.Drawing.Size(172, 32)
+    $btnShow.Size = New-Object System.Drawing.Size(214, 32)
     $btnShow.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnShow.FlatAppearance.BorderColor = $colBorder
     $btnShow.BackColor = $colBtnSec
     $btnShow.ForeColor = $colText
     $btnShow.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $btnShow.Enabled = (-not [string]::IsNullOrWhiteSpace($ZipPath))
-    $btnShow.Tag = $ZipPath
-    $btnShow.Add_Click({ param($s, $e); if ($s.Tag) { Show-InExplorer -TargetPath ([string]$s.Tag) -SelectFile } })
+    $btnShow.Enabled = ($allPaths.Count -gt 0)
+    $btnShow.Tag = [string[]]$allPaths
+    $btnShow.Add_Click({ param($s, $e); if ($s.Tag) { Show-InExplorer -SelectFiles ([string[]]$s.Tag) } })
     $rdlg.Controls.Add($btnShow)
 
     $btnOk = New-Object System.Windows.Forms.Button
     $btnOk.Text = "OK"
     $btnOk.Font = $fontBtn
-    $btnOk.Location = New-Object System.Drawing.Point(378, $btnY)
+    $btnOk.Location = New-Object System.Drawing.Point(394, $btnY)
     $btnOk.Size = New-Object System.Drawing.Size(106, 32)
     $btnOk.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnOk.FlatAppearance.BorderSize = 0
@@ -13015,6 +13305,7 @@ function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [l
     $rdlg.Controls.Add($btnOk)
     $rdlg.AcceptButton = $btnOk
     $rdlg.CancelButton = $btnOk
+    $rdlg.ActiveControl = $btnOk
 
     if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
         $rdlg.Add_Shown({
@@ -13054,20 +13345,26 @@ function Invoke-ReportBugHelper($OwnerForm = $form, $CrashReport = $null, [switc
     } else {
         "edwardteach247/ButterCream"
     }
+    $allZipPaths = if ($res.PSObject.Properties['ZipPaths'] -and @($res.ZipPaths).Count -gt 0) { [string[]]@($res.ZipPaths) } elseif ($res.ZipPath) { [string[]]@([string]$res.ZipPath) } else { [string[]]@() }
+    $allZipSizes = if ($res.PSObject.Properties['ZipSizes'] -and @($res.ZipSizes).Count -gt 0) { [long[]]@($res.ZipSizes) } else { [long[]]@([long]$res.ZipBytes) }
+    $sumForIssue = [string]$res.Markdown
+    if ($allZipPaths.Count -gt 1) {
+        $sumForIssue = $sumForIssue.TrimEnd() + "`r`n- **Log Bundle:** Split into $($allZipPaths.Count) standalone .zip parts (GitHub 25 MB limit per file) - please attach all $($allZipPaths.Count) parts."
+    }
     $uNotes = if ($res.PSObject.Properties['UserNotes']) { [string]$res.UserNotes } else { "" }
     $uTitle = if ($res.PSObject.Properties['UserTitle']) { [string]$res.UserTitle } else { "" }
-    $issueInfo = Build-GitHubIssueUrl -RepoSlug $repoSlug -CrashReport $CrashReport -GpuInfo $script:gpuInfo -RamGb $res.RamGb -MaxCrashBytes 1200 -SummaryMarkdown $res.Markdown -UserNotes $uNotes -TitleOverride $uTitle -PassThruInfo
+    $issueInfo = Build-GitHubIssueUrl -RepoSlug $repoSlug -CrashReport $CrashReport -GpuInfo $script:gpuInfo -RamGb $res.RamGb -MaxCrashBytes 1200 -SummaryMarkdown $sumForIssue -UserNotes $uNotes -TitleOverride $uTitle -PassThruInfo
 
     # Always copy the full issue description to clipboard as a backup
     try { [System.Windows.Forms.Clipboard]::SetText($issueInfo.FullBody) } catch {}
 
-    # Highlight the generated .zip in Explorer (reusing an existing Explorer window/tab at logs\ when open)
-    Show-InExplorer -TargetPath $res.ZipPath -SelectFile
+    # Highlight the generated .zip file(s) in Explorer (reusing an existing Explorer window/tab at logs\ when open)
+    if ($allZipPaths.Count -gt 0) { Show-InExplorer -SelectFiles $allZipPaths }
 
     try { Start-Process $issueInfo.Url } catch {}
 
     $excerptOnly = ($issueInfo.ExcerptTrimmed -and -not $issueInfo.HeaderTrimmed -and -not $issueInfo.NotesTrimmed)
-    Show-BugReportReadyDialog -OwnerForm $OwnerForm -ZipPath $res.ZipPath -ZipBytes $res.ZipBytes -UrlTruncated $issueInfo.UrlTruncated -ExcerptOnlyTrimmed $excerptOnly -HasUserNotes (-not [string]::IsNullOrWhiteSpace($uNotes))
+    Show-BugReportReadyDialog -OwnerForm $OwnerForm -ZipPath $res.ZipPath -ZipBytes $res.ZipBytes -ZipPaths $allZipPaths -ZipSizes $allZipSizes -UrlTruncated $issueInfo.UrlTruncated -ExcerptOnlyTrimmed $excerptOnly -HasUserNotes (-not [string]::IsNullOrWhiteSpace($uNotes))
     return $res
 }
 
@@ -15081,6 +15378,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         [void](Show-BugReportComposerDialog -OwnerForm $form -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "15b-bugreport-composer-ready.png") -CaptureMock @{ Ready = $true; Frac = 1.0; Step = "Log bundle ready (4.2 MB) - username scrubbed"; Pct = "Ready"; Notes = "Driving down Vice Beach at night with rain after turning DLSS-FG 2x on. Ran smooth for ~20s, then froze for a couple seconds and closed." })
         [void](Show-BugReportComposerDialog -OwnerForm $form -CrashReport $null -CaptureTo (Join-Path $CaptureDir "15c-bugreport-composer-nocrash.png") -CaptureMock @{ Ready = $true; Frac = 1.0; Step = "Log bundle ready (1.1 MB) - username scrubbed"; Pct = "Ready"; Notes = "" })
         Show-BugReportReadyDialog -OwnerForm $form -ZipPath "C:\ButterCreme\logs\buttercreme-bugreport-20261217-115200.zip" -ZipBytes 4404019 -UrlTruncated $false -HasUserNotes $true -CaptureTo (Join-Path $CaptureDir "16-bugreport-ready.png")
+        Show-BugReportReadyDialog -OwnerForm $form -ZipPaths @("C:\ButterCreme\logs\buttercreme-bugreport-20261217-175900-part1of3.zip","C:\ButterCreme\logs\buttercreme-bugreport-20261217-175900-part2of3.zip","C:\ButterCreme\logs\buttercreme-bugreport-20261217-175900-part3of3.zip") -ZipSizes @([long]23173529,[long]23068672,[long]8808038) -UrlTruncated $false -HasUserNotes $true -CaptureTo (Join-Path $CaptureDir "16b-bugreport-ready-split.png")
         $savedBsCap = $script:buildState
         try {
             $script:buildState = $mockBsOldDiag
