@@ -1078,9 +1078,9 @@ if ($isDiag -and $effFrameCsv -and (Test-Path -LiteralPath $effFrameCsv -PathTyp
     Write-Host "Frametime CSV saved to: $effFrameCsv" -ForegroundColor Yellow
 }
 
-function Get-PrimaryUnhandledException([string[]]$Lines) {
+function Get-PrimaryUnhandledException([string[]]$Lines, [Nullable[int]]$FallbackExitCode = $null) {
     # Scan from the bottom so the last real unhandled exception header wins (`01-vodka 0f3cfc6` #2624).
-    # Ignore first-chance exceptions and quoted title output lines.
+    # Ignore first-chance exceptions and quoted title output lines during the primary pass.
     if (-not $Lines -or $Lines.Count -eq 0) { return $null }
     for ($i = $Lines.Count - 1; $i -ge 0; $i--) {
         $ln = [string]$Lines[$i]
@@ -1121,6 +1121,37 @@ function Get-PrimaryUnhandledException([string[]]$Lines) {
                         RawLine   = $tr
                     }
                 } catch {}
+            }
+        }
+    }
+    # If the process exited with a fatal fault code (e.g. 0xC0000005 / 0x80000003) without printing an
+    # unhandled exception line, fall back to the last matching first-chance exception (frame #0).
+    if ($null -ne $FallbackExitCode -and ($FallbackExitCode -in @(-1073741819, -2147483645, -1073741795))) {
+        $wantHex = ("{0:X8}" -f ($FallbackExitCode -band 0xFFFFFFFF))
+        for ($i = $Lines.Count - 1; $i -ge 0; $i--) {
+            $ln = [string]$Lines[$i]
+            if ([string]::IsNullOrWhiteSpace($ln)) { continue }
+            $tr = $ln.Trim()
+            if ($tr -match '(?i)^title said:') { continue }
+            if ($tr -match '(?i)(?:^|\s)(?:larp:\s*)?first-chance exception 0x([0-9a-f]+) at ([^\s+]+)\+0x([0-9a-f]+)') {
+                $hexDigits = $Matches[1]
+                $modName = $Matches[2].Trim()
+                $offHex = $Matches[3]
+                if ($hexDigits.Length -le 8 -and $modName.Length -le 120 -and $modName -match '^[A-Za-z0-9._-]+$') {
+                    try {
+                        $u32 = [System.Convert]::ToUInt32($hexDigits, 16)
+                        if (("{0:X8}" -f $u32) -eq $wantHex) {
+                            return [PSCustomObject]@{
+                                Code      = [int]$FallbackExitCode
+                                Hex       = ("0x{0}" -f $wantHex)
+                                Module    = $modName
+                                OffsetHex = ("0x" + $offHex.ToLowerInvariant())
+                                Site      = ($modName + "+0x" + $offHex.ToLowerInvariant())
+                                RawLine   = $tr
+                            }
+                        }
+                    } catch {}
+                }
             }
         }
     }
@@ -1193,7 +1224,7 @@ function Get-CrashDiagnosis(
     $combinedLines = @($tailLines) + @($recentCrashLines)
     $combined = ($combinedLines -join "`n")
     $loadedMods = @(Get-LoadedModsFromLines (@($headLines) + @($tailLines)))
-    $primaryExc = Get-PrimaryUnhandledException $combinedLines
+    $primaryExc = Get-PrimaryUnhandledException $combinedLines $Code
 
     # P0 Fix (`01-vodka 0f3cfc6` #2624): parse `larp: unhandled exception 0x... at <mod>+0x<off>` BEFORE
     # switching on fail-fast exit code 0xC0000409 so driver 0xC0000005 crashes are NEVER misdiagnosed as OOM/iGPU!
@@ -1356,9 +1387,12 @@ function Get-CrashDiagnosis(
                 } elseif ($combined -match '(?i)\+0x2237178') {
                     $hints.Add("Missing or corrupt appdata0 pack in your game folder. Re-verify your unpacked game files.")
                     $fixes.Add("verify_game")
-                } elseif ($combined -match '(?i)\+0x2219650') {
+                } elseif ($combined -match '(?i)\+0x2219650' -and $combined -match '(?i)\brdx\s*=\s*(?:0x)?0*882000\b') {
                     $hints.Add("Series S Native/DLAA render-target assert: Keep upscaling enabled (scale < 1.0) on Series S, or use Series X.")
                     $fixes.Add("lower_preset")
+                } elseif ($combined -match '(?i)\+0x2219650') {
+                    $hints.Add("Title allocator OOM trap (sysMemAllocator): Ensure your stream/card budget is not forced too low, set Pagefile to System Managed, and update to the latest build.")
+                    $fixes.Add("update_build"); $fixes.Add("pagefile"); $fixes.Add("lower_preset")
                 } else {
                     $hints.Add("Verify your game folder (especially data\ttdb\graphics\ttdb_graphics.ttpf) and check the log excerpt below.")
                     $fixes.Add("verify_game"); $fixes.Add("reset_f10")
