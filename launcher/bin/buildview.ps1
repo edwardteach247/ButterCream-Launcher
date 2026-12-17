@@ -7,6 +7,75 @@
 Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
 Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
 
+if (-not ("BcProcessLinePump" -as [type])) {
+    try {
+        Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+
+public sealed class BcProcessLinePump : IDisposable {
+    private readonly ConcurrentQueue<string> _queue = new ConcurrentQueue<string>();
+    private volatile bool _attached;
+    public volatile bool OutDone;
+    public volatile bool ErrDone;
+
+    public bool Start(Process proc) {
+        if (proc == null || _attached) return false;
+        _attached = true;
+        OutDone = false;
+        ErrDone = false;
+        proc.OutputDataReceived += (s, e) => {
+            if (e.Data != null) _queue.Enqueue(e.Data);
+            else OutDone = true;
+        };
+        proc.ErrorDataReceived += (s, e) => {
+            if (e.Data != null) _queue.Enqueue(e.Data);
+            else ErrDone = true;
+        };
+        if (!proc.Start()) return false;
+        proc.BeginOutputReadLine();
+        proc.BeginErrorReadLine();
+        return true;
+    }
+
+    public void Attach(Process proc) {
+        if (proc == null || _attached) return;
+        _attached = true;
+        proc.OutputDataReceived += (s, e) => {
+            if (e.Data != null) _queue.Enqueue(e.Data);
+            else OutDone = true;
+        };
+        proc.ErrorDataReceived += (s, e) => {
+            if (e.Data != null) _queue.Enqueue(e.Data);
+            else ErrDone = true;
+        };
+        proc.BeginOutputReadLine();
+        proc.BeginErrorReadLine();
+    }
+
+    public void Enqueue(string line) {
+        if (line != null) _queue.Enqueue(line);
+    }
+
+    public string[] DrainAll() {
+        var list = new List<string>();
+        string item;
+        while (_queue.TryDequeue(out item)) {
+            list.Add(item);
+        }
+        return list.ToArray();
+    }
+
+    public void Dispose() {
+        _attached = false;
+    }
+}
+"@ -ErrorAction SilentlyContinue
+    } catch {}
+}
+
 $script:BcBvTheme = @{
     Bg        = [System.Drawing.Color]::FromArgb(18, 14, 12)     # #120E0C Dark Espresso
     Elevated  = [System.Drawing.Color]::FromArgb(27, 21, 18)     # #1B1512 Mocha Roast
@@ -25,6 +94,15 @@ $script:BcBvTheme = @{
 }
 
 $script:bv = @{}
+$script:bvLastResult = [PSCustomObject]@{ Summary = ""; LastError = ""; ElapsedSec = 0; LogFile = "" }
+
+function Format-BcDuration([double]$Seconds) {
+    if ($Seconds -lt 0) { $Seconds = 0 }
+    $tot = [int][Math]::Floor($Seconds)
+    $mins = [int][Math]::Floor($tot / 60)
+    $secs = $tot % 60
+    return ("{0}:{1:00}" -f $mins, $secs)
+}
 
 function New-BcBuildFont([float]$Size, [System.Drawing.FontStyle]$Style = [System.Drawing.FontStyle]::Regular, [switch]$Pixels) {
     $unit = if ($Pixels) { [System.Drawing.GraphicsUnit]::Pixel } else { [System.Drawing.GraphicsUnit]::Point }
@@ -40,23 +118,20 @@ function New-BcBuildFont([float]$Size, [System.Drawing.FontStyle]$Style = [Syste
 
 function New-BcBuildHeroBitmap([int]$W, [int]$H) {
     $t = $script:BcBvTheme
-    $bmp = New-Object System.Drawing.Bitmap($W, $H)
+    $bmp = New-Object System.Drawing.Bitmap($W, $H, [System.Drawing.Imaging.PixelFormat]::Format32bppPArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     try {
         $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
         $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
 
-        # Warm Espresso radial-like vertical gradient background
         $bgRect = New-Object System.Drawing.Rectangle(0, 0, $W, $H)
         $bgBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush($bgRect, $t.Bg, $t.Selected, 90.0)
         try { $g.FillRectangle($bgBrush, $bgRect) } finally { $bgBrush.Dispose() }
 
-        # Signature 3px dual-stop top bar (#F4C97A -> #F06E9C)
         $barRect = New-Object System.Drawing.Rectangle(0, 0, $W, 3)
         $barBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush($barRect, $t.Gold, $t.Berry, 0.0)
         try { $g.FillRectangle($barBrush, $barRect) } finally { $barBrush.Dispose() }
 
-        # Subtle architectural espresso grid in lower third
         $horizon = [int]($H * 0.64)
         $gridPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(42, 244, 201, 122), 1.0)
         try {
@@ -71,7 +146,6 @@ function New-BcBuildHeroBitmap([int]$W, [int]$H) {
             }
         } finally { $gridPen.Dispose() }
 
-        # Soft whipped-gold & berry ambient glow behind the emblem
         $glowR = [int]([Math]::Min($W, $H) * 0.24)
         $gcx = [int]($W / 2)
         $gcy = [int]($H * 0.34)
@@ -84,7 +158,6 @@ function New-BcBuildHeroBitmap([int]$W, [int]$H) {
         )
         try { $g.FillEllipse($glowBrush, $glowRect) } finally { $glowBrush.Dispose() }
 
-        # Draw centered ButterCreme Cupcake emblem if helper exists in launcher scope, else clean badge ring
         $emSize = [float]([Math]::Min($W, $H) * 0.28)
         if (Get-Command Draw-ButterCremeCupcake -ErrorAction SilentlyContinue) {
             Draw-ButterCremeCupcake -G $g -X ($gcx - ($emSize / 2.0)) -Y ($gcy - ($emSize / 2.0)) -Size $emSize
@@ -103,13 +176,13 @@ function New-BcBuildHeroBitmap([int]$W, [int]$H) {
 
         $fmt = New-Object System.Drawing.StringFormat
         $fmt.Alignment = [System.Drawing.StringAlignment]::Center
-        $titleFont = New-BcBuildFont ([single]([Math]::Max(20, $H * 0.055))) ([System.Drawing.FontStyle]::Bold) -Pixels
-        $subFont = New-BcBuildFont ([single]([Math]::Max(12, $H * 0.026))) ([System.Drawing.FontStyle]::Regular) -Pixels
+        $titleFont = New-BcBuildFont ([single]([Math]::Max(22, $H * 0.056))) ([System.Drawing.FontStyle]::Bold) -Pixels
+        $subFont = New-BcBuildFont ([single]([Math]::Max(12, $H * 0.025))) ([System.Drawing.FontStyle]::Regular) -Pixels
         $bInk = New-Object System.Drawing.SolidBrush($t.Ink)
         $bGold = New-Object System.Drawing.SolidBrush($t.Gold)
         try {
             $ty = [int]($gcy + ($emSize * 0.56))
-            $g.DrawString("BUTTERCREME FULLNATIVE", $titleFont, $bInk, (New-Object System.Drawing.RectangleF(0, $ty, $W, ($titleFont.Height * 1.4))), $fmt)
+            $g.DrawString("BUTTERCREME", $titleFont, $bInk, (New-Object System.Drawing.RectangleF(0, $ty, $W, ($titleFont.Height * 1.4))), $fmt)
             $g.DrawString("D3D12 SHADER & PIPELINE PRECOMPILER", $subFont, $bGold, (New-Object System.Drawing.RectangleF(0, ($ty + $titleFont.Height * 1.25), $W, ($subFont.Height * 1.4))), $fmt)
         } finally {
             $bGold.Dispose(); $bInk.Dispose(); $subFont.Dispose(); $titleFont.Dispose(); $fmt.Dispose()
@@ -136,107 +209,329 @@ function Get-BcBuildSlides([int]$W, [int]$H, [string]$RootDir = "") {
     return ,$slides
 }
 
-function Get-BcBuildSlideImage([int]$Idx) {
+function Get-BcBuildScaledSlide([int]$Idx, [int]$CW, [int]$CH) {
     $bv = $script:bv
-    if ($bv.Loaded.ContainsKey($Idx)) { return $bv.Loaded[$Idx] }
-    $src = $bv.Slides[$Idx][0]
-    if ($src -is [System.Drawing.Image]) {
-        $bv.Loaded[$Idx] = $src
-        return $src
+    if ($CW -le 0 -or $CH -le 0) { return $null }
+    $key = "$Idx,$CW,$CH"
+    if ($bv.Scaled.ContainsKey($key)) { return $bv.Scaled[$key] }
+
+    $rawImg = $null
+    if ($bv.Loaded.ContainsKey($Idx)) {
+        $rawImg = $bv.Loaded[$Idx]
+    } else {
+        $src = $bv.Slides[$Idx][0]
+        if ($src -is [System.Drawing.Image]) {
+            $rawImg = $src
+        } else {
+            try { $rawImg = [System.Drawing.Image]::FromFile([string]$src) } catch { $rawImg = $bv.Slides[0][0] }
+        }
+        $bv.Loaded[$Idx] = $rawImg
     }
+    if (-not $rawImg) { return $null }
+
+    $bmp = New-Object System.Drawing.Bitmap($CW, $CH, [System.Drawing.Imaging.PixelFormat]::Format32bppPArgb)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
     try {
-        $img = [System.Drawing.Image]::FromFile([string]$src)
-        $bv.Loaded[$Idx] = $img
-        return $img
-    } catch {
-        return $bv.Slides[0][0]
+        $g.Clear($script:BcBvTheme.Bg)
+        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $fit = [Math]::Min($CW / [double]$rawImg.Width, $CH / [double]$rawImg.Height)
+        $iw = [single]($rawImg.Width * $fit); $ih = [single]($rawImg.Height * $fit)
+        $g.DrawImage($rawImg, [single](($CW - $iw) / 2.0), [single](($CH - $ih) / 2.0), $iw, $ih)
+
+        $stripY = $CH - $bv.Strip
+        $bandRect = New-Object System.Drawing.Rectangle(0, ($stripY - 30), $CW, ($bv.Strip + 30))
+        $band = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            $bandRect,
+            [System.Drawing.Color]::FromArgb(0, 18, 14, 12),
+            [System.Drawing.Color]::FromArgb(248, 18, 14, 12),
+            90.0
+        )
+        try { $g.FillRectangle($band, $bandRect) } finally { $band.Dispose() }
+    } finally {
+        $g.Dispose()
     }
+    $bv.Scaled[$key] = $bmp
+    return $bmp
 }
 
 function Parse-PrecompileProgressLine([string]$Line) {
-    # Supports both tab-delimited LARP_PRECOMPILE_PROGRESS (`what\tdone\ttotal\trate\teta_sec`)
-    # and stdout progress lines (`1234 / 5678 ...` or `45%` / `45.2%`).
     if ([string]::IsNullOrWhiteSpace($Line)) { return $null }
     $tr = $Line.Trim()
+
+    # Strip ANSI escape codes if any
+    $tr = [Regex]::Replace($tr, '\x1B\[[0-9;]*[A-Za-z]', '')
+
+    # Ignore routine tracing INFO/DEBUG timestamp lines; capture WARN/ERROR lines
+    if ($tr -match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}') {
+        if ($tr -match '\b(ERROR|FATAL)\b(.*)$') {
+            return [PSCustomObject]@{ Kind = "error"; Text = $Matches[2].Trim() }
+        }
+        return $null
+    }
+
     if ($tr -ieq "game" -or $tr -ieq "done") {
-        return [PSCustomObject]@{ Kind = "done"; Done = 1; Total = 1; Fraction = 1.0; Rate = ""; EtaSec = 0; Label = "Precompilation complete!" }
+        return [PSCustomObject]@{ Kind = "done"; Done = 1; Total = 1; Fraction = 1.0; Label = "Precompilation complete!" }
     }
     if ($tr -ieq "check") {
-        return [PSCustomObject]@{ Kind = "check"; Done = 0; Total = 0; Fraction = 0.0; Rate = ""; EtaSec = 0; Label = "Checking pipeline catalog..." }
+        return [PSCustomObject]@{ Kind = "check"; Done = 0; Total = 0; Fraction = 0.0; Label = "Checking pipeline catalog" }
     }
+
+    # Native larp precompile --progress format: `progress <done>/<total> <phase> [pct]`
+    if ($tr -match '^progress\s+(\d+)\s*/\s*(\d+)\s+([^\s]+)(?:\s+(\d+))?') {
+        $d = [int]$Matches[1]
+        $tot = [int]$Matches[2]
+        $phase = $Matches[3].ToLowerInvariant()
+        if ($phase -eq "done" -or $phase -eq "up-to-date") {
+            $lbl = if ($phase -eq "up-to-date") { "All pipelines are already up to date!" } else { "Precompilation complete!" }
+            return [PSCustomObject]@{ Kind = "done"; Done = [Math]::Max(1, $tot); Total = [Math]::Max(1, $tot); Fraction = 1.0; Label = $lbl }
+        }
+        if ($phase -eq "checking") {
+            return [PSCustomObject]@{ Kind = "check"; Done = $d; Total = $tot; Fraction = 0.0; Label = "Checking pipeline catalog" }
+        }
+        if ($phase -eq "translating") {
+            return [PSCustomObject]@{ Kind = "translating"; Done = $d; Total = $tot; Fraction = 0.0; Label = "Translating uncached shaders on CPU threads" }
+        }
+        if ($phase -eq "merging") {
+            return [PSCustomObject]@{ Kind = "merging"; Done = $d; Total = $tot; Fraction = 0.99; Label = "Merging compiled pipeline cache" }
+        }
+        $frac = if ($tot -gt 0) { [Math]::Max(0.0, [Math]::Min(1.0, ($d / [double]$tot))) } else { 0.0 }
+        return [PSCustomObject]@{ Kind = "progress"; Done = $d; Total = $tot; Fraction = $frac; Rate = ""; EtaSec = -1; What = "pipelines" }
+    }
+
+    # Plan summary line: `precompile     39664 listed, 12345 selected (12000 cached, 345 to compile, 0 unresolved)`
+    if ($tr -match '^precompile\s+(\d+)\s+listed,\s+(\d+)\s+selected\s+\((\d+)\s+cached,\s+(\d+)\s+to compile,\s+(\d+)\s+unresolved\)') {
+        return [PSCustomObject]@{
+            Kind       = "plan"
+            Listed     = [int]$Matches[1]
+            Selected   = [int]$Matches[2]
+            Cached     = [int]$Matches[3]
+            ToCompile  = [int]$Matches[4]
+            Unresolved = [int]$Matches[5]
+        }
+    }
+
+    # Translation phase lines
+    if ($tr -match '^precompile\s+translating\b') {
+        return [PSCustomObject]@{ Kind = "translating"; Label = ($tr -replace '^precompile\s+', '').Trim() }
+    }
+    if ($tr -match '^precompile\s+translated\s+(\d+)\s*/\s*(\d+)\s+unique shaders.*in\s+([\d.]+)s') {
+        return [PSCustomObject]@{
+            Kind       = "translated"
+            Translated = [int]$Matches[1]
+            Shaders    = [int]$Matches[2]
+            Secs       = $Matches[3]
+        }
+    }
+    if ($tr -match '^precompile\s+dispatching\s+(\d+)\s+recipes?\s+across\s+(\d+)\s+worker process.*x\s+(\d+)\s+thread') {
+        return [PSCustomObject]@{
+            Kind    = "dispatch"
+            Recipes = [int]$Matches[1]
+            Workers = [int]$Matches[2]
+            Threads = [int]$Matches[3]
+        }
+    }
+    if ($tr -match '^precompile:\s+(.+)$') {
+        return [PSCustomObject]@{ Kind = "summary"; Text = $Matches[1].Trim() }
+    }
+    if ($tr -match '^Error:\s*(.+)$') {
+        return [PSCustomObject]@{ Kind = "error"; Text = $Matches[1].Trim() }
+    }
+
+    # Tab-delimited LARP_PRECOMPILE_PROGRESS (`what\tdone\ttotal\trate\teta_sec`)
     if ($tr -match "`t") {
         $f = $tr -split "`t"
         $what = $f[0].Trim()
         if ($what -ieq "game" -or $what -ieq "done") {
-            return [PSCustomObject]@{ Kind = "done"; Done = 1; Total = 1; Fraction = 1.0; Rate = ""; EtaSec = 0; Label = "Precompilation complete!" }
+            return [PSCustomObject]@{ Kind = "done"; Done = 1; Total = 1; Fraction = 1.0; Label = "Precompilation complete!" }
         }
         if ($what -ieq "check") {
-            return [PSCustomObject]@{ Kind = "check"; Done = 0; Total = 0; Fraction = 0.0; Rate = ""; EtaSec = 0; Label = "Checking pipeline catalog..." }
+            return [PSCustomObject]@{ Kind = "check"; Done = 0; Total = 0; Fraction = 0.0; Label = "Checking pipeline catalog" }
         }
         if ($f.Count -ge 3 -and ($f[1] -match '^\d+$') -and ($f[2] -match '^\d+$') -and [int]$f[2] -gt 0) {
-            $d = [double]$f[1]; $tot = [double]$f[2]
+            $d = [int]$f[1]; $tot = [int]$f[2]
             $rate = if ($f.Count -ge 4) { $f[3].Trim() } else { "" }
             $eta = if ($f.Count -ge 5 -and $f[4] -match '^\d+$') { [int]$f[4] } else { -1 }
-            $frac = [Math]::Max(0.0, [Math]::Min(1.0, ($d / $tot)))
-            $etaTxt = if ($eta -ge 0) { (" | {0}:{1:00} left" -f [int][Math]::Floor($eta / 60), ($eta % 60)) } else { "" }
-            $rateTxt = if ($rate) { " | $rate/s" } else { "" }
-            return [PSCustomObject]@{
-                Kind     = "progress"
-                Done     = [int]$d
-                Total    = [int]$tot
-                Fraction = $frac
-                Rate     = $rate
-                EtaSec   = $eta
-                Label    = ("{0:N0} of {1:N0} {2}{3}{4}" -f $d, $tot, $what, $rateTxt, $etaTxt)
-            }
+            $frac = [Math]::Max(0.0, [Math]::Min(1.0, ($d / [double]$tot)))
+            return [PSCustomObject]@{ Kind = "progress"; Done = $d; Total = $tot; Fraction = $frac; Rate = $rate; EtaSec = $eta; What = $what }
         }
     }
+
     if ($tr -match '(\d+)\s*/\s*(\d+)') {
-        $d = [double]$Matches[1]; $tot = [double]$Matches[2]
+        $d = [int]$Matches[1]; $tot = [int]$Matches[2]
         if ($tot -gt 0) {
-            $frac = [Math]::Max(0.0, [Math]::Min(1.0, ($d / $tot)))
-            return [PSCustomObject]@{
-                Kind     = "progress"
-                Done     = [int]$d
-                Total    = [int]$tot
-                Fraction = $frac
-                Rate     = ""
-                EtaSec   = -1
-                Label    = ("{0:N0} / {1:N0} pipelines compiled" -f $d, $tot)
-            }
-        }
-    }
-    if ($tr -match '(\d+(?:\.\d+)?)%') {
-        $pct = [double]$Matches[1]
-        $frac = [Math]::Max(0.0, [Math]::Min(1.0, ($pct / 100.0)))
-        return [PSCustomObject]@{
-            Kind     = "progress"
-            Done     = [int]$pct
-            Total    = 100
-            Fraction = $frac
-            Rate     = ""
-            EtaSec   = -1
-            Label    = $tr
+            $frac = [Math]::Max(0.0, [Math]::Min(1.0, ($d / [double]$tot)))
+            return [PSCustomObject]@{ Kind = "progress"; Done = $d; Total = $tot; Fraction = $frac; Rate = ""; EtaSec = -1; What = "pipelines" }
         }
     }
     return $null
+}
+
+function Apply-BcPrecompileEvent($Parsed) {
+    $bv = $script:bv
+    if (-not $Parsed -or -not $bv) { return }
+    switch ($Parsed.Kind) {
+        "check" {
+            $bv.Indeterminate = $true
+            $bv.PhaseBase = "Checking pipeline catalog"
+            $bv.PhaseTitle = "CHECKING PIPELINE CATALOG"
+            $bv.Status = $bv.PhaseBase
+            $bv.Pct = "..."
+        }
+        "plan" {
+            $bv.PlanSeen = $true
+            $bv.AlreadyCached = $Parsed.Cached
+            $bv.ToCompile = $Parsed.ToCompile
+            $bv.PlanSelected = $Parsed.Selected
+            $bv.Indeterminate = $true
+            if ($Parsed.ToCompile -le 0) {
+                $bv.PhaseTitle = "CACHE ALREADY WARM"
+                $bv.PhaseBase = ("All {0:N0} selected pipelines are already cached" -f $Parsed.Selected)
+                $bv.Fraction = 1.0
+                $bv.DisplayFrac = 1.0
+                $bv.Indeterminate = $false
+                $bv.Pct = "100%"
+            } else {
+                $bv.PhaseTitle = "PRECOMPILING BUTTERCREME SHADERS & PIPELINES"
+                $bv.PhaseBase = ("Found {0:N0} pipelines to compile ({1:N0} already cached)" -f $Parsed.ToCompile, $Parsed.Cached)
+                $bv.DetailNote = ("{0:N0} listed in catalog | {1:N0} selected | {2:N0} cached" -f $Parsed.Listed, $Parsed.Selected, $Parsed.Cached)
+                $bv.Pct = "0%"
+            }
+            $bv.Status = $bv.PhaseBase
+        }
+        "translating" {
+            $bv.Indeterminate = $true
+            $bv.PhaseTitle = "TRANSLATING SHADERS (CPU)"
+            if ($bv.ToCompile -gt 0) {
+                $bv.PhaseBase = ("Translating uncached shaders for {0:N0} pipeline(s)" -f $bv.ToCompile)
+            } else {
+                $bv.PhaseBase = "Translating uncached shaders on CPU threads"
+            }
+            $bv.Status = $bv.PhaseBase
+            $bv.DetailNote = "Translating Xbox DXIL to D3D12 shaders - progress bar begins as GPU workers compile."
+            $bv.Pct = "..."
+        }
+        "translated" {
+            $bv.Indeterminate = $true
+            $bv.PhaseBase = ("Translated {0:N0} unique shaders in {1}s - launching workers" -f $Parsed.Translated, $Parsed.Secs)
+            $bv.Status = $bv.PhaseBase
+            $bv.DetailNote = ("{0:N0}/{1:N0} shaders ready | Starting D3D12 pipeline workers..." -f $Parsed.Translated, $Parsed.Shaders)
+        }
+        "dispatch" {
+            $bv.CompileStartSec = $bv.Watch.Elapsed.TotalSeconds
+            $bv.CompileBaseDone = 0
+            $bv.MaxWorkDone = 0
+            $bv.WorkersNote = ("{0} workers x {1} threads" -f $Parsed.Workers, $Parsed.Threads)
+            if ($bv.ToCompile -le 0 -and $Parsed.Recipes -gt 0) { $bv.ToCompile = $Parsed.Recipes }
+            $bv.Indeterminate = $false
+            $bv.PhaseTitle = "COMPILING D3D12 PIPELINES"
+            $bv.PhaseBase = ("Compiling 0 of {0:N0} pipelines ({1})" -f $Parsed.Recipes, $bv.WorkersNote)
+            $bv.Status = $bv.PhaseBase
+            $bv.Pct = "0%"
+        }
+        "merging" {
+            $bv.Indeterminate = $true
+            $bv.Fraction = 0.99
+            $bv.PhaseTitle = "FINALIZING CACHE"
+            $bv.PhaseBase = "Merging compiled pipeline markers into cache"
+            $bv.Status = $bv.PhaseBase
+            $bv.Pct = "99%"
+        }
+        "summary" {
+            $bv.Summary = $Parsed.Text
+            $bv.DetailNote = $Parsed.Text
+        }
+        "error" {
+            $bv.LastError = $Parsed.Text
+            $bv.DetailNote = "Error: " + $Parsed.Text
+        }
+        "progress" {
+            $bv.Indeterminate = $false
+            $bv.PhaseTitle = "COMPILING D3D12 PIPELINES"
+            $nowSec = $bv.Watch.Elapsed.TotalSeconds
+            $done = $Parsed.Done
+            $tot = $Parsed.Total
+            $useDelta = ($bv.PlanSeen -and $bv.ToCompile -gt 0 -and $bv.AlreadyCached -gt 0 -and $tot -ge $bv.AlreadyCached)
+            if ($useDelta) {
+                $workDone = [Math]::Max(0, [Math]::Min($bv.ToCompile, ($done - $bv.AlreadyCached)))
+                $workTot = $bv.ToCompile
+            } else {
+                $workDone = [Math]::Max(0, [Math]::Min($tot, $done))
+                $workTot = [Math]::Max(1, $tot)
+            }
+            if ($bv.CompileStartSec -lt 0) {
+                $bv.CompileStartSec = $nowSec
+                $bv.CompileBaseDone = $workDone
+                $bv.MaxWorkDone = $workDone
+            } elseif ($workDone -lt $bv.MaxWorkDone) {
+                return
+            } else {
+                $bv.MaxWorkDone = $workDone
+            }
+            $frac = [Math]::Max(0.0, [Math]::Min(1.0, ($workDone / [double]$workTot)))
+            $bv.Fraction = $frac
+            $pctNum = 100.0 * $frac
+            $bv.Pct = if ($pctNum -gt 0 -and $pctNum -lt 10) { ("{0:0.0}%" -f $pctNum) } else { ("{0:0}%" -f $pctNum) }
+
+            # Rolling throughput & ETA
+            $dt = $nowSec - $bv.CompileStartSec
+            $dd = $workDone - $bv.CompileBaseDone
+            $rateTxt = ""
+            $etaTxt = ""
+            if ($Parsed.Rate) {
+                $rateTxt = " | $($Parsed.Rate)/s"
+                if ($Parsed.EtaSec -ge 0) { $etaTxt = " | $(Format-BcDuration $Parsed.EtaSec) left" }
+            } elseif ($dt -ge 0.8 -and $dd -gt 0) {
+                $rate = $dd / $dt
+                $rateTxt = (" | {0:0.0}/s" -f $rate)
+                $rem = $workTot - $workDone
+                if ($rem -gt 0 -and $rate -gt 0.05) {
+                    $etaTxt = " | $(Format-BcDuration ($rem / $rate)) left"
+                }
+            }
+            if ($useDelta) {
+                $bv.PhaseBase = ("{0:N0} of {1:N0} new pipelines compiled{2}{3}" -f $workDone, $workTot, $rateTxt, $etaTxt)
+                $wPart = if ($bv.WorkersNote) { " | $($bv.WorkersNote)" } else { "" }
+                $bv.DetailNote = ("Total cache: {0:N0} / {1:N0} ({2:N0} already cached){3}" -f $done, $tot, $bv.AlreadyCached, $wPart)
+            } else {
+                $what = if ($Parsed.What) { $Parsed.What } else { "pipelines" }
+                $bv.PhaseBase = ("{0:N0} of {1:N0} {2}{3}{4}" -f $workDone, $workTot, $what, $rateTxt, $etaTxt)
+                if ($bv.WorkersNote) { $bv.DetailNote = "Active: $($bv.WorkersNote)" }
+            }
+            $bv.Status = $bv.PhaseBase
+        }
+        "done" {
+            $bv.Indeterminate = $false
+            $bv.DoneSeen = $true
+            $bv.Fraction = 1.0
+            $bv.DisplayFrac = 1.0
+            $bv.Pct = "100%"
+            $bv.PhaseTitle = "PRECOMPILATION COMPLETE"
+            $bv.PhaseBase = if ($Parsed.Label) { $Parsed.Label } else { "Precompilation complete!" }
+            $bv.Status = $bv.PhaseBase
+        }
+    }
 }
 
 function Show-BuildView {
     param(
         [Parameter(Mandatory = $true)]$Parent,
         [string]$ProgressFile = "",
+        [string]$LogFile = "",
+        $LinePump = $null,
         [string]$RootDir = "",
         [scriptblock]$OnComplete = $null,
         [scriptblock]$IsAlive = $null,
         [scriptblock]$OnCancel = $null,
         [scriptblock]$OnFail = $null
     )
+    if ($script:bv -and $script:bv.Canvas) { Close-BuildView }
     $t = $script:BcBvTheme
     $w = [Math]::Max(640, $Parent.ClientSize.Width)
     $h = [Math]::Max(360, $Parent.ClientSize.Height)
 
     $canvas = New-Object System.Windows.Forms.Panel
+    $canvas.Size = New-Object System.Drawing.Size($w, $h)
+    $canvas.Location = New-Object System.Drawing.Point(0, 0)
     $canvas.Dock = [System.Windows.Forms.DockStyle]::Fill
     $canvas.BackColor = $t.Bg
     $canvas.GetType().GetProperty("DoubleBuffered", [System.Reflection.BindingFlags]"Instance,NonPublic").SetValue($canvas, $true)
@@ -260,90 +555,156 @@ function Show-BuildView {
     })
     $canvas.Controls.Add($btnCancel)
 
+    $logWriter = $null
+    if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
+        try {
+            New-Item -ItemType Directory -Path (Split-Path -Parent $LogFile) -Force | Out-Null
+            $logWriter = New-Object System.IO.StreamWriter($LogFile, $false, (New-Object System.Text.UTF8Encoding($false)))
+            $logWriter.AutoFlush = $true
+        } catch { $logWriter = $null }
+    }
+
     $script:bv = @{
-        Canvas     = $canvas
-        W          = $w
-        H          = $h
-        At         = 0
-        Fraction   = 0.0
-        Status     = "Preparing shader & pipeline precompilation..."
-        SubStatus  = "Wait for 100% completion for smooth, stutter-free gameplay."
-        Pct        = "0%"
-        Slides     = (Get-BcBuildSlides -W $w -H $h -RootDir $RootDir)
-        Loaded     = @{}
-        File       = $ProgressFile
-        OnComplete = $OnComplete
-        IsAlive    = $IsAlive
-        OnCancel   = $OnCancel
-        OnFail     = $OnFail
-        Ended      = $false
-        FontTitle  = (New-BcBuildFont ([single]([Math]::Max(16, $h * 0.032))) ([System.Drawing.FontStyle]::Bold) -Pixels)
-        FontText   = (New-Object System.Drawing.Font("Segoe UI", [single]([Math]::Max(11, $h * 0.020)), [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel))
-        FontPct    = (New-BcBuildFont ([single]([Math]::Max(18, $h * 0.036))) ([System.Drawing.FontStyle]::Bold) -Pixels)
-        Strip      = [int]([Math]::Max(116, $h * 0.22))
+        Canvas          = $canvas
+        Parent          = $Parent
+        HiddenSiblings  = (New-Object System.Collections.Generic.List[object])
+        W               = $w
+        H               = $h
+        At              = 0
+        Fraction        = 0.0
+        DisplayFrac     = 0.0
+        Indeterminate   = $true
+        ShimmerPos      = 0.0
+        PhaseTitle      = "PRECOMPILING BUTTERCREME SHADERS & PIPELINES"
+        PhaseBase       = "Checking pipeline catalog"
+        Status          = "Checking pipeline catalog..."
+        DetailNote      = "Scanning your GPU cache and recorded pipeline recipes."
+        Pct             = "..."
+        Slides          = (Get-BcBuildSlides -W $w -H $h -RootDir $RootDir)
+        Loaded          = @{}
+        Scaled          = @{}
+        File            = $ProgressFile
+        LogFile         = $LogFile
+        LogWriter       = $logWriter
+        LinePump        = $LinePump
+        Watch           = [System.Diagnostics.Stopwatch]::StartNew()
+        PlanSeen        = $false
+        PlanSelected    = 0
+        AlreadyCached   = 0
+        ToCompile       = 0
+        CompileStartSec = -1.0
+        CompileBaseDone = 0
+        MaxWorkDone     = 0
+        WorkersNote     = ""
+        Summary         = ""
+        LastError       = ""
+        DoneSeen        = $false
+        TickCount       = 0
+        OnComplete      = $OnComplete
+        IsAlive         = $IsAlive
+        OnCancel        = $OnCancel
+        OnFail          = $OnFail
+        Ended           = $false
+        FontTitle       = (New-BcBuildFont ([single]([Math]::Max(16, $h * 0.029))) ([System.Drawing.FontStyle]::Bold) -Pixels)
+        FontText        = (New-Object System.Drawing.Font("Segoe UI", [single]([Math]::Max(12, $h * 0.019)), [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel))
+        FontPct         = (New-BcBuildFont ([single]([Math]::Max(20, $h * 0.038))) ([System.Drawing.FontStyle]::Bold) -Pixels)
+        Strip           = [int]([Math]::Max(126, $h * 0.21))
     }
 
     $canvas.Add_Paint({
         param($s, $e)
+        $bv = $script:bv
+        if (-not $bv -or -not $bv.Canvas) { return }
         $g = $e.Graphics
         $tCol = $script:BcBvTheme
         $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
         $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
-        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
         $cw = $s.ClientSize.Width; $ch = $s.ClientSize.Height
 
-        $img = Get-BcBuildSlideImage $script:bv.At
-        if ($img) {
-            $fit = [Math]::Min($cw / [double]$img.Width, $ch / [double]$img.Height)
-            $iw = [single]($img.Width * $fit); $ih = [single]($img.Height * $fit)
-            $g.DrawImage($img, [single](($cw - $iw) / 2), [single](($ch - $ih) / 2), $iw, $ih)
+        $bgBmp = Get-BcBuildScaledSlide -Idx $bv.At -CW $cw -CH $ch
+        if ($bgBmp) {
+            $clip = [System.Drawing.Rectangle]::Ceiling($e.ClipRectangle)
+            $clip.Intersect((New-Object System.Drawing.Rectangle(0, 0, $bgBmp.Width, $bgBmp.Height)))
+            if ($clip.Width -gt 0 -and $clip.Height -gt 0) {
+                $g.DrawImage($bgBmp, $clip, $clip, [System.Drawing.GraphicsUnit]::Pixel)
+            }
         }
 
-        # Bottom Espresso telemetry strip with #F4C97A -> #F06E9C shader compile bar
-        $stripY = $ch - $script:bv.Strip
-        $bandRect = New-Object System.Drawing.Rectangle(0, ($stripY - 28), $cw, ($script:bv.Strip + 28))
-        $band = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
-            $bandRect,
-            [System.Drawing.Color]::FromArgb(0, 18, 14, 12),
-            [System.Drawing.Color]::FromArgb(245, 18, 14, 12),
-            90.0
-        )
-        try { $g.FillRectangle($band, $bandRect) } finally { $band.Dispose() }
+        $stripY = $ch - $bv.Strip
+        if ($e.ClipRectangle.Bottom -lt ($stripY - 30)) { return }
 
         $m = 28
         $y = $stripY + 8
         $bInk = New-Object System.Drawing.SolidBrush($tCol.Ink)
         $bMuted = New-Object System.Drawing.SolidBrush($tCol.Muted)
         $bGold = New-Object System.Drawing.SolidBrush($tCol.Gold)
+        $bOk = New-Object System.Drawing.SolidBrush($tCol.Ok)
         $bTrack = New-Object System.Drawing.SolidBrush($tCol.Surface)
         $pBorder = New-Object System.Drawing.Pen($tCol.BorderHi, 1)
         $right = New-Object System.Drawing.StringFormat
         $right.Alignment = [System.Drawing.StringAlignment]::Far
         try {
-            $g.DrawString("PRECOMPILING BUTTERCREME SHADERS & PIPELINES", $script:bv.FontTitle, $bInk, $m, $y)
-            $slideInfo = "$($script:bv.At + 1) / $($script:bv.Slides.Count)  (Click image to cycle)"
-            if ($script:bv.Slides.Count -gt 1) {
-                $g.DrawString($slideInfo, $script:bv.FontText, $bMuted, (New-Object System.Drawing.RectangleF(0, ($y + 4), ($cw - $m), 24)), $right)
-            }
+            $titleBrush = if ($bv.DoneSeen) { $bOk } else { $bInk }
+            $g.DrawString($bv.PhaseTitle, $bv.FontTitle, $titleBrush, $m, $y)
 
-            $by = $y + [int]($script:bv.FontTitle.Height * 1.25)
-            $bhgt = 16
+            $elapsedStr = "Elapsed " + (Format-BcDuration $bv.Watch.Elapsed.TotalSeconds)
+            $rightHdr = if ($bv.Slides.Count -gt 1) {
+                "$elapsedStr  |  Slide $($bv.At + 1)/$($bv.Slides.Count)"
+            } else {
+                $elapsedStr
+            }
+            $g.DrawString($rightHdr, $bv.FontText, $bMuted, (New-Object System.Drawing.RectangleF(0, ($y + 4), ($cw - $m), 24)), $right)
+
+            $by = $y + [int]($bv.FontTitle.Height * 1.25)
+            $bhgt = 18
             $bw = $cw - (2 * $m)
             $g.FillRectangle($bTrack, $m, $by, $bw, $bhgt)
-            $fw = [int]($bw * [Math]::Max(0.0, [Math]::Min(1.0, $script:bv.Fraction)))
-            if ($fw -gt 2) {
-                $fillRect = New-Object System.Drawing.Rectangle($m, $by, $fw, $bhgt)
-                $fb = New-Object System.Drawing.Drawing2D.LinearGradientBrush($fillRect, $tCol.Gold, $tCol.Berry, 0.0)
-                try { $g.FillRectangle($fb, $fillRect) } finally { $fb.Dispose() }
+
+            if ($bv.Indeterminate) {
+                # Smooth sliding Gold -> Berry pulse bar so user always sees live activity
+                $segW = [Math]::Max(80, [int]($bw * 0.28))
+                $travel = $bw + $segW
+                $pos = [int](($bv.ShimmerPos * $travel) - $segW)
+                $x0 = [Math]::Max($m, ($m + $pos))
+                $x1 = [Math]::Min(($m + $bw), ($m + $pos + $segW))
+                if ($x1 - $x0 -gt 2) {
+                    $gRect = New-Object System.Drawing.Rectangle(($m + $pos), $by, $segW, $bhgt)
+                    $fb = New-Object System.Drawing.Drawing2D.LinearGradientBrush($gRect, $tCol.Gold, $tCol.Berry, 0.0)
+                    $prevClip = $g.Clip
+                    try {
+                        $g.SetClip((New-Object System.Drawing.Rectangle($m, $by, $bw, $bhgt)))
+                        $g.FillRectangle($fb, $x0, $by, ($x1 - $x0), $bhgt)
+                    } finally {
+                        $g.Clip = $prevClip
+                        $fb.Dispose()
+                    }
+                }
+            } else {
+                $fw = [int]($bw * [Math]::Max(0.0, [Math]::Min(1.0, $bv.DisplayFrac)))
+                if ($fw -gt 2) {
+                    $fillRect = New-Object System.Drawing.Rectangle($m, $by, $fw, $bhgt)
+                    $fb = if ($bv.DoneSeen) {
+                        New-Object System.Drawing.Drawing2D.LinearGradientBrush($fillRect, $tCol.Gold, $tCol.Ok, 0.0)
+                    } else {
+                        New-Object System.Drawing.Drawing2D.LinearGradientBrush($fillRect, $tCol.Gold, $tCol.Berry, 0.0)
+                    }
+                    try { $g.FillRectangle($fb, $fillRect) } finally { $fb.Dispose() }
+                }
             }
             $g.DrawRectangle($pBorder, $m, $by, $bw, $bhgt)
 
-            $ty = $by + $bhgt + 10
-            $g.DrawString($script:bv.Status, $script:bv.FontText, $bInk, $m, $ty)
-            $g.DrawString($script:bv.SubStatus, $script:bv.FontText, $bMuted, $m, ($ty + 22))
-            $g.DrawString($script:bv.Pct, $script:bv.FontPct, $bGold, (New-Object System.Drawing.RectangleF(0, ($ty - 2), ($cw - $m), ($script:bv.FontPct.Height * 1.3))), $right)
+            $ty = $by + $bhgt + 11
+            $statusDisp = $bv.Status
+            if ($bv.Indeterminate) {
+                $dots = "." * (([int][Math]::Floor($bv.TickCount / 4) % 3) + 1)
+                $statusDisp = $bv.PhaseBase.TrimEnd('.') + $dots
+            }
+            $g.DrawString($statusDisp, $bv.FontText, $bInk, (New-Object System.Drawing.RectangleF($m, $ty, ($bw - 110), 22)))
+            $g.DrawString($bv.DetailNote, $bv.FontText, $bMuted, (New-Object System.Drawing.RectangleF($m, ($ty + 23), ($bw - 110), 22)))
+            $pctBrush = if ($bv.DoneSeen) { $bOk } else { $bGold }
+            $g.DrawString($bv.Pct, $bv.FontPct, $pctBrush, (New-Object System.Drawing.RectangleF(0, ($ty - 1), ($cw - $m), ($bv.FontPct.Height * 1.35))), $right)
         } finally {
-            $right.Dispose(); $pBorder.Dispose(); $bTrack.Dispose(); $bGold.Dispose(); $bMuted.Dispose(); $bInk.Dispose()
+            $right.Dispose(); $pBorder.Dispose(); $bTrack.Dispose(); $bOk.Dispose(); $bGold.Dispose(); $bMuted.Dispose(); $bInk.Dispose()
         }
     })
 
@@ -367,12 +728,25 @@ function Show-BuildView {
     $script:bv.Rotate = $rotate
 
     $poll = New-Object System.Windows.Forms.Timer
-    $poll.Interval = 250
+    $poll.Interval = 80
     $poll.Add_Tick({ Update-BuildView })
     $script:bv.Poll = $poll
 
-    $Parent.Controls.Add($canvas)
-    $canvas.BringToFront()
+    $Parent.SuspendLayout()
+    try {
+        foreach ($ctrl in @($Parent.Controls)) {
+            if ($ctrl -and $ctrl -ne $canvas -and $ctrl.Visible) {
+                $script:bv.HiddenSiblings.Add($ctrl)
+                $ctrl.Visible = $false
+            }
+        }
+        $Parent.Controls.Add($canvas)
+        $canvas.BringToFront()
+    } finally {
+        $Parent.ResumeLayout($true)
+    }
+    $btnCancel.Location = New-Object System.Drawing.Point(([Math]::Max(16, ($canvas.ClientSize.Width - $btnCancel.Width - 20))), 16)
+    $btnCancel.BringToFront()
     $rotate.Start()
     $poll.Start()
 }
@@ -380,36 +754,93 @@ function Show-BuildView {
 function Update-BuildView {
     $bv = $script:bv
     if (-not $bv -or $bv.Ended -or -not $bv.Canvas) { return }
+    $bv.TickCount++
+
+    $gotLines = New-Object System.Collections.Generic.List[string]
     try {
-        if ($bv.File -and (Test-Path -LiteralPath $bv.File -PathType Leaf)) {
-            $raw = [System.IO.File]::ReadAllText($bv.File)
-            $lines = @($raw -split "`r?`n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-            if ($lines.Count -gt 0) {
-                $lastLine = $lines[$lines.Count - 1]
-                $parsed = Parse-PrecompileProgressLine $lastLine
-                if ($parsed) {
-                    if ($parsed.Kind -eq "done") {
-                        $bv.Ended = $true; $bv.Poll.Stop()
-                        $bv.Fraction = 1.0; $bv.Pct = "100%"; $bv.Status = $parsed.Label
-                        $bv.Canvas.Invalidate()
-                        if ($bv.OnComplete) { & $bv.OnComplete }
-                        return
-                    }
-                    $bv.Fraction = $parsed.Fraction
-                    $bv.Status = $parsed.Label
-                    $bv.Pct = ("{0:0}%" -f (100.0 * $bv.Fraction))
-                    $bv.Canvas.Invalidate()
-                } else {
-                    $bv.Status = $lastLine.Trim()
-                    $bv.Canvas.Invalidate()
+        if ($bv.LinePump) {
+            $drained = $bv.LinePump.DrainAll()
+            if ($drained -and $drained.Length -gt 0) {
+                foreach ($dl in $drained) { $gotLines.Add($dl) }
+            }
+        }
+        if ($gotLines.Count -eq 0 -and $bv.File -and (Test-Path -LiteralPath $bv.File -PathType Leaf)) {
+            $fs = [System.IO.File]::Open($bv.File, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            $sr = New-Object System.IO.StreamReader($fs)
+            try { $raw = $sr.ReadToEnd() } finally { $sr.Dispose(); $fs.Dispose() }
+            $fLines = @($raw -split "`r?`n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            if ($fLines.Count -gt 0) {
+                $last = $fLines[$fLines.Count - 1]
+                if ($last -ne $bv.LastFileLine) {
+                    $bv.LastFileLine = $last
+                    $gotLines.Add($last)
                 }
             }
         }
     } catch {}
-    if ($bv.IsAlive -and -not (& $bv.IsAlive)) {
-        $bv.Ended = $true; $bv.Poll.Stop()
-        if ($bv.Fraction -ge 0.99) {
-            $bv.Fraction = 1.0; $bv.Pct = "100%"; $bv.Status = "Precompilation finished!"
+
+    foreach ($ln in $gotLines) {
+        if ($bv.LogWriter) {
+            try { $bv.LogWriter.WriteLine($ln) } catch {}
+        }
+        $parsed = Parse-PrecompileProgressLine $ln
+        if ($parsed) { Apply-BcPrecompileEvent $parsed }
+    }
+
+    # Advance shimmer or smoothly ease bar fill
+    if ($bv.Indeterminate) {
+        $bv.ShimmerPos = ($bv.ShimmerPos + 0.032)
+        if ($bv.ShimmerPos -gt 1.0) { $bv.ShimmerPos -= 1.0 }
+    } else {
+        $diff = $bv.Fraction - $bv.DisplayFrac
+        if ([Math]::Abs($diff) -lt 0.002) {
+            $bv.DisplayFrac = $bv.Fraction
+        } else {
+            $bv.DisplayFrac += ($diff * 0.35)
+        }
+    }
+
+    # Repaint only the bottom telemetry strip for minimal CPU overhead
+    $ch = $bv.Canvas.ClientSize.Height
+    $cw = $bv.Canvas.ClientSize.Width
+    $stripY = [Math]::Max(0, ($ch - $bv.Strip - 4))
+    $bv.Canvas.Invalidate((New-Object System.Drawing.Rectangle(0, $stripY, $cw, ($ch - $stripY))))
+
+    $alive = $true
+    if ($bv.IsAlive) {
+        try { $alive = [bool](& $bv.IsAlive) } catch { $alive = $false }
+    }
+
+    if (-not $alive) {
+        # Wait briefly for async stdout/stderr EOF and drain all trailing lines
+        if ($bv.LinePump) {
+            try {
+                $dw = [System.Diagnostics.Stopwatch]::StartNew()
+                while ((-not $bv.LinePump.OutDone -or -not $bv.LinePump.ErrDone) -and $dw.ElapsedMilliseconds -lt 500) {
+                    Start-Sleep -Milliseconds 15
+                }
+                foreach ($dl in $bv.LinePump.DrainAll()) {
+                    if ($bv.LogWriter) { try { $bv.LogWriter.WriteLine($dl) } catch {} }
+                    $parsed = Parse-PrecompileProgressLine $dl
+                    if ($parsed) { Apply-BcPrecompileEvent $parsed }
+                }
+            } catch {}
+        }
+        $bv.Ended = $true
+        $bv.Poll.Stop()
+        $bv.Watch.Stop()
+        $script:bvLastResult = [PSCustomObject]@{
+            Summary    = $bv.Summary
+            LastError  = $bv.LastError
+            ElapsedSec = $bv.Watch.Elapsed.TotalSeconds
+            LogFile    = $bv.LogFile
+        }
+        if ($bv.DoneSeen -or $bv.Fraction -ge 0.99 -or ($bv.PlanSeen -and $bv.ToCompile -eq 0)) {
+            $bv.Indeterminate = $false
+            $bv.DoneSeen = $true
+            $bv.Fraction = 1.0
+            $bv.DisplayFrac = 1.0
+            $bv.Pct = "100%"
             $bv.Canvas.Invalidate()
             if ($bv.OnComplete) { & $bv.OnComplete }
         } elseif ($bv.OnFail) {
@@ -423,10 +854,30 @@ function Close-BuildView {
     if (-not $bv -or -not $bv.Canvas) { return }
     try { if ($bv.Poll) { $bv.Poll.Stop(); $bv.Poll.Dispose() } } catch {}
     try { if ($bv.Rotate) { $bv.Rotate.Stop(); $bv.Rotate.Dispose() } } catch {}
+    try { if ($bv.LogWriter) { $bv.LogWriter.Flush(); $bv.LogWriter.Dispose() } } catch {}
+    try { if ($bv.LinePump) { $bv.LinePump.Dispose() } } catch {}
     try {
-        if ($bv.Canvas.Parent) { $bv.Canvas.Parent.Controls.Remove($bv.Canvas) }
+        $par = if ($bv.Canvas.Parent) { $bv.Canvas.Parent } else { $bv.Parent }
+        if ($par -and -not $par.IsDisposed) {
+            $par.SuspendLayout()
+            try {
+                if ($bv.Canvas.Parent) { $par.Controls.Remove($bv.Canvas) }
+                if ($bv.HiddenSiblings) {
+                    foreach ($ctrl in $bv.HiddenSiblings) {
+                        try {
+                            if ($ctrl -and -not $ctrl.IsDisposed) { $ctrl.Visible = $true }
+                        } catch {}
+                    }
+                }
+            } finally {
+                $par.ResumeLayout($true)
+            }
+        }
         $bv.Canvas.Dispose()
     } catch {}
+    foreach ($k in @($bv.Scaled.Keys)) {
+        try { if ($bv.Scaled[$k] -is [System.Drawing.Image]) { $bv.Scaled[$k].Dispose() } } catch {}
+    }
     foreach ($k in @($bv.Loaded.Keys)) {
         try { if ($bv.Loaded[$k] -is [System.Drawing.Image]) { $bv.Loaded[$k].Dispose() } } catch {}
     }

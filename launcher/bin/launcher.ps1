@@ -97,7 +97,7 @@ function Write-TextFileAtomicWithRetry([string]$FilePath, [string]$Content, [int
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.10.0"
+        launcherVersion     = "2.11.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -291,8 +291,10 @@ function Load-Prefs {
         overlayTheme         = "buttercreme"
         bypassSetupTab       = $false
         setupSeen            = $false
-        desktopShortcutAsked = $false
-        vramWarningDismissed = $false
+        desktopShortcutAsked         = $false
+        vramWarningDismissed         = $false
+        precompileHandledBuild       = ""
+        skipNewBuildPrecompilePrompt = $false
     }
     if (Test-Path -LiteralPath $prefsFile -PathType Leaf) {
         try {
@@ -322,6 +324,8 @@ function Load-Prefs {
             if ($null -ne $parsed.setupSeen) { $defaults.setupSeen = [bool]$parsed.setupSeen }
             if ($null -ne $parsed.desktopShortcutAsked) { $defaults.desktopShortcutAsked = [bool]$parsed.desktopShortcutAsked }
             if ($null -ne $parsed.vramWarningDismissed) { $defaults.vramWarningDismissed = [bool]$parsed.vramWarningDismissed }
+            if ($null -ne $parsed.precompileHandledBuild) { $defaults.precompileHandledBuild = [string]$parsed.precompileHandledBuild }
+            if ($null -ne $parsed.skipNewBuildPrecompilePrompt) { $defaults.skipNewBuildPrecompilePrompt = [bool]$parsed.skipNewBuildPrecompilePrompt }
         } catch {}
     }
     return $defaults
@@ -336,6 +340,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curSeen = if ($p.PSObject.Properties['setupSeen']) { [bool]$p.setupSeen } else { $false }
         $curDeskAsked = if ($p.PSObject.Properties['desktopShortcutAsked']) { [bool]$p.desktopShortcutAsked } else { $false }
         $curVramWarnDismissed = if ($p.PSObject.Properties['vramWarningDismissed']) { [bool]$p.vramWarningDismissed } else { $false }
+        $curPcHandled = if ($p.PSObject.Properties['precompileHandledBuild']) { [string]$p.precompileHandledBuild } else { "" }
+        $curSkipPcPrompt = if ($p.PSObject.Properties['skipNewBuildPrecompilePrompt']) { [bool]$p.skipNewBuildPrecompilePrompt } else { $false }
         $curCacheDir = if ($p.PSObject.Properties['cacheDir']) { [string]$p.cacheDir } else { "" }
         $obj = [PSCustomObject]@{
             preset               = $SelectedPreset
@@ -361,8 +367,10 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             overlayTheme         = $curTheme
             bypassSetupTab       = $curBypass
             setupSeen            = $curSeen
-            desktopShortcutAsked = $curDeskAsked
-            vramWarningDismissed = $curVramWarnDismissed
+            desktopShortcutAsked         = $curDeskAsked
+            vramWarningDismissed         = $curVramWarnDismissed
+            precompileHandledBuild       = $curPcHandled
+            skipNewBuildPrecompilePrompt = $curSkipPcPrompt
         }
         $json = $obj | ConvertTo-Json -Depth 3
         [void](Write-TextFileAtomicWithRetry -FilePath $prefsFile -Content $json -MaxWaitMs 2000)
@@ -2068,7 +2076,287 @@ function Get-ActiveCacheDir {
     return (Join-Path $rootDir "cache")
 }
 
-function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipelines, $OwnerForm = $null) {
+function Get-InstalledNormalBuildKey {
+    $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
+    if (-not $toolExe) { return "" }
+    try {
+        $fi = Get-Item -LiteralPath $toolExe
+        $bState = if ($script:buildState) { $script:buildState } else { Get-InstalledBuildState }
+        $tag = if ($bState -and $bState.NormalMeta -and $bState.NormalMeta.tag) { [string]$bState.NormalMeta.tag } else { "local" }
+        $commit = if ($bState -and $bState.NormalMeta -and $bState.NormalMeta.commit) { [string]$bState.NormalMeta.commit } else { "" }
+        return "$tag|$commit|$($fi.Length)|$($fi.LastWriteTimeUtc.Ticks)"
+    } catch {
+        return ""
+    }
+}
+
+function Test-PipelineRebuildNeeded([string]$SelectedGameDir, [string]$BuildLabel = "") {
+    $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
+    if (-not $toolExe) {
+        return [PSCustomObject]@{ HasCatalog = $false; Exact = $false; NeedsRebuild = $false; Listed = 0; Selected = 0; Cached = 0; ToCompile = 0; Unresolved = 0; Reason = "no_exe" }
+    }
+    $cacheDir = Get-ActiveCacheDir
+    $cat1 = Join-Path $cacheDir "pipelines\created-pipelines.bin"
+    $cat2 = Join-Path $cacheDir "created-pipelines.bin"
+    if (-not (Test-Path -LiteralPath $cat1 -PathType Leaf) -and -not (Test-Path -LiteralPath $cat2 -PathType Leaf)) {
+        return [PSCustomObject]@{ HasCatalog = $false; Exact = $false; NeedsRebuild = $false; Listed = 0; Selected = 0; Cached = 0; ToCompile = 0; Unresolved = 0; Reason = "no_catalog" }
+    }
+
+    # Try exact read-only ground-truth check (`larp precompile --used-only --check`)
+    $cleanGame = Normalize-FolderPath $SelectedGameDir
+    $dataDir = Join-Path $rootDir "data"
+    $srDir = Join-Path $binDir "shader-replace"
+    $dxcPath = Join-Path $binDir "dxcompiler.dll"
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $toolExe
+    $psi.Arguments = "precompile --used-only --check"
+    $psi.WorkingDirectory = $binDir
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.EnvironmentVariables["PATH"] = "$binDir;$($env:PATH)"
+    if ($cleanGame) { $psi.EnvironmentVariables["LARP_GAME_DIR"] = $cleanGame }
+    $psi.EnvironmentVariables["LARP_DATA_DIR"] = $dataDir
+    $psi.EnvironmentVariables["LARP_CACHE_DIR"] = $cacheDir
+    $psi.EnvironmentVariables["LARP_SHADER_REPLACE"] = $srDir
+    $psi.EnvironmentVariables["LARP_LOG"] = "error"
+    if (Test-Path -LiteralPath $dxcPath -PathType Leaf) { $psi.EnvironmentVariables["LARP_DXC_DLL"] = $dxcPath }
+
+    $lines = New-Object System.Collections.Generic.List[string]
+    $rc = -1
+    $proc = $null
+    $pump = $null
+    try {
+        $proc = New-Object System.Diagnostics.Process
+        $proc.StartInfo = $psi
+        $started = $false
+        if ("BcProcessLinePump" -as [type]) {
+            $pump = New-Object BcProcessLinePump
+            $started = $pump.Start($proc)
+        } else {
+            $started = $proc.Start()
+        }
+        if ($started) {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            while (-not $proc.HasExited -and $sw.ElapsedMilliseconds -lt 20000) {
+                if ($pump) {
+                    foreach ($dl in $pump.DrainAll()) { $lines.Add($dl) }
+                }
+                [System.Windows.Forms.Application]::DoEvents()
+                Start-Sleep -Milliseconds 40
+            }
+            if (-not $proc.HasExited) {
+                try { $proc.Kill() } catch {}
+                return [PSCustomObject]@{ HasCatalog = $true; Exact = $false; NeedsRebuild = $false; Listed = 0; Selected = 0; Cached = 0; ToCompile = 0; Unresolved = 0; Reason = "timeout" }
+            }
+            $proc.WaitForExit()
+            if ($pump) {
+                $dw = [System.Diagnostics.Stopwatch]::StartNew()
+                while ((-not $pump.OutDone -or -not $pump.ErrDone) -and $dw.ElapsedMilliseconds -lt 1000) {
+                    Start-Sleep -Milliseconds 10
+                }
+                foreach ($dl in $pump.DrainAll()) { $lines.Add($dl) }
+            } else {
+                $so = $proc.StandardOutput.ReadToEnd()
+                foreach ($ln in ($so -split "`r?`n")) { $lines.Add($ln) }
+            }
+            $rc = $proc.ExitCode
+        }
+    } catch {
+        $rc = -1
+    } finally {
+        if ($pump) { try { $pump.Dispose() } catch {} }
+        if ($proc) { try { $proc.Dispose() } catch {} }
+    }
+
+    if ($rc -eq 0) {
+        foreach ($ln in $lines) {
+            if ($ln -match 'PRECOMPILE_CHECK\s+listed=(\d+)\s+selected=(\d+)\s+cached=(\d+)\s+to_compile=(\d+)\s+unresolved=(\d+)\s+needs_rebuild=(true|false)') {
+                $listed = [int]$Matches[1]
+                $selected = [int]$Matches[2]
+                $cached = [int]$Matches[3]
+                $toCompile = [int]$Matches[4]
+                $unresolved = [int]$Matches[5]
+                $needs = ($Matches[6] -eq "true" -and $toCompile -gt 0 -and $listed -gt 0)
+                return [PSCustomObject]@{
+                    HasCatalog   = ($listed -gt 0)
+                    Exact        = $true
+                    NeedsRebuild = $needs
+                    Listed       = $listed
+                    Selected     = $selected
+                    Cached       = $cached
+                    ToCompile    = $toCompile
+                    Unresolved   = $unresolved
+                    Reason       = if ($listed -eq 0) { "empty_catalog" } elseif ($needs) { "exact_rebuild" } else { "exact_warm" }
+                }
+            }
+        }
+    }
+
+    # Fallback for older larp.exe builds that do not yet expose `--check`
+    $bState = if ($script:buildState) { $script:buildState } else { Get-InstalledBuildState }
+    $commit = if ($bState -and $bState.NormalMeta -and $bState.NormalMeta.commit) { [string]$bState.NormalMeta.commit } else { "" }
+    if ($commit) {
+        $stampDir = Join-Path $cacheDir "shaders"
+        $shortC = if ($commit.Length -ge 7) { $commit.Substring(0, 7) } else { $commit }
+        $hitStamp = @(Get-ChildItem -LiteralPath $stampDir -Filter "precompiled-$shortC*.stamp" -File -ErrorAction SilentlyContinue)
+        if ($hitStamp.Count -gt 0) {
+            return [PSCustomObject]@{ HasCatalog = $true; Exact = $false; NeedsRebuild = $false; Listed = 0; Selected = 0; Cached = 0; ToCompile = 0; Unresolved = 0; Reason = "stamp_warm" }
+        }
+    }
+    $combined = ($lines -join " ")
+    $unsupported = ($rc -eq 2 -or $combined -match '(?i)unexpected argument.*--check')
+    return [PSCustomObject]@{
+        HasCatalog   = $true
+        Exact        = $false
+        NeedsRebuild = $unsupported
+        Listed       = 0
+        Selected     = 0
+        Cached       = 0
+        ToCompile    = 0
+        Unresolved   = 0
+        Reason       = if ($unsupported) { "legacy_new_build" } else { "check_error" }
+    }
+}
+
+function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [string]$CaptureTo = "") {
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "New Build - Precompile Shaders?"
+    $dlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $dlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $dlg.ClientSize = New-Object System.Drawing.Size(556, 268)
+    $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $dlg.BackColor = $colBg
+    $dlg.ForeColor = $colText
+    Enable-DarkTitleBar $dlg
+    Set-DoubleBuffered $dlg
+
+    $hdr = New-Object System.Windows.Forms.Label
+    $hdr.UseMnemonic = $false
+    $hdr.Text = "New ButterCreme Build Detected - Precompile Shaders?"
+    $hdr.Font = $fontCardTit
+    $hdr.ForeColor = $colAccent
+    $hdr.Location = New-Object System.Drawing.Point(20, 16)
+    $hdr.Size = New-Object System.Drawing.Size(516, 22)
+    $dlg.Controls.Add($hdr)
+
+    $bodyTxt = if ($CheckResult -and $CheckResult.Exact) {
+        "Build '$BuildLabel' is ready for its first launch.`r`n`r`nSmart cache check: {0:N0} of {1:N0} active pipelines need rebuilding ({2:N0} already cached).`r`n`r`nPrecompiling offline now shows live progress and prevents heavy stutter in-game. You can also skip and boot right away." -f $CheckResult.ToCompile, $CheckResult.Selected, $CheckResult.Cached
+    } else {
+        "Build '$BuildLabel' is ready for its first launch.`r`n`r`nWould you like to precompile shaders offline now instead of compiling in-game? Already-cached pipelines are skipped automatically, and you can skip this step anytime."
+    }
+    $lblBody = New-Object System.Windows.Forms.Label
+    $lblBody.UseMnemonic = $false
+    $lblBody.UseCompatibleTextRendering = $false
+    $lblBody.Text = $bodyTxt
+    $lblBody.Font = $fontBody
+    $lblBody.ForeColor = $colText
+    $lblBody.Location = New-Object System.Drawing.Point(20, 48)
+    $lblBody.Size = New-Object System.Drawing.Size(516, 108)
+    $dlg.Controls.Add($lblBody)
+
+    $chkLaunchAfter = New-Object System.Windows.Forms.CheckBox
+    $chkLaunchAfter.UseMnemonic = $false
+    $chkLaunchAfter.Text = "Launch game automatically when precompilation finishes"
+    $chkLaunchAfter.Font = $fontSmall
+    $chkLaunchAfter.ForeColor = $colText
+    $chkLaunchAfter.Location = New-Object System.Drawing.Point(20, 164)
+    $chkLaunchAfter.AutoSize = $true
+    $chkLaunchAfter.Checked = $true
+    $dlg.Controls.Add($chkLaunchAfter)
+
+    $chkDontAsk = New-Object System.Windows.Forms.CheckBox
+    $chkDontAsk.UseMnemonic = $false
+    $chkDontAsk.Text = "Don't ask again on future builds (always boot directly)"
+    $chkDontAsk.Font = $fontSmall
+    $chkDontAsk.ForeColor = $colMuted
+    $chkDontAsk.Location = New-Object System.Drawing.Point(20, 187)
+    $chkDontAsk.AutoSize = $true
+    $chkDontAsk.Checked = $false
+    $dlg.Controls.Add($chkDontAsk)
+
+    $script:pcPromptChoice = "cancel"
+
+    $btnPcNow = New-Object System.Windows.Forms.Button
+    $btnPcNow.UseMnemonic = $false
+    $btnPcNow.Text = "Precompile Now (Recommended)"
+    $btnPcNow.Font = $fontBtn
+    $btnPcNow.Location = New-Object System.Drawing.Point(20, 218)
+    $btnPcNow.Size = New-Object System.Drawing.Size(230, 34)
+    $btnPcNow.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnPcNow.FlatAppearance.BorderSize = 0
+    $btnPcNow.BackColor = $colLaunch
+    $btnPcNow.ForeColor = $colAccentFg
+    $btnPcNow.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnPcNow.Add_Click({ $script:pcPromptChoice = "precompile"; $dlg.Close() })
+    $dlg.Controls.Add($btnPcNow)
+
+    $btnSkip = New-Object System.Windows.Forms.Button
+    $btnSkip.UseMnemonic = $false
+    $btnSkip.Text = "Skip & Boot Game"
+    $btnSkip.Font = $fontBtn
+    $btnSkip.Location = New-Object System.Drawing.Point(260, 218)
+    $btnSkip.Size = New-Object System.Drawing.Size(162, 34)
+    $btnSkip.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnSkip.FlatAppearance.BorderColor = $colAccent
+    $btnSkip.BackColor = $colBtnBlue
+    $btnSkip.ForeColor = $colText
+    $btnSkip.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnSkip.Add_Click({ $script:pcPromptChoice = "skip"; $dlg.Close() })
+    $dlg.Controls.Add($btnSkip)
+
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Text = "Cancel"
+    $btnCancel.Font = $fontBtn
+    $btnCancel.Location = New-Object System.Drawing.Point(432, 218)
+    $btnCancel.Size = New-Object System.Drawing.Size(104, 34)
+    $btnCancel.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnCancel.FlatAppearance.BorderColor = $colBorder
+    $btnCancel.BackColor = $colBtnSec
+    $btnCancel.ForeColor = $colText
+    $btnCancel.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnCancel.Add_Click({ $script:pcPromptChoice = "cancel"; $dlg.Close() })
+    $dlg.Controls.Add($btnCancel)
+    $dlg.AcceptButton = $btnPcNow
+    $dlg.CancelButton = $btnCancel
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $dlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($dlg.Width, $dlg.Height)
+            $dlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $dlg.Width, $dlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $dlg.Close()
+        })
+    }
+    [void]$dlg.ShowDialog($form)
+    $res = [PSCustomObject]@{
+        Action       = $script:pcPromptChoice
+        LaunchAfter  = [bool]$chkLaunchAfter.Checked
+        DontAskAgain = [bool]$chkDontAsk.Checked
+    }
+    $dlg.Dispose()
+    return $res
+}
+
+function Stop-PrecompileProcessTree($Proc) {
+    if (-not $Proc) { return }
+    try {
+        if (-not $Proc.HasExited) {
+            $tk = Start-Process -FilePath "taskkill.exe" -ArgumentList "/PID $($Proc.Id) /T /F" -WindowStyle Hidden -PassThru -ErrorAction SilentlyContinue
+            if ($tk) { $tk.WaitForExit(3000) | Out-Null }
+        }
+    } catch {}
+    try { if (-not $Proc.HasExited) { $Proc.Kill() } } catch {}
+}
+
+function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipelines, $OwnerForm = $null, [scriptblock]$AfterComplete = $null) {
     $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
     if (-not $toolExe) { return $false }
     $cleanGame = Normalize-FolderPath $SelectedGameDir
@@ -2079,13 +2367,13 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
     $srDir = Join-Path $binDir "shader-replace"
     $dxcPath = Join-Path $binDir "dxcompiler.dll"
 
-    # When launched from the GUI with buildview.ps1 available, run embedded ButterCreme precompile overlay
+    # When launched from the GUI with buildview.ps1 available, stream stdout/stderr asynchronously
+    # into the embedded ButterCreme precompile overlay (larp precompile --progress writes to stdout).
     if ($OwnerForm -and (Get-Command Show-BuildView -ErrorAction SilentlyContinue)) {
         New-Item -ItemType Directory -Path $dataDir, $cacheDir -Force | Out-Null
         $progFile = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-precompile-" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".progress")
         $outLog = Join-Path $rootDir "logs\precompile-last.log"
         New-Item -ItemType Directory -Path (Split-Path -Parent $outLog) -Force | Out-Null
-        [System.IO.File]::WriteAllText($progFile, "check`r`n", (New-Object System.Text.UTF8Encoding($false)))
 
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $toolExe
@@ -2093,6 +2381,8 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
         $psi.WorkingDirectory = $binDir
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
         $psi.EnvironmentVariables["PATH"] = "$binDir;$($env:PATH)"
         $psi.EnvironmentVariables["LARP_GAME_DIR"] = $cleanGame
         $psi.EnvironmentVariables["LARP_DATA_DIR"] = $dataDir
@@ -2102,24 +2392,54 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
         if (Test-Path -LiteralPath $dxcPath -PathType Leaf) { $psi.EnvironmentVariables["LARP_DXC_DLL"] = $dxcPath }
 
         try {
-            $script:precompileProc = [System.Diagnostics.Process]::Start($psi)
+            $proc = New-Object System.Diagnostics.Process
+            $proc.StartInfo = $psi
+            $pump = $null
+            if ("BcProcessLinePump" -as [type]) {
+                $pump = New-Object BcProcessLinePump
+                [void]$pump.Start($proc)
+            } else {
+                [void]$proc.Start()
+            }
+            $script:precompileProc = $proc
             $script:precompileProgFile = $progFile
-            Show-BuildView -Parent $OwnerForm -ProgressFile $progFile -RootDir $rootDir `
+            $script:precompileAfterComplete = $AfterComplete
+            Show-BuildView -Parent $OwnerForm -ProgressFile $progFile -LogFile $outLog -LinePump $pump -RootDir $rootDir `
                 -IsAlive {
                     return ($null -ne $script:precompileProc -and -not $script:precompileProc.HasExited)
                 } `
                 -OnComplete {
                     $rc = 0
                     try { if ($script:precompileProc -and $script:precompileProc.HasExited) { $rc = $script:precompileProc.ExitCode } } catch {}
+                    $bvRes = $script:bvLastResult
                     Close-BuildView
                     if ($script:precompileProgFile -and (Test-Path -LiteralPath $script:precompileProgFile -PathType Leaf)) {
                         Remove-Item -LiteralPath $script:precompileProgFile -Force -ErrorAction SilentlyContinue
                     }
                     $script:precompileProc = $null
-                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Offline shader & pipeline precompilation completed (exit $rc)!`r`nCache folder: $cacheDir", "Precompilation Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                    $afterCb = $script:precompileAfterComplete
+                    $script:precompileAfterComplete = $null
+                    if ($rc -ne 0) {
+                        $errDet = if ($bvRes -and $bvRes.LastError) { "`r`n`r`nDetails: $($bvRes.LastError)" } else { "" }
+                        $msg = "Precompilation exited with code $rc.$errDet`r`n`r`nLog: logs\precompile-last.log"
+                        [System.Windows.Forms.MessageBox]::Show($OwnerForm, $msg, "Shader Precompilation", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                        return
+                    }
+                    $bk = Get-InstalledNormalBuildKey
+                    if ($bk -and $script:prefs) {
+                        $script:prefs.precompileHandledBuild = $bk
+                        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                    }
+                    if ($afterCb) {
+                        & $afterCb
+                    } else {
+                        $sumLine = if ($bvRes -and $bvRes.Summary) { "`r`n$($bvRes.Summary)" } else { "" }
+                        [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Offline shader & pipeline precompilation completed!$sumLine`r`n`r`nCache folder: $cacheDir", "Precompilation Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                    }
                 } `
                 -OnCancel {
-                    try { if ($script:precompileProc -and -not $script:precompileProc.HasExited) { $script:precompileProc.Kill() } } catch {}
+                    $script:precompileAfterComplete = $null
+                    Stop-PrecompileProcessTree $script:precompileProc
                     if ($script:precompileProgFile -and (Test-Path -LiteralPath $script:precompileProgFile -PathType Leaf)) {
                         Remove-Item -LiteralPath $script:precompileProgFile -Force -ErrorAction SilentlyContinue
                     }
@@ -2128,18 +2448,31 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                 -OnFail {
                     $rc = -1
                     try { if ($script:precompileProc -and $script:precompileProc.HasExited) { $rc = $script:precompileProc.ExitCode } } catch {}
+                    $bvRes = $script:bvLastResult
                     Close-BuildView
                     if ($script:precompileProgFile -and (Test-Path -LiteralPath $script:precompileProgFile -PathType Leaf)) {
                         Remove-Item -LiteralPath $script:precompileProgFile -Force -ErrorAction SilentlyContinue
                     }
                     $script:precompileProc = $null
-                    $msg = if ($rc -eq 0) {
-                        "Precompilation finished (exit 0).`r`nCache folder: $cacheDir"
+                    $afterCb = $script:precompileAfterComplete
+                    $script:precompileAfterComplete = $null
+                    if ($rc -eq 0) {
+                        $bk = Get-InstalledNormalBuildKey
+                        if ($bk -and $script:prefs) {
+                            $script:prefs.precompileHandledBuild = $bk
+                            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                        }
+                        if ($afterCb) {
+                            & $afterCb
+                        } else {
+                            $sumLine = if ($bvRes -and $bvRes.Summary) { "`r`n$($bvRes.Summary)" } else { "" }
+                            [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Precompilation finished (exit 0).$sumLine`r`n`r`nCache folder: $cacheDir", "Shader Precompilation", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                        }
                     } else {
-                        "Precompilation exited with code $rc.`r`n`r`nTip: Launch the game once first so ButterCreme records its pipeline catalog - then offline precompile works anytime."
+                        $errDet = if ($bvRes -and $bvRes.LastError) { "`r`n`r`nDetails: $($bvRes.LastError)" } else { "" }
+                        $msg = "Precompilation exited with code $rc.$errDet`r`n`r`nTip: Launch the game once first so ButterCreme records its pipeline catalog - then offline precompile works anytime.`r`nLog: logs\precompile-last.log"
+                        [System.Windows.Forms.MessageBox]::Show($OwnerForm, $msg, "Shader Precompilation", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
                     }
-                    $icon = if ($rc -eq 0) { [System.Windows.Forms.MessageBoxIcon]::Information } else { [System.Windows.Forms.MessageBoxIcon]::Warning }
-                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, $msg, "Shader Precompilation", [System.Windows.Forms.MessageBoxButtons]::OK, $icon) | Out-Null
                 }
             return $true
         } catch {
@@ -4184,6 +4517,17 @@ $form.Add_Paint({
     } catch {}
 })
 $form.Add_FormClosed({
+    $script:precompileAfterComplete = $null
+    if ($script:precompileProc) {
+        Stop-PrecompileProcessTree $script:precompileProc
+        $script:precompileProc = $null
+    }
+    if ($script:precompileProgFile -and (Test-Path -LiteralPath $script:precompileProgFile -PathType Leaf)) {
+        Remove-Item -LiteralPath $script:precompileProgFile -Force -ErrorAction SilentlyContinue
+    }
+    if (Get-Command Close-BuildView -ErrorAction SilentlyContinue) {
+        try { Close-BuildView } catch {}
+    }
     if ($script:DecorBmp) { $script:DecorBmp.Dispose(); $script:DecorBmp = $null }
     if ($script:CupcakeIcon) { $script:CupcakeIcon.Dispose(); $script:CupcakeIcon = $null }
     if ("BcNativeProbe" -as [type]) {
@@ -12344,6 +12688,53 @@ $btnLaunch.Add_Click({
         }
     }
 
+    # Pre-launch Guard 5: Smart new-build pipeline rebuild check (only asks when a new build actually needs precompiling)
+    if (-not $NoLaunch -and -not $SelfTest -and -not $script:prefs.skipNewBuildPrecompilePrompt) {
+        $curBuildKey = Get-InstalledNormalBuildKey
+        if (-not [string]::IsNullOrWhiteSpace($curBuildKey) -and $curBuildKey -ne [string]$script:prefs.precompileHandledBuild) {
+            $prevCursor = $form.Cursor
+            $prevStatusTxt = $lblFooterStatus.Text
+            $prevStatusCol = $lblFooterStatus.ForeColor
+            $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+            $btnLaunch.Enabled = $false
+            $lblFooterStatus.Text = "Checking if new build needs shader precompilation..."
+            $lblFooterStatus.ForeColor = $colAccent
+            [System.Windows.Forms.Application]::DoEvents()
+            $pcCheck = $null
+            try {
+                $pcCheck = Test-PipelineRebuildNeeded -SelectedGameDir $status.Path -BuildLabel $bStateNow.NormalLabel
+            } finally {
+                $form.Cursor = $prevCursor
+                $btnLaunch.Enabled = $true
+                $lblFooterStatus.Text = $prevStatusTxt
+                $lblFooterStatus.ForeColor = $prevStatusCol
+            }
+            if ($pcCheck -and $pcCheck.NeedsRebuild) {
+                $pcChoice = Show-NewBuildPrecompileDialog -BuildLabel $bStateNow.NormalLabel -CheckResult $pcCheck
+                if ($pcChoice.Action -eq "cancel") { return }
+                if ($pcChoice.DontAskAgain) { $script:prefs.skipNewBuildPrecompilePrompt = $true }
+                if ($pcChoice.Action -eq "precompile") {
+                    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                    $script:pendingLaunchGamePath = $status.Path
+                    $script:pendingLaunchOverlay = [bool]$chkOverlay.Checked
+                    $afterBlock = if ($pcChoice.LaunchAfter) {
+                        { Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $script:pendingLaunchGamePath -OverlayFlag $script:pendingLaunchOverlay }
+                    } else { $null }
+                    [void](Invoke-PrecompileShaders -SelectedGameDir $status.Path -OwnerForm $form -AfterComplete $afterBlock)
+                    return
+                }
+                # User chose Skip & Boot Game: remember this build so we don't nag again
+                $script:prefs.precompileHandledBuild = $curBuildKey
+                $script:prefs.setupSeen = $true
+                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+            } elseif ($pcCheck -and $pcCheck.HasCatalog) {
+                # Confirmed already warm (or stamp matched) - remember so next launches of this build are instant
+                $script:prefs.precompileHandledBuild = $curBuildKey
+                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+            }
+        }
+    }
+
     $script:prefs.setupSeen = $true
     Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $status.Path -OverlayFlag $chkOverlay.Checked
@@ -12492,6 +12883,26 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         }
         if (Get-Command Show-HdrCalibratorDialog -ErrorAction SilentlyContinue) {
             Show-HdrCalibratorDialog -OwnerForm $form -RootDir $rootDir -CaptureTo (Join-Path $CaptureDir "11-hdr-calibrator.png")
+        }
+        $mockPcCheck = [PSCustomObject]@{ HasCatalog = $true; Exact = $true; NeedsRebuild = $true; Listed = 93868; Selected = 6985; Cached = 6643; ToCompile = 342; Unresolved = 0; Reason = "exact_rebuild" }
+        [void](Show-NewBuildPrecompileDialog -BuildLabel "2.5.0 (772276c)" -CheckResult $mockPcCheck -CaptureTo (Join-Path $CaptureDir "12-precompile-prompt.png"))
+        if (Get-Command Show-BuildView -ErrorAction SilentlyContinue) {
+            Show-BuildView -Parent $form -RootDir $rootDir -IsAlive { $true }
+            $script:bv.Watch.Restart()
+            Apply-BcPrecompileEvent (Parse-PrecompileProgressLine "precompile     93868 listed, 6985 selected (6643 cached, 342 to compile, 0 unresolved)")
+            Apply-BcPrecompileEvent (Parse-PrecompileProgressLine "precompile     dispatching 342 recipes across 4 worker process(es) x 4 thread(s)")
+            $script:bv.CompileStartSec = 0.0
+            Start-Sleep -Milliseconds 850
+            Apply-BcPrecompileEvent (Parse-PrecompileProgressLine "progress 6824/6985 compiling 97")
+            $script:bv.DisplayFrac = $script:bv.Fraction
+            $script:bv.Canvas.Refresh()
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bvBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($bvBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $bvBmp.Save((Join-Path $CaptureDir "13-buildview-compiling.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+            $bvBmp.Dispose()
+            Close-BuildView
         }
         $form.Close()
     })
