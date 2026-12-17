@@ -315,7 +315,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.16.0"
+        launcherVersion     = "2.16.1"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -11996,7 +11996,14 @@ function Get-BugReportInputs($CrashReport = $null) {
             $summaryLines.Add("- **Engine Switch Warnings:** " + (@($esBug.Warnings) -join " | "))
         }
     } catch {}
+    $crHasCode = $false
     if ($CrashReport) {
+        $crExc = if ($CrashReport.PSObject.Properties['exceptionHex'] -and $CrashReport.exceptionHex) { ([string]$CrashReport.exceptionHex).Trim() } else { "" }
+        $crHex = if ($CrashReport.PSObject.Properties['exitHex'] -and $CrashReport.exitHex) { ([string]$CrashReport.exitHex).Trim() } else { "" }
+        $crExitNonZero = ($CrashReport.PSObject.Properties['exitCode'] -and $null -ne $CrashReport.exitCode -and ([string]$CrashReport.exitCode) -ne "" -and ([string]$CrashReport.exitCode) -ne "0")
+        $crHasCode = (($crExc -and $crExc -notmatch '^0x0+$') -or ($crHex -and $crHex -notmatch '^0x0+$') -or $crExitNonZero)
+    }
+    if ($CrashReport -and $crHasCode) {
         $summaryLines.Add("")
         $summaryLines.Add("### Crash Summary")
         if ($CrashReport.exitCode -ne $null -or $CrashReport.exitHex) {
@@ -12005,6 +12012,15 @@ function Get-BugReportInputs($CrashReport = $null) {
         if ($CrashReport.title) { $summaryLines.Add("- **Auto-Diagnosis:** $($CrashReport.title)") }
         if ($CrashReport.channel) { $summaryLines.Add("- **Channel / Preset:** $($CrashReport.channel) / $($CrashReport.preset)") }
         if ($CrashReport.build) { $summaryLines.Add("- **Reported Build:** $($CrashReport.build)") }
+    } else {
+        $summaryLines.Add("")
+        $summaryLines.Add("### Crash Summary")
+        $summaryLines.Add("- **Status:** No hard crash or exit code was recorded for this session. The attached logs and user report will need to be descriptive to diagnose this issue.")
+        if ($CrashReport) {
+            if ($CrashReport.title) { $summaryLines.Add("- **Note:** $($CrashReport.title)") }
+            if ($CrashReport.channel) { $summaryLines.Add("- **Channel / Preset:** $($CrashReport.channel) / $($CrashReport.preset)") }
+            if ($CrashReport.build) { $summaryLines.Add("- **Reported Build:** $($CrashReport.build)") }
+        }
     }
     $summaryText = Scrub-LogTextForPrivacy (($summaryLines -join "`r`n") + "`r`n")
 
@@ -12114,17 +12130,35 @@ function New-SanitizedBugReportZip($CrashReport = $null, [string]$UserReportText
 }
 
 function Show-BugReportComposerDialog($OwnerForm = $form, $CrashReport = $null, [string]$CaptureTo = "", [hashtable]$CaptureMock = $null) {
-    $initTitle = ""
-    if ($CrashReport -and $CrashReport.title) {
-        $codePart = if ($CrashReport.PSObject.Properties['exceptionHex'] -and $CrashReport.exceptionHex) {
-            [string]$CrashReport.exceptionHex
-        } elseif ($CrashReport.PSObject.Properties['exitHex'] -and $CrashReport.exitHex) {
-            [string]$CrashReport.exitHex
-        } else { "" }
-        $tClean = Scrub-LogTextForPrivacy ([string]$CrashReport.title).Trim()
-        $initTitle = if ($codePart -and ($tClean -notlike "*$codePart*")) { "Crash: $tClean ($codePart)" } else { "Crash: $tClean" }
-        $initTitle = Limit-Utf8Bytes $initTitle 180
+    $hasCrashCode = $false
+    $codePart = ""
+    if ($CrashReport) {
+        $excHex = if ($CrashReport.PSObject.Properties['exceptionHex'] -and $CrashReport.exceptionHex) { ([string]$CrashReport.exceptionHex).Trim() } else { "" }
+        $exHex = if ($CrashReport.PSObject.Properties['exitHex'] -and $CrashReport.exitHex) { ([string]$CrashReport.exitHex).Trim() } else { "" }
+        if ($excHex -and $excHex -notmatch '^0x0+$') { $codePart = $excHex }
+        elseif ($exHex -and $exHex -notmatch '^0x0+$') { $codePart = $exHex }
+        $exNonZero = ($CrashReport.PSObject.Properties['exitCode'] -and $null -ne $CrashReport.exitCode -and ([string]$CrashReport.exitCode) -ne "" -and ([string]$CrashReport.exitCode) -ne "0")
+        $hasCrashCode = ([bool]$codePart -or $exNonZero)
     }
+    $initTitle = ""
+    if ($CrashReport -and $CrashReport.title -and -not [string]::IsNullOrWhiteSpace([string]$CrashReport.title)) {
+        $tClean = Scrub-LogTextForPrivacy ([string]$CrashReport.title).Trim()
+        if ($hasCrashCode) {
+            $suffix = if ($codePart) { $codePart } else { "exit $($CrashReport.exitCode)" }
+            $initTitle = if ($tClean -notlike "*$suffix*") { "Crash: $tClean ($suffix)" } else { "Crash: $tClean" }
+        } else {
+            $initTitle = "Bug Report: $tClean (No Crash Code)"
+        }
+    } elseif ($hasCrashCode) {
+        $suffix = if ($codePart) { $codePart } else { "exit $($CrashReport.exitCode)" }
+        $initTitle = "Crash: Unexpected Exit ($suffix)"
+    } else {
+        $bTag = if ($script:buildState -and $script:buildState.HasNormal -and $script:buildState.NormalMeta -and $script:buildState.NormalMeta.tag) {
+            ([string]$script:buildState.NormalMeta.tag).Trim()
+        } else { "" }
+        $initTitle = if ($bTag) { "Bug Report ($bTag - No Crash / Exit Code)" } else { "Bug Report (No Crash / Exit Code)" }
+    }
+    $initTitle = Limit-Utf8Bytes $initTitle 180
 
     $cdlg = New-Object System.Windows.Forms.Form
     $cdlg.Text = "Create Bug Report"
@@ -12160,7 +12194,7 @@ function Show-BugReportComposerDialog($OwnerForm = $form, $CrashReport = $null, 
 
     $lblTit = New-Object System.Windows.Forms.Label
     $lblTit.UseMnemonic = $false
-    $lblTit.Text = "ISSUE TITLE (OPTIONAL)"
+    $lblTit.Text = "ISSUE TITLE (EDITABLE - AUTO-FILLED)"
     $lblTit.Font = $fontCardTag
     $lblTit.ForeColor = $colAccent
     $lblTit.Location = New-Object System.Drawing.Point(20, 66)
@@ -12180,16 +12214,24 @@ function Show-BugReportComposerDialog($OwnerForm = $form, $CrashReport = $null, 
 
     $lblNotes = New-Object System.Windows.Forms.Label
     $lblNotes.UseMnemonic = $false
-    $lblNotes.Text = "WHAT HAPPENED / WHAT DID YOU SEE? (OPTIONAL)"
+    $lblNotes.Text = if ($hasCrashCode) {
+        "WHAT HAPPENED / WHAT DID YOU SEE? (OPTIONAL)"
+    } else {
+        "WHAT HAPPENED / WHAT DID YOU SEE? (NO CRASH CODE - PLEASE BE DESCRIPTIVE)"
+    }
     $lblNotes.Font = $fontCardTag
-    $lblNotes.ForeColor = $colAccent
+    $lblNotes.ForeColor = if ($hasCrashCode) { $colAccent } else { $colWarnFg }
     $lblNotes.Location = New-Object System.Drawing.Point(20, 119)
     $lblNotes.Size = New-Object System.Drawing.Size(536, 16)
     $cdlg.Controls.Add($lblNotes)
 
     $lblNotesHint = New-Object System.Windows.Forms.Label
     $lblNotesHint.UseMnemonic = $false
-    $lblNotesHint.Text = "e.g., where you were, what triggered it, any stutters or visual glitches, and how long you played."
+    $lblNotesHint.Text = if ($hasCrashCode) {
+        "e.g., where you were, what triggered it, any stutters or visual glitches, and how long you played."
+    } else {
+        "No hard crash or exit code was recorded, so detailed steps & what you saw help us diagnose it."
+    }
     $lblNotesHint.Font = $fontSmall
     $lblNotesHint.ForeColor = $colMuted
     $lblNotesHint.Location = New-Object System.Drawing.Point(20, 136)
@@ -12647,19 +12689,40 @@ function Build-GitHubIssueUrl {
     $baseUrl = "https://github.com/$RepoSlug/issues/new"
     $canScrub = [bool](Get-Command Scrub-LogTextForPrivacy -ErrorAction SilentlyContinue)
 
+    $hasCrashCode = $false
+    $codePart = ""
+    if ($CrashReport) {
+        $excHex = if ($CrashReport.PSObject.Properties['exceptionHex'] -and $CrashReport.exceptionHex) { ([string]$CrashReport.exceptionHex).Trim() } else { "" }
+        $exHex = if ($CrashReport.PSObject.Properties['exitHex'] -and $CrashReport.exitHex) { ([string]$CrashReport.exitHex).Trim() } else { "" }
+        if ($excHex -and $excHex -notmatch '^0x0+$') { $codePart = $excHex }
+        elseif ($exHex -and $exHex -notmatch '^0x0+$') { $codePart = $exHex }
+        $exNonZero = ($CrashReport.PSObject.Properties['exitCode'] -and $null -ne $CrashReport.exitCode -and ([string]$CrashReport.exitCode) -ne "" -and ([string]$CrashReport.exitCode) -ne "0")
+        $hasCrashCode = ([bool]$codePart -or $exNonZero)
+    }
+
     $rawTitle = ""
     if (-not [string]::IsNullOrWhiteSpace($TitleOverride)) {
         $rawTitle = $TitleOverride.Trim()
         if ($canScrub) { $rawTitle = Scrub-LogTextForPrivacy $rawTitle }
-    } elseif ($CrashReport -and $CrashReport.title) {
-        $codePart = if ($CrashReport.PSObject.Properties['exceptionHex'] -and $CrashReport.exceptionHex) {
-            [string]$CrashReport.exceptionHex
-        } elseif ($CrashReport.PSObject.Properties['exitHex'] -and $CrashReport.exitHex) {
-            [string]$CrashReport.exitHex
-        } else { "" }
+    } elseif ($CrashReport -and $CrashReport.title -and -not [string]::IsNullOrWhiteSpace([string]$CrashReport.title)) {
         $tClean = ([string]$CrashReport.title).Trim()
         if ($canScrub) { $tClean = Scrub-LogTextForPrivacy $tClean }
-        $rawTitle = if ($codePart -and ($tClean -notlike "*$codePart*")) { "Crash: $tClean ($codePart)" } else { "Crash: $tClean" }
+        if ($hasCrashCode) {
+            $suffix = if ($codePart) { $codePart } else { "exit $($CrashReport.exitCode)" }
+            $rawTitle = if ($tClean -notlike "*$suffix*") { "Crash: $tClean ($suffix)" } else { "Crash: $tClean" }
+        } else {
+            $rawTitle = "Bug Report: $tClean (No Crash Code)"
+        }
+    } elseif ($hasCrashCode) {
+        $suffix = if ($codePart) { $codePart } else { "exit $($CrashReport.exitCode)" }
+        $rawTitle = "Crash: Unexpected Exit ($suffix)"
+    } else {
+        $bTagFallback = ""
+        if (-not [string]::IsNullOrWhiteSpace($SummaryMarkdown) -and $SummaryMarkdown -match '(?m)^-\s*\*\*ButterCreme Build:\*\*\s*([^\s(]+)') {
+            $candTag = $Matches[1].Trim()
+            if ($candTag -and $candTag -notmatch '^(?i)(not|installed|local)$') { $bTagFallback = $candTag }
+        }
+        $rawTitle = if ($bTagFallback) { "Bug Report ($bTagFallback - No Crash / Exit Code)" } else { "Bug Report (No Crash / Exit Code)" }
     }
     $escTitle = if ($rawTitle) { [Uri]::EscapeDataString((Limit-Utf8Bytes $rawTitle 180)) } else { "" }
 
@@ -12683,6 +12746,10 @@ function Build-GitHubIssueUrl {
             $hwLines.Add("Hardware: System RAM: $([math]::Round($RamGb, 1)) GB")
         }
         $headerBlock = ($hwLines -join "`n").Trim()
+    }
+    if (-not $hasCrashCode -and $headerBlock -notmatch 'No hard crash or exit code') {
+        $noCrashNote = "### Crash Summary`n- **Status:** No hard crash or exit code was recorded for this session. The attached logs and user report will need to be descriptive to diagnose this issue."
+        $headerBlock = if ([string]::IsNullOrWhiteSpace($headerBlock)) { $noCrashNote } else { "$headerBlock`n`n$noCrashNote" }
     }
 
     $rawCrashLine = ""
@@ -15012,6 +15079,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         [void](Show-DiagVersionMismatchDialog -Mismatch $mockMmSlim -DiagAssetInfo $mockDaNo -ActionVerb "Launch" -IncludeDontAsk -Owner $form -CaptureTo (Join-Path $CaptureDir "14b-diag-mismatch-slim.png"))
         [void](Show-BugReportComposerDialog -OwnerForm $form -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "15-bugreport-composer-packing.png") -CaptureMock @{ Ready = $false; Frac = 0.62; Step = "Packing larp-diag-20261217.log (1/3) - 134.2 MB / 216.5 MB"; Pct = "62%"; Notes = "Driving down Vice Beach at night with rain after turning DLSS-FG 2x on. Ran smooth for ~20s, then froze for a couple seconds and closed." })
         [void](Show-BugReportComposerDialog -OwnerForm $form -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "15b-bugreport-composer-ready.png") -CaptureMock @{ Ready = $true; Frac = 1.0; Step = "Log bundle ready (4.2 MB) - username scrubbed"; Pct = "Ready"; Notes = "Driving down Vice Beach at night with rain after turning DLSS-FG 2x on. Ran smooth for ~20s, then froze for a couple seconds and closed." })
+        [void](Show-BugReportComposerDialog -OwnerForm $form -CrashReport $null -CaptureTo (Join-Path $CaptureDir "15c-bugreport-composer-nocrash.png") -CaptureMock @{ Ready = $true; Frac = 1.0; Step = "Log bundle ready (1.1 MB) - username scrubbed"; Pct = "Ready"; Notes = "" })
         Show-BugReportReadyDialog -OwnerForm $form -ZipPath "C:\ButterCreme\logs\buttercreme-bugreport-20261217-115200.zip" -ZipBytes 4404019 -UrlTruncated $false -HasUserNotes $true -CaptureTo (Join-Path $CaptureDir "16-bugreport-ready.png")
         $savedBsCap = $script:buildState
         try {
