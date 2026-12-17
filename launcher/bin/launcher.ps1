@@ -35,6 +35,7 @@ $installedFile = Join-Path $binDir "installed-builds.json"
 $gameDirFile = Join-Path $rootDir "game-dir.txt"
 $prefsFile = Join-Path $rootDir "launcher-prefs.json"
 $versionFile = Join-Path $binDir "version.txt"
+$engineSwitchesFile = Join-Path $binDir "engine-switches.txt"
 
 # Dot-source optional modular helpers if present
 foreach ($modScript in @($savesHelperScript, $buildViewScript, $hdrShotsScript, $controlsEditorScript)) {
@@ -92,6 +93,223 @@ function Write-TextFileAtomicWithRetry([string]$FilePath, [string]$Content, [int
             throw
         }
     }
+}
+
+function Get-BlockedEngineSwitchNames {
+    $set = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($n in @(
+        "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "WINDIR",
+        "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+        "PROGRAMDATA", "PROGRAMFILES", "OS", "PSMODULEPATH",
+        "USERNAME", "USERDOMAIN", "COMPUTERNAME", "HOMEDRIVE", "HOMEPATH"
+    )) {
+        [void]$set.Add($n)
+    }
+    return ,$set
+}
+
+function Format-EngineSwitchDisplay([string]$Key, [string]$Value, [bool]$IsUnset) {
+    if ($IsUnset) { return "$Key=<unset>" }
+    if ($Key.Equals("LARP_OWNED", [System.StringComparison]::OrdinalIgnoreCase)) { return "$Key=<set>" }
+    return "$Key=$Value"
+}
+
+function Get-ExplicitProcessEnvNames([string[]]$ExcludeNames = @()) {
+    $excl = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($ex in $ExcludeNames) {
+        if (-not [string]::IsNullOrEmpty($ex)) { [void]$excl.Add($ex) }
+    }
+    $set = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($de in ([Environment]::GetEnvironmentVariables("Process").GetEnumerator())) {
+        $k = [string]$de.Key
+        $v = [string]$de.Value
+        if (-not [string]::IsNullOrEmpty($k) -and -not [string]::IsNullOrEmpty($v) -and -not $excl.Contains($k)) {
+            [void]$set.Add($k)
+        }
+    }
+    return ,$set
+}
+
+function Read-EngineSwitches([string]$TargetBinDir = "") {
+    $effBin = if (-not [string]::IsNullOrWhiteSpace($TargetBinDir)) { $TargetBinDir } else { $binDir }
+    $path = Join-Path $effBin "engine-switches.txt"
+    $entries = New-Object 'System.Collections.Specialized.OrderedDictionary' ([System.StringComparer]::OrdinalIgnoreCase)
+    $warnings = New-Object System.Collections.Generic.List[string]
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        return [PSCustomObject]@{ Path = $path; Exists = $false; Entries = @(); Warnings = @() }
+    }
+    $rawText = $null
+    try {
+        $rawText = Read-TextFileWithRetry -FilePath $path -MaxWaitMs 1000
+    } catch {
+        $warnings.Add(("Could not read bin\engine-switches.txt: {0}" -f $_.Exception.Message))
+        return [PSCustomObject]@{ Path = $path; Exists = $true; Entries = @(); Warnings = $warnings.ToArray() }
+    }
+    if ($null -eq $rawText) { $rawText = "" }
+    if ($rawText.IndexOf([char]0) -ge 0) {
+        $warnings.Add("bin\engine-switches.txt contains NUL bytes (binary/corrupt) - ignoring file.")
+        return [PSCustomObject]@{ Path = $path; Exists = $true; Entries = @(); Warnings = $warnings.ToArray() }
+    }
+    if ($rawText.Length -gt 0 -and $rawText[0] -eq [char]0xFEFF) {
+        $rawText = $rawText.Substring(1)
+    }
+
+    $blocked = Get-BlockedEngineSwitchNames
+    $lines = $rawText -split "\r\n|\n|\r"
+    for ($idx = 0; $idx -lt $lines.Length; $idx++) {
+        $lineNum = $idx + 1
+        $trimmed = $lines[$idx].Trim()
+        if ([string]::IsNullOrEmpty($trimmed)) { continue }
+        if ($trimmed.StartsWith("#")) { continue }
+
+        $preview = if ($trimmed.Length -gt 80) { $trimmed.Substring(0, 80) + "..." } else { $trimmed }
+        $eqIdx = $trimmed.IndexOf('=')
+        if ($eqIdx -lt 0) {
+            $warnings.Add(("bin\engine-switches.txt line {0}: ignored malformed line (expected KEY=VALUE): {1}" -f $lineNum, $preview))
+            continue
+        }
+        $key = $trimmed.Substring(0, $eqIdx).Trim()
+        $rhs = $trimmed.Substring($eqIdx + 1).Trim()
+        if ($key -cnotmatch '^[A-Za-z_][A-Za-z0-9_]*\z') {
+            $warnings.Add(("bin\engine-switches.txt line {0}: ignored invalid variable name '{1}'" -f $lineNum, $key))
+            continue
+        }
+        if ($blocked.Contains($key)) {
+            $warnings.Add(("bin\engine-switches.txt line {0}: refused protected system variable '{1}'" -f $lineNum, $key))
+            continue
+        }
+
+        $val = ""
+        if ($rhs.Length -gt 0) {
+            $firstCh = $rhs[0]
+            if ($firstCh -eq '"' -or $firstCh -eq "'") {
+                $closeIdx = $rhs.IndexOf($firstCh, 1)
+                if ($closeIdx -lt 0) {
+                    $warnings.Add(("bin\engine-switches.txt line {0}: ignored line with unclosed quote for '{1}'" -f $lineNum, $key))
+                    continue
+                }
+                $tail = $rhs.Substring($closeIdx + 1).Trim()
+                if ($tail.Length -gt 0 -and -not $tail.StartsWith("#")) {
+                    $warnings.Add(("bin\engine-switches.txt line {0}: ignored trailing text after closing quote for '{1}'" -f $lineNum, $key))
+                    continue
+                }
+                $val = $rhs.Substring(1, $closeIdx - 1)
+            } else {
+                $commentIdx = -1
+                for ($ci = 0; $ci -lt $rhs.Length; $ci++) {
+                    if ($rhs[$ci] -eq '#' -and ($ci -eq 0 -or [char]::IsWhiteSpace($rhs[$ci - 1]))) {
+                        $commentIdx = $ci
+                        break
+                    }
+                }
+                if ($commentIdx -ge 0) {
+                    $rhs = $rhs.Substring(0, $commentIdx)
+                }
+                $val = $rhs.Trim()
+            }
+        }
+
+        $entry = [PSCustomObject]@{
+            Key     = $key
+            Value   = $val
+            IsUnset = [string]::IsNullOrEmpty($val)
+            Line    = $lineNum
+        }
+        if ($entries.Contains($key)) {
+            $entries.Remove($key)
+        }
+        $entries.Add($key, $entry)
+    }
+
+    $outList = New-Object System.Collections.Generic.List[object]
+    foreach ($ev in $entries.Values) { $outList.Add($ev) }
+    return [PSCustomObject]@{
+        Path     = $path
+        Exists   = $true
+        Entries  = $outList.ToArray()
+        Warnings = $warnings.ToArray()
+    }
+}
+
+function Get-EffectiveEngineSwitchValue([string]$Key, [object]$ParsedSwitches = $null, [string]$TargetBinDir = "") {
+    $procVal = [Environment]::GetEnvironmentVariable($Key, "Process")
+    if (-not [string]::IsNullOrEmpty($procVal)) { return $procVal }
+    $sw = if ($null -ne $ParsedSwitches) { $ParsedSwitches } else { Read-EngineSwitches -TargetBinDir $TargetBinDir }
+    foreach ($entry in @($sw.Entries)) {
+        if ($entry.Key.Equals($Key, [System.StringComparison]::OrdinalIgnoreCase)) {
+            if ($entry.IsUnset) { return $null }
+            return $entry.Value
+        }
+    }
+    return $null
+}
+
+function Test-EngineSwitchDisablesDedicatedGpu([object]$ParsedSwitches = $null, [string]$TargetBinDir = "") {
+    $ded = Get-EffectiveEngineSwitchValue -Key "LARP_DEDICATED_GPU" -ParsedSwitches $ParsedSwitches -TargetBinDir $TargetBinDir
+    if ($ded -eq "0") { return $true }
+    $adp = Get-EffectiveEngineSwitchValue -Key "LARP_ADAPTER" -ParsedSwitches $ParsedSwitches -TargetBinDir $TargetBinDir
+    if (-not [string]::IsNullOrWhiteSpace($adp) -and $adp.Trim().Equals("default", [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    return $false
+}
+
+function Apply-EngineSwitchesToStartInfo([System.Diagnostics.ProcessStartInfo]$StartInfo, [object]$ParsedSwitches, [System.Collections.Generic.HashSet[string]]$ExplicitEnv) {
+    $applied = New-Object System.Collections.Generic.List[string]
+    $skipped = New-Object System.Collections.Generic.List[string]
+    if (-not $StartInfo -or -not $ParsedSwitches) {
+        return [PSCustomObject]@{ Applied = @(); Skipped = @() }
+    }
+    foreach ($entry in @($ParsedSwitches.Entries)) {
+        if ($ExplicitEnv -and $ExplicitEnv.Contains($entry.Key)) {
+            $skipped.Add("$($entry.Key) (kept process env)")
+            continue
+        }
+        if ($entry.IsUnset) {
+            if ($StartInfo.EnvironmentVariables.ContainsKey($entry.Key)) {
+                $StartInfo.EnvironmentVariables.Remove($entry.Key)
+            }
+            $applied.Add("$($entry.Key)=<unset>")
+        } else {
+            $StartInfo.EnvironmentVariables[$entry.Key] = $entry.Value
+            $applied.Add((Format-EngineSwitchDisplay -Key $entry.Key -Value $entry.Value -IsUnset:$false))
+        }
+    }
+    return [PSCustomObject]@{ Applied = $applied.ToArray(); Skipped = $skipped.ToArray() }
+}
+
+function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collections.Generic.HashSet[string]]$ExplicitEnv) {
+    $lines = New-Object System.Collections.Generic.List[string]
+    $applied = New-Object System.Collections.Generic.List[string]
+    $skipped = New-Object System.Collections.Generic.List[string]
+    if ($ParsedSwitches) {
+        foreach ($entry in @($ParsedSwitches.Entries)) {
+            if ($ExplicitEnv -and $ExplicitEnv.Contains($entry.Key)) {
+                $skipped.Add("$($entry.Key) (kept process env)")
+                continue
+            }
+            $k = $entry.Key
+            if ($entry.IsUnset) {
+                $lines.Add("[Environment]::SetEnvironmentVariable('$k', `$null, 'Process')")
+                $applied.Add("$k=<unset>")
+            } else {
+                $vB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($entry.Value))
+                $lines.Add("[Environment]::SetEnvironmentVariable('$k', [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$vB64')), 'Process')")
+                $applied.Add((Format-EngineSwitchDisplay -Key $k -Value $entry.Value -IsUnset:$false))
+            }
+        }
+        foreach ($w in @($ParsedSwitches.Warnings)) {
+            $wB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("  [WARN] $w"))
+            $lines.Add("Write-Host ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$wB64'))) -ForegroundColor Yellow")
+        }
+    }
+    if ($applied.Count -gt 0) {
+        $aB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("  Switches: " + ($applied -join ", ")))
+        $lines.Add("Write-Host ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$aB64'))) -ForegroundColor DarkYellow")
+    }
+    if ($skipped.Count -gt 0) {
+        $sB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("  Switches skipped: " + ($skipped -join ", ")))
+        $lines.Add("Write-Host ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$sB64'))) -ForegroundColor DarkGray")
+    }
+    return ($lines -join "`r`n")
 }
 
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
@@ -2078,6 +2296,11 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
     $cacheDir = Get-ActiveCacheDir
     $srDir = Join-Path $binDir "shader-replace"
     $dxcPath = Join-Path $binDir "dxcompiler.dll"
+    $preSwitches = Read-EngineSwitches -TargetBinDir $binDir
+    $preExplicitEnv = Get-ExplicitProcessEnvNames -ExcludeNames @(
+        "LARP_GAME_DIR", "LARP_DATA_DIR", "LARP_CACHE_DIR",
+        "LARP_SHADER_REPLACE", "LARP_PRECOMPILE_PROGRESS", "LARP_DXC_DLL"
+    )
 
     # When launched from the GUI with buildview.ps1 available, run embedded ButterCreme precompile overlay
     if ($OwnerForm -and (Get-Command Show-BuildView -ErrorAction SilentlyContinue)) {
@@ -2099,7 +2322,12 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
         $psi.EnvironmentVariables["LARP_CACHE_DIR"] = $cacheDir
         $psi.EnvironmentVariables["LARP_SHADER_REPLACE"] = $srDir
         $psi.EnvironmentVariables["LARP_PRECOMPILE_PROGRESS"] = $progFile
-        if (Test-Path -LiteralPath $dxcPath -PathType Leaf) { $psi.EnvironmentVariables["LARP_DXC_DLL"] = $dxcPath }
+        if (Test-Path -LiteralPath $dxcPath -PathType Leaf) {
+            $psi.EnvironmentVariables["LARP_DXC_DLL"] = $dxcPath
+        } elseif ($psi.EnvironmentVariables.ContainsKey("LARP_DXC_DLL")) {
+            $psi.EnvironmentVariables.Remove("LARP_DXC_DLL")
+        }
+        [void](Apply-EngineSwitchesToStartInfo -StartInfo $psi -ParsedSwitches $preSwitches -ExplicitEnv $preExplicitEnv)
 
         try {
             $script:precompileProc = [System.Diagnostics.Process]::Start($psi)
@@ -2147,6 +2375,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
         }
     }
 
+    $preSwitchScript = Get-EngineSwitchScriptLines -ParsedSwitches $preSwitches -ExplicitEnv $preExplicitEnv
     $psCmd = @"
 `$ErrorActionPreference = 'Continue'
 New-Item -ItemType Directory -Path '$($dataDir.Replace("'", "''"))', '$($cacheDir.Replace("'", "''"))' -Force | Out-Null
@@ -2155,11 +2384,12 @@ New-Item -ItemType Directory -Path '$($dataDir.Replace("'", "''"))', '$($cacheDi
 `$env:LARP_DATA_DIR = '$($dataDir.Replace("'", "''"))'
 `$env:LARP_CACHE_DIR = '$($cacheDir.Replace("'", "''"))'
 `$env:LARP_SHADER_REPLACE = '$($srDir.Replace("'", "''"))'
-if (Test-Path -LiteralPath '$($dxcPath.Replace("'", "''"))') { `$env:LARP_DXC_DLL = '$($dxcPath.Replace("'", "''"))' }
+if (Test-Path -LiteralPath '$($dxcPath.Replace("'", "''"))') { `$env:LARP_DXC_DLL = '$($dxcPath.Replace("'", "''"))' } else { [Environment]::SetEnvironmentVariable('LARP_DXC_DLL', `$null, 'Process') }
 Write-Host '=== ButterCreme Offline Pipeline Precompiler ===' -ForegroundColor Yellow
 Write-Host '  Mode  : $modeLabel' -ForegroundColor Gray
 Write-Host '  Game  : $($cleanGame.Replace("'", "''"))' -ForegroundColor Gray
 Write-Host '  Cache : $($cacheDir.Replace("'", "''"))' -ForegroundColor Gray
+$preSwitchScript
 Write-Host ''
 `$preArgs = @($preArgsList)
 & '$($toolExe.Replace("'", "''"))' @preArgs
@@ -3603,7 +3833,8 @@ function Start-SelectedGame(
     $p = if ($script:prefs) { $script:prefs } else { Load-Prefs }
     $themeChoice = if ($p.PSObject.Properties['overlayTheme'] -and $p.overlayTheme) { [string]$p.overlayTheme } else { "buttercreme" }
     if ($NoLaunch) {
-        Write-Host "NO-LAUNCH DRY RUN: Channel=$SelectedChannel | Preset=$SelectedPreset | PipelineMode=$SelectedPipelineMode | GameDir=$SelectedGameDir | PerfOverlay=$PerfOverlay | HighPerfGpu=$SetHighPerfGpu | Theme=$themeChoice | Res=$($p.resolution) | KeptMips=$($p.keptMipsMb) | Draw=$($p.drawScale) | Crowd=$($p.crowdDensity) | Traffic=$($p.trafficDensity) | FOV=$($p.fov) | Ultimate=$($p.ultimateEdition) | DisableMods=$DisableMods"
+        $effHighPerfGpu = $SetHighPerfGpu -and -not (Test-EngineSwitchDisablesDedicatedGpu)
+        Write-Host "NO-LAUNCH DRY RUN: Channel=$SelectedChannel | Preset=$SelectedPreset | PipelineMode=$SelectedPipelineMode | GameDir=$SelectedGameDir | PerfOverlay=$PerfOverlay | HighPerfGpu=$effHighPerfGpu | Theme=$themeChoice | Res=$($p.resolution) | KeptMips=$($p.keptMipsMb) | Draw=$($p.drawScale) | Crowd=$($p.crowdDensity) | Traffic=$($p.trafficDensity) | FOV=$($p.fov) | Ultimate=$($p.ultimateEdition) | DisableMods=$DisableMods"
         return $null
     }
     $argList = @(
@@ -5664,18 +5895,34 @@ $btnAdvEditEnv = New-Object System.Windows.Forms.Button
 $btnAdvEditEnv.UseMnemonic = $false
 $btnAdvEditEnv.Text = "Edit user.env"
 $btnAdvEditEnv.Font = $fontSmall
-$btnAdvEditEnv.Location = New-Object System.Drawing.Point(12, 91); $btnAdvEditEnv.Size = New-Object System.Drawing.Size(199, 24)
+$btnAdvEditEnv.Location = New-Object System.Drawing.Point(12, 91); $btnAdvEditEnv.Size = New-Object System.Drawing.Size(132, 24)
 $btnAdvEditEnv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvEditEnv.FlatAppearance.BorderColor = $colBorder
 $btnAdvEditEnv.BackColor = $colBtnSec; $btnAdvEditEnv.ForeColor = $colText
 $btnAdvEditEnv.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlAdvTools.Controls.Add($btnAdvEditEnv)
 
+$btnAdvEngineSwitches = New-Object System.Windows.Forms.Button
+$btnAdvEngineSwitches.UseMnemonic = $false
+$btnAdvEngineSwitches.Text = "engine-switches.txt"
+$btnAdvEngineSwitches.Font = $fontSmall
+$btnAdvEngineSwitches.Location = New-Object System.Drawing.Point(150, 91); $btnAdvEngineSwitches.Size = New-Object System.Drawing.Size(132, 24)
+$btnAdvEngineSwitches.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnAdvEngineSwitches.FlatAppearance.BorderColor = $colBorderHi
+$btnAdvEngineSwitches.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(52, 41, 34)
+$btnAdvEngineSwitches.BackColor = $colBtnSec; $btnAdvEngineSwitches.ForeColor = $colText
+$btnAdvEngineSwitches.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlAdvTools.Controls.Add($btnAdvEngineSwitches)
+
+$script:advToolTip = New-Object System.Windows.Forms.ToolTip
+$script:advToolTip.AutoPopDelay = 12000
+$script:advToolTip.SetToolTip($btnAdvEngineSwitches, "Open bin\engine-switches.txt (creates a commented template if absent). Persistent KEY=VALUE / KEY=0 overrides for Play, Precompile, GPU auto-pin, and Diagnostics; survives updates.")
+
 $btnAdvOpenIni = New-Object System.Windows.Forms.Button
 $btnAdvOpenIni.UseMnemonic = $false
 $btnAdvOpenIni.Text = "Open settings.ini"
 $btnAdvOpenIni.Font = $fontSmall
-$btnAdvOpenIni.Location = New-Object System.Drawing.Point(219, 91); $btnAdvOpenIni.Size = New-Object System.Drawing.Size(199, 24)
+$btnAdvOpenIni.Location = New-Object System.Drawing.Point(288, 91); $btnAdvOpenIni.Size = New-Object System.Drawing.Size(130, 24)
 $btnAdvOpenIni.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvOpenIni.FlatAppearance.BorderColor = $colBorder
 $btnAdvOpenIni.BackColor = $colBtnSec; $btnAdvOpenIni.ForeColor = $colText
@@ -7037,6 +7284,14 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "") {
         foreach ($r in $script:sysAudit.ReqItems) { $lines.Add("[$($r.Status)] $($r.Name): $($r.Value)") }
         $lines.Add("=== Performance Boosts ===")
         foreach ($p in $script:sysAudit.PerfItems) { $lines.Add("[$($p.Status)] $($p.Name): $($p.Value) - $($p.Note)") }
+        try {
+            $esSys = Read-EngineSwitches -TargetBinDir $binDir
+            if (@($esSys.Entries).Count -gt 0 -or @($esSys.Warnings).Count -gt 0) {
+                $lines.Add("=== Engine Switches (bin\engine-switches.txt) ===")
+                foreach ($e in @($esSys.Entries)) { $lines.Add((Format-EngineSwitchDisplay -Key $e.Key -Value $e.Value -IsUnset ([bool]$e.IsUnset))) }
+                foreach ($w in @($esSys.Warnings)) { $lines.Add("[WARN] $w") }
+            }
+        } catch {}
         try {
             [System.Windows.Forms.Clipboard]::SetText(($lines -join "`r`n"))
             [System.Windows.Forms.MessageBox]::Show($sdlg, "System report copied to clipboard.", "Copied", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
@@ -9368,7 +9623,7 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
             $chkControls.Checked = $hasCtrl
             $chkControls.Text = "Controls mapping (controls.ini)  -  " + $(if ($hasCtrl) { "found" } else { "not found" })
 
-            $cfgList = @("game-dir.txt", "user.env", "user.ps1", "data\7952987A\settings.ini", "data\7952987A\menu_style.ini") | Where-Object { Test-Path -LiteralPath (Join-Path $instRoot $_) -PathType Leaf }
+            $cfgList = @("game-dir.txt", "user.env", "user.ps1", "bin\engine-switches.txt", "data\7952987A\settings.ini", "data\7952987A\menu_style.ini") | Where-Object { Test-Path -LiteralPath (Join-Path $instRoot $_) -PathType Leaf }
             $chkCfg.Enabled = ($cfgList.Count -gt 0)
             $chkCfg.Checked = ($cfgList.Count -gt 0)
             $chkCfg.Text = "ButterCreme config & F10 settings  -  " + $(if ($cfgList.Count -gt 0) { ($cfgList | ForEach-Object { Split-Path -Leaf $_ }) -join ", " } else { "none found" })
@@ -9554,7 +9809,7 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
                     $done.Add("controls.ini")
                 }
                 if ($chkCfg.Checked) {
-                    foreach ($cf in @("game-dir.txt", "user.env", "user.ps1", "data\7952987A\settings.ini", "data\7952987A\menu_style.ini")) {
+                    foreach ($cf in @("game-dir.txt", "user.env", "user.ps1", "bin\engine-switches.txt", "data\7952987A\settings.ini", "data\7952987A\menu_style.ini")) {
                         $sFile = Join-Path $src $cf
                         if (Test-Path -LiteralPath $sFile -PathType Leaf) {
                             $dFile = Join-Path $rootDir $cf
@@ -10418,6 +10673,16 @@ function New-SanitizedBugReportZip($CrashReport = $null) {
             $summaryLines.Add("- **Checks:** $($script:sysAudit.ReqSummary)")
             $summaryLines.Add("- **Boosts:** $($script:sysAudit.PerfSummary)")
         }
+        try {
+            $esBug = Read-EngineSwitches -TargetBinDir $binDir
+            if (@($esBug.Entries).Count -gt 0) {
+                $esParts = @($esBug.Entries | ForEach-Object { Format-EngineSwitchDisplay -Key $_.Key -Value $_.Value -IsUnset ([bool]$_.IsUnset) })
+                $summaryLines.Add("- **Engine Switches:** " + ($esParts -join ", "))
+            }
+            if (@($esBug.Warnings).Count -gt 0) {
+                $summaryLines.Add("- **Engine Switch Warnings:** " + (@($esBug.Warnings) -join " | "))
+            }
+        } catch {}
         if ($CrashReport) {
             $summaryLines.Add("")
             $summaryLines.Add("### Crash Summary")
@@ -11633,7 +11898,8 @@ function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePa
             $btnLaunch.Text = "CLOSE GAME"
             $btnLaunch.BackColor = [System.Drawing.Color]::FromArgb(153, 27, 27)
             $btnLaunch.ForeColor = $colText
-            if ($script:prefs.autoMinimize) {
+            $skipMinBySwitch = ((Get-EffectiveEngineSwitchValue -Key "LARP_LAUNCHER_MINIMIZE") -eq "0")
+            if ($script:prefs.autoMinimize -and -not $skipMinBySwitch) {
                 $form.WindowState = [System.Windows.Forms.FormWindowState]::Minimized
             }
             $script:gameWatchTimer.Start()
@@ -11855,6 +12121,47 @@ $btnAdvEditEnv.Add_Click({
     }
     Start-Process notepad.exe -ArgumentList "`"$ue`""
 })
+$btnAdvEngineSwitches.Add_Click({
+    $es = $engineSwitchesFile
+    if (Test-Path -LiteralPath $es -PathType Container) {
+        [System.Windows.Forms.MessageBox]::Show($form, "Cannot open bin\engine-switches.txt because a folder with that name exists:`r`n$es", "Engine Switches", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        return
+    }
+    if (-not (Test-Path -LiteralPath $es -PathType Leaf)) {
+        if (-not (Test-Path -LiteralPath $binDir -PathType Container)) {
+            New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+        }
+        $tpl = @(
+            "# ButterCreme persistent engine switch overrides (bin\engine-switches.txt)",
+            "# Survives launcher and game build updates. Applied across Play, Precompile,",
+            "# GPU auto-pin, and Diagnostics modes.",
+            "#",
+            "# Syntax:",
+            "#   KEY=VALUE   Set an environment variable (quotes optional for spaces or #)",
+            "#   KEY=0       Disable a switch (overrides launcher/preset defaults)",
+            "#   KEY=        Unset a launcher/preset default variable",
+            "#   # comment   Full-line or inline (# after whitespace) comment",
+            "#",
+            "# Precedence (highest to lowest):",
+            "#   1. root\user.ps1",
+            "#   2. root\user.env",
+            "#   3. Explicit process environment variables (excluding isolated preset vars)",
+            "#   4. bin\engine-switches.txt  (this file)",
+            "#   5. Launcher & preset defaults",
+            "#",
+            "# Examples (remove leading # to activate):",
+            "# LARP_RT_TL_REFIT=0",
+            "# LARP_PIPELINE_PRECOMPILE=0",
+            "# LARP_DEDICATED_GPU=0        # Skip automatic High-Performance GPU pin",
+            "# LARP_LAUNCHER_MINIMIZE=0    # Keep launcher visible while game runs",
+            "# LARP_FAST_PLAY=0            # Disable Fast Mode even if selected",
+            "# LARP_CARD_TIMES=0           # Disable GPU pass timing in Diagnostics mode"
+        ) -join "`r`n"
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($es, $tpl + "`r`n", $utf8NoBom)
+    }
+    Start-Process notepad.exe -ArgumentList "`"$es`""
+})
 $btnAdvOpenIni.Add_Click({
     $iniDir = Join-Path $rootDir "data\7952987A"
     $iniFile = Join-Path $iniDir "settings.ini"
@@ -11967,7 +12274,11 @@ $btnPrecompile.Add_Click({
         [System.Windows.Forms.MessageBox]::Show($form, "Select your v1.0.2.1 game files folder in Step 2 first.", "Game Folder Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         return
     }
-    $ans = [System.Windows.Forms.MessageBox]::Show($form, "Precompile shaders offline using larp precompile --used-only --progress?`r`n`r`nYes = Fast warm (drawn graphics + all compute pipelines, recommended)`r`nNo  = Full warm (all recorded pipelines)`r`nCancel = Abort", "Offline Shader Precompilation", [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Question)
+    $preMsg = "Precompile shaders offline using larp precompile --used-only --progress?`r`n`r`nYes = Fast warm (drawn graphics + all compute pipelines, recommended)`r`nNo  = Full warm (all recorded pipelines)`r`nCancel = Abort"
+    if ((Get-EffectiveEngineSwitchValue -Key "LARP_PIPELINE_PRECOMPILE") -eq "0") {
+        $preMsg += "`r`n`r`nNote: LARP_PIPELINE_PRECOMPILE=0 is active (via process env or bin\engine-switches.txt) and will be passed to the precompiler."
+    }
+    $ans = [System.Windows.Forms.MessageBox]::Show($form, $preMsg, "Offline Shader Precompilation", [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Question)
     if ($ans -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
     [void](Invoke-PrecompileShaders -SelectedGameDir $gNow.Path -AllPipelines:($ans -eq [System.Windows.Forms.DialogResult]::No) -OwnerForm $form)
 })
@@ -12504,4 +12815,5 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
 }
 
 [void]$form.ShowDialog()
+if ($script:advToolTip) { try { $script:advToolTip.Dispose() } catch {} }
 $form.Dispose()

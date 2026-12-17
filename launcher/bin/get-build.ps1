@@ -994,6 +994,7 @@ try {
                     "launcher-prefs.json",
                     "user.env",
                     "user.ps1",
+                    "bin\engine-switches.txt",
                     "bin\launcher-config.json",
                     "bin\installed-builds.json"
                 )
