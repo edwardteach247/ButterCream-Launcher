@@ -2771,6 +2771,260 @@ function Get-ActiveCacheDir {
     return (Join-Path $rootDir "cache")
 }
 
+# 32-hop junction/symlink-aware shader & pack cache migration adapted from
+# larp-more-better af6892c (packaging/frontier-launcher/bin/tracks.ps1:31-155, 173-234).
+function Get-CachePathRoot([string]$PathValue) {
+    if ([string]::IsNullOrWhiteSpace($PathValue)) { return "" }
+    if ($PathValue -match '^(\\\\\?\\Volume\{[^}]+\})(?:\\|$)') { return ($Matches[1] + '\') }
+    if ($PathValue -match '^([A-Za-z]:)(?:$|\\|/)') { return ($Matches[1].ToUpperInvariant() + '\') }
+    try { return [System.IO.Path]::GetPathRoot($PathValue) } catch { return "" }
+}
+
+function Resolve-RealPath([string]$PathValue) {
+    if ([string]::IsNullOrWhiteSpace($PathValue)) { return "" }
+    $full = $PathValue.TrimEnd('\', '/')
+    if ($full -notmatch '^\\\\\?\\Volume\{') {
+        try { $full = [System.IO.Path]::GetFullPath($PathValue).TrimEnd('\', '/') } catch { $full = $PathValue.TrimEnd('\', '/') }
+    }
+    for ($hop = 0; $hop -lt 32; $hop++) {
+        if ($full -match '^\\\\\?\\Volume\{') { return $full }
+        $pathRoot = Get-CachePathRoot $full
+        if (-not $pathRoot) { return $full }
+        $relTail = if ($full.Length -gt $pathRoot.Length) { $full.Substring($pathRoot.Length) } else { "" }
+        $parts = @($relTail.Split([char[]]@('\', '/'), [System.StringSplitOptions]::RemoveEmptyEntries))
+        $at = $pathRoot
+        $linked = $null
+        for ($k = 0; $k -lt $parts.Count; $k++) {
+            $at = Join-Path $at $parts[$k]
+            $item = Get-Item -LiteralPath $at -Force -ErrorAction SilentlyContinue
+            if (-not $item) { break }
+            $target = @($item.Target | Where-Object { $_ })
+            if (-not $item.LinkType -or -not $target.Count) { continue }
+            $next = [string]$target[0]
+            if ($next.StartsWith('\\?\UNC\', [System.StringComparison]::OrdinalIgnoreCase)) {
+                $next = '\\' + $next.Substring(8)
+            } elseif ($next -match '^\\\\\?\\[A-Za-z]:') {
+                $next = $next.Substring(4)
+            } elseif ($next -match '^Volume\{') {
+                $next = '\\?\' + $next
+            }
+            if ($next -match '^[A-Za-z]:$') { $next = $next + '\' }
+            if ($next -notmatch '^\\\\\?\\Volume\{' -and -not [System.IO.Path]::IsPathRooted($next)) {
+                $next = Join-Path (Split-Path -Parent $at) $next
+            }
+            foreach ($rest in @($parts | Select-Object -Skip ($k + 1))) {
+                $next = Join-Path $next $rest
+            }
+            $linked = $next
+            break
+        }
+        if (-not $linked) { return $full }
+        if ($linked -match '^\\\\\?\\Volume\{') { return $linked.TrimEnd('\', '/') }
+        try { $full = [System.IO.Path]::GetFullPath($linked).TrimEnd('\', '/') } catch { return $linked.TrimEnd('\', '/') }
+    }
+    return $full
+}
+
+function Move-CacheItem([string]$From, [string]$To) {
+    if (Test-Path -LiteralPath $From -PathType Container) {
+        [System.IO.Directory]::Move($From, $To)
+    } else {
+        [System.IO.File]::Move($From, $To)
+    }
+}
+
+function Copy-CacheItemToStaging([string]$Item, [string]$Parent, [hashtable]$Stagings) {
+    if (-not $Stagings.ContainsKey($Parent)) {
+        $Stagings[$Parent] = Join-Path $Parent ('.staging-{0}-{1}' -f $PID, [guid]::NewGuid().ToString('N'))
+        [void][System.IO.Directory]::CreateDirectory($Stagings[$Parent])
+    }
+    $staged = Join-Path $Stagings[$Parent] ([guid]::NewGuid().ToString('N'))
+    Copy-Item -LiteralPath $Item -Destination $staged -Recurse -Force -ErrorAction Stop
+    return $staged
+}
+
+function Publish-CacheItem($Item, [bool]$SameDrive, [hashtable]$Stagings, [string]$Staged = "") {
+    if (-not $Staged -and $SameDrive) {
+        try {
+            Move-CacheItem $Item.From $Item.To
+            return $true
+        } catch {
+            if (Test-Path -LiteralPath $Item.To) { throw }
+        }
+    }
+    if (-not $Staged) { $Staged = Copy-CacheItemToStaging $Item.From (Split-Path -Parent $Item.To) $Stagings }
+    Move-CacheItem $Staged $Item.To
+    return $false
+}
+
+function Test-CompleteCacheGenerationDir([string]$Dir) {
+    (-not (Test-Path -LiteralPath (Join-Path $Dir '.compact.incomplete'))) -and
+        [bool]@(Get-ChildItem -LiteralPath $Dir -Filter '*.data' -File -Force -ErrorAction SilentlyContinue).Count
+}
+
+function Test-CacheDirHasPack([string]$Dir) {
+    (Test-Path -LiteralPath $Dir -PathType Container) -and
+        [bool]@(Get-ChildItem -LiteralPath $Dir -Force -ErrorAction SilentlyContinue | Where-Object {
+            $_.Name -notlike '.removing-*' -and ($_.Name -match '\.(data|index)$' -or ($_.Name -match '-generation-' -and (Test-CompleteCacheGenerationDir $_.FullName)))
+        }).Count
+}
+
+function Get-CachePackScopes([string]$Dir, [bool]$WithLocks = $false) {
+    $stems = [ordered]@{}
+    foreach ($i in @(Get-ChildItem -LiteralPath $Dir -Force -ErrorAction SilentlyContinue)) {
+        if ($i.Name -like '.*') { continue }
+        if ($i.Name -match '\.(data|index)$|\.shard-|-generation-' -or ($WithLocks -and $i.Name -match '\.lock$')) {
+            $stems[($i.Name -replace '(\.data|\.index|\.lock|\.shard-.*|-generation-.*)$', '')] = $true
+        } elseif ($i.PSIsContainer -and -not $i.LinkType) {
+            Get-CachePackScopes $i.FullName $WithLocks
+        }
+    }
+    foreach ($stem in $stems.Keys) { [PSCustomObject]@{ Dir = $Dir; Stem = $stem } }
+}
+
+function Get-MissingCacheItems([string]$From, [string]$To) {
+    $packed = Test-CacheDirHasPack $To
+    foreach ($i in @(Get-ChildItem -LiteralPath $From -Force -ErrorAction SilentlyContinue)) {
+        if ($i.Name -like '.staging-*' -or $i.Name -like '.removing-*' -or $i.Name -match '\.lock$') { continue }
+        $loose = $i.Name -like '.*'
+        $generation = (-not $loose) -and ($i.Name -match '-generation-')
+        if ($generation -and -not (Test-CompleteCacheGenerationDir $i.FullName)) { continue }
+        $pack = (-not $loose) -and ($i.Name -match '\.(data|index)$|\.shard-|-generation-')
+        if ($packed -and $pack) { continue }
+        $dest = Join-Path $To $i.Name
+        $exists = Test-Path -LiteralPath $dest
+        $replace = $generation -and (Test-Path -LiteralPath $dest -PathType Container) -and -not (Test-CompleteCacheGenerationDir $dest)
+        $tree = $i.PSIsContainer -and (-not $i.LinkType) -and (-not $generation) -and (-not $loose)
+        if ($tree -and ((Test-Path -LiteralPath $dest -PathType Container) -or ((-not $exists) -and [bool]@(Get-CachePackScopes $i.FullName $true).Count))) {
+            Get-MissingCacheItems $i.FullName $dest
+        } elseif ((-not $exists) -or $replace) {
+            $rank = if ($i.Name -match '\.index$') { 3 } elseif ($i.Name -match '\.data$') { 2 } elseif ($generation) { 1 } else { 0 }
+            $stem = $i.Name -replace '(\.data|\.index|\.shard-.*|-generation-.*)$', ''
+            [PSCustomObject]@{ From = $i.FullName; To = $dest; Pack = $pack; Rank = $rank; Stem = $stem; Replace = $replace }
+        }
+    }
+}
+
+function Move-LegacyCache([string]$From, [string]$To, $SameDrive = $null, [hashtable]$Outcome = @{}) {
+    if ([string]::IsNullOrWhiteSpace($From) -or [string]::IsNullOrWhiteSpace($To)) { return }
+    if (-not (Test-Path -LiteralPath $From -PathType Container)) { return }
+    $fromFull = [System.IO.Path]::GetFullPath($From).TrimEnd('\', '/')
+    $toFull = [System.IO.Path]::GetFullPath($To).TrimEnd('\', '/')
+    $fromReal = Resolve-RealPath $fromFull
+    $toReal = Resolve-RealPath $toFull
+    if ($fromReal -ieq $toReal) {
+        $Outcome.SameTarget = $true
+        return
+    }
+    if ($toReal.StartsWith($fromReal + '\', [System.StringComparison]::OrdinalIgnoreCase) -or
+        $fromReal.StartsWith($toReal + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+        $Outcome.Refused = $true
+        return "shader cache: cannot migrate between nested folders ($fromFull <-> $toFull)"
+    }
+    $copiedMark = Join-Path $fromFull '.larp-copied'
+    if ((Test-Path -LiteralPath $copiedMark -PathType Leaf) -and (([System.IO.File]::ReadAllText($copiedMark)).Trim() -ieq $toReal)) { return }
+    $scopes = @(Get-CachePackScopes $fromFull)
+    if (-not $scopes.Count -and -not @(Get-MissingCacheItems $fromFull $toFull | Where-Object { $_.From -ine $copiedMark }).Count) { return }
+    if ($null -eq $SameDrive) {
+        $SameDrive = ((Get-CachePathRoot $fromReal) -ieq (Get-CachePathRoot $toReal))
+    }
+    $lock = $null
+    $packLocks = @()
+    $stagings = @{}
+    $published = New-Object System.Collections.Generic.List[object]
+    $copied = $false
+    try {
+        [void][System.IO.Directory]::CreateDirectory($toFull)
+        try {
+            $lock = New-Object System.IO.FileStream((Join-Path $toFull '.larp-migrate.lock'), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 1, [System.IO.FileOptions]::DeleteOnClose)
+        } catch {
+            $Outcome.Refused = $true
+            return "shader cache: another launcher is moving a cache into $toFull, so $fromFull was left untouched"
+        }
+        foreach ($side in @('source', 'destination')) {
+            $busy = @()
+            foreach ($s in $scopes) {
+                $dir = if ($side -eq 'source') { $s.Dir } else { $toFull + $s.Dir.Substring($fromFull.Length) }
+                try {
+                    [void][System.IO.Directory]::CreateDirectory($dir)
+                    $packLocks += New-Object System.IO.FileStream((Join-Path $dir "$($s.Stem).lock"), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+                } catch {
+                    $busy += $dir
+                }
+            }
+            if ($busy.Count) {
+                $Outcome.Refused = $true
+                return "shader cache: a running game holds the pack in $(@($busy | Select-Object -Unique) -join ', '), so $fromFull was left untouched"
+            }
+        }
+        $missing = @(Get-MissingCacheItems $fromFull $toFull | Where-Object { $_.From -ine $copiedMark })
+        $held = @($scopes | ForEach-Object { Join-Path $_.Dir $_.Stem })
+        $unheld = @(Get-CachePackScopes $fromFull | Where-Object { (Join-Path $_.Dir $_.Stem) -notin $held })
+        if ($unheld.Count) {
+            $Outcome.Refused = $true
+            return "shader cache: a game started a pack in $(@($unheld | ForEach-Object { $_.Dir } | Select-Object -Unique) -join ', ') during migration, so $fromFull was left untouched"
+        }
+        try {
+            foreach ($m in @($missing | Where-Object { -not $_.Pack })) {
+                [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $m.To))
+                $moved = Publish-CacheItem $m ([bool]$SameDrive) $stagings
+                $published.Add([PSCustomObject]@{ From = $m.From; To = $m.To; Moved = $moved })
+                if (-not $moved) { $copied = $true }
+            }
+            foreach ($scope in @($missing | Where-Object { $_.Pack } | Group-Object { Join-Path (Split-Path -Parent $_.To) $_.Stem })) {
+                $parent = Split-Path -Parent $scope.Name
+                if (Test-CacheDirHasPack $parent) { continue }
+                $items = @(0..3 | ForEach-Object { $rank = $_; $scope.Group | Where-Object { $_.Rank -eq $rank } })
+                $staged = @(foreach ($m in $items) { if ($SameDrive) { "" } else { Copy-CacheItemToStaging $m.From $parent $stagings } })
+                $before = $published.Count
+                for ($k = 0; $k -lt $items.Count; $k++) {
+                    $m = $items[$k]
+                    if (-not $m.Rank -and (Test-CacheDirHasPack $parent)) {
+                        if ($published.Count -gt $before) { throw "a pack appeared in $parent while its legacy shards were published" }
+                        break
+                    }
+                    if ($m.Replace -and (Test-Path -LiteralPath $m.To -PathType Container) -and -not (Test-CompleteCacheGenerationDir $m.To)) {
+                        $removing = Join-Path $parent ('.removing-{0}-{1}' -f $PID, [guid]::NewGuid().ToString('N'))
+                        Move-CacheItem $m.To $removing
+                        Remove-Item -LiteralPath $removing -Recurse -Force -ErrorAction SilentlyContinue
+                    }
+                    $moved = Publish-CacheItem $m ([bool]$SameDrive) $stagings $staged[$k]
+                    $published.Add([PSCustomObject]@{ From = $m.From; To = $m.To; Moved = $moved })
+                    if (-not $moved) { $copied = $true }
+                }
+            }
+        } catch {
+            for ($ri = $published.Count - 1; $ri -ge 0; $ri--) {
+                $pItem = $published[$ri]
+                try {
+                    if (-not $pItem.Moved) { Remove-Item -LiteralPath $pItem.To -Recurse -Force -ErrorAction Stop }
+                    elseif (Test-Path -LiteralPath $pItem.To -PathType Container) { [System.IO.Directory]::Move($pItem.To, $pItem.From) }
+                    else { [System.IO.File]::Move($pItem.To, $pItem.From) }
+                } catch {}
+            }
+            throw
+        }
+        if ($published.Count -eq 0) { return }
+        if (-not $copied) {
+            $Outcome.Moved = $true
+            return "shader cache: moved $(Split-Path -Leaf $fromFull) into $toFull"
+        }
+        try {
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText($copiedMark, $toReal, $utf8NoBom)
+        } catch {}
+        $Outcome.Copied = $true
+        return "shader cache: copied $(Split-Path -Leaf $fromFull) into $toFull (cross-drive; source folder kept until deleted)"
+    } catch {
+        $Outcome.Failed = $true
+        return "shader cache: not moved from $fromFull ($($_.Exception.Message)); shaders will rebuild in $toFull"
+    } finally {
+        foreach ($staging in $stagings.Values) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
+        foreach ($packLock in $packLocks) { try { $packLock.Dispose() } catch {} }
+        if ($lock) { try { $lock.Dispose() } catch {} }
+    }
+}
+
 function Get-InstalledNormalBuildKey {
     $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
     if (-not $toolExe) { return "" }
@@ -11120,12 +11374,17 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
         $hasInst = (-not [string]::IsNullOrWhiteSpace($instRoot) -and (Test-Path -LiteralPath $instRoot -PathType Container))
 
         if ($hasInst) {
-            $cBytes = Get-DirectorySizeBytes (Join-Path $instRoot "cache")
-            $sameDrive = ([System.IO.Path]::GetPathRoot($instRoot).Equals([System.IO.Path]::GetPathRoot($rootDir), [System.StringComparison]::OrdinalIgnoreCase))
-            $chkCache.Enabled = ($cBytes -gt 0)
-            $chkCache.Checked = ($cBytes -gt 0)
+            $srcCachePath = Join-Path $instRoot "cache"
+            $dstCachePath = Get-ActiveCacheDir
+            $cBytes = Get-DirectorySizeBytes $srcCachePath
+            $srcCacheReal = Resolve-RealPath $srcCachePath
+            $dstCacheReal = Resolve-RealPath $dstCachePath
+            $sameCacheTarget = ($srcCacheReal -and $dstCacheReal -and ($srcCacheReal -ieq $dstCacheReal))
+            $sameDrive = ((Get-CachePathRoot $srcCacheReal) -ieq (Get-CachePathRoot $dstCacheReal))
+            $chkCache.Enabled = ($cBytes -gt 0 -and -not $sameCacheTarget)
+            $chkCache.Checked = ($cBytes -gt 0 -and -not $sameCacheTarget)
             $cMode = if ($sameDrive) { "instant same-drive move" } else { "cross-drive copy" }
-            $chkCache.Text = "Shader cache (cache\)  -  " + $(if ($cBytes -gt 0) { (Format-ByteSize $cBytes) + " ($cMode)" } else { "empty" })
+            $chkCache.Text = "Shader cache (cache\)  -  " + $(if ($sameCacheTarget) { "already points to active cache folder" } elseif ($cBytes -gt 0) { (Format-ByteSize $cBytes) + " ($cMode)" } else { "empty" })
 
             $srcCtrl = Join-Path $instRoot "controls.ini"
             $hasCtrl = (Test-Path -LiteralPath $srcCtrl -PathType Leaf)
@@ -11298,18 +11557,15 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
             if ($src -and (Test-Path -LiteralPath $src -PathType Container)) {
                 if ($chkCache.Checked) {
                     $srcCache = Join-Path $src "cache"
-                    $dstCache = Join-Path $rootDir "cache"
-                    $sameDrive = ([System.IO.Path]::GetPathRoot($src).Equals([System.IO.Path]::GetPathRoot($rootDir), [System.StringComparison]::OrdinalIgnoreCase))
-                    Backup-CarryOverTarget $dstCache
-                    if ($sameDrive) {
-                        [System.IO.Directory]::Move($srcCache, $dstCache)
-                        $done.Add("cache\ (moved instantly)")
+                    $dstCache = Get-ActiveCacheDir
+                    $cacheOutcome = @{}
+                    $migMsgs = @(Move-LegacyCache -From $srcCache -To $dstCache -Outcome $cacheOutcome | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                    if ($migMsgs.Count -gt 0) {
+                        foreach ($mm in $migMsgs) { $done.Add($mm) }
+                    } elseif ($cacheOutcome.SameTarget) {
+                        $done.Add("cache\ (already points to active cache folder)")
                     } else {
-                        $tmpCache = Join-Path $rootDir "cache.carrying"
-                        if (Test-Path -LiteralPath $tmpCache) { Remove-Item -LiteralPath $tmpCache -Recurse -Force }
-                        Copy-Item -LiteralPath $srcCache -Destination $tmpCache -Recurse -Force
-                        [System.IO.Directory]::Move($tmpCache, $dstCache)
-                        $done.Add("cache\ (copied atomically)")
+                        $done.Add("cache\ (already up to date)")
                     }
                 }
                 if ($chkControls.Checked) {
@@ -15298,15 +15554,38 @@ $btnAdvHdr.Add_Click({
     }
 })
 $btnAdvCachePick.Add_Click({
+    $offerCacheMigration = {
+        param([string]$FromDir, [string]$ToDir)
+        if (-not (Test-Path -LiteralPath $FromDir -PathType Container)) { return }
+        $fReal = Resolve-RealPath $FromDir
+        $tReal = Resolve-RealPath $ToDir
+        if ($fReal -ieq $tReal) { return }
+        $hasEntries = @(Get-ChildItem -LiteralPath $FromDir -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '.larp-copied' -and $_.Name -notmatch '\.lock$' } | Select-Object -First 1).Count -gt 0
+        if (-not $hasEntries) { return }
+        $mAns = [System.Windows.Forms.MessageBox]::Show($form, "Migrate existing shader & pipeline cache files from:`r`n$FromDir`r`nto:`r`n$ToDir`r`n`r`n(Uses junction-aware atomic move on the same drive, or staged copy across drives.)", "Migrate Shader Cache?", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        if ($mAns -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        if (Test-LarpProcessRunning) {
+            [System.Windows.Forms.MessageBox]::Show($form, "Close running larp.exe / larp-diag.exe before migrating the shader cache. The new cache folder preference has been saved.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        $migOut = @{}
+        $migMsgs = @(Move-LegacyCache -From $FromDir -To $ToDir -Outcome $migOut | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        if ($migMsgs.Count -gt 0) {
+            $mIcon = if ($migOut.Failed -or $migOut.Refused) { [System.Windows.Forms.MessageBoxIcon]::Warning } else { [System.Windows.Forms.MessageBoxIcon]::Information }
+            [System.Windows.Forms.MessageBox]::Show($form, ($migMsgs -join "`r`n"), "Shader Cache Migration", [System.Windows.Forms.MessageBoxButtons]::OK, $mIcon) | Out-Null
+        }
+    }
     $curCache = Get-ActiveCacheDir
     $isCustom = ($script:prefs.PSObject.Properties['cacheDir'] -and -not [string]::IsNullOrWhiteSpace($script:prefs.cacheDir))
     if ($isCustom) {
         $q = [System.Windows.Forms.MessageBox]::Show($form, "Current custom shader/pipeline cache folder:`r`n$curCache`r`n`r`nYes = Pick a different folder`r`nNo  = Reset back to default (.\cache\)`r`nCancel = Keep current", "Shader & Pipeline Cache Folder", [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Question)
         if ($q -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
         if ($q -eq [System.Windows.Forms.DialogResult]::No) {
+            $defaultCache = Join-Path $rootDir "cache"
             $script:prefs.cacheDir = ""
             Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
             $lblAdvCacheInfo.Text = "Cache: .\cache\ (default)"
+            & $offerCacheMigration $curCache $defaultCache
             return
         }
     }
@@ -15322,6 +15601,7 @@ $btnAdvCachePick.Add_Click({
             $script:prefs.cacheDir = $sel
             Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
             $lblAdvCacheInfo.Text = "Cache: $sel"
+            & $offerCacheMigration $curCache $sel
         }
     }
     $fbdCache.Dispose()
