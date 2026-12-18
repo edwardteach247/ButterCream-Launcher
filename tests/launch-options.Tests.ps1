@@ -435,6 +435,111 @@ try {
     Assert-Match $dllRaw '274a51d063f1e66dc4a529af80e52e5f9de382be3f045b84f0560d76b277f417' "get-dlls.ps1 pins SDL3 3.4.22 ZIP SHA-256"
     Assert-Match $dllRaw '"sdl3"' "get-dlls.ps1 accepts sdl3 pack"
 
+    Write-Host "=== 11. Portable VIper Mods Engine, Ed25519 & Compat Bridge ===" -ForegroundColor Cyan
+    $modsScriptPath = Join-Path $launcherBinDir "mods.ps1"
+    Assert-True (Test-Path -LiteralPath $modsScriptPath -PathType Leaf) "bin\mods.ps1 exists"
+    Assert-True (Test-Path -LiteralPath (Join-Path $launcherBinDir "viper-keys.json") -PathType Leaf) "bin\viper-keys.json exists"
+    . $modsScriptPath
+
+    # 11a. RFC 8032 Ed25519 Test Vector 1 (empty message) + 1-bit tamper rejection
+    $rfcPub = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+    $rfcSig = "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+    Assert-True ([BcModTools]::VerifySignedText([byte[]]@(), $rfcSig, [string[]]@($rfcPub))) "Ed25519 verifies RFC 8032 TV1"
+    Assert-True (-not [BcModTools]::VerifySignedText([byte[]]@(0x01), $rfcSig, [string[]]@($rfcPub))) "Ed25519 rejects altered payload"
+
+    # 11b. Portable state, orphan-mod mandatory detection, privacy default OFFLINE, and toggle
+    $modSandbox = Join-Path $tmpRoot "mod-sandbox"
+    $sbBin = Join-Path $modSandbox "bin"
+    New-Item -ItemType Directory -Path $sbBin -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $launcherBinDir "viper-keys.json") -Destination (Join-Path $sbBin "viper-keys.json") -Force
+    Ensure-ViperSafeDefaults $modSandbox
+    $vpSb = Get-ViperPaths $modSandbox
+    Assert-True (Test-Path -LiteralPath $vpSb.ViperToml -PathType Leaf) "Ensure-ViperSafeDefaults creates safe viper.toml"
+    Assert-Equal ((Get-Content -LiteralPath $vpSb.OverlayHotkeyFile -Raw).Trim()) "none" "overlay_hotkey.txt defaults to 'none' (keeps ButterCreme F10 free)"
+    # Drop a VIper mod before framework is installed -> OrphanViperMods MUST be true
+    [System.IO.File]::WriteAllBytes((Join-Path $vpSb.ViperModsDir "custom_mod.dll"), [byte[]]@(0x4D, 0x5A, 0x00, 0x00))
+    $stOrphan = Get-ViperFrameworkStatus -RootDir $modSandbox -BinDir $sbBin
+    Assert-True (-not $stOrphan.Installed) "VIper reports not installed before core DLLs exist"
+    Assert-True $stOrphan.OrphanViperMods "OrphanViperMods flags mandatory framework notice when mods exist while VIper is off"
+    Assert-True (-not $stOrphan.AllowTelemetry) "VIper privacy defaults to OFFLINE (AllowTelemetry=false)"
+
+    # Simulate installed v0.3.12 framework -> NeedsCompatEnv = true; v0.3.13 -> NeedsCompatEnv = false
+    [System.IO.File]::WriteAllBytes($vpSb.CoreDll, [byte[]]@(0x4D, 0x5A, 0x90, 0x00))
+    [System.IO.File]::WriteAllBytes($vpSb.CoreAsiDll, [byte[]]@(0x4D, 0x5A, 0x90, 0x00))
+    Save-ViperStateFile -RootDir $modSandbox -State ([PSCustomObject]@{ installed = $true; enabled = $false; version = "0.3.12"; tag = "v0.3.12"; abi = 2; allowTelemetry = $false; allowOverlayHost = $false; files = @{} })
+    $stEn = Set-ViperFrameworkEnabled -RootDir $modSandbox -BinDir $sbBin -Enabled $true
+    Assert-True $stEn.Enabled "Set-ViperFrameworkEnabled turns VIper ON"
+    Assert-True (Test-Path -LiteralPath $vpSb.StagedAsiDll -PathType Leaf) "viper_asi.dll staged into .\mods\ when enabled"
+    Assert-True $stEn.NeedsCompatEnv "VIper v0.3.12 activates ButterCreme compat env (TLS_DIRECT=0, LARGE_PAGES=0)"
+    Assert-True (-not $stEn.OrphanViperMods) "OrphanViperMods clears once VIper is enabled"
+
+    # Toggle VIper mod .dll <-> .dll.disabled
+    Set-ViperModEnabled -RootDir $modSandbox -FileName "custom_mod.dll" -Enabled $false
+    Assert-True (Test-Path -LiteralPath (Join-Path $vpSb.ViperModsDir "custom_mod.dll.disabled") -PathType Leaf) "VIper mod disables via .dll.disabled convention"
+    Set-ViperModEnabled -RootDir $modSandbox -FileName "custom_mod.dll" -Enabled $true
+    Assert-True (Test-Path -LiteralPath (Join-Path $vpSb.ViperModsDir "custom_mod.dll") -PathType Leaf) "VIper mod re-enables from .dll.disabled"
+
+    # Native mod toggle + load-order.txt reorder
+    [System.IO.File]::WriteAllBytes((Join-Path $vpSb.NativeModsDir "alpha.dll"), [byte[]]@(0x4D, 0x5A))
+    [System.IO.File]::WriteAllBytes((Join-Path $vpSb.NativeModsDir "beta.dll"), [byte[]]@(0x4D, 0x5A))
+    Move-NativeModOrder -RootDir $modSandbox -BinDir $sbBin -FileName "beta.dll" -Delta -1
+    $ordAfter = @(Read-NativeLoadOrder $modSandbox)
+    Assert-Equal $ordAfter[0] "beta.dll" "Move-NativeModOrder promotes beta.dll above alpha.dll in load-order.txt"
+    Set-NativeModEnabled -RootDir $modSandbox -FileName "alpha.dll" -Enabled $false
+    Assert-True (Test-Path -LiteralPath (Join-Path $vpSb.NativeDisabledDir "alpha.dll") -PathType Leaf) "Native mod disables into .\mods\disabled\"
+
+    # 11c. Zip-Slip protection rejects traversal entries
+    $evilZip = Join-Path $tmpRoot "evil-zipslip.zip"
+    $zOut = [System.IO.Compression.ZipFile]::Open($evilZip, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $ent = $zOut.CreateEntry("../escape.dll")
+        $swZ = New-Object System.IO.StreamWriter($ent.Open())
+        $swZ.Write("bad")
+        $swZ.Dispose()
+    } finally { $zOut.Dispose() }
+    $slipBlocked = $false
+    try { [void](Expand-BcSafeZip -ZipPath $evilZip -DestDir (Join-Path $tmpRoot "zip-out")) } catch { $slipBlocked = $true }
+    Assert-True $slipBlocked "Expand-BcSafeZip rejects Zip-Slip traversal entries"
+
+    # 11d. run-game.ps1 -NoLaunch VIper compat env bridge (isolated temp root copy)
+    $rgRoot = Join-Path $tmpRoot "rg-viper-test"
+    $rgBin = Join-Path $rgRoot "bin"
+    New-Item -ItemType Directory -Path $rgBin -Force | Out-Null
+    foreach ($rf in @("run-game.ps1", "mods.ps1", "viper-keys.json")) {
+        Copy-Item -LiteralPath (Join-Path $launcherBinDir $rf) -Destination (Join-Path $rgBin $rf) -Force
+    }
+    $rgGameDir = Join-Path $tmpRoot "rg-game"
+    New-Item -ItemType Directory -Path $rgGameDir -Force | Out-Null
+    [System.IO.File]::WriteAllBytes((Join-Path $rgGameDir "game_scarlett_master.exe"), [byte[]]@(0x4D, 0x5A))
+    $vpRg = Get-ViperPaths $rgRoot
+    Ensure-ViperSafeDefaults $rgRoot
+    [System.IO.File]::WriteAllBytes($vpRg.CoreDll, [byte[]]@(0x4D, 0x5A))
+    [System.IO.File]::WriteAllBytes($vpRg.CoreAsiDll, [byte[]]@(0x4D, 0x5A))
+    Save-ViperStateFile -RootDir $rgRoot -State ([PSCustomObject]@{ installed = $true; enabled = $true; version = "0.3.12"; tag = "v0.3.12"; abi = 2; allowTelemetry = $false; allowOverlayHost = $false; files = @{} })
+    $rgOutOn = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $rgBin "run-game.ps1") -Preset seriesx -GameDir $rgGameDir -NoLaunch 2>&1) -join "`n"
+    Assert-Match $rgOutOn 'LARP_TLS_DIRECT=0' "run-game.ps1 sets LARP_TLS_DIRECT=0 for VIper v0.3.12"
+    Assert-Match $rgOutOn 'LARP_LARGE_PAGES=0' "run-game.ps1 sets LARP_LARGE_PAGES=0 for VIper v0.3.12"
+    Assert-Match $rgOutOn 'VIPER_OFFLINE=1' "run-game.ps1 sets VIPER_OFFLINE=1 when privacy is ON"
+    Assert-Match $rgOutOn 'VIPER_FROM_LAUNCHER=1' "run-game.ps1 sets VIPER_FROM_LAUNCHER=1"
+
+    $rgOutOff = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $rgBin "run-game.ps1") -Preset seriesx -GameDir $rgGameDir -DisableMods -NoLaunch 2>&1) -join "`n"
+    Assert-Match $rgOutOff 'LARP_NO_MODS=1' "run-game.ps1 -DisableMods sets LARP_NO_MODS=1"
+    Assert-Match $rgOutOff 'VIPER_OFF=1' "run-game.ps1 -DisableMods sets VIPER_OFF=1"
+    Assert-True ($rgOutOff -notmatch 'LARP_TLS_DIRECT=0') "run-game.ps1 -DisableMods does not set LARP_TLS_DIRECT=0"
+
+    # Upgrade simulated version to 0.3.13 + telemetry opt-in -> native compat unlocked, VIPER_OFFLINE unset
+    Save-ViperStateFile -RootDir $rgRoot -State ([PSCustomObject]@{ installed = $true; enabled = $true; version = "0.3.13"; tag = "v0.3.13"; abi = 2; allowTelemetry = $true; allowOverlayHost = $false; files = @{} })
+    $rgOutNew = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $rgBin "run-game.ps1") -Preset seriesx -GameDir $rgGameDir -NoLaunch 2>&1) -join "`n"
+    Assert-True ($rgOutNew -notmatch 'LARP_TLS_DIRECT=0') "VIper v0.3.13+ lifts LARP_TLS_DIRECT=0 fallback"
+    Assert-True ($rgOutNew -notmatch 'LARP_LARGE_PAGES=0') "VIper v0.3.13+ lifts LARP_LARGE_PAGES=0 fallback"
+    Assert-Match $rgOutNew 'VIPER_ALLOW_PRIVATE_IMAGE=1' "VIper v0.3.13+ sets VIPER_ALLOW_PRIVATE_IMAGE=1"
+    Assert-True ($rgOutNew -notmatch 'VIPER_OFFLINE=1') "AllowTelemetry=true omits VIPER_OFFLINE=1"
+
+    # 11e. apply-launcher-update.ps1 preserves bin\mods.ps1 and bin\viper-keys.json in allowlist
+    $updRaw = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "apply-launcher-update.ps1"))
+    Assert-Match $updRaw 'bin\\mods\.ps1' "apply-launcher-update.ps1 includes bin\mods.ps1"
+    Assert-Match $updRaw 'bin\\viper-keys\.json' "apply-launcher-update.ps1 includes bin\viper-keys.json"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

@@ -50,6 +50,10 @@ $ErrorActionPreference = "Continue"
 
 $binDir = $PSScriptRoot
 $rootDir = Split-Path -Parent $binDir
+$modsHelperScript = Join-Path $binDir "mods.ps1"
+if (Test-Path -LiteralPath $modsHelperScript -PathType Leaf) {
+    try { . $modsHelperScript } catch {}
+}
 $isDiag = ($Channel -eq "diag")
 $exeName = if ($isDiag) { "larp-diag.exe" } else { "larp.exe" }
 $larpExe = Join-Path $binDir $exeName
@@ -541,9 +545,22 @@ foreach ($varName in @(
     "LARP_SDL_PATH",
     "LARP_STREAMLINE_DIR",
     "LARP_NO_MODS",
+    "LARP_MODS_DIR",
     "LARP_PRECOMPILE_PROGRESS",
     "LARP_BENCH",
     "LARP_ZROX",
+    "LARP_ZROX_DLL",
+    "LARP_ZROX_CONFIG",
+    "LARP_TRAINER",
+    "LARP_HOST_NAME",
+    "VIPER_HOME",
+    "VIPER_CORE",
+    "VIPER_MODS_DIR",
+    "VIPER_OFF",
+    "VIPER_OFFLINE",
+    "VIPER_FROM_LAUNCHER",
+    "VIPER_HOLD",
+    "VIPER_ALLOW_PRIVATE_IMAGE",
     "LARP_LOG",
     "LARP_CARD_TIMES",
     "LARP_HITCH_MS",
@@ -585,6 +602,7 @@ $env:LARP_GAME_DIR = $cleanGameDir
 $env:LARP_DATA_DIR = $dataDir
 $env:LARP_CACHE_DIR = $cacheDir
 $env:LARP_SHADER_REPLACE = Join-Path $binDir "shader-replace"
+$env:LARP_MODS_DIR = $modsDir
 
 # Two-way Launcher <-> F10 sync (`f10-sync.json`, 14-minixs / 16-darlinglucia):
 # Delete any stale sync file before launch so only edits from this session are imported on exit.
@@ -848,9 +866,53 @@ if ($Preset -ne "ingame") {
         }
     }
 }
+$viperSessionActive = $false
+$viperTrainerHint = $false
+$viperStatusAtLaunch = $null
+if (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue) {
+    try { $viperStatusAtLaunch = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir } catch {}
+}
 if ($DisableMods) {
     $env:LARP_NO_MODS = "1"
-    $tuningNotes.Add("Mods=DISABLED (LARP_NO_MODS=1)")
+    $env:VIPER_OFF = "1"
+    $tuningNotes.Add("Mods=DISABLED (LARP_NO_MODS=1, VIPER_OFF=1)")
+} elseif ($viperStatusAtLaunch -and $viperStatusAtLaunch.Installed -and $viperStatusAtLaunch.Enabled) {
+    $viperSessionActive = $true
+    $env:VIPER_HOME = $viperStatusAtLaunch.ViperHome
+    $env:VIPER_FROM_LAUNCHER = "1"
+    if (-not $viperStatusAtLaunch.AllowTelemetry) {
+        $env:VIPER_OFFLINE = "1"
+    }
+    if ($viperStatusAtLaunch.NeedsCompatEnv) {
+        if (-not $explicitProcessEnv.Contains("LARP_TLS_DIRECT")) { $env:LARP_TLS_DIRECT = "0" }
+        if (-not $explicitProcessEnv.Contains("LARP_LARGE_PAGES")) { $env:LARP_LARGE_PAGES = "0" }
+        $vVerTxt = if ($viperStatusAtLaunch.Version) { "v$($viperStatusAtLaunch.Version)" } else { "installed" }
+        $tuningNotes.Add("VIper=$vVerTxt (compat: TLS_DIRECT=0, LARGE_PAGES=0)")
+    } else {
+        $env:VIPER_ALLOW_PRIVATE_IMAGE = "1"
+        $tuningNotes.Add("VIper=v$($viperStatusAtLaunch.Version)")
+    }
+    if (-not $NoLaunch) {
+        try {
+            Ensure-ViperSafeDefaults $rootDir
+            $vpRun = Get-ViperPaths $rootDir
+            if ((Test-Path -LiteralPath $vpRun.CoreAsiDll -PathType Leaf) -and -not (Test-Path -LiteralPath $vpRun.StagedAsiDll -PathType Leaf)) {
+                Copy-Item -LiteralPath $vpRun.CoreAsiDll -Destination $vpRun.StagedAsiDll -Force
+            }
+            if ($viperStatusAtLaunch.AllowOverlayHost -and $viperStatusAtLaunch.HasManagerExe) {
+                Write-BcModFileAtomic -Path $vpRun.ManagerPtrFile -Content ($vpRun.ManagerExe + "`r`n")
+            } elseif (Test-Path -LiteralPath $vpRun.ManagerPtrFile -PathType Leaf) {
+                Remove-Item -LiteralPath $vpRun.ManagerPtrFile -Force -ErrorAction SilentlyContinue
+            }
+            $trPath = Join-Path $vpRun.ViperModsDir "viper_trainer.dll"
+            if (Test-Path -LiteralPath $trPath -PathType Leaf) { $viperTrainerHint = $true }
+        } catch {}
+    }
+} else {
+    $env:VIPER_OFF = "1"
+    if ($viperStatusAtLaunch -and $viperStatusAtLaunch.OrphanViperMods) {
+        $startupWarnings.Add("$($viperStatusAtLaunch.EnabledViperModCount) VIper mod(s) are in viper\mods\ while VIper Framework is OFF - enable VIper in Tab 4 (Mods) to load them.")
+    }
 }
 # Apply preset settings.ini updates (unlocked F10 upscaler_mode + PS5 Pro / UMA / W8E-1 keys)
 $settingsIniPath = Join-Path $dataDir "7952987A\settings.ini"
@@ -1188,7 +1250,9 @@ if ($isDiag) {
     Write-Both "  Diag   : LARP_CARD_TIMES=$dCard | LARP_HITCH_MS=$dHitch | LARP_MEM_MAP=$dMem | LARP_PERF_OVERLAY=$dOv" Yellow
     Write-Both "  Note   : DIAGNOSTIC BUILD (~35-45% CPU overhead vs Normal). For debugging/profiling only." Yellow
 }
-Write-Both "  Keys   : F9 = Perf Overlay | F10 = Settings Menu | F7 = First Person" Yellow
+$keysBanner = "  Keys   : F9 = Perf Overlay | F10 = Settings Menu | F7 = First Person"
+if ($viperTrainerHint) { $keysBanner += " | F4 / M = VIper Trainer" }
+Write-Both $keysBanner Yellow
 if ($effFastPlay) {
     Write-Both "  Note   : Fast Mode active - boots faster, but expect stutters as shaders compile in-game." Yellow
 } else {
@@ -1231,6 +1295,7 @@ try {
     }
 } catch {}
 
+$sessionStartUtc = [DateTime]::UtcNow
 $exitCode = 0
 try {
     $runArgs = @("run", $gameExe, "--execute")
@@ -1243,11 +1308,13 @@ try {
 
     if ($NoLaunch) {
         $larpVars = Get-ChildItem Env:LARP_* -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }
+        $viperVars = Get-ChildItem Env:VIPER_* -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }
         $iniPairs = New-Object System.Collections.Generic.List[string]
         foreach ($k in ($presetPictureIni.Keys | Sort-Object)) { $iniPairs.Add("picture.$k=$($presetPictureIni[$k])") }
         foreach ($k in ($presetUntestedIni.Keys | Sort-Object)) { $iniPairs.Add("untested.$k=$($presetUntestedIni[$k])") }
         Write-Both ("DRYRUN_ARGS=" + ($runArgs -join " ")) White
         Write-Both ("DRYRUN_ENV=" + ($larpVars -join ";")) Gray
+        Write-Both ("DRYRUN_VIPER_ENV=" + ($viperVars -join ";")) Gray
         Write-Both ("DRYRUN_SETTINGS_INI=" + ($iniPairs -join ";")) Gray
         $exitCode = 0
     } else {
@@ -1368,7 +1435,8 @@ function Get-PrimaryUnhandledException([string[]]$Lines, [Nullable[int]]$Fallbac
 }
 
 function Get-LoadedModsFromLines([string[]]$Lines) {
-    # Extract mods announced as `Mod <name> loaded (<path>).` (`26-mandy aef848ae9` / `34ae4c2fa`).
+    # Extract mods announced as `Mod <name> loaded (<path>).` (`26-mandy aef848ae9` / `34ae4c2fa`),
+    # plus MFG Unlocker, opt-in Z-ROX trainer, and non-system winmm.dll proxies.
     $mods = New-Object System.Collections.Generic.List[string]
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     if (-not $Lines) { return @() }
@@ -1376,9 +1444,15 @@ function Get-LoadedModsFromLines([string[]]$Lines) {
         if ([string]::IsNullOrWhiteSpace($ln)) { continue }
         if ($ln -match '(?i)(?:^|\s)Mod\s+(.+?)\s+loaded\s+\(') {
             $name = $Matches[1].Trim()
-            if ($name -and $mods.Count -lt 20 -and $seen.Add($name)) {
+            if ($name -and $mods.Count -lt 25 -and $seen.Add($name)) {
                 $mods.Add($name)
             }
+        } elseif ($ln -match '(?i)MFG Unlocker loaded\s+\(') {
+            if ($mods.Count -lt 25 -and $seen.Add("MFGUnlocker")) { $mods.Add("MFGUnlocker") }
+        } elseif ($ln -match '(?i)OPT-IN TRAINER LOADED\s+\(KLVS and Z-ROX\)') {
+            if ($mods.Count -lt 25 -and $seen.Add("zrox_trainer")) { $mods.Add("zrox_trainer") }
+        } elseif ($ln -match '(?i)winmm\.dll:.*proxy beside larp') {
+            if ($mods.Count -lt 25 -and $seen.Add("winmm.dll (proxy)")) { $mods.Add("winmm.dll (proxy)") }
         }
     }
     return $mods.ToArray()
@@ -1442,7 +1516,35 @@ function Get-CrashDiagnosis(
 
     $combinedLines = @($tailLines) + @($recentCrashLines)
     $combined = ($combinedLines -join "`n")
-    $loadedMods = @(Get-LoadedModsFromLines (@($headLines) + @($tailLines)))
+    $loadedModList = New-Object System.Collections.Generic.List[string]
+    $loadedModSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($lm in @(Get-LoadedModsFromLines (@($headLines) + @($tailLines)))) {
+        if ($loadedModSeen.Add($lm)) { $loadedModList.Add($lm) }
+    }
+    $viperDiagVer = ""
+    $viperDiagVise = ""
+    $viperDiagMods = @()
+    $viperDiagRefused = @()
+    if ($null -eq $RawLogLines -and (Get-Command Read-ViperSessionStatus -ErrorAction SilentlyContinue)) {
+        try {
+            $vst = Read-ViperSessionStatus -RootDir $rootDir -AfterUtc $sessionStartUtc
+            if ($vst -and $vst.Found) {
+                $viperDiagVer = $vst.CoreVersion
+                $viperDiagVise = $vst.ViseState
+                $viperDiagMods = @($vst.ModsLoaded)
+                $viperDiagRefused = @($vst.ModsRefused)
+                foreach ($vm in $viperDiagMods) {
+                    $tag = "VIper:$vm"
+                    if ($loadedModSeen.Add($tag)) { $loadedModList.Add($tag) }
+                }
+                if ($viperDiagVise -and $viperDiagVise -notin @("", "disabled")) {
+                    $vTag = "VIper:VISE($viperDiagVise)"
+                    if ($loadedModSeen.Add($vTag)) { $loadedModList.Add($vTag) }
+                }
+            }
+        } catch {}
+    }
+    $loadedMods = $loadedModList.ToArray()
     # On DXGI device-removal/hang/reset exit codes (0x887A0005..7), scrape exceptions from the current session log only
     # so a prior session's unhandled exception in crashes.log is not attached to the GPU hang report.
     $isGpuDeviceExit = $Code -in @(-2005270523, -2005270522, -2005270521)
@@ -1697,6 +1799,10 @@ function Get-CrashDiagnosis(
         faultingModule = $faultingModule
         faultingOffset = $faultingOffset
         loadedMods     = @($loadedMods)
+        viperVersion   = $viperDiagVer
+        viperMods      = @($viperDiagMods)
+        viperViseState = $viperDiagVise
+        viperRefused   = @($viperDiagRefused)
         primaryLine    = $primaryLine
         channel        = $effChannel
         preset         = $effPreset
