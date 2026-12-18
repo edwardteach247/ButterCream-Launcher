@@ -139,10 +139,13 @@ try {
     Assert-Equal $dQuoted.exceptionHex "" "Quoted / first-chance lines ignored by exception parser"
     Assert-Match $dQuoted.title "0xC0000409|Fast-Fail" "Falls through cleanly to real 0xC0000409 exit code"
 
-    # Test 2d: MSVCP140 / VCRUNTIME140 redistributable hint
-    $vcLines = @("larp: unhandled exception 0xc0000005 at MSVCP140.dll+0x3310")
+    # Test 2d: MSVCP140 ABI null-deref shows VC++ Redist hint; VCRUNTIME140 bad-pointer AV does not falsely blame VC++
+    $vcLines = @("larp: unhandled exception 0xc0000005 at MSVCP140.dll+0x3310 (read 0x0)")
     $dVc = Get-CrashDiagnosis -Code (-1073741819) -RawLogLines $vcLines -DataDirPath (Join-Path $tmpRoot "empty-data")
-    Assert-True ((($dVc.hints -join " ") -match 'aka\.ms/vs/17/release/vc_redist\.x64\.exe')) "VC++ Redist hint shown for MSVCP140.dll"
+    Assert-True ((($dVc.hints -join " ") -match 'aka\.ms/vs/17/release/vc_redist\.x64\.exe')) "VC++ Redist hint shown for MSVCP140.dll null-deref ABI mismatch"
+    $vcPtrLines = @("larp: unhandled exception 0xc0000005 at VCRUNTIME140.dll+0x1234 (read 0x7ff012345678)")
+    $dVcPtr = Get-CrashDiagnosis -Code (-1073741819) -RawLogLines $vcPtrLines -DataDirPath (Join-Path $tmpRoot "empty-data")
+    Assert-True ((($dVcPtr.hints -join " ") -match 'not a corrupt VC\+\+ install')) "VCRUNTIME140 non-null AV does not falsely blame VC++ install"
 
     # Test 2e: Loaded mods extraction (6+ mods -> lists 5 + 'and 2 more' + retry_no_mods)
     $modLines = @(
@@ -426,11 +429,10 @@ try {
     Assert-Equal $ctrlRead.Values["move_forward"] "W, Up" "controls.ini dual-slot binding round-tripped"
     Assert-Equal $ctrlRead.Values["jump"] "Space" "controls.ini new binding appended cleanly"
 
-    Write-Host "=== 10. Runtime DLL Packs (get-dlls.ps1 latewarp + sdl3 pinned SHA-256) ===" -ForegroundColor Cyan
+    Write-Host "=== 10. Runtime DLL Packs (get-dlls.ps1 sdl3 pinned SHA-256 & retired latewarp removed) ===" -ForegroundColor Cyan
     $dllRaw = [System.IO.File]::ReadAllText($getDllsPath)
-    Assert-Match $dllRaw '4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2' "get-dlls.ps1 pins nvngx_latewarp.dll SHA-256"
+    Assert-True ($dllRaw -notmatch '"latewarp"') "get-dlls.ps1 removed retired latewarp pack"
     Assert-Match $dllRaw '274a51d063f1e66dc4a529af80e52e5f9de382be3f045b84f0560d76b277f417' "get-dlls.ps1 pins SDL3 3.4.22 ZIP SHA-256"
-    Assert-Match $dllRaw '"latewarp"' "get-dlls.ps1 accepts latewarp pack"
     Assert-Match $dllRaw '"sdl3"' "get-dlls.ps1 accepts sdl3 pack"
 
 } finally {

@@ -315,7 +315,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.18.1"
+        launcherVersion     = "2.18.2"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -4580,8 +4580,7 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
                 (Test-Path -LiteralPath (Join-Path $binDir "xess\libxell.dll") -PathType Leaf)
     $hasDitto = (Test-Path -LiteralPath (Join-Path $binDir "dittosr\amd_fidelityfx_dx12.dll") -PathType Leaf)
     $hasMfg   = (Test-Path -LiteralPath (Join-Path $binDir "mfg\MFGUnlocker.dll") -PathType Leaf)
-    $hasLatewarp = (Test-Path -LiteralPath (Join-Path $binDir "dlss\nvngx_latewarp.dll") -PathType Leaf)
-    $hasSdl3     = (Test-Path -LiteralPath (Join-Path $binDir "SDL3.dll") -PathType Leaf)
+    $hasSdl3  = (Test-Path -LiteralPath (Join-Path $binDir "SDL3.dll") -PathType Leaf)
 
     $d3dStaleMsg = if ($d3dStale) {
         if ($null -ne $d3dMinor) { "STALE (1.$d3dMinor < 1.620)" } else { "STALE (< 1.620)" }
@@ -4680,19 +4679,6 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
             Required     = $false
         },
         [PSCustomObject]@{
-            Id           = "latewarp"
-            Name         = "NVIDIA Reflex 2 Frame Warp (nvngx_latewarp.dll 310.7)"
-            Files        = "bin\dlss\nvngx_latewarp.dll"
-            Source       = "skuza-oss/vodka-runtimes (Pinned SHA-256 + NVIDIA Signed)"
-            SizeHint     = "~0.9 MB"
-            GpuLock      = "NVIDIA RTX GPU ONLY (Optional - not yet loaded by runtime)"
-            VendorLocked = (-not $IsNvidia)
-            Present      = $hasLatewarp
-            Stale        = $false
-            StaleMessage = ""
-            Required     = $false
-        },
-        [PSCustomObject]@{
             Id           = "sdl3"
             Name         = "SDL3 3.4.22 Gamepad Runtime (DualSense / DualShock 4)"
             Files        = "bin\SDL3.dll"
@@ -4723,7 +4709,6 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
         HasXess         = $hasXess
         HasDitto        = $hasDitto
         HasMfg          = $hasMfg
-        HasLatewarp     = $hasLatewarp
         HasSdl3         = $hasSdl3
         HasUpscaler     = $hasUpscaler
         MissingRequired = $missingReq
@@ -6147,9 +6132,9 @@ $presetDefs = @(
     },
     [PSCustomObject]@{
         Id    = "uma"
-        Title = "UMA Auto Mode (APU / Handheld)"
-        Tag   = "SERIES S  |  720p PERFORMANCE  |  REDUCED RT + RT MIN-MEM  |  LOWEST VRAM"
-        Desc  = "Built for Unified Memory APUs & handhelds (Strix Halo, ROG Ally, Legion Go). Enables UMA path, Reduced RT & Texture Drop 1."
+        Title = "UMA Auto Mode (APU / Handheld ONLY)"
+        Tag   = "APU/HANDHELD ONLY  |  SERIES S 720p  |  REDUCED RT + RT MIN-MEM"
+        Desc  = "APU/Handheld ONLY (Strix Halo, ROG Ally, Legion Go) — not for discrete GPUs (use Standard Series S or Max FPS on 8 GB discrete GPUs). Enables UMA path, Reduced RT & Texture Drop 1."
     },
     [PSCustomObject]@{
         Id    = "maxfps"
@@ -9030,7 +9015,7 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
 
     $btnDlNow.Add_Click({
         $picked = @()
-        foreach ($id in @("d3d12", "dxc", "dlss", "skodar", "fsr", "xess", "dittosr", "latewarp", "sdl3")) {
+        foreach ($id in @("d3d12", "dxc", "dlss", "skodar", "fsr", "xess", "dittosr", "sdl3")) {
             if ($chkMap[$id] -and $chkMap[$id].Checked) { $picked += $id }
         }
         if ($picked.Count -eq 0) {
