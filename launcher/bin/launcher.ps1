@@ -13933,6 +13933,19 @@ function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
                 [System.Windows.Forms.MessageBox]::Show($OwnerForm, "No conflicting overlays (Afterburner/RTSS/OBS), controller remappers (DS4Windows/reWASD), or Steam detected!`r`n`r`nTip: On first launch, always wait for the top shader compilation bar to reach 100% before pressing inputs.", "No Conflicts Detected", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
             }
         }
+        "rx9000_local_shadows" {
+            $ans = [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Set rt_local_shadows = low in data\7952987A\settings.ini ([untested])?`r`n`r`nWorkaround for blocky, staircase-like indoor shadows on AMD RX 9000 / RX 9070 XT GPUs (sun shadows stay clean at high). Takes effect on your next game launch.", "RX 9000 Local Shadows Workaround", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+            if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                try {
+                    Save-SettingsIniSections -PictureUpdates @{} -UntestedUpdates @{ rt_local_shadows = "low" }
+                    Reload-InGameSettingsControls
+                    Update-VramBudgetUi
+                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Saved rt_local_shadows = low to data\7952987A\settings.ini. Launch (or restart) the game for it to take effect.", "Setting Saved", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                } catch {
+                    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Could not update settings.ini: $($_.Exception.Message)", "Save Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+                }
+            }
+        }
         "dlls"         { [void](Show-RuntimeDllsDialog) }
         "update_build" { Show-BuildsDialog }
         "import_saves" { Show-CarryOverDialog }
@@ -14250,6 +14263,7 @@ function Show-FixProblemsDialog([string]$CaptureTo = "") {
     $symptoms = @(
         @{ Title = "Crashes after loading / GPU Device Removed (-2005270523 / 0x887A0005 / 0x887A0006)"; Desc = "Apply NVIDIA Shader Heap + Isolated Unlimited DXCache (or raise Windows GPU TDR timeout to 10s). On 8-12 GB cards, also try Max FPS or Series S."; Btn = "Fix GPU Heap / TDR"; Action = "gpu_heap"; Style = "gold" },
         @{ Title = "AMD RX 9060 / 9070 shader compiler crash (-1073741819 / 0xC0000005 / amdxc64)"; Desc = "Update to the latest ButterCreme release and clear the launcher cache\ folder so corrupt cached DXIL shaders rebuild cleanly."; Btn = "Clear Shader Cache"; Action = "clear_cache"; Style = "berry" },
+        @{ Title = "AMD RX 9000 / 9070 XT blocky or staircase indoor shadows"; Desc = "Workaround on RX 9070 XT (RDNA 4): blocky indoor shadows clear when rt_local_shadows = low is set in settings.ini ([untested]) before launching (sun shadows stay fine at high). Changing it live in F10 requires a restart."; Btn = "Set Local Shdw Low"; Action = "rx9000_local_shadows"; Style = "berry" },
         @{ Title = "Black screen / Wrong GPU / WaterTarget: no host copy (-1073740791 / 0xC0000409)"; Desc = "Pin both larp.exe & larp-diag.exe to your dedicated High-Performance GPU (fixes laptops/iGPUs) and switch to Max FPS / Series S on 8-12 GB cards."; Btn = "Fix High-Perf GPU"; Action = "highperf_dev"; Style = "gold" },
         @{ Title = "Out of memory / Paging file too small (Error 1455 / 0x8007000E)"; Desc = "Set Windows Pagefile on $($env:SystemDrive) to System Managed (Admin UAC + reboot) and keep 20+ GB free on your system drive."; Btn = "Fix Pagefile (Admin)"; Action = "pagefile"; Style = "gold" },
         @{ Title = "Crash after title screen or Frame 0 assert (-2147483645 / +0x3e42541 / +0x247af2d)"; Desc = "Verify <game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf (34,411,776 bytes) exists for +0x3e42541, or reset custom resolution for +0x247af2d."; Btn = "Verify Game Folder"; Action = "verify_game"; Style = "gold" },
