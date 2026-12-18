@@ -36,6 +36,8 @@ param(
     [switch]$DisableMods,
     [switch]$NoLauncherSync,
     [switch]$UltimateEdition,
+    [switch]$ViceCityPack,
+    [switch]$UltrawideEdgeHud,
     [switch]$EnableMfgUnlocker,
     [switch]$LauncherManaged,
     [switch]$NoLaunch,
@@ -509,6 +511,10 @@ if (Test-Path -LiteralPath $lastCrashJsonPath -PathType Leaf) {
     Remove-Item -LiteralPath $lastCrashJsonPath -Force -ErrorAction SilentlyContinue
 }
 
+# Preserve caller-supplied LARP_OWNED before clearing preset vars so comma-separated add-on merges
+# never drop user-set entries (`57-larp-more-better` PR #53 `eec6872`).
+$callerLarpOwned = [Environment]::GetEnvironmentVariable("LARP_OWNED", "Process")
+
 # Clear preset-specific and external path env vars first so dev/other-install env vars never leak in
 foreach ($varName in @(
     "LARP_GAME_DIR",
@@ -561,7 +567,10 @@ foreach ($varName in @(
     "LARP_RT_MINIMIZE_MEMORY",
     "LARP_DLSS_PRESET",
     "LARP_OVERLAY_THEME",
-    "LARP_PERF_OVERLAY"
+    "LARP_PERF_OVERLAY",
+    "LARP_EXPERIMENTAL_VIRTUAL_HUD",
+    "LARP_HUD_PLACEMENT",
+    "LARP_HUD_SCALE"
 )) {
     [Environment]::SetEnvironmentVariable($varName, $null, "Process")
 }
@@ -859,9 +868,56 @@ if ($Preset -ne "ingame" -and -not [string]::IsNullOrWhiteSpace($OverlayTheme)) 
         $tuningNotes.Add("Theme=" + $themeClean)
     }
 }
+function Merge-LarpOwnedIds([string[]]$Sources) {
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($src in @($Sources)) {
+        if ([string]::IsNullOrWhiteSpace($src)) { continue }
+        foreach ($tok in ($src -split ',')) {
+            $id = $tok.Trim()
+            if ([string]::IsNullOrWhiteSpace($id)) { continue }
+            if ($id.Equals("none", [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ($seen.Add($id)) { $out.Add($id) }
+        }
+    }
+    return ($out -join ",")
+}
+
+function Test-WideHudResolution([string]$Size) {
+    if ([string]::IsNullOrWhiteSpace($Size)) { return $false }
+    if ($Size.Trim() -notmatch '^(\d+)x(\d+)$') { return $false }
+    $w = [int64]$Matches[1]
+    $h = [int64]$Matches[2]
+    return ($h -gt 0 -and ($w * 9) -gt ($h * 16) -and ($w * 2160) -le ($h * 16384))
+}
+
+function Get-IniKeyValueSimple([string]$FilePath, [string]$KeyName) {
+    if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) { return "" }
+    $val = ""
+    foreach ($rawLn in (Get-Content -LiteralPath $FilePath -ErrorAction SilentlyContinue)) {
+        $tLn = $rawLn.Trim()
+        if ([string]::IsNullOrWhiteSpace($tLn) -or $tLn.StartsWith("#") -or $tLn.StartsWith(";") -or $tLn.StartsWith("[")) { continue }
+        if ($tLn -match '^([^=]+?)\s*=\s*(.*)$') {
+            if ($Matches[1].Trim().Equals($KeyName, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $val = ($Matches[2] -replace '\s+[;#].*$', '').Trim().Trim('"').Trim("'")
+            }
+        }
+    }
+    return $val
+}
+
+$launcherOwnedIds = New-Object System.Collections.Generic.List[string]
 if ($UltimateEdition) {
-    $env:LARP_OWNED = "9PN4LLBR8RCH"
+    $launcherOwnedIds.Add("9PN4LLBR8RCH")
     $tuningNotes.Add("UltimateEdition=ON")
+}
+if ($ViceCityPack) {
+    $launcherOwnedIds.Add("9PLVSSH8849X")
+    $tuningNotes.Add("ViceCityPack=ON")
+}
+$mergedOwnedInit = Merge-LarpOwnedIds (@($callerLarpOwned) + $launcherOwnedIds.ToArray())
+if ($mergedOwnedInit) {
+    $env:LARP_OWNED = $mergedOwnedInit
 }
 if ($EnableMfgUnlocker) {
     $mfgDll = Join-Path $binDir "mfg\MFGUnlocker.dll"
@@ -889,12 +945,27 @@ $engineSwitches = Read-EngineSwitches -TargetBinDir $binDir
 foreach ($esWarn in @($engineSwitches.Warnings)) {
     $startupWarnings.Add($esWarn)
 }
+$overrideHudVars = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
 foreach ($esEntry in @($engineSwitches.Entries)) {
     if ($explicitProcessEnv.Contains($esEntry.Key)) {
         $engineSwitchSkipped.Add("$($esEntry.Key) (kept process env)")
         continue
     }
-    if ($esEntry.IsUnset) {
+    if ($esEntry.Key -in @("LARP_EXPERIMENTAL_VIRTUAL_HUD", "LARP_HUD_PLACEMENT", "LARP_HUD_SCALE")) {
+        [void]$overrideHudVars.Add($esEntry.Key)
+    }
+    if ($esEntry.Key.Equals("LARP_OWNED", [System.StringComparison]::OrdinalIgnoreCase)) {
+        if ($esEntry.IsUnset) {
+            if (-not [string]::IsNullOrWhiteSpace($callerLarpOwned)) {
+                $engineSwitchSkipped.Add("LARP_OWNED (kept process env)")
+                continue
+            }
+            [Environment]::SetEnvironmentVariable("LARP_OWNED", $null, "Process")
+        } else {
+            $mergedEsOwned = Merge-LarpOwnedIds @($env:LARP_OWNED, $esEntry.Value)
+            [Environment]::SetEnvironmentVariable("LARP_OWNED", $(if ($mergedEsOwned) { $mergedEsOwned } else { $null }), "Process")
+        }
+    } elseif ($esEntry.IsUnset) {
         [Environment]::SetEnvironmentVariable($esEntry.Key, $null, "Process")
     } else {
         [Environment]::SetEnvironmentVariable($esEntry.Key, $esEntry.Value, "Process")
@@ -918,15 +989,41 @@ if (Test-Path -LiteralPath $userEnvPath -PathType Leaf) {
                     $v = $v.Substring(1, $v.Length - 2)
                 }
             }
+            if ($k -in @("LARP_EXPERIMENTAL_VIRTUAL_HUD", "LARP_HUD_PLACEMENT", "LARP_HUD_SCALE")) {
+                [void]$overrideHudVars.Add($k)
+            }
             if ([string]::IsNullOrEmpty($v)) {
                 [Environment]::SetEnvironmentVariable($k, $null, "Process")
                 $userEnvKeys.Add("$k=<unset>")
+            } elseif ($k.Equals("LARP_OWNED", [System.StringComparison]::OrdinalIgnoreCase)) {
+                $mergedUeOwned = Merge-LarpOwnedIds @($env:LARP_OWNED, $v)
+                [Environment]::SetEnvironmentVariable("LARP_OWNED", $(if ($mergedUeOwned) { $mergedUeOwned } else { $null }), "Process")
+                $userEnvKeys.Add("LARP_OWNED=<set>")
             } else {
                 [Environment]::SetEnvironmentVariable($k, $v, "Process")
-                $dispVal = if ($k -eq "LARP_OWNED") { "<set>" } else { $v }
-                $userEnvKeys.Add("$k=$dispVal")
+                $userEnvKeys.Add("$k=$v")
             }
         }
+    }
+}
+
+# Ultrawide native edge HUD wiring (`57-larp-more-better` PR #53 `eec6872` / PR #28 `354c6f0`).
+# Enabled only on supported >16:9 resolutions (virtual width <= 16384 at 2160p height) outside Series S.
+if ($UltrawideEdgeHud) {
+    $isSeriesSProfile = ($consoleArg -eq "series-s")
+    if ($Preset -eq "ingame") {
+        $msConsole = Get-IniKeyValueSimple (Join-Path $dataDir "7952987A\menu_style.ini") "console"
+        if ($msConsole.Equals("series-s", [System.StringComparison]::OrdinalIgnoreCase)) { $isSeriesSProfile = $true }
+    }
+    $hudOutputSize = $env:LARP_RESOLUTION
+    if ([string]::IsNullOrWhiteSpace($hudOutputSize)) {
+        $hudOutputSize = Get-IniKeyValueSimple $settingsIniPath "resolution"
+    }
+    if (-not $isSeriesSProfile -and (Test-WideHudResolution $hudOutputSize)) {
+        if (-not $overrideHudVars.Contains("LARP_EXPERIMENTAL_VIRTUAL_HUD")) { $env:LARP_EXPERIMENTAL_VIRTUAL_HUD = "1" }
+        if (-not $overrideHudVars.Contains("LARP_HUD_PLACEMENT")) { $env:LARP_HUD_PLACEMENT = "screen edges" }
+        if (-not $overrideHudVars.Contains("LARP_HUD_SCALE")) { $env:LARP_HUD_SCALE = "100%" }
+        $tuningNotes.Add("UltrawideHUD=edges ($($hudOutputSize.Trim()))")
     }
 }
 
