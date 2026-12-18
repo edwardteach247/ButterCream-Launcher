@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [ValidateSet("", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")]
     [string]$Preset = "",
@@ -1240,6 +1240,125 @@ public static class BcNativeProbe {
         public bool IsUma;
         public bool FullyCapable;
         public string MissingFeatures;
+        public uint LuidLow;
+        public int LuidHigh;
+        public int HagsState; // 0=Unavailable, 1=Unsupported, 2=Disabled, 3=Enabled
+    }
+
+    // Live WDDM 2.7 HAGS query (01-vodka c00f5ed #3192): D3DKMTQueryAdapterInfo(KMTQAITYPE_WDDM_2_7_CAPS = 70)
+    const int KMTQAITYPE_WDDM_2_7_CAPS = 70;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct D3DKMT_LUID {
+        public uint LowPart;
+        public int HighPart;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct D3DKMT_OPENADAPTERFROMLUID {
+        public D3DKMT_LUID AdapterLuid;
+        public uint hAdapter;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct D3DKMT_QUERYADAPTERINFO {
+        public uint hAdapter;
+        public int Type;
+        public IntPtr pPrivateDriverData;
+        public uint PrivateDriverDataSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct D3DKMT_CLOSEADAPTER {
+        public uint hAdapter;
+    }
+
+    [DllImport("gdi32.dll")]
+    static extern int D3DKMTOpenAdapterFromLuid(ref D3DKMT_OPENADAPTERFROMLUID pData);
+
+    [DllImport("gdi32.dll")]
+    static extern int D3DKMTQueryAdapterInfo(ref D3DKMT_QUERYADAPTERINFO pData);
+
+    [DllImport("gdi32.dll")]
+    static extern int D3DKMTCloseAdapter(ref D3DKMT_CLOSEADAPTER pData);
+
+    public static int QueryHagsByLuid(uint luidLow, int luidHigh) {
+        try {
+            var open = new D3DKMT_OPENADAPTERFROMLUID();
+            open.AdapterLuid.LowPart = luidLow;
+            open.AdapterLuid.HighPart = luidHigh;
+            open.hAdapter = 0;
+            if (D3DKMTOpenAdapterFromLuid(ref open) < 0 || open.hAdapter == 0) return 0;
+            IntPtr capsBuf = Marshal.AllocHGlobal(4);
+            try {
+                Marshal.WriteInt32(capsBuf, 0, 0);
+                var q = new D3DKMT_QUERYADAPTERINFO();
+                q.hAdapter = open.hAdapter;
+                q.Type = KMTQAITYPE_WDDM_2_7_CAPS;
+                q.pPrivateDriverData = capsBuf;
+                q.PrivateDriverDataSize = 4;
+                if (D3DKMTQueryAdapterInfo(ref q) < 0) return 0;
+                uint val = (uint)Marshal.ReadInt32(capsBuf, 0);
+                uint bits = val & 3u;
+                if (bits == 3u) return 3; // HwSchSupported && HwSchEnabled
+                if (bits == 1u) return 2; // HwSchSupported only
+                return 1;                 // Unsupported
+            } finally {
+                Marshal.FreeHGlobal(capsBuf);
+                var close = new D3DKMT_CLOSEADAPTER();
+                close.hAdapter = open.hAdapter;
+                D3DKMTCloseAdapter(ref close);
+            }
+        } catch {
+            return 0;
+        }
+    }
+
+    public static int QueryPrimaryHagsState() {
+        IntPtr factory = IntPtr.Zero;
+        try {
+            Guid iidFactory1 = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
+            if (CreateDXGIFactory1(ref iidFactory1, out factory) < 0 || factory == IntPtr.Zero) return 0;
+            var enumFn = (EnumAdapters1Delegate)Marshal.GetDelegateForFunctionPointer(GetVtblSlot(factory, 12), typeof(EnumAdapters1Delegate));
+            IntPtr descBuf = Marshal.AllocHGlobal(320);
+            try {
+                bool found = false;
+                ulong bestVram = 0;
+                uint bestLow = 0;
+                int bestHigh = 0;
+                bool is64 = (IntPtr.Size == 8);
+                int luidOff = is64 ? 296 : 284;
+                int flagsOff = is64 ? 304 : 292;
+                for (uint i = 0; i < 16; i++) {
+                    IntPtr adapter = IntPtr.Zero;
+                    if (enumFn(factory, i, out adapter) < 0 || adapter == IntPtr.Zero) break;
+                    try {
+                        for (int b = 0; b < 320; b++) Marshal.WriteByte(descBuf, b, 0);
+                        var descFn = (GetDesc1Delegate)Marshal.GetDelegateForFunctionPointer(GetVtblSlot(adapter, 10), typeof(GetDesc1Delegate));
+                        if (descFn(adapter, descBuf) < 0) continue;
+                        uint flags = (uint)Marshal.ReadInt32(descBuf, flagsOff);
+                        if ((flags & 2u) != 0) continue; // Skip WARP / software adapter
+                        ulong vram = is64 ? (ulong)Marshal.ReadInt64(descBuf, 272) : (ulong)(uint)Marshal.ReadInt32(descBuf, 272);
+                        if (!found || vram > bestVram) {
+                            found = true;
+                            bestVram = vram;
+                            bestLow = (uint)Marshal.ReadInt32(descBuf, luidOff);
+                            bestHigh = Marshal.ReadInt32(descBuf, luidOff + 4);
+                        }
+                    } finally {
+                        SafeRelease(adapter);
+                    }
+                }
+                if (!found) return 0;
+                return QueryHagsByLuid(bestLow, bestHigh);
+            } finally {
+                Marshal.FreeHGlobal(descBuf);
+            }
+        } catch {
+            return 0;
+        } finally {
+            SafeRelease(factory);
+        }
     }
 
     static IntPtr GetVtblSlot(IntPtr comObj, int slot) {
@@ -1296,6 +1415,10 @@ public static class BcNativeProbe {
                         rep.DeviceId = did;
                         rep.DedicatedVramBytes = vram;
                         rep.SharedMemBytes = shared;
+                        int luidOff = (IntPtr.Size == 8) ? 296 : 284;
+                        rep.LuidLow = (uint)Marshal.ReadInt32(descBuf, luidOff);
+                        rep.LuidHigh = Marshal.ReadInt32(descBuf, luidOff + 4);
+                        rep.HagsState = QueryHagsByLuid(rep.LuidLow, rep.LuidHigh);
                         rep.MissingFeatures = "";
 
                         IntPtr dev = IntPtr.Zero;
@@ -1794,19 +1917,111 @@ function Invoke-EnableWinDevMode {
 }
 
 function Get-HagsStatus {
+    param($PrimaryAdapter = $null)
     $raw = $null
-    $enabled = $false
+    $mode = $null
     try {
         $raw = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" -Name "HwSchMode" -ErrorAction SilentlyContinue).HwSchMode
-        if ($null -ne $raw -and [int]$raw -eq 2) { $enabled = $true }
+        if ($null -ne $raw) { $mode = [int]$raw }
     } catch {}
-    $isDefault = ($null -eq $raw)
+
+    # Query live WDDM 2.7 HAGS state via D3DKMTQueryAdapterInfo (`01-vodka c00f5ed` #3192);
+    # fall back cleanly to HwSchMode registry intent when the live probe is unavailable.
+    $liveCode = 0
+    try {
+        if ($null -ne $PrimaryAdapter -and $PrimaryAdapter.PSObject.Properties['HagsState']) {
+            $liveCode = [int]$PrimaryAdapter.HagsState
+        } else {
+            Ensure-NativeProbe
+            if ("BcNativeProbe" -as [type]) {
+                $liveCode = [int][BcNativeProbe]::QueryPrimaryHagsState()
+            }
+        }
+    } catch { $liveCode = 0 }
+
+    $liveState = switch ($liveCode) {
+        3 { "Enabled" }
+        2 { "Disabled" }
+        1 { "Unsupported" }
+        default { "Unavailable" }
+    }
+
+    $enabled = $false
+    $configuredEnabled = ($mode -eq 2)
+    $pendingReboot = $false
+    $status = "TIP"
+    $value = ""
+    $note = ""
+
+    switch ($liveState) {
+        "Enabled" {
+            $enabled = $true
+            $pendingReboot = ($null -ne $mode -and $mode -eq 1)
+            $configuredEnabled = (-not $pendingReboot)
+            $status = "OK"
+            $value = if ($pendingReboot) { "Enabled (live; off after reboot)" } else { "Enabled (live, WDDM 2.7)" }
+            $note = if ($pendingReboot) {
+                "HAGS is currently active on this GPU, but disabled in Windows settings (HwSchMode=1). Restart Windows to finish turning it off."
+            } else {
+                "Active on this GPU (enables GPU-managed scheduling for DLSS Frame Generation and lower present latency). Click 'Disable HAGS' if you hit driver/overlay stutter (Admin UAC + reboot required)."
+            }
+        }
+        "Unsupported" {
+            $enabled = $false
+            $configuredEnabled = $false
+            $status = "INFO"
+            $value = "Not supported by GPU"
+            $note = "The primary graphics card/driver does not advertise WDDM 2.7 hardware-accelerated GPU scheduling support."
+        }
+        "Disabled" {
+            $enabled = $false
+            if ($mode -eq 2) {
+                $pendingReboot = $true
+                $configuredEnabled = $true
+                $status = "TIP"
+                $value = "Pending reboot (HwSchMode=2, inactive)"
+                $note = "Enabled in Windows settings (HwSchMode=2), but still inactive on this GPU. Restart Windows to activate HAGS (required for DLSS Frame Generation)."
+            } else {
+                $configuredEnabled = $false
+                $status = "TIP"
+                $value = if ($null -eq $mode) { "Disabled (live; HwSchMode unset)" } else { "Disabled (live; HwSchMode=$mode)" }
+                $note = "Inactive on this GPU. Enabling HAGS unlocks DLSS Frame Generation and lowers present latency; keeping it off can help some older drivers (Admin UAC + reboot required)."
+            }
+        }
+        default {
+            # Unavailable: clean fallback to registry HwSchMode
+            if ($mode -eq 2) {
+                $enabled = $true
+                $configuredEnabled = $true
+                $status = "OK"
+                $value = "Enabled (HwSchMode=2; live check unavailable)"
+                $note = "Enabled in Windows settings; the live WDDM 2.7 state could not be checked. Restart Windows if you just turned it on (Admin UAC + reboot required to change)."
+            } elseif ($null -eq $mode) {
+                $enabled = $false
+                $configuredEnabled = $false
+                $status = "TIP"
+                $value = "OS Default (HwSchMode unset; live check unavailable)"
+                $note = "Registry value unset and the live WDDM 2.7 state could not be checked (Windows 11 often runs HAGS ON by default). Click 'Enable HAGS' to pin HwSchMode=2 explicitly (Admin UAC + reboot required)."
+            } else {
+                $enabled = $false
+                $configuredEnabled = $false
+                $status = "TIP"
+                $value = "Disabled (HwSchMode=$mode; live check unavailable)"
+                $note = "Disabled in Windows settings; the live WDDM 2.7 state could not be checked. Enabling HAGS unlocks DLSS Frame Generation and lowers present latency (Admin UAC + reboot required)."
+            }
+        }
+    }
+
     return [PSCustomObject]@{
-        Enabled  = $enabled
-        RawValue = $raw
-        Status   = if ($enabled) { "OK" } else { "TIP" }
-        Value    = if ($enabled) { "Enabled (HwSchMode=2)" } elseif ($isDefault) { "OS Default (HwSchMode unset)" } else { "Disabled (HwSchMode=$([int]$raw))" }
-        Note     = if ($enabled) { "Enables GPU-managed scheduling for DLSS Frame Generation and lower present latency. Click 'Disable HAGS' if you hit driver/overlay stutter (Admin UAC + reboot required)." } elseif ($isDefault) { "Registry value unset (Windows 11 often runs HAGS ON by default; check larp's startup log). Click 'Enable HAGS' to pin HwSchMode=2 explicitly (Admin UAC + reboot required)." } else { "Disabled. Enabling HAGS unlocks DLSS Frame Generation and lowers present latency; keeping it off can help some older drivers (Admin UAC + reboot required)." }
+        Enabled           = $enabled
+        ConfiguredEnabled = $configuredEnabled
+        LiveState         = $liveState
+        PendingReboot     = $pendingReboot
+        Supported         = ($liveState -ne "Unsupported")
+        RawValue          = $raw
+        Status            = $status
+        Value             = $value
+        Note              = $note
     }
 }
 
@@ -1826,7 +2041,7 @@ function Invoke-SetHags([bool]$Enable) {
         if ($proc) {
             $proc.WaitForExit()
             $after = Get-HagsStatus
-            return ($proc.ExitCode -eq 0 -and ($after.Enabled -eq $Enable))
+            return ($proc.ExitCode -eq 0 -and $null -ne $after.RawValue -and [int]$after.RawValue -eq $val)
         }
     } catch {}
     return $false
@@ -2895,7 +3110,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     }
 
     # 5. HAGS, Power Plan, Game Mode
-    $hags = Get-HagsStatus
+    $hags = Get-HagsStatus -PrimaryAdapter $primaryD3D
     $hagsOn = [bool]$hags.Enabled
 
     $gameModeOn = $true
@@ -3052,9 +3267,9 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             Status      = $hags.Status
             Value       = $hags.Value
             Note        = $hags.Note
-            ActionId    = "hags"
-            ActionLabel = if ($hags.Enabled) { "Disable HAGS" } else { "Enable HAGS" }
-            ActionStyle = if ($hags.Enabled) { "disable" } else { "enable" }
+            ActionId    = if ($hags.Supported -and -not $hags.PendingReboot) { "hags" } else { "" }
+            ActionLabel = if ($hags.ConfiguredEnabled) { "Disable HAGS" } else { "Enable HAGS" }
+            ActionStyle = if ($hags.ConfiguredEnabled) { "disable" } else { "enable" }
         },
         [PSCustomObject]@{
             Name        = "2 MiB Huge Pages (SeLockMemoryPrivilege)"
@@ -3182,7 +3397,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     if ($pagefile.Status -eq "FAIL") { $reqBadgeParts += "[FAIL] Pagefile" } elseif ($pagefile.Status -eq "WARN") { $reqBadgeParts += "[WARN] Pagefile" }
     $perfBadgeParts = @(
         ($(if ($rebarState -eq "ON") { "[ON]" } elseif ($rebarState -eq "OFF") { "[OFF]" } else { "[?]" }) + " ReBAR" + $(if ($rebarState -eq "ON" -and $barGb -ge 1) { " ($([int][math]::Round($barGb))GB)" } else { "" })),
-        ($(if ($hagsOn) { "[ON]" } else { "[OFF]" }) + " HAGS"),
+        ($(if (-not $hags.Supported) { "[N/A]" } elseif ($hags.PendingReboot) { "[REBOOT]" } elseif ($hagsOn) { "[ON]" } else { "[OFF]" }) + " HAGS"),
         ($(if ($cacheStore.IsNvme) { "[OK] NVMe" } elseif ($cacheStore.IsSsd) { "[OK] SSD" } elseif ($cacheStore.IsHdd) { "[SLOW] HDD" } else { "[?] Disk" })),
         ($(if ($buildNum -ge 26100) { "[OK] GPU_UPLOAD" } elseif ($buildNum -ge 22621) { "[OK] IoRing" } else { "[Win10]" })),
         ($(if ($hasAvx512) { "[ON] AVX-512" } else { "${threads}T CPU" }))
@@ -7346,7 +7561,11 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "") {
             }
             "hags" {
                 $hNow = Get-HagsStatus
-                if (Invoke-PromptToggleHags -OwnerForm $sdlg -CurrentlyEnabled:($hNow -and $hNow.Enabled)) {
+                if ($hNow -and -not $hNow.Supported) {
+                    [System.Windows.Forms.MessageBox]::Show($sdlg, $hNow.Note, "Hardware GPU Scheduling (HAGS)", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                } elseif ($hNow -and $hNow.PendingReboot) {
+                    [System.Windows.Forms.MessageBox]::Show($sdlg, $hNow.Note, "Hardware GPU Scheduling (HAGS)", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                } elseif (Invoke-PromptToggleHags -OwnerForm $sdlg -CurrentlyEnabled:($hNow -and $hNow.ConfiguredEnabled)) {
                     $changed = $true
                 }
             }
