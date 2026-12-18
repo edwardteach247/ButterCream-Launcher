@@ -541,6 +541,7 @@ function Read-ViperStateFile([string]$RootDir) {
         installedAtUtc    = ""
         allowTelemetry    = $false
         allowOverlayHost  = $false
+        storeConsentSeen  = $false
         files             = @{}
     }
     if (-not (Test-Path -LiteralPath $vp.StateFile -PathType Leaf)) { return $def }
@@ -554,6 +555,7 @@ function Read-ViperStateFile([string]$RootDir) {
         if ($p.installedAtUtc) { $def.installedAtUtc = [string]$p.installedAtUtc }
         if ($null -ne $p.allowTelemetry) { $def.allowTelemetry = [bool]$p.allowTelemetry }
         if ($null -ne $p.allowOverlayHost) { $def.allowOverlayHost = [bool]$p.allowOverlayHost }
+        if ($null -ne $p.storeConsentSeen) { $def.storeConsentSeen = [bool]$p.storeConsentSeen }
         if ($p.files) {
             $ht = @{}
             foreach ($prop in $p.files.PSObject.Properties) { $ht[$prop.Name] = [string]$prop.Value }
@@ -1066,6 +1068,7 @@ function Install-ViperFramework {
         installedAtUtc   = [DateTime]::UtcNow.ToString("o")
         allowTelemetry   = [bool]$prev.allowTelemetry
         allowOverlayHost = [bool]$prev.allowOverlayHost
+        storeConsentSeen = [bool]$prev.storeConsentSeen
         files            = $installedHashes
     }
     Save-ViperStateFile -RootDir $RootDir -State $state
@@ -1096,9 +1099,13 @@ function Set-ViperFrameworkEnabled([string]$RootDir, [string]$BinDir, [bool]$Ena
 }
 
 function Set-ViperTelemetryAllowed([string]$RootDir, [string]$BinDir, [bool]$Allow) {
+    $vp = Get-ViperPaths $RootDir
     $state = Read-ViperStateFile $RootDir
     $state.allowTelemetry = [bool]$Allow
     Save-ViperStateFile -RootDir $RootDir -State $state
+    if (Test-Path -LiteralPath $vp.ManagerStateFile -PathType Leaf) {
+        [void](Ensure-ContainedViperManagerConfig -RootDir $RootDir -AllowTelemetry ([bool]$Allow) -SyncIfExists)
+    }
     return (Get-ViperFrameworkStatus -RootDir $RootDir -BinDir $BinDir)
 }
 
@@ -1210,6 +1217,14 @@ function Remove-ViperMod([string]$RootDir, [string]$FileName, [bool]$KeepConfig 
         $stem = [System.IO.Path]::GetFileNameWithoutExtension($FileName)
         $cfg = Join-Path $vp.ViperModsDir ($stem + ".toml")
         if (Test-Path -LiteralPath $cfg -PathType Leaf) { Remove-Item -LiteralPath $cfg -Force }
+    }
+    if (Test-Path -LiteralPath $vp.ViperStoreState -PathType Leaf) {
+        $stLocal = Read-ViperStoreLocalState $RootDir
+        $dropIds = @($stLocal.installed.Keys | Where-Object { $stLocal.installed[$_].file -ieq $FileName })
+        if ($dropIds.Count -gt 0) {
+            foreach ($did in $dropIds) { $stLocal.installed.Remove($did) }
+            Save-ViperStoreLocalState -RootDir $RootDir -State $stLocal
+        }
     }
 }
 
@@ -1392,17 +1407,25 @@ function Get-ViperFrameworkStatus([string]$RootDir, [string]$BinDir) {
     $viperMods = @(Get-InstalledViperMods $RootDir)
     $userViperMods = @($viperMods | Where-Object { -not $_.IsFramework })
     $enabledUserViperMods = @($userViperMods | Where-Object { $_.Enabled })
+    $viseMods = @(Get-InstalledViseMods $RootDir)
+    $enabledViseMods = @($viseMods | Where-Object { $_.Enabled })
     $nativeMods = @(Get-InstalledNativeMods -RootDir $RootDir -BinDir $BinDir)
     $enabledNativeMods = @($nativeMods | Where-Object { $_.Enabled })
-    $viseBoot = (Test-Path -LiteralPath $vp.ViseCoreDll -PathType Leaf) -and (Test-Path -LiteralPath $vp.ViseBootMarker -PathType Leaf)
+    $viseInstalled = (Test-Path -LiteralPath $vp.ViseCoreDll -PathType Leaf)
+    $viseBoot = $viseInstalled -and (Test-Path -LiteralPath $vp.ViseBootMarker -PathType Leaf)
+    $viseVerFile = Join-Path $vp.ViseDir ".vise-version.txt"
+    $viseVer = if (Test-Path -LiteralPath $viseVerFile -PathType Leaf) { (Get-Content -LiteralPath $viseVerFile -Raw -ErrorAction SilentlyContinue).Trim() } else { "" }
     $hasManagerExe = Test-Path -LiteralPath $vp.ManagerExe -PathType Leaf
+    $mgrVerFile = Join-Path $vp.ManagerDir ".version.txt"
+    $mgrVer = if (Test-Path -LiteralPath $mgrVerFile -PathType Leaf) { (Get-Content -LiteralPath $mgrVerFile -Raw -ErrorAction SilentlyContinue).Trim() } else { "" }
     $needsCompatEnv = $true
     if ($state.version -and (Test-BcSemVerAtLeast -Actual $state.version -MinRequired $cfg.minNativeCompatVersion)) {
         $needsCompatEnv = $false
     }
-    $anyUiHtml = (@($userViperMods | Where-Object { $_.Enabled -and $_.HasUiHtml }).Count -gt 0)
-    $activeCount = $enabledNativeMods.Count + $(if ($enabled) { $enabledUserViperMods.Count } else { 0 })
-    $orphanViperMods = (-not $enabled) -and ($enabledUserViperMods.Count -gt 0)
+    $uiHtmlMods = @($userViperMods | Where-Object { $_.Enabled -and $_.HasUiHtml } | Select-Object -ExpandProperty DisplayName)
+    $anyUiHtml = ($uiHtmlMods.Count -gt 0)
+    $activeCount = $enabledNativeMods.Count + $(if ($enabled) { $enabledUserViperMods.Count + $enabledViseMods.Count } else { 0 })
+    $orphanViperMods = (-not $enabled) -and (($enabledUserViperMods.Count + $enabledViseMods.Count) -gt 0)
     return [PSCustomObject]@{
         Installed            = $corePresent
         Enabled              = $enabled
@@ -1412,10 +1435,16 @@ function Get-ViperFrameworkStatus([string]$RootDir, [string]$BinDir) {
         Abi                  = [int]$state.abi
         AllowTelemetry       = [bool]$state.allowTelemetry
         AllowOverlayHost     = [bool]$state.allowOverlayHost
+        StoreConsentSeen     = [bool]$state.storeConsentSeen
         NeedsCompatEnv       = $needsCompatEnv
         MinNativeCompatVer   = $cfg.minNativeCompatVersion
+        ViseInstalled        = $viseInstalled
+        ViseVersion          = $viseVer
         ViseBootActive       = $viseBoot
+        ViseModCount         = $viseMods.Count
+        EnabledViseModCount  = $enabledViseMods.Count
         HasManagerExe        = $hasManagerExe
+        ManagerVersion       = $mgrVer
         ViperModCount        = $userViperMods.Count
         EnabledViperModCount = $enabledUserViperMods.Count
         NativeModCount       = $nativeMods.Count
@@ -1423,6 +1452,7 @@ function Get-ViperFrameworkStatus([string]$RootDir, [string]$BinDir) {
         ActiveTotalCount     = $activeCount
         OrphanViperMods      = $orphanViperMods
         AnyEnabledUiHtml     = $anyUiHtml
+        UiHtmlMods           = $uiHtmlMods
         ViperHome            = $vp.ViperHome
         LegacyImport         = (Get-LegacyViperModsInfo $RootDir)
     }
@@ -1712,12 +1742,15 @@ function Apply-LocalModPlan([object]$Plan, [string]$RootDir) {
         $dstDir = switch ($r.Target) {
             "viper\mods\"         { $installedViper = $true; Ensure-ViperSafeDefaults $RootDir; $vp.ViperModsDir }
             "mods\"               { New-Item -ItemType Directory -Path $vp.NativeModsDir -Force | Out-Null; $vp.NativeModsDir }
-            "viper\vise\scripts\" { $sd = Join-Path $vp.ViseDir "scripts"; New-Item -ItemType Directory -Path $sd -Force | Out-Null; $sd }
+            "viper\vise\scripts\" { $installedViper = $true; Ensure-ViperSafeDefaults $RootDir; $sd = Join-Path $vp.ViseDir "scripts"; New-Item -ItemType Directory -Path $sd -Force | Out-Null; $sd }
             default               { continue }
         }
         $dst = Join-Path $dstDir $r.LeafName
         Copy-Item -LiteralPath $r.FullPath -Destination $dst -Force
         $installed.Add("$($r.Target)$($r.LeafName)")
+    }
+    if (Test-Path -LiteralPath $vp.ViseCoreDll -PathType Leaf) {
+        [void](Update-ViseBootMarker $RootDir)
     }
     if ($Plan.StagingDir -and (Test-Path -LiteralPath $Plan.StagingDir -PathType Container)) {
         Remove-Item -LiteralPath $Plan.StagingDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -1791,3 +1824,950 @@ function Read-ViperSessionStatus {
         return $empty
     }
 }
+
+# ==============================================================================
+# PHASE L3: ED25519-VERIFIED VIPER STORE + ON-DEMAND VISE BOOTSTRAP
+# ==============================================================================
+
+function Read-ViperStoreLocalState([string]$RootDir) {
+    $vp = Get-ViperPaths $RootDir
+    $st = [PSCustomObject]@{
+        serial    = [int64]0
+        installed = @{}
+    }
+    if (-not (Test-Path -LiteralPath $vp.ViperStoreState -PathType Leaf)) { return $st }
+    try {
+        $curId = ""
+        foreach ($raw in (Get-Content -LiteralPath $vp.ViperStoreState -ErrorAction SilentlyContinue)) {
+            $t = $raw.Trim()
+            if ([string]::IsNullOrWhiteSpace($t) -or $t.StartsWith("#")) { continue }
+            if ($t -match '^serial\s*=\s*(\d+)$' -and -not $curId) {
+                $st.serial = [int64]$Matches[1]
+            } elseif ($t -match '^\[installed\.([^\]]+)\]$') {
+                $curId = $Matches[1].Trim().Trim('"')
+                $st.installed[$curId] = [PSCustomObject]@{ file = ""; version = ""; sha256 = "" }
+            } elseif ($t.StartsWith("[")) {
+                $curId = ""
+            } elseif ($curId -and $t -match '^([A-Za-z0-9_]+)\s*=\s*"([^"]*)"$') {
+                $k = $Matches[1]; $v = $Matches[2]
+                if ($k -eq "file") { $st.installed[$curId].file = $v }
+                elseif ($k -eq "version") { $st.installed[$curId].version = $v }
+                elseif ($k -eq "sha256") { $st.installed[$curId].sha256 = $v.ToLowerInvariant() }
+            }
+        }
+    } catch {}
+    return $st
+}
+
+function Save-ViperStoreLocalState([string]$RootDir, [object]$State) {
+    $vp = Get-ViperPaths $RootDir
+    New-Item -ItemType Directory -Path $vp.ViperModsDir -Force | Out-Null
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add("serial = $([int64]$State.serial)")
+    foreach ($id in ($State.installed.Keys | Sort-Object)) {
+        $e = $State.installed[$id]
+        if (-not $e -or [string]::IsNullOrWhiteSpace($e.file)) { continue }
+        $safeId = if ($id -match '^[A-Za-z0-9_-]+$') { $id } else { '"' + $id.Replace('"', '') + '"' }
+        $lines.Add("")
+        $lines.Add("[installed.$safeId]")
+        $lines.Add('file = "' + $e.file.Replace('\', '\\').Replace('"', '\"') + '"')
+        $lines.Add('version = "' + ([string]$e.version).Replace('"', '\"') + '"')
+        $lines.Add('sha256 = "' + ([string]$e.sha256).ToLowerInvariant() + '"')
+    }
+    Write-BcModFileAtomic -Path $vp.ViperStoreState -Content (($lines -join "`r`n") + "`r`n")
+}
+
+function Enforce-ViperStoreRevocations([string]$RootDir, [object]$StoreIndex) {
+    $vp = Get-ViperPaths $RootDir
+    $disabledList = New-Object System.Collections.Generic.List[string]
+    if (-not $StoreIndex -or -not $StoreIndex.revoked -or $StoreIndex.revoked.Count -eq 0) { return @() }
+    if (-not (Test-Path -LiteralPath $vp.ViperModsDir -PathType Container)) { return @() }
+    $revMap = @{}
+    foreach ($rv in $StoreIndex.revoked) {
+        if ($rv.sha256) { $revMap[$rv.sha256.ToLowerInvariant()] = [string]$rv.reason }
+    }
+    if ($revMap.Count -eq 0) { return @() }
+    foreach ($fi in (Get-ChildItem -LiteralPath $vp.ViperModsDir -Filter "*.dll" -File -ErrorAction SilentlyContinue)) {
+        try {
+            $h = (Get-FileHash -LiteralPath $fi.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($revMap.ContainsKey($h)) {
+                New-Item -ItemType Directory -Path $vp.ViperDisabledDir -Force | Out-Null
+                $dst = Join-Path $vp.ViperDisabledDir $fi.Name
+                if (Test-Path -LiteralPath $dst -PathType Leaf) { Remove-Item -LiteralPath $dst -Force }
+                Move-Item -LiteralPath $fi.FullName -Destination $dst -Force
+                $disabledList.Add("$($fi.Name) ($($revMap[$h]))")
+            }
+        } catch {}
+    }
+    return $disabledList.ToArray()
+}
+
+function Get-ViperStoreReplacementNotices([string]$RootDir, [object]$StoreIndex) {
+    $vp = Get-ViperPaths $RootDir
+    $notices = New-Object System.Collections.Generic.List[object]
+    if (-not $StoreIndex -or -not $StoreIndex.replaced -or $StoreIndex.replaced.Count -eq 0) { return @() }
+    if (-not (Test-Path -LiteralPath $vp.ViperModsDir -PathType Container)) { return @() }
+    foreach ($rp in $StoreIndex.replaced) {
+        if ([string]::IsNullOrWhiteSpace($rp.file)) { continue }
+        foreach ($candName in @($rp.file, ($rp.file + ".disabled"))) {
+            $p = Join-Path $vp.ViperModsDir $candName
+            if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+            try {
+                $h = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()
+                if ($rp.sha256s -contains $h) {
+                    $notices.Add([PSCustomObject]@{
+                        OldId      = $rp.id
+                        OldName    = $rp.name
+                        OldFile    = $rp.file
+                        ReplacedBy = $rp.replaced_by
+                        Reason     = $rp.reason
+                    })
+                    break
+                }
+            } catch {}
+        }
+    }
+    return $notices.ToArray()
+}
+
+function Get-VerifiedViperStoreIndex {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDir,
+        [Parameter(Mandatory = $true)][string]$BinDir,
+        [switch]$ForceRefresh
+    )
+    $vp = Get-ViperPaths $RootDir
+    $cfg = Get-ViperKeyConfig $BinDir
+    New-Item -ItemType Directory -Path $vp.StoreCacheDir -Force | Out-Null
+
+    $cacheDoc = Join-Path $vp.StoreCacheDir "store-v1.toml"
+    $cacheSig = Join-Path $vp.StoreCacheDir "store-v1.toml.sig"
+    $serialFile = Join-Path $vp.StoreCacheDir "serial.txt"
+    [int64]$minSerial = 0
+    if (Test-Path -LiteralPath $serialFile -PathType Leaf) {
+        try { $minSerial = [int64]((Get-Content -LiteralPath $serialFile -Raw).Trim()) } catch {}
+    }
+    $localState = Read-ViperStoreLocalState $RootDir
+    if ($localState.serial -gt $minSerial) { $minSerial = $localState.serial }
+
+    # Reuse recent (< 15 min) verified cache when not forced
+    if (-not $ForceRefresh -and (Test-Path -LiteralPath $cacheDoc -PathType Leaf) -and (Test-Path -LiteralPath $cacheSig -PathType Leaf)) {
+        try {
+            $ageMin = ((Get-Date) - (Get-Item -LiteralPath $cacheDoc).LastWriteTime).TotalMinutes
+            if ($ageMin -lt 15) {
+                $cBytes = [System.IO.File]::ReadAllBytes($cacheDoc)
+                $cSig = [System.IO.File]::ReadAllText($cacheSig, [System.Text.Encoding]::UTF8)
+                $cChk = Test-ViperStoreIndex -DocBytes $cBytes -SigText $cSig -StoreKeys $cfg.storeKeys -MinSerial $minSerial
+                if ($cChk.Valid) {
+                    $rev = @(Enforce-ViperStoreRevocations -RootDir $RootDir -StoreIndex $cChk.Index)
+                    $rep = @(Get-ViperStoreReplacementNotices -RootDir $RootDir -StoreIndex $cChk.Index)
+                    return [PSCustomObject]@{
+                        Ok           = $true
+                        FromCache    = $true
+                        Source       = "cache"
+                        Index        = $cChk.Index
+                        RevokedFound = $rev
+                        Replacements = $rep
+                        Error        = ""
+                    }
+                }
+            }
+        } catch {}
+    }
+
+    $sources = @(
+        @{ Name = "GitHub (viper-community/viper)"; Base = "https://github.com/$($cfg.frameworkRepo)/releases/latest/download" },
+        @{ Name = "VIper Mirror (viper-mods.com)"; Base = $cfg.mirrorBaseUrl.TrimEnd('/') }
+    )
+    $lastErr = ""
+    foreach ($src in $sources) {
+        try {
+            $docBytes = Invoke-BcHttpsGetBytes -Url ($src.Base + "/store-v1.toml") -MaxBytes 4194304
+            $sigBytes = Invoke-BcHttpsGetBytes -Url ($src.Base + "/store-v1.toml.sig") -MaxBytes 4096
+            $sigText = [System.Text.Encoding]::UTF8.GetString($sigBytes)
+            $chk = Test-ViperStoreIndex -DocBytes $docBytes -SigText $sigText -StoreKeys $cfg.storeKeys -MinSerial $minSerial
+            if (-not $chk.Valid) {
+                $lastErr = "$($src.Name): $($chk.Error)"
+                continue
+            }
+            [System.IO.File]::WriteAllBytes($cacheDoc, $docBytes)
+            Write-BcModFileAtomic -Path $cacheSig -Content $sigText
+            if ($chk.Index.serial -gt $minSerial) {
+                Write-BcModFileAtomic -Path $serialFile -Content ("$($chk.Index.serial)`r`n")
+                $localState.serial = $chk.Index.serial
+                if (Test-Path -LiteralPath $vp.ViperModsDir -PathType Container) {
+                    Save-ViperStoreLocalState -RootDir $RootDir -State $localState
+                }
+            }
+            $rev = @(Enforce-ViperStoreRevocations -RootDir $RootDir -StoreIndex $chk.Index)
+            $rep = @(Get-ViperStoreReplacementNotices -RootDir $RootDir -StoreIndex $chk.Index)
+            return [PSCustomObject]@{
+                Ok           = $true
+                FromCache    = $false
+                Source       = $src.Name
+                Index        = $chk.Index
+                RevokedFound = $rev
+                Replacements = $rep
+                Error        = ""
+            }
+        } catch {
+            $lastErr = "$($src.Name): $($_.Exception.Message)"
+        }
+    }
+
+    # Offline fallback to previously verified cache (even if > 15 min, still Ed25519 + expiry checked)
+    if ((Test-Path -LiteralPath $cacheDoc -PathType Leaf) -and (Test-Path -LiteralPath $cacheSig -PathType Leaf)) {
+        try {
+            $cBytes = [System.IO.File]::ReadAllBytes($cacheDoc)
+            $cSig = [System.IO.File]::ReadAllText($cacheSig, [System.Text.Encoding]::UTF8)
+            $cChk = Test-ViperStoreIndex -DocBytes $cBytes -SigText $cSig -StoreKeys $cfg.storeKeys -MinSerial $minSerial
+            if ($cChk.Valid) {
+                return [PSCustomObject]@{
+                    Ok           = $true
+                    FromCache    = $true
+                    Source       = "offline-cache"
+                    Index        = $cChk.Index
+                    RevokedFound = @()
+                    Replacements = @()
+                    Error        = $lastErr
+                }
+            }
+        } catch {}
+    }
+
+    return [PSCustomObject]@{
+        Ok           = $false
+        FromCache    = $false
+        Source       = ""
+        Index        = $null
+        RevokedFound = @()
+        Replacements = @()
+        Error        = if ($lastErr) { $lastErr } else { "Could not fetch verified store-v1.toml." }
+    }
+}
+
+function Read-ViseStoreState([string]$RootDir) {
+    $vp = Get-ViperPaths $RootDir
+    $p = Join-Path $vp.ViseDir ".bc-vise-mods.json"
+    $map = @{}
+    if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return $map }
+    try {
+        $parsed = (Get-Content -LiteralPath $p -Raw -ErrorAction Stop) | ConvertFrom-Json
+        if ($parsed) {
+            foreach ($prop in $parsed.PSObject.Properties) { $map[$prop.Name] = $prop.Value }
+        }
+    } catch {}
+    return $map
+}
+
+function Save-ViseStoreState([string]$RootDir, [hashtable]$Map) {
+    $vp = Get-ViperPaths $RootDir
+    New-Item -ItemType Directory -Path $vp.ViseDir -Force | Out-Null
+    $p = Join-Path $vp.ViseDir ".bc-vise-mods.json"
+    $json = ($Map | ConvertTo-Json -Depth 5)
+    Write-BcModFileAtomic -Path $p -Content $json
+}
+
+function Update-ViseBootMarker([string]$RootDir) {
+    $vp = Get-ViperPaths $RootDir
+    if (-not (Test-Path -LiteralPath $vp.ViseCoreDll -PathType Leaf)) {
+        if (Test-Path -LiteralPath $vp.ViseBootMarker -PathType Leaf) {
+            Remove-Item -LiteralPath $vp.ViseBootMarker -Force -ErrorAction SilentlyContinue
+        }
+        return $false
+    }
+    $mods = @(Get-InstalledViseMods $RootDir)
+    $anyEnabled = (@($mods | Where-Object { $_.Enabled }).Count -gt 0)
+    if ($anyEnabled) {
+        Write-BcModFileAtomic -Path $vp.ViseBootMarker -Content "boot=1`r`n"
+    } elseif (Test-Path -LiteralPath $vp.ViseBootMarker -PathType Leaf) {
+        Remove-Item -LiteralPath $vp.ViseBootMarker -Force -ErrorAction SilentlyContinue
+    }
+    return $anyEnabled
+}
+
+function Install-ViseRuntime {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDir,
+        [Parameter(Mandatory = $true)][string]$BinDir,
+        [scriptblock]$OnProgress = $null
+    )
+    $vp = Get-ViperPaths $RootDir
+    $cfg = Get-ViperKeyConfig $BinDir
+    New-Item -ItemType Directory -Path $vp.ViseDir, $vp.DownloadsDir -Force | Out-Null
+    if ($OnProgress) { & $OnProgress "Checking latest official VISE release ($($cfg.viseRepo))..." 10 }
+
+    $relUrl = "https://api.github.com/repos/$($cfg.viseRepo)/releases/latest"
+    $zipUrl = ""
+    $zipName = ""
+    $sumsUrl = ""
+    $tag = ""
+    try {
+        $relBytes = Invoke-BcHttpsGetBytes -Url $relUrl -MaxBytes 1048576
+        $rel = ([System.Text.Encoding]::UTF8.GetString($relBytes)) | ConvertFrom-Json
+        $tag = [string]$rel.tag_name
+        foreach ($a in @($rel.assets)) {
+            $an = [string]$a.name
+            if ($an -match '(?i)^VISE-Runner-Bundle-.*windows-x64\.zip$') {
+                $zipUrl = [string]$a.browser_download_url
+                $zipName = $an
+            } elseif ($an -ieq "SHA256SUMS.txt") {
+                $sumsUrl = [string]$a.browser_download_url
+            }
+        }
+    } catch {
+        # Mirror fallback if GitHub API is rate-limited
+        $mBytes = Invoke-BcHttpsGetBytes -Url ($cfg.mirrorBaseUrl.TrimEnd('/') + "/vise/latest.json") -MaxBytes 262144
+        $mj = ([System.Text.Encoding]::UTF8.GetString($mBytes)) | ConvertFrom-Json
+        $tag = [string]$mj.tag
+        $zipUrl = [string]$mj.zipUrl
+        $zipName = [string]$mj.zipName
+        $sumsUrl = [string]$mj.sha256sumsUrl
+    }
+    if ([string]::IsNullOrWhiteSpace($zipUrl)) {
+        throw "Could not locate VISE Windows Runner Bundle ZIP from $($cfg.viseRepo)."
+    }
+
+    $wantSha = ""
+    if (-not [string]::IsNullOrWhiteSpace($sumsUrl)) {
+        try {
+            $sumBytes = Invoke-BcHttpsGetBytes -Url $sumsUrl -MaxBytes 65536
+            $sumText = [System.Text.Encoding]::UTF8.GetString($sumBytes)
+            foreach ($ln in ($sumText -split "`r?`n")) {
+                if ($ln -match '^\s*([0-9a-fA-F]{64})\s+\*?([^\s]+)\s*$') {
+                    if ($Matches[2].Trim() -ieq $zipName) {
+                        $wantSha = $Matches[1].ToLowerInvariant()
+                        break
+                    }
+                }
+            }
+        } catch {}
+    }
+
+    $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-vise-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+    New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+    try {
+        $zipPath = Join-Path $tmpDir $zipName
+        if ($OnProgress) { & $OnProgress "Downloading $zipName ($tag)..." 35 }
+        [void](Invoke-BcHttpsStreamDownload -Url $zipUrl -DestPath $zipPath -DownloadsDir $vp.DownloadsDir -ExpectedSha256 $wantSha -MaxBytes 134217728)
+
+        $extDir = Join-Path $tmpDir "extracted"
+        if ($OnProgress) { & $OnProgress "Extracting VISE runtime into .\viper\vise\..." 75 }
+        [void](Expand-BcSafeZip -ZipPath $zipPath -DestDir $extDir -MaxTotalBytes 268435456 -MaxFiles 2000)
+
+        $rootItems = @(Get-ChildItem -LiteralPath $extDir -Force)
+        $srcRoot = if ($rootItems.Count -eq 1 -and $rootItems[0].PSIsContainer) { $rootItems[0].FullName } else { $extDir }
+
+        # Copy VISE payload into .\viper\vise\ (NEVER copy xinput1_4.dll proxy - viper_core bootstraps vise_core.dll directly!)
+        $pluginsDir = Join-Path $vp.ViseDir "plugins"
+        $pluginsDis = Join-Path $pluginsDir ".disabled"
+        $scriptsDir = Join-Path $vp.ViseDir "scripts"
+        $vfsModsDir = Join-Path $vp.ViseDir "mods"
+        New-Item -ItemType Directory -Path $pluginsDir, $pluginsDis, $scriptsDir, $vfsModsDir -Force | Out-Null
+
+        $skipBundledConflict = @("vise-menu.asi", "vise-mnk.asi", "vise-console.asi", "hello.asi")
+        foreach ($f in (Get-ChildItem -LiteralPath $srcRoot -Recurse -File)) {
+            $rel = $f.FullName.Substring($srcRoot.Length + 1)
+            $leaf = $f.Name
+            if ($leaf -ieq "xinput1_4.dll") { continue }
+            if ($leaf -ieq "vise.ini" -and (Test-Path -LiteralPath (Join-Path $vp.ViseDir "vise.ini") -PathType Leaf)) { continue }
+            if ($rel -match '(?i)^plugins\\([^\\]+)$' -and ($skipBundledConflict -contains $leaf.ToLowerInvariant())) {
+                Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $pluginsDis $leaf) -Force
+                continue
+            }
+            $dst = Join-Path $vp.ViseDir $rel
+            $dp = Split-Path -Parent $dst
+            if ($dp -and -not (Test-Path -LiteralPath $dp -PathType Container)) { New-Item -ItemType Directory -Path $dp -Force | Out-Null }
+            Copy-Item -LiteralPath $f.FullName -Destination $dst -Force
+        }
+
+        if (-not (Test-Path -LiteralPath $vp.ViseCoreDll -PathType Leaf)) {
+            throw "VISE archive did not contain vise_core.dll."
+        }
+        $viseIni = Join-Path $vp.ViseDir "vise.ini"
+        if (-not (Test-Path -LiteralPath $viseIni -PathType Leaf)) {
+            $defIni = @(
+                "[vise]"
+                "enable_overlay = true"
+                "enable_luau_watch = true"
+                "enable_plugin_watch = true"
+                "plugins_dir = plugins"
+                "scripts_dir = scripts"
+                ""
+                "[luau]"
+                "max_scripts = 32"
+                ""
+            ) -join "`r`n"
+            Write-BcModFileAtomic -Path $viseIni -Content $defIni
+        }
+        Write-BcModFileAtomic -Path (Join-Path $vp.ViseDir ".vise-version.txt") -Content ($tag + "`r`n")
+        if ($OnProgress) { & $OnProgress "VISE $tag ready in .\viper\vise\." 100 }
+        return [PSCustomObject]@{ Ok = $true; Version = $tag; CoreDll = $vp.ViseCoreDll }
+    } finally {
+        if (Test-Path -LiteralPath $tmpDir -PathType Container) {
+            Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Get-InstalledViseMods([string]$RootDir) {
+    $vp = Get-ViperPaths $RootDir
+    $out = New-Object System.Collections.Generic.List[object]
+    if (-not (Test-Path -LiteralPath $vp.ViseDir -PathType Container)) { return @() }
+    $tracked = Read-ViseStoreState $RootDir
+    $seenFiles = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+
+    foreach ($id in ($tracked.Keys | Sort-Object)) {
+        $entry = $tracked[$id]
+        $kind = [string]$entry.kind
+        $isEn = [bool]$entry.enabled
+        $fn = [string]$entry.file
+        $out.Add([PSCustomObject]@{
+            Id          = $id
+            DisplayName = if ($entry.name) { [string]$entry.name } else { $id }
+            FileName    = $fn
+            Version     = [string]$entry.version
+            Kind        = $kind
+            Enabled     = $isEn
+            Files       = @($entry.files)
+            Tracked     = $true
+        })
+        if ($fn) { [void]$seenFiles.Add($fn) }
+        foreach ($tf in @($entry.files)) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$tf)) {
+                [void]$seenFiles.Add((Split-Path -Leaf ([string]$tf)))
+            }
+        }
+    }
+
+    # Also detect untracked user .asi / .luau dropped directly into plugins\ or scripts\
+    $bundledSkip = @("vise-luau.asi", "vise-vfs.asi", "vise-menu.asi", "vise-mnk.asi", "vise-console.asi", "hello.asi")
+    foreach ($scan in @(
+        @{ Dir = (Join-Path $vp.ViseDir "plugins"); Ext = ".asi"; Kind = "VISE .asi"; En = $true },
+        @{ Dir = (Join-Path $vp.ViseDir "plugins\.disabled"); Ext = ".asi"; Kind = "VISE .asi"; En = $false },
+        @{ Dir = (Join-Path $vp.ViseDir "scripts"); Ext = ".luau"; Kind = "VISE .luau"; En = $true },
+        @{ Dir = (Join-Path $vp.ViseDir "scripts\.disabled"); Ext = ".luau"; Kind = "VISE .luau"; En = $false }
+    )) {
+        if (-not (Test-Path -LiteralPath $scan.Dir -PathType Container)) { continue }
+        foreach ($fi in (Get-ChildItem -LiteralPath $scan.Dir -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            if ($fi.Extension -ine $scan.Ext) { continue }
+            if ($bundledSkip -contains $fi.Name.ToLowerInvariant()) { continue }
+            if (-not $seenFiles.Add($fi.Name)) { continue }
+            $out.Add([PSCustomObject]@{
+                Id          = $fi.Name
+                DisplayName = [System.IO.Path]::GetFileNameWithoutExtension($fi.Name)
+                FileName    = $fi.Name
+                Version     = ""
+                Kind        = $scan.Kind
+                Enabled     = $scan.En
+                Files       = @()
+                Tracked     = $false
+            })
+        }
+    }
+    return $out.ToArray()
+}
+
+function Set-ViseModEnabled([string]$RootDir, [string]$ModId, [bool]$Enabled) {
+    $vp = Get-ViperPaths $RootDir
+    $tracked = Read-ViseStoreState $RootDir
+    if ($tracked.ContainsKey($ModId)) {
+        $entry = $tracked[$ModId]
+        $kind = [string]$entry.kind
+        if ($kind -eq "zip") {
+            $onDir = Join-Path $vp.ViseDir ("mods\" + $ModId)
+            $offDir = Join-Path $vp.ViseDir (".disabled-vfs\" + $ModId)
+            if ($Enabled -and (Test-Path -LiteralPath $offDir -PathType Container)) {
+                New-Item -ItemType Directory -Path (Split-Path -Parent $onDir) -Force | Out-Null
+                if (Test-Path -LiteralPath $onDir) { Remove-Item -LiteralPath $onDir -Recurse -Force }
+                Move-Item -LiteralPath $offDir -Destination $onDir -Force
+            } elseif (-not $Enabled -and (Test-Path -LiteralPath $onDir -PathType Container)) {
+                New-Item -ItemType Directory -Path (Split-Path -Parent $offDir) -Force | Out-Null
+                if (Test-Path -LiteralPath $offDir) { Remove-Item -LiteralPath $offDir -Recurse -Force }
+                Move-Item -LiteralPath $onDir -Destination $offDir -Force
+            }
+            # Also toggle any companion .asi / .luau files unpacked from this VFS zip
+            foreach ($rel in @($entry.files)) {
+                $rNorm = ([string]$rel).Replace('/', '\')
+                if ($rNorm -match '^(plugins|scripts)\\([^\\]+)$') {
+                    $subF = $Matches[1]; $leafF = $Matches[2]
+                    $fOn = Join-Path $vp.ViseDir ("$subF\$leafF")
+                    $fOffDir = Join-Path $vp.ViseDir ("$subF\.disabled")
+                    $fOff = Join-Path $fOffDir $leafF
+                    New-Item -ItemType Directory -Path (Join-Path $vp.ViseDir $subF), $fOffDir -Force | Out-Null
+                    if ($Enabled -and (Test-Path -LiteralPath $fOff -PathType Leaf)) {
+                        if (Test-Path -LiteralPath $fOn -PathType Leaf) { Remove-Item -LiteralPath $fOn -Force }
+                        Move-Item -LiteralPath $fOff -Destination $fOn -Force
+                    } elseif (-not $Enabled -and (Test-Path -LiteralPath $fOn -PathType Leaf)) {
+                        if (Test-Path -LiteralPath $fOff -PathType Leaf) { Remove-Item -LiteralPath $fOff -Force }
+                        Move-Item -LiteralPath $fOn -Destination $fOff -Force
+                    }
+                }
+            }
+        } else {
+            $sub = if ($kind -eq "luau") { "scripts" } else { "plugins" }
+            $fn = [string]$entry.file
+            $onPath = Join-Path $vp.ViseDir ("$sub\$fn")
+            $offDir = Join-Path $vp.ViseDir ("$sub\.disabled")
+            $offPath = Join-Path $offDir $fn
+            New-Item -ItemType Directory -Path (Join-Path $vp.ViseDir $sub), $offDir -Force | Out-Null
+            if ($Enabled -and (Test-Path -LiteralPath $offPath -PathType Leaf)) {
+                if (Test-Path -LiteralPath $onPath -PathType Leaf) { Remove-Item -LiteralPath $onPath -Force }
+                Move-Item -LiteralPath $offPath -Destination $onPath -Force
+            } elseif (-not $Enabled -and (Test-Path -LiteralPath $onPath -PathType Leaf)) {
+                if (Test-Path -LiteralPath $offPath -PathType Leaf) { Remove-Item -LiteralPath $offPath -Force }
+                Move-Item -LiteralPath $onPath -Destination $offPath -Force
+            }
+        }
+        $entry.enabled = [bool]$Enabled
+        Save-ViseStoreState -RootDir $RootDir -Map $tracked
+    } else {
+        # Untracked .asi or .luau by filename
+        if (Test-BcUnsafeFileName $ModId) { throw "Invalid VISE mod filename: $ModId" }
+        $sub = if ($ModId.EndsWith(".luau", [System.StringComparison]::OrdinalIgnoreCase)) { "scripts" } else { "plugins" }
+        $onPath = Join-Path $vp.ViseDir ("$sub\$ModId")
+        $offDir = Join-Path $vp.ViseDir ("$sub\.disabled")
+        $offPath = Join-Path $offDir $ModId
+        New-Item -ItemType Directory -Path (Join-Path $vp.ViseDir $sub), $offDir -Force | Out-Null
+        if ($Enabled -and (Test-Path -LiteralPath $offPath -PathType Leaf)) {
+            Move-Item -LiteralPath $offPath -Destination $onPath -Force
+        } elseif (-not $Enabled -and (Test-Path -LiteralPath $onPath -PathType Leaf)) {
+            Move-Item -LiteralPath $onPath -Destination $offPath -Force
+        }
+    }
+    [void](Update-ViseBootMarker $RootDir)
+}
+
+function Remove-ViseMod([string]$RootDir, [string]$ModId) {
+    $vp = Get-ViperPaths $RootDir
+    $tracked = Read-ViseStoreState $RootDir
+    if ($tracked.ContainsKey($ModId)) {
+        $entry = $tracked[$ModId]
+        $kind = [string]$entry.kind
+        if ($kind -eq "zip") {
+            foreach ($d in @((Join-Path $vp.ViseDir ("mods\" + $ModId)), (Join-Path $vp.ViseDir (".disabled-vfs\" + $ModId)))) {
+                if (Test-Path -LiteralPath $d -PathType Container) { Remove-Item -LiteralPath $d -Recurse -Force }
+            }
+            foreach ($rel in @($entry.files)) {
+                $p = Join-Path $vp.ViseDir $rel
+                if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+            }
+        } else {
+            $sub = if ($kind -eq "luau") { "scripts" } else { "plugins" }
+            $fn = [string]$entry.file
+            foreach ($p in @((Join-Path $vp.ViseDir ("$sub\$fn")), (Join-Path $vp.ViseDir ("$sub\.disabled\$fn")))) {
+                if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force }
+            }
+        }
+        $tracked.Remove($ModId)
+        Save-ViseStoreState -RootDir $RootDir -Map $tracked
+    } else {
+        if (Test-BcUnsafeFileName $ModId) { throw "Invalid VISE mod filename: $ModId" }
+        $sub = if ($ModId.EndsWith(".luau", [System.StringComparison]::OrdinalIgnoreCase)) { "scripts" } else { "plugins" }
+        foreach ($p in @((Join-Path $vp.ViseDir ("$sub\$ModId")), (Join-Path $vp.ViseDir ("$sub\.disabled\$ModId")))) {
+            if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force }
+        }
+    }
+    [void](Update-ViseBootMarker $RootDir)
+}
+
+function Install-ViperStoreMod {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDir,
+        [Parameter(Mandatory = $true)][string]$BinDir,
+        [Parameter(Mandatory = $true)][object]$ModEntry,
+        [scriptblock]$OnProgress = $null
+    )
+    $vp = Get-ViperPaths $RootDir
+    $cfg = Get-ViperKeyConfig $BinDir
+    if ([string]::IsNullOrWhiteSpace($ModEntry.file) -or (Test-BcUnsafeFileName $ModEntry.file)) {
+        throw "Store entry has invalid filename: '$($ModEntry.file)'"
+    }
+    if ([string]::IsNullOrWhiteSpace($ModEntry.url) -or -not $ModEntry.url.StartsWith("https://", [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Store entry URL must be HTTPS: '$($ModEntry.url)'"
+    }
+    if ([string]::IsNullOrWhiteSpace($ModEntry.sha256) -or $ModEntry.sha256.Length -ne 64) {
+        throw "Store entry missing valid SHA-256 hash."
+    }
+
+    Ensure-ViperSafeDefaults $RootDir
+    New-Item -ItemType Directory -Path $vp.DownloadsDir -Force | Out-Null
+
+    $isVise = ($ModEntry.framework -eq "vise")
+    if (-not $isVise) {
+        if ([int]$ModEntry.abi -ne [int]$cfg.requiredAbi) {
+            throw "Mod '$($ModEntry.name)' targets ABI $($ModEntry.abi) (this VIper requires ABI $($cfg.requiredAbi))."
+        }
+        $tmpDst = Join-Path $vp.DownloadsDir ("stage-" + $ModEntry.file)
+        if ($OnProgress) { & $OnProgress ("Downloading $($ModEntry.name) v$($ModEntry.version)...") 20 }
+        try {
+            $dl = Invoke-BcHttpsStreamDownload `
+                -Url $ModEntry.url `
+                -DestPath $tmpDst `
+                -DownloadsDir $vp.DownloadsDir `
+                -ExpectedSha256 $ModEntry.sha256 `
+                -ExpectedSize ([int64]$ModEntry.size) `
+                -MaxBytes 67108864
+
+            if ($OnProgress) { & $OnProgress ("Verifying PE invariants for $($ModEntry.file)...") 80 }
+            $bytes = [System.IO.File]::ReadAllBytes($tmpDst)
+            $pe = [BcModTools]::InspectPe($bytes)
+            if (-not $pe.IsValidPe -or -not $pe.IsX64 -or $pe.EntryPointRva -ne 0 -or $pe.HasImports -or $pe.HasTls -or -not $pe.HasViperLink) {
+                throw "Downloaded mod '$($ModEntry.file)' failed strict VIper PE checks (x64=$($pe.IsX64), ep=$($pe.EntryPointRva), imports=$($pe.HasImports), tls=$($pe.HasTls), VIPER_LINK=$($pe.HasViperLink))."
+            }
+
+            $finalPath = Join-Path $vp.ViperModsDir $ModEntry.file
+            $disPath = Join-Path $vp.ViperModsDir ($ModEntry.file + ".disabled")
+            # Backup existing copy for rollback before replacing
+            if (Test-Path -LiteralPath $finalPath -PathType Leaf) {
+                $bakDir = Join-Path $vp.ViperModsDir ".backups"
+                New-Item -ItemType Directory -Path $bakDir -Force | Out-Null
+                $bakName = $ModEntry.file + "." + (Get-Date -Format "yyyyMMdd-HHmmss") + ".bak"
+                Copy-Item -LiteralPath $finalPath -Destination (Join-Path $bakDir $bakName) -Force -ErrorAction SilentlyContinue
+                $oldBaks = @(Get-ChildItem -LiteralPath $bakDir -Filter ($ModEntry.file + ".*.bak") -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
+                if ($oldBaks.Count -gt 2) { $oldBaks | Select-Object -Skip 2 | Remove-Item -Force -ErrorAction SilentlyContinue }
+                Remove-Item -LiteralPath $finalPath -Force
+            }
+            if (Test-Path -LiteralPath $disPath -PathType Leaf) {
+                Remove-Item -LiteralPath $disPath -Force -ErrorAction SilentlyContinue
+            }
+            Move-Item -LiteralPath $tmpDst -Destination $finalPath -Force
+
+            $stLocal = Read-ViperStoreLocalState $RootDir
+            $stLocal.installed[$ModEntry.id] = [PSCustomObject]@{
+                file    = $ModEntry.file
+                version = $ModEntry.version
+                sha256  = $dl.Sha256
+            }
+            Save-ViperStoreLocalState -RootDir $RootDir -State $stLocal
+            if ($OnProgress) { & $OnProgress ("Installed $($ModEntry.name) v$($ModEntry.version).") 100 }
+            return [PSCustomObject]@{ Ok = $true; Framework = "viper"; Path = $finalPath }
+        } catch {
+            if (Test-Path -LiteralPath $tmpDst -PathType Leaf) { Remove-Item -LiteralPath $tmpDst -Force -ErrorAction SilentlyContinue }
+            throw
+        }
+    } else {
+        # VISE mod (.asi, .luau, or .zip VFS)
+        if (-not (Test-Path -LiteralPath $vp.ViseCoreDll -PathType Leaf)) {
+            [void](Install-ViseRuntime -RootDir $RootDir -BinDir $BinDir -OnProgress $OnProgress)
+        }
+        $ext = [System.IO.Path]::GetExtension($ModEntry.file).ToLowerInvariant()
+        $tmpDst = Join-Path $vp.DownloadsDir ("stage-vise-" + $ModEntry.file)
+        if ($OnProgress) { & $OnProgress ("Downloading VISE mod $($ModEntry.name) v$($ModEntry.version)...") 40 }
+        try {
+            $dl = Invoke-BcHttpsStreamDownload `
+                -Url $ModEntry.url `
+                -DestPath $tmpDst `
+                -DownloadsDir $vp.DownloadsDir `
+                -ExpectedSha256 $ModEntry.sha256 `
+                -ExpectedSize ([int64]$ModEntry.size) `
+                -MaxBytes 134217728
+
+            $tracked = Read-ViseStoreState $RootDir
+            $trackedFiles = New-Object System.Collections.Generic.List[string]
+            $kindTag = "asi"
+            if ($ext -eq ".asi") {
+                $kindTag = "asi"
+                $pDir = Join-Path $vp.ViseDir "plugins"
+                New-Item -ItemType Directory -Path $pDir -Force | Out-Null
+                $dst = Join-Path $pDir $ModEntry.file
+                if (Test-Path -LiteralPath $dst -PathType Leaf) { Remove-Item -LiteralPath $dst -Force }
+                Move-Item -LiteralPath $tmpDst -Destination $dst -Force
+                $trackedFiles.Add("plugins\$($ModEntry.file)")
+            } elseif ($ext -eq ".luau") {
+                $kindTag = "luau"
+                $sDir = Join-Path $vp.ViseDir "scripts"
+                New-Item -ItemType Directory -Path $sDir -Force | Out-Null
+                $dst = Join-Path $sDir $ModEntry.file
+                if (Test-Path -LiteralPath $dst -PathType Leaf) { Remove-Item -LiteralPath $dst -Force }
+                Move-Item -LiteralPath $tmpDst -Destination $dst -Force
+                $trackedFiles.Add("scripts\$($ModEntry.file)")
+            } elseif ($ext -eq ".zip") {
+                $kindTag = "zip"
+                $extTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-vmod-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+                try {
+                    [void](Expand-BcSafeZip -ZipPath $tmpDst -DestDir $extTmp -MaxTotalBytes 268435456 -MaxFiles 4096)
+                    $modRoot = Join-Path $vp.ViseDir ("mods\" + $ModEntry.id)
+                    if (Test-Path -LiteralPath $modRoot) { Remove-Item -LiteralPath $modRoot -Recurse -Force }
+                    New-Item -ItemType Directory -Path $modRoot -Force | Out-Null
+                    $top = @(Get-ChildItem -LiteralPath $extTmp -Force | Where-Object { $_.Name -ne "__MACOSX" })
+                    $srcRoot = if ($top.Count -eq 1 -and $top[0].PSIsContainer) { $top[0].FullName } else { $extTmp }
+                    foreach ($f in (Get-ChildItem -LiteralPath $srcRoot -Recurse -File)) {
+                        $rel = $f.FullName.Substring($srcRoot.Length + 1)
+                        if ($f.Extension -ieq ".asi") {
+                            $pDir = Join-Path $vp.ViseDir "plugins"
+                            New-Item -ItemType Directory -Path $pDir -Force | Out-Null
+                            Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $pDir $f.Name) -Force
+                            $trackedFiles.Add("plugins\$($f.Name)")
+                        } elseif ($f.Extension -ieq ".luau") {
+                            $sDir = Join-Path $vp.ViseDir "scripts"
+                            New-Item -ItemType Directory -Path $sDir -Force | Out-Null
+                            Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $sDir $f.Name) -Force
+                            $trackedFiles.Add("scripts\$($f.Name)")
+                        } else {
+                            $dst = Join-Path $modRoot $rel
+                            $dp = Split-Path -Parent $dst
+                            if ($dp -and -not (Test-Path -LiteralPath $dp -PathType Container)) { New-Item -ItemType Directory -Path $dp -Force | Out-Null }
+                            Copy-Item -LiteralPath $f.FullName -Destination $dst -Force
+                        }
+                    }
+                } finally {
+                    if (Test-Path -LiteralPath $extTmp) { Remove-Item -LiteralPath $extTmp -Recurse -Force -ErrorAction SilentlyContinue }
+                    if (Test-Path -LiteralPath $tmpDst) { Remove-Item -LiteralPath $tmpDst -Force -ErrorAction SilentlyContinue }
+                }
+            } else {
+                throw "Unsupported VISE mod extension '$ext'."
+            }
+
+            $tracked[$ModEntry.id] = [PSCustomObject]@{
+                id      = $ModEntry.id
+                name    = $ModEntry.name
+                file    = $ModEntry.file
+                version = $ModEntry.version
+                sha256  = $dl.Sha256
+                kind    = $kindTag
+                enabled = $true
+                files   = $trackedFiles.ToArray()
+            }
+            Save-ViseStoreState -RootDir $RootDir -Map $tracked
+            [void](Update-ViseBootMarker $RootDir)
+            if ($OnProgress) { & $OnProgress ("Installed VISE mod $($ModEntry.name) v$($ModEntry.version).") 100 }
+            return [PSCustomObject]@{ Ok = $true; Framework = "vise"; Path = $vp.ViseDir }
+        } catch {
+            if (Test-Path -LiteralPath $tmpDst -PathType Leaf) { Remove-Item -LiteralPath $tmpDst -Force -ErrorAction SilentlyContinue }
+            throw
+        }
+    }
+}
+
+# ==============================================================================
+# PHASE L4: CONTAINED OPT-IN VIPER MOD MANAGER (.\viper\manager\)
+# ==============================================================================
+
+function Parse-ViperUpdateToml([string]$TomlText) {
+    $res = [PSCustomObject]@{
+        kind    = ""
+        format  = 0
+        expires = [int64]0
+        version = ""
+        abi     = 0
+        notes   = ""
+        files   = New-Object System.Collections.Generic.List[object]
+    }
+    $inFile = $false
+    $curF = $null
+    foreach ($raw in ($TomlText -split "`r?`n")) {
+        $ln = $raw.Trim()
+        if ([string]::IsNullOrWhiteSpace($ln) -or $ln.StartsWith("#")) { continue }
+        if ($ln -eq "[[file]]") {
+            $inFile = $true
+            $curF = [PSCustomObject]@{ path = ""; url = ""; sha256 = ""; size = [int64]0 }
+            $res.files.Add($curF)
+            continue
+        }
+        if ($ln.StartsWith("[")) { $inFile = $false; $curF = $null; continue }
+        $eq = $ln.IndexOf('=')
+        if ($eq -le 0) { continue }
+        $k = $ln.Substring(0, $eq).Trim()
+        $rhs = $ln.Substring($eq + 1).Trim()
+        if (-not $rhs.StartsWith('"') -and -not $rhs.StartsWith('[')) {
+            $ci = $rhs.IndexOf('#')
+            if ($ci -ge 0) { $rhs = $rhs.Substring(0, $ci).Trim() }
+        }
+        $v = Parse-ViperTomlValue $rhs
+        if (-not $inFile) {
+            switch ($k) {
+                "kind"    { $res.kind = [string]$v }
+                "format"  { $res.format = [int]$v }
+                "expires" { $res.expires = [int64]$v }
+                "version" { $res.version = [string]$v }
+                "abi"     { $res.abi = [int]$v }
+                "notes"   { $res.notes = [string]$v }
+            }
+        } elseif ($curF) {
+            switch ($k) {
+                "path"   { $curF.path = [string]$v }
+                "url"    { $curF.url = [string]$v }
+                "sha256" { $curF.sha256 = ([string]$v).ToLowerInvariant() }
+                "size"   { $curF.size = [int64]$v }
+            }
+        }
+    }
+    return $res
+}
+
+function Ensure-ContainedViperManagerConfig {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDir,
+        [bool]$AllowTelemetry = $false,
+        [switch]$SyncIfExists
+    )
+    $vp = Get-ViperPaths $RootDir
+    New-Item -ItemType Directory -Path $vp.ManagerDir -Force | Out-Null
+    $upFlag = if ($AllowTelemetry) { "true" } else { "false" }
+    if (-not (Test-Path -LiteralPath $vp.ManagerStateFile -PathType Leaf)) {
+        $cfgText = @(
+            "# Contained ButterCreme Launcher defaults for VIper Mod Manager"
+            "# Prevents writing LARP_DATA_DIR into HKCU\Environment and keeps ButterCreme F10 free."
+            "share_saves = false"
+            "upload_logs = $upFlag"
+            'overlay_hotkey = "none"'
+            ""
+        ) -join "`r`n"
+        Write-BcModFileAtomic -Path $vp.ManagerStateFile -Content $cfgText
+    } elseif ($SyncIfExists) {
+        try {
+            $lines = [System.Collections.Generic.List[string]]@(Get-Content -LiteralPath $vp.ManagerStateFile -ErrorAction Stop)
+            $setShare = $false; $setUp = $false
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+                if ($lines[$i] -match '^\s*share_saves\s*=') { $lines[$i] = "share_saves = false"; $setShare = $true }
+                elseif ($lines[$i] -match '^\s*upload_logs\s*=') { $lines[$i] = "upload_logs = $upFlag"; $setUp = $true }
+            }
+            if (-not $setShare) { $lines.Add("share_saves = false") }
+            if (-not $setUp) { $lines.Add("upload_logs = $upFlag") }
+            Write-BcModFileAtomic -Path $vp.ManagerStateFile -Content (($lines -join "`r`n") + "`r`n")
+        } catch {}
+    }
+    Ensure-ViperSafeDefaults $RootDir
+    return $vp.ManagerStateFile
+}
+
+function Set-ViperOverlayHostEnabled([string]$RootDir, [string]$BinDir, [bool]$Enabled) {
+    $vp = Get-ViperPaths $RootDir
+    $st = Read-ViperStateFile $RootDir
+    if ($Enabled -and -not (Test-Path -LiteralPath $vp.ManagerExe -PathType Leaf)) {
+        throw "Install the optional Contained VIper Mod Manager first before enabling the Ctrl+R overlay host."
+    }
+    $st.allowOverlayHost = [bool]$Enabled
+    Save-ViperStateFile -RootDir $RootDir -State $st
+    if ($Enabled) {
+        [void](Ensure-ContainedViperManagerConfig -RootDir $RootDir -AllowTelemetry ([bool]$st.allowTelemetry) -SyncIfExists)
+        Write-BcModFileAtomic -Path $vp.ManagerPtrFile -Content ($vp.ManagerExe + "`r`n")
+    } elseif (Test-Path -LiteralPath $vp.ManagerPtrFile -PathType Leaf) {
+        Remove-Item -LiteralPath $vp.ManagerPtrFile -Force -ErrorAction SilentlyContinue
+    }
+    return (Get-ViperFrameworkStatus -RootDir $RootDir -BinDir $BinDir)
+}
+
+function Install-ContainedViperManager {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDir,
+        [Parameter(Mandatory = $true)][string]$BinDir,
+        [scriptblock]$OnProgress = $null
+    )
+    $vp = Get-ViperPaths $RootDir
+    $cfg = Get-ViperKeyConfig $BinDir
+    New-Item -ItemType Directory -Path $vp.ManagerDir, $vp.DownloadsDir -Force | Out-Null
+
+    if ($OnProgress) { & $OnProgress "Fetching Ed25519-signed VIper Mod Manager manifest..." 10 }
+    $manifestUrls = @(
+        "https://github.com/$($cfg.managerRepo)/releases/latest/download",
+        "https://github.com/$($cfg.frameworkRepo)/releases/latest/download",
+        ($cfg.mirrorBaseUrl.TrimEnd('/') + "/releases/latest")
+    )
+    $mf = $null
+    $lastErr = ""
+    foreach ($base in $manifestUrls) {
+        try {
+            $doc = Invoke-BcHttpsGetBytes -Url ($base + "/update-v1.toml") -MaxBytes 1048576
+            $sig = [System.Text.Encoding]::UTF8.GetString((Invoke-BcHttpsGetBytes -Url ($base + "/update-v1.toml.sig") -MaxBytes 4096))
+            $verif = Test-ViperSignedDoc -DocBytes $doc -SigText $sig -PublicKeys $cfg.releaseKeys
+            if (-not $verif.Valid) { $lastErr = "$base`: $($verif.Error)"; continue }
+            $parsed = Parse-ViperUpdateToml ([System.Text.Encoding]::UTF8.GetString($doc))
+            $nowUnix = [int64][Math]::Floor(([DateTimeOffset]::UtcNow).ToUnixTimeSeconds())
+            if ($parsed.kind -ne "viper-update" -or $parsed.format -ne 1 -or $nowUnix -gt $parsed.expires) {
+                $lastErr = "$base`: invalid or expired update-v1.toml."
+                continue
+            }
+            $mf = $parsed
+            break
+        } catch {
+            $lastErr = "$base`: $($_.Exception.Message)"
+        }
+    }
+    if (-not $mf) {
+        throw "Could not verify signed update-v1.toml for VIper Mod Manager: $lastErr"
+    }
+
+    $exeEntry = $mf.files | Where-Object { $_.path -ieq "viper-mod-manager.exe" } | Select-Object -First 1
+    if (-not $exeEntry) { $exeEntry = $mf.files | Where-Object { $_.path -ieq "viper.exe" } | Select-Object -First 1 }
+    if (-not $exeEntry -or [string]::IsNullOrWhiteSpace($exeEntry.sha256)) {
+        throw "Signed update-v1.toml did not list viper-mod-manager.exe with a SHA-256 checksum."
+    }
+
+    $dlUrls = @(
+        "https://github.com/$($cfg.managerRepo)/releases/download/v$($mf.version)/viper-mod-manager.exe",
+        $exeEntry.url
+    ) | Select-Object -Unique
+
+    $dlOk = $false
+    $dlErr = ""
+    foreach ($u in $dlUrls) {
+        if ([string]::IsNullOrWhiteSpace($u) -or -not $u.StartsWith("https://", [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        try {
+            if ($OnProgress) { & $OnProgress ("Downloading viper-mod-manager.exe v$($mf.version) (~$([math]::Round($exeEntry.size / 1MB, 1)) MB)...") 35 }
+            [void](Invoke-BcHttpsStreamDownload `
+                -Url $u `
+                -DestPath $vp.ManagerExe `
+                -DownloadsDir $vp.DownloadsDir `
+                -ExpectedSha256 $exeEntry.sha256 `
+                -ExpectedSize ([int64]$exeEntry.size) `
+                -MaxBytes 67108864)
+            $dlOk = $true
+            break
+        } catch {
+            $dlErr = $_.Exception.Message
+        }
+    }
+    if (-not $dlOk) {
+        throw "Failed to download & verify viper-mod-manager.exe: $dlErr"
+    }
+
+    if ($OnProgress) { & $OnProgress "Applying portable containment defaults (share_saves=false, F10 free)..." 92 }
+    $st = Read-ViperStateFile $RootDir
+    [void](Ensure-ContainedViperManagerConfig -RootDir $RootDir -AllowTelemetry ([bool]$st.allowTelemetry) -SyncIfExists)
+    Write-BcModFileAtomic -Path (Join-Path $vp.ManagerDir ".version.txt") -Content ($mf.version + "`r`n")
+    if ($OnProgress) { & $OnProgress ("Contained VIper Mod Manager v$($mf.version) ready.") 100 }
+    return [PSCustomObject]@{ Ok = $true; Version = $mf.version; ExePath = $vp.ManagerExe }
+}
+
+function Set-ViperStoreConsentSeen([string]$RootDir) {
+    $st = Read-ViperStateFile $RootDir
+    $st.storeConsentSeen = $true
+    Save-ViperStateFile -RootDir $RootDir -State $st
+}
+
+function Start-ContainedViperManager([string]$RootDir, [string]$BinDir) {
+    $vp = Get-ViperPaths $RootDir
+    if (-not (Test-Path -LiteralPath $vp.ManagerExe -PathType Leaf)) {
+        throw "Contained VIper Mod Manager is not installed."
+    }
+    $st = Read-ViperStateFile $RootDir
+    [void](Ensure-ContainedViperManagerConfig -RootDir $RootDir -AllowTelemetry ([bool]$st.allowTelemetry) -SyncIfExists)
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $vp.ManagerExe
+    $psi.WorkingDirectory = $vp.ManagerDir
+    $psi.UseShellExecute = $false
+    $psi.EnvironmentVariables["VIPER_HOME"] = $vp.ViperHome
+    if (-not $st.allowTelemetry) {
+        $psi.EnvironmentVariables["VIPER_OFFLINE"] = "1"
+    } elseif ($psi.EnvironmentVariables.ContainsKey("VIPER_OFFLINE")) {
+        $psi.EnvironmentVariables.Remove("VIPER_OFFLINE")
+    }
+    return [System.Diagnostics.Process]::Start($psi)
+}
+
+function Remove-ContainedViperManager([string]$RootDir, [string]$BinDir) {
+    $vp = Get-ViperPaths $RootDir
+    if (Test-Path -LiteralPath $vp.ManagerPtrFile -PathType Leaf) {
+        Remove-Item -LiteralPath $vp.ManagerPtrFile -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $vp.ManagerDir -PathType Container) {
+        Remove-Item -LiteralPath $vp.ManagerDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $st = Read-ViperStateFile $RootDir
+    $st.allowOverlayHost = $false
+    Save-ViperStateFile -RootDir $RootDir -State $st
+    return (Get-ViperFrameworkStatus -RootDir $RootDir -BinDir $BinDir)
+}
+
