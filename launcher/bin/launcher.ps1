@@ -316,7 +316,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.19.0"
+        launcherVersion     = "2.20.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -7114,6 +7114,10 @@ $pnlAdvTools.Controls.Add($lblAdvCacheInfo)
 # ==============================================================================
 $script:viperLatestManifest = $null
 $script:viperStatusCache = $null
+$script:modsSubTab = "installed"
+$script:viperStoreCache = $null
+$script:viperStorePageLimit = 40
+$script:viperStoreFilter = "all"
 
 $pnlModsTop = New-Object System.Windows.Forms.Panel
 $pnlModsTop.Location = New-Object System.Drawing.Point(0, 4)
@@ -7251,10 +7255,61 @@ $btnViperBannerAct.Visible = $false
 $btnViperBannerAct.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlModsTop.Controls.Add($btnViperBannerAct)
 
-# Left Card: VIper Mods (.\viper\mods\)
+# Sub-tab bar: Installed Mods | Browse Verified Store (140+) | VIper Mod Manager (Opt-In)
+$btnModsSubInstalled = New-Object System.Windows.Forms.Button
+$btnModsSubInstalled.UseMnemonic = $false
+$btnModsSubInstalled.Text = "Installed Mods"
+$btnModsSubInstalled.Font = $fontBtn
+$btnModsSubInstalled.Location = New-Object System.Drawing.Point(0, 133)
+$btnModsSubInstalled.Size = New-Object System.Drawing.Size(172, 28)
+$btnModsSubInstalled.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnModsSubInstalled.FlatAppearance.BorderColor = $colAccent
+$btnModsSubInstalled.BackColor = $colAccent
+$btnModsSubInstalled.ForeColor = $colAccentFg
+$btnModsSubInstalled.Cursor = [System.Windows.Forms.Cursors]::Hand
+$tabMods.Controls.Add($btnModsSubInstalled)
+
+$btnModsSubStore = New-Object System.Windows.Forms.Button
+$btnModsSubStore.UseMnemonic = $false
+$btnModsSubStore.Text = "Browse Verified Store (140+)"
+$btnModsSubStore.Font = $fontBtn
+$btnModsSubStore.Location = New-Object System.Drawing.Point(178, 133)
+$btnModsSubStore.Size = New-Object System.Drawing.Size(244, 28)
+$btnModsSubStore.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnModsSubStore.FlatAppearance.BorderColor = $colBorder
+$btnModsSubStore.BackColor = $colBtnSec
+$btnModsSubStore.ForeColor = $colText
+$btnModsSubStore.Cursor = [System.Windows.Forms.Cursors]::Hand
+$tabMods.Controls.Add($btnModsSubStore)
+
+$lblViseMiniBadge = New-Object System.Windows.Forms.Label
+$lblViseMiniBadge.UseMnemonic = $false
+$lblViseMiniBadge.AutoEllipsis = $true
+$lblViseMiniBadge.Text = "Ed25519-signed community catalog (VIper + VISE)"
+$lblViseMiniBadge.Font = $fontSmall
+$lblViseMiniBadge.ForeColor = $colMuted
+$lblViseMiniBadge.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+$lblViseMiniBadge.Location = New-Object System.Drawing.Point(432, 137)
+$lblViseMiniBadge.Size = New-Object System.Drawing.Size(296, 20)
+$tabMods.Controls.Add($lblViseMiniBadge)
+
+$btnViperManagerDlg = New-Object System.Windows.Forms.Button
+$btnViperManagerDlg.UseMnemonic = $false
+$btnViperManagerDlg.Text = "VIper Mod Manager (Opt-In)..."
+$btnViperManagerDlg.Font = $fontSmall
+$btnViperManagerDlg.Location = New-Object System.Drawing.Point(736, 133)
+$btnViperManagerDlg.Size = New-Object System.Drawing.Size(264, 28)
+$btnViperManagerDlg.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnViperManagerDlg.FlatAppearance.BorderColor = $colBorder
+$btnViperManagerDlg.BackColor = $colBtnSec
+$btnViperManagerDlg.ForeColor = $colText
+$btnViperManagerDlg.Cursor = [System.Windows.Forms.Cursors]::Hand
+$tabMods.Controls.Add($btnViperManagerDlg)
+
+# Left Card: VIper & VISE Mods (.\viper\mods\ & .\viper\vise\)
 $pnlViperModsCard = New-Object System.Windows.Forms.Panel
-$pnlViperModsCard.Location = New-Object System.Drawing.Point(0, 136)
-$pnlViperModsCard.Size = New-Object System.Drawing.Size(548, 350)
+$pnlViperModsCard.Location = New-Object System.Drawing.Point(0, 165)
+$pnlViperModsCard.Size = New-Object System.Drawing.Size(548, 322)
 $pnlViperModsCard.BackColor = $colCard
 $pnlViperModsCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $pnlViperModsCard.AllowDrop = $true
@@ -7262,7 +7317,7 @@ $tabMods.Controls.Add($pnlViperModsCard)
 
 $lblViperModsHead = New-Object System.Windows.Forms.Label
 $lblViperModsHead.UseMnemonic = $false
-$lblViperModsHead.Text = "VIPER MODS (.\viper\mods\)"
+$lblViperModsHead.Text = "VIPER & VISE MODS (.\viper\)"
 $lblViperModsHead.Font = $fontSecTitle
 $lblViperModsHead.ForeColor = $colAccent
 $lblViperModsHead.Location = New-Object System.Drawing.Point(14, 8)
@@ -7271,16 +7326,16 @@ $pnlViperModsCard.Controls.Add($lblViperModsHead)
 
 $lblViperModsSub = New-Object System.Windows.Forms.Label
 $lblViperModsSub.UseMnemonic = $false
-$lblViperModsSub.Text = "Drag & drop VIper .dll or .zip files here. Press F4 or M in-game for the VIper Trainer."
+$lblViperModsSub.Text = "Drag & drop VIper .dll / .zip or .luau scripts here. Press F4 or M in-game for Trainer."
 $lblViperModsSub.Font = $fontSmall
 $lblViperModsSub.ForeColor = $colMuted
-$lblViperModsSub.Location = New-Object System.Drawing.Point(14, 28)
+$lblViperModsSub.Location = New-Object System.Drawing.Point(14, 27)
 $lblViperModsSub.Size = New-Object System.Drawing.Size(520, 18)
 $pnlViperModsCard.Controls.Add($lblViperModsSub)
 
 $pnlViperModsList = New-Object System.Windows.Forms.Panel
-$pnlViperModsList.Location = New-Object System.Drawing.Point(12, 48)
-$pnlViperModsList.Size = New-Object System.Drawing.Size(524, 288)
+$pnlViperModsList.Location = New-Object System.Drawing.Point(12, 47)
+$pnlViperModsList.Size = New-Object System.Drawing.Size(524, 263)
 $pnlViperModsList.BackColor = $colBg
 $pnlViperModsList.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $pnlViperModsList.AutoScroll = $true
@@ -7290,8 +7345,8 @@ $pnlViperModsCard.Controls.Add($pnlViperModsList)
 
 # Right Card: Native ButterCreme Mods (.\mods\ & MFG-Unlocker)
 $pnlNativeModsCard = New-Object System.Windows.Forms.Panel
-$pnlNativeModsCard.Location = New-Object System.Drawing.Point(558, 136)
-$pnlNativeModsCard.Size = New-Object System.Drawing.Size(442, 350)
+$pnlNativeModsCard.Location = New-Object System.Drawing.Point(558, 165)
+$pnlNativeModsCard.Size = New-Object System.Drawing.Size(442, 322)
 $pnlNativeModsCard.BackColor = $colCard
 $pnlNativeModsCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $pnlNativeModsCard.AllowDrop = $true
@@ -7311,13 +7366,13 @@ $lblNativeModsSub.UseMnemonic = $false
 $lblNativeModsSub.Text = "Loaded before game start via load-order.txt. Drag & drop .dll / .asi here."
 $lblNativeModsSub.Font = $fontSmall
 $lblNativeModsSub.ForeColor = $colMuted
-$lblNativeModsSub.Location = New-Object System.Drawing.Point(14, 28)
+$lblNativeModsSub.Location = New-Object System.Drawing.Point(14, 27)
 $lblNativeModsSub.Size = New-Object System.Drawing.Size(414, 18)
 $pnlNativeModsCard.Controls.Add($lblNativeModsSub)
 
 $pnlNativeModsList = New-Object System.Windows.Forms.Panel
-$pnlNativeModsList.Location = New-Object System.Drawing.Point(12, 48)
-$pnlNativeModsList.Size = New-Object System.Drawing.Size(418, 264)
+$pnlNativeModsList.Location = New-Object System.Drawing.Point(12, 47)
+$pnlNativeModsList.Size = New-Object System.Drawing.Size(418, 242)
 $pnlNativeModsList.BackColor = $colBg
 $pnlNativeModsList.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $pnlNativeModsList.AutoScroll = $true
@@ -7330,13 +7385,113 @@ $lblNativeModsFoot.UseMnemonic = $false
 $lblNativeModsFoot.Text = "Tip: Disable mods (or use Retry Without Mods) before reporting engine crashes."
 $lblNativeModsFoot.Font = $fontSmall
 $lblNativeModsFoot.ForeColor = $colMuted
-$lblNativeModsFoot.Location = New-Object System.Drawing.Point(12, 320)
-$lblNativeModsFoot.Size = New-Object System.Drawing.Size(418, 20)
+$lblNativeModsFoot.Location = New-Object System.Drawing.Point(12, 296)
+$lblNativeModsFoot.Size = New-Object System.Drawing.Size(418, 18)
 $pnlNativeModsCard.Controls.Add($lblNativeModsFoot)
+
+# Sub-View 2: Ed25519-Verified VIper & VISE Store Browser
+$pnlModsStoreView = New-Object System.Windows.Forms.Panel
+$pnlModsStoreView.Location = New-Object System.Drawing.Point(0, 165)
+$pnlModsStoreView.Size = New-Object System.Drawing.Size(1000, 322)
+$pnlModsStoreView.BackColor = $colCard
+$pnlModsStoreView.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+$pnlModsStoreView.Visible = $false
+Set-DoubleBuffered $pnlModsStoreView
+$tabMods.Controls.Add($pnlModsStoreView)
+
+$lblStoreSearch = New-Object System.Windows.Forms.Label
+$lblStoreSearch.UseMnemonic = $false
+$lblStoreSearch.Text = "Search:"
+$lblStoreSearch.Font = $fontSmall
+$lblStoreSearch.ForeColor = $colMuted
+$lblStoreSearch.Location = New-Object System.Drawing.Point(12, 13)
+$lblStoreSearch.Size = New-Object System.Drawing.Size(50, 18)
+$pnlModsStoreView.Controls.Add($lblStoreSearch)
+
+$txtStoreSearch = New-Object System.Windows.Forms.TextBox
+$txtStoreSearch.Font = $fontSmall
+$txtStoreSearch.BackColor = $colBg
+$txtStoreSearch.ForeColor = $colText
+$txtStoreSearch.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+$txtStoreSearch.Location = New-Object System.Drawing.Point(64, 10)
+$txtStoreSearch.Size = New-Object System.Drawing.Size(184, 22)
+$pnlModsStoreView.Controls.Add($txtStoreSearch)
+
+$btnStoreFltAll = New-Object System.Windows.Forms.Button
+$btnStoreFltAll.UseMnemonic = $false; $btnStoreFltAll.Text = "All"; $btnStoreFltAll.Font = $fontSmall; $btnStoreFltAll.Tag = "all"
+$btnStoreFltAll.Location = New-Object System.Drawing.Point(256, 9); $btnStoreFltAll.Size = New-Object System.Drawing.Size(42, 25)
+$btnStoreFltAll.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnStoreFltAll.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnStoreFltAll.BackColor = $colAccent; $btnStoreFltAll.ForeColor = $colAccentFg; $btnStoreFltAll.FlatAppearance.BorderColor = $colAccent
+$pnlModsStoreView.Controls.Add($btnStoreFltAll)
+
+$btnStoreFltViper = New-Object System.Windows.Forms.Button
+$btnStoreFltViper.UseMnemonic = $false; $btnStoreFltViper.Text = "VIper"; $btnStoreFltViper.Font = $fontSmall; $btnStoreFltViper.Tag = "viper"
+$btnStoreFltViper.Location = New-Object System.Drawing.Point(302, 9); $btnStoreFltViper.Size = New-Object System.Drawing.Size(54, 25)
+$btnStoreFltViper.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnStoreFltViper.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnStoreFltViper.BackColor = $colBtnSec; $btnStoreFltViper.ForeColor = $colText; $btnStoreFltViper.FlatAppearance.BorderColor = $colBorder
+$pnlModsStoreView.Controls.Add($btnStoreFltViper)
+
+$btnStoreFltVise = New-Object System.Windows.Forms.Button
+$btnStoreFltVise.UseMnemonic = $false; $btnStoreFltVise.Text = "VISE"; $btnStoreFltVise.Font = $fontSmall; $btnStoreFltVise.Tag = "vise"
+$btnStoreFltVise.Location = New-Object System.Drawing.Point(360, 9); $btnStoreFltVise.Size = New-Object System.Drawing.Size(52, 25)
+$btnStoreFltVise.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnStoreFltVise.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnStoreFltVise.BackColor = $colBtnSec; $btnStoreFltVise.ForeColor = $colText; $btnStoreFltVise.FlatAppearance.BorderColor = $colBorder
+$pnlModsStoreView.Controls.Add($btnStoreFltVise)
+
+$btnStoreFltInst = New-Object System.Windows.Forms.Button
+$btnStoreFltInst.UseMnemonic = $false; $btnStoreFltInst.Text = "Installed"; $btnStoreFltInst.Font = $fontSmall; $btnStoreFltInst.Tag = "installed"
+$btnStoreFltInst.Location = New-Object System.Drawing.Point(416, 9); $btnStoreFltInst.Size = New-Object System.Drawing.Size(70, 25)
+$btnStoreFltInst.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnStoreFltInst.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnStoreFltInst.BackColor = $colBtnSec; $btnStoreFltInst.ForeColor = $colText; $btnStoreFltInst.FlatAppearance.BorderColor = $colBorder
+$pnlModsStoreView.Controls.Add($btnStoreFltInst)
+
+$btnStoreRefresh = New-Object System.Windows.Forms.Button
+$btnStoreRefresh.UseMnemonic = $false
+$btnStoreRefresh.Text = "Refresh"
+$btnStoreRefresh.Font = $fontSmall
+$btnStoreRefresh.Location = New-Object System.Drawing.Point(494, 9)
+$btnStoreRefresh.Size = New-Object System.Drawing.Size(74, 25)
+$btnStoreRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnStoreRefresh.FlatAppearance.BorderColor = $colBorder
+$btnStoreRefresh.BackColor = $colBtnSec
+$btnStoreRefresh.ForeColor = $colText
+$btnStoreRefresh.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlModsStoreView.Controls.Add($btnStoreRefresh)
+
+$lblStoreSigStatus = New-Object System.Windows.Forms.Label
+$lblStoreSigStatus.UseMnemonic = $false
+$lblStoreSigStatus.AutoEllipsis = $true
+$lblStoreSigStatus.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+$lblStoreSigStatus.Text = "Click Refresh to load the Ed25519-signed VIper & VISE Store index."
+$lblStoreSigStatus.Font = $fontCardTag
+$lblStoreSigStatus.ForeColor = $colMuted
+$lblStoreSigStatus.Location = New-Object System.Drawing.Point(574, 12)
+$lblStoreSigStatus.Size = New-Object System.Drawing.Size(414, 19)
+$pnlModsStoreView.Controls.Add($lblStoreSigStatus)
+
+$pnlStoreList = New-Object System.Windows.Forms.Panel
+$pnlStoreList.Location = New-Object System.Drawing.Point(12, 42)
+$pnlStoreList.Size = New-Object System.Drawing.Size(976, 248)
+$pnlStoreList.BackColor = $colBg
+$pnlStoreList.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+$pnlStoreList.AutoScroll = $true
+Set-DoubleBuffered $pnlStoreList
+$pnlModsStoreView.Controls.Add($pnlStoreList)
+
+$lblStoreStatus = New-Object System.Windows.Forms.Label
+$lblStoreStatus.UseMnemonic = $false
+$lblStoreStatus.AutoEllipsis = $true
+$lblStoreStatus.Text = "All store downloads are SHA-256 verified against the pinned Ed25519 VIper catalog; VISE runtime is downloaded on demand."
+$lblStoreStatus.Font = $fontSmall
+$lblStoreStatus.ForeColor = $colMuted
+$lblStoreStatus.Location = New-Object System.Drawing.Point(12, 296)
+$lblStoreStatus.Size = New-Object System.Drawing.Size(976, 18)
+$pnlModsStoreView.Controls.Add($lblStoreStatus)
 
 if ($script:advToolTip) {
     $script:advToolTip.SetToolTip($btnViperPrivacy, "By default ButterCreme sets VIPER_OFFLINE=1 so VIper NEVER uploads logs during play. Click to view privacy details or opt in.")
     $script:advToolTip.SetToolTip($btnViperInstall, "Downloads official SHA-256 verified VIper Framework DLLs from github.com/viper-community/viper directly into .\viper\ (never modifies game files).")
+    $script:advToolTip.SetToolTip($btnViperManagerDlg, "Opt-in contained VIper Mod Manager in .\viper\manager\. Only required for .ui.html mod settings panels or Ctrl+R live in-game hot-reload overlay.")
 }
 
 # ==============================================================================
@@ -13275,6 +13430,14 @@ function Get-BugReportInputs($CrashReport = $null) {
                 $vNames = @((Get-InstalledViperMods $rootDir) | Where-Object { $_.Enabled -and -not $_.IsFramework } | Select-Object -ExpandProperty FileName)
                 if ($vNames.Count -gt 0) { $modTagParts.Add("VIper mods: " + ($vNames -join ", ")) }
             }
+            if ($vsBug.Enabled -and $vsBug.EnabledViseModCount -gt 0) {
+                $viNames = @((Get-InstalledViseMods $rootDir) | Where-Object { $_.Enabled } | Select-Object -ExpandProperty DisplayName)
+                if ($viNames.Count -gt 0) { $modTagParts.Add("VISE mods: " + ($viNames -join ", ")) }
+            }
+            if ($vsBug.HasManagerExe) {
+                $ovTag = if ($vsBug.AllowOverlayHost) { "Ctrl+R=ON" } else { "Ctrl+R=OFF" }
+                $modTagParts.Add("ViperMgr v$($vsBug.ManagerVersion) ($ovTag)")
+            }
             if ($vsBug.EnabledNativeCount -gt 0) {
                 $nNames = @((Get-InstalledNativeMods -RootDir $rootDir -BinDir $binDir) | Where-Object { $_.Enabled } | Select-Object -ExpandProperty FileName)
                 if ($nNames.Count -gt 0) { $modTagParts.Add("Native mods: " + ($nNames -join ", ")) }
@@ -15512,7 +15675,8 @@ function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePa
             $vstLaunch = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
             if ($vstLaunch.OrphanViperMods) {
                 $vActionWord = if ($vstLaunch.Installed) { "Enable VIper Framework & Launch" } else { "Install & Enable VIper Framework" }
-                $vMsg = "You have $($vstLaunch.EnabledViperModCount) VIper mod(s) installed in .\viper\mods\, but VIper Framework is currently OFF.`r`n`r`nVIper Framework is MANDATORY for VIper mods to load in-game.`r`n`r`nYes = $vActionWord`r`nNo  = Launch without VIper mods`r`nCancel = Abort"
+                $orphanCnt = $vstLaunch.EnabledViperModCount + $vstLaunch.EnabledViseModCount
+                $vMsg = "You have $orphanCnt VIper / VISE mod(s) installed in .\viper\, but VIper Framework is currently OFF.`r`n`r`nVIper Framework is MANDATORY for VIper and VISE mods to load in-game.`r`n`r`nYes = $vActionWord`r`nNo  = Launch without VIper / VISE mods`r`nCancel = Abort"
                 $vAns = [System.Windows.Forms.MessageBox]::Show($form, $vMsg, "VIper Framework Required for Installed Mods", [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Warning)
                 if ($vAns -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
                 if ($vAns -eq [System.Windows.Forms.DialogResult]::Yes) {
@@ -16098,7 +16262,8 @@ function Refresh-ModsTabUi {
         if ($st.Enabled) {
             $lblViperVerBadge.Text = if ($hasUpd) { "v$($st.Version) -> v$($script:viperLatestManifest.Version) Update!" } else { "v$($st.Version) Active (ABI $($st.Abi))" }
             $lblViperVerBadge.ForeColor = if ($hasUpd) { $colOkFg } else { $colAccent }
-            $lblViperStatus.Text = "VIper v$($st.Version) ENABLED inside .\viper\ ($($st.EnabledViperModCount) active mod(s) | $compatNote | F10 kept free)."
+            $totActiveV = $st.EnabledViperModCount + $st.EnabledViseModCount
+            $lblViperStatus.Text = "VIper v$($st.Version) ENABLED inside .\viper\ ($totActiveV active mod(s) | $compatNote | F10 kept free)."
             $lblViperStatus.ForeColor = $colOkFg
             $btnViperToggle.Text = "VIper: ON"; $btnViperToggle.Enabled = $true
             $btnViperToggle.BackColor = $colOkBg; $btnViperToggle.ForeColor = $colOkFg; $btnViperToggle.FlatAppearance.BorderColor = $colOkFg
@@ -16136,11 +16301,19 @@ function Refresh-ModsTabUi {
     $btnViperBannerAct.Visible = $false
     $btnViperBannerAct.Tag = ""
     if ($st.OrphanViperMods) {
+        $orphanTot = $st.EnabledViperModCount + $st.EnabledViseModCount
         $lblViperBanner.ForeColor = $colWarnFg
-        $lblViperBanner.Text = "[!] $($st.EnabledViperModCount) VIper mod(s) are installed - VIper Framework is MANDATORY to load them!"
+        $lblViperBanner.Text = "[!] $orphanTot VIper / VISE mod(s) are installed - VIper Framework is MANDATORY to load them!"
         $btnViperBannerAct.Text = if ($st.Installed) { "Enable VIper Now" } else { "Install & Enable VIper" }
         $btnViperBannerAct.Tag = if ($st.Installed) { "enable_viper" } else { "install_viper" }
         $btnViperBannerAct.BackColor = $colLaunch; $btnViperBannerAct.ForeColor = $colAccentFg; $btnViperBannerAct.FlatAppearance.BorderColor = $colLaunch
+        $btnViperBannerAct.Visible = $true
+    } elseif ($st.AnyEnabledUiHtml -and -not $st.AllowOverlayHost) {
+        $lblViperBanner.ForeColor = $colWarnFg
+        $lblViperBanner.Text = "[!] Mod(s) with visual .ui.html settings detected ($($st.UiHtmlMods -join ', ')) - VIper Mod Manager is required for their UI."
+        $btnViperBannerAct.Text = "Open Manager Setup"
+        $btnViperBannerAct.Tag = "open_manager_dlg"
+        $btnViperBannerAct.BackColor = $colWarnBg; $btnViperBannerAct.ForeColor = $colWarnFg; $btnViperBannerAct.FlatAppearance.BorderColor = $colWarnFg
         $btnViperBannerAct.Visible = $true
     } elseif ($st.LegacyImport -and $st.LegacyImport.Available -and $st.ViperModCount -le 1) {
         $lblViperBanner.ForeColor = $colAccent
@@ -16154,18 +16327,56 @@ function Refresh-ModsTabUi {
         $lblViperBanner.Text = "All mods live strictly inside .\viper\ & .\mods\. Base game files are untouched; launcher updates preserve all mods."
     }
 
-    # Populate Left List: VIper Mods
+    # Sub-tab bar badges: VISE mini status + Opt-In Mod Manager button
+    if ($st.ViseInstalled) {
+        $vTag = if ($st.ViseVersion) { $st.ViseVersion } else { "Installed" }
+        $bootTxt = if ($st.ViseBootActive) { "booting ($($st.EnabledViseModCount) active)" } else { "idle (0 active)" }
+        $lblViseMiniBadge.Text = "VISE $vTag in .\viper\vise\ - $bootTxt"
+        $lblViseMiniBadge.ForeColor = if ($st.ViseBootActive) { $colAccent2 } else { $colMuted }
+    } elseif ($script:viperStoreCache -and $script:viperStoreCache.Ok) {
+        $lblViseMiniBadge.Text = "Verified catalog ready ($($script:viperStoreCache.Index.mods.Count) mods)"
+        $lblViseMiniBadge.ForeColor = $colOkFg
+    } else {
+        $lblViseMiniBadge.Text = "Ed25519-signed community catalog (VIper + VISE)"
+        $lblViseMiniBadge.ForeColor = $colMuted
+    }
+
+    if ($st.AnyEnabledUiHtml -and -not $st.AllowOverlayHost) {
+        $btnViperManagerDlg.Text = "VIper Mod Manager [Needed]..."
+        $btnViperManagerDlg.BackColor = $colWarnBg
+        $btnViperManagerDlg.ForeColor = $colWarnFg
+        $btnViperManagerDlg.FlatAppearance.BorderColor = $colWarnFg
+    } elseif ($st.HasManagerExe -and $st.AllowOverlayHost) {
+        $btnViperManagerDlg.Text = "VIper Mod Manager (Ctrl+R ON)..."
+        $btnViperManagerDlg.BackColor = $colOkBg
+        $btnViperManagerDlg.ForeColor = $colOkFg
+        $btnViperManagerDlg.FlatAppearance.BorderColor = $colOkFg
+    } elseif ($st.HasManagerExe) {
+        $mVer = if ($st.ManagerVersion) { " v$($st.ManagerVersion)" } else { "" }
+        $btnViperManagerDlg.Text = "VIper Mod Manager$mVer..."
+        $btnViperManagerDlg.BackColor = $colBtnSec
+        $btnViperManagerDlg.ForeColor = $colAccent
+        $btnViperManagerDlg.FlatAppearance.BorderColor = $colAccent
+    } else {
+        $btnViperManagerDlg.Text = "VIper Mod Manager (Opt-In)..."
+        $btnViperManagerDlg.BackColor = $colBtnSec
+        $btnViperManagerDlg.ForeColor = $colText
+        $btnViperManagerDlg.FlatAppearance.BorderColor = $colBorder
+    }
+
+    # Populate Left List: VIper + VISE Mods
     Invoke-LockedRedraw $pnlViperModsList {
         $pnlViperModsList.Controls.Clear()
         $vMods = @(Get-InstalledViperMods $rootDir)
-        if ($vMods.Count -eq 0) {
+        $viseMods = if (Get-Command Get-InstalledViseMods -ErrorAction SilentlyContinue) { @(Get-InstalledViseMods $rootDir) } else { @() }
+        if ($vMods.Count -eq 0 -and $viseMods.Count -eq 0) {
             $lblEmptyV = New-Object System.Windows.Forms.Label
             $lblEmptyV.UseMnemonic = $false
-            $lblEmptyV.Text = "No VIper mods installed yet.`r`n`r`nClick 'Install VIper + F4 Trainer' above for 1-click setup, or drag & drop any VIper .dll / .zip file directly into this box."
+            $lblEmptyV.Text = "No VIper or VISE mods installed yet.`r`n`r`nClick 'Install VIper + F4 Trainer' above, open 'Browse Verified Store (140+)' to install verified mods, or drag & drop any .dll / .zip / .luau file here."
             $lblEmptyV.Font = $fontSmall
             $lblEmptyV.ForeColor = $colMuted
             $lblEmptyV.Location = New-Object System.Drawing.Point(16, 18)
-            $lblEmptyV.Size = New-Object System.Drawing.Size(480, 72)
+            $lblEmptyV.Size = New-Object System.Drawing.Size(480, 76)
             $pnlViperModsList.Controls.Add($lblEmptyV)
         } else {
             $vy = 6
@@ -16206,12 +16417,12 @@ function Refresh-ModsTabUi {
                 $row.Controls.Add($lblVn)
 
                 $szMb = if ($vm.SizeBytes -ge 1MB) { "$([math]::Round($vm.SizeBytes / 1MB, 2)) MB" } else { "$([math]::Round($vm.SizeBytes / 1KB, 0)) KB" }
-                $uiNote = if ($vm.HasUiHtml) { "  |  .ui.html config available" } else { "" }
+                $uiNote = if ($vm.HasUiHtml) { "  |  .ui.html UI" } else { "" }
                 $lblVs = New-Object System.Windows.Forms.Label
                 $lblVs.UseMnemonic = $false; $lblVs.AutoEllipsis = $true
                 $lblVs.Text = "[$($vm.Role)] $($vm.FileName)  ($szMb)$uiNote"
                 $lblVs.Font = $fontSmall
-                $lblVs.ForeColor = if ($vm.Role -eq "Trainer") { $colAccent } elseif ($vm.Role -eq "Host") { $colMuted } else { $colMuted }
+                $lblVs.ForeColor = if ($vm.Role -eq "Trainer") { $colAccent } elseif ($vm.HasUiHtml) { $colWarnFg } else { $colMuted }
                 $lblVs.Location = New-Object System.Drawing.Point(34, 22)
                 $lblVs.Size = New-Object System.Drawing.Size(316, 16)
                 $row.Controls.Add($lblVs)
@@ -16225,6 +16436,14 @@ function Refresh-ModsTabUi {
                     $btnCfg.Tag = $vm.ConfigPath
                     $btnCfg.Add_Click({ param($s, $e) try { Start-Process notepad.exe -ArgumentList "`"$($s.Tag)`"" } catch {} })
                     $row.Controls.Add($btnCfg)
+                } elseif ($vm.HasUiHtml) {
+                    $btnUi = New-Object System.Windows.Forms.Button
+                    $btnUi.UseMnemonic = $false; $btnUi.Text = "Mod UI"; $btnUi.Font = $fontSmall
+                    $btnUi.Location = New-Object System.Drawing.Point(356, 8); $btnUi.Size = New-Object System.Drawing.Size(58, 25)
+                    $btnUi.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnUi.FlatAppearance.BorderColor = $colWarnFg
+                    $btnUi.BackColor = $colWarnBg; $btnUi.ForeColor = $colWarnFg; $btnUi.Cursor = [System.Windows.Forms.Cursors]::Hand
+                    $btnUi.Add_Click({ Show-ViperManagerDialog -OwnerForm $form })
+                    $row.Controls.Add($btnUi)
                 }
 
                 if (-not $vm.IsFramework) {
@@ -16249,6 +16468,73 @@ function Refresh-ModsTabUi {
                     })
                     $row.Controls.Add($btnDel)
                 }
+                $vy += 47
+            }
+
+            foreach ($im in $viseMods) {
+                $rowI = New-Object System.Windows.Forms.Panel
+                $rowI.Location = New-Object System.Drawing.Point(6, $vy)
+                $rowI.Size = New-Object System.Drawing.Size(492, 42)
+                $rowI.BackColor = $colCard
+                $rowI.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+                $pnlViperModsList.Controls.Add($rowI)
+
+                $chkI = New-Object System.Windows.Forms.CheckBox
+                $chkI.UseMnemonic = $false; $chkI.Text = ""
+                $chkI.Checked = [bool]$im.Enabled; $chkI.Tag = $im.Id
+                $chkI.Location = New-Object System.Drawing.Point(10, 11); $chkI.Size = New-Object System.Drawing.Size(20, 20)
+                $chkI.Add_Click({
+                    param($s, $e)
+                    if (Test-LarpProcessRunning) {
+                        [System.Windows.Forms.MessageBox]::Show($form, "Close running larp.exe before toggling VISE mods.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                        Refresh-ModsTabUi; return
+                    }
+                    try { Set-ViseModEnabled -RootDir $rootDir -ModId ([string]$s.Tag) -Enabled ([bool]$s.Checked) } catch {}
+                    Refresh-ModsTabUi
+                })
+                $rowI.Controls.Add($chkI)
+
+                $lblIn = New-Object System.Windows.Forms.Label
+                $lblIn.UseMnemonic = $false; $lblIn.AutoEllipsis = $true
+                $iVer = if ($im.Version) { " v$($im.Version)" } else { "" }
+                $lblIn.Text = "$($im.DisplayName)$iVer"
+                $lblIn.Font = $fontBtn; $lblIn.ForeColor = if ($im.Enabled) { $colText } else { $colMuted }
+                $lblIn.Location = New-Object System.Drawing.Point(34, 4); $lblIn.Size = New-Object System.Drawing.Size(376, 18)
+                $rowI.Controls.Add($lblIn)
+
+                $kindLabel = switch ($im.Kind) {
+                    "asi"  { "VISE .asi" }
+                    "luau" { "VISE .luau" }
+                    "zip"  { "VISE VFS" }
+                    default { if ($im.Kind) { $im.Kind } else { "VISE" } }
+                }
+                $lblIs = New-Object System.Windows.Forms.Label
+                $lblIs.UseMnemonic = $false; $lblIs.AutoEllipsis = $true
+                $lblIs.Text = "[$kindLabel] $($im.FileName)  (.\viper\vise\)"
+                $lblIs.Font = $fontSmall; $lblIs.ForeColor = $colAccent2
+                $lblIs.Location = New-Object System.Drawing.Point(34, 22); $lblIs.Size = New-Object System.Drawing.Size(376, 16)
+                $rowI.Controls.Add($lblIs)
+
+                $btnDelI = New-Object System.Windows.Forms.Button
+                $btnDelI.UseMnemonic = $false; $btnDelI.Text = "Remove"; $btnDelI.Font = $fontSmall
+                $btnDelI.Location = New-Object System.Drawing.Point(420, 8); $btnDelI.Size = New-Object System.Drawing.Size(64, 25)
+                $btnDelI.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnDelI.FlatAppearance.BorderColor = $colErrFg
+                $btnDelI.BackColor = [System.Drawing.Color]::FromArgb(54, 24, 28); $btnDelI.ForeColor = $colErrFg; $btnDelI.Cursor = [System.Windows.Forms.Cursors]::Hand
+                $btnDelI.Tag = $im.Id
+                $btnDelI.Add_Click({
+                    param($s, $e)
+                    if (Test-LarpProcessRunning) {
+                        [System.Windows.Forms.MessageBox]::Show($form, "Close running larp.exe before removing VISE mods.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                        return
+                    }
+                    $mid = [string]$s.Tag
+                    $q = [System.Windows.Forms.MessageBox]::Show($form, "Remove VISE mod '$mid' from .\viper\vise\?", "Remove VISE Mod", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                    if ($q -eq [System.Windows.Forms.DialogResult]::Yes) {
+                        try { Remove-ViseMod -RootDir $rootDir -ModId $mid } catch {}
+                        Refresh-ModsTabUi
+                    }
+                })
+                $rowI.Controls.Add($btnDelI)
                 $vy += 47
             }
         }
@@ -16380,6 +16666,571 @@ function Refresh-ModsTabUi {
             }
         }
     }
+
+    if ($script:modsSubTab -eq "store" -and $script:viperStoreCache -and $script:viperStoreCache.Ok) {
+        Render-ViperStoreList
+    }
+}
+
+function Show-ViperManagerDialog {
+    param(
+        [System.Windows.Forms.Form]$OwnerForm = $null,
+        [string]$CaptureTo = ""
+    )
+    if (-not (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue)) { return }
+    $dlgM = New-Object System.Windows.Forms.Form
+    $dlgM.Text = "VIper Mod Manager (Opt-In Contained Companion)"
+    $dlgM.ClientSize = New-Object System.Drawing.Size(616, 488)
+    $dlgM.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $dlgM.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $dlgM.MaximizeBox = $false; $dlgM.MinimizeBox = $false
+    $dlgM.BackColor = $colBg; $dlgM.ForeColor = $colText
+    if ($appIcon) { $dlgM.Icon = $appIcon }
+
+    $lblH = New-Object System.Windows.Forms.Label
+    $lblH.UseMnemonic = $false
+    $lblH.Text = "VIPER MOD MANAGER (OPT-IN PORTABLE COMPANION)"
+    $lblH.Font = $fontSecTitle; $lblH.ForeColor = $colAccent
+    $lblH.Location = New-Object System.Drawing.Point(18, 14); $lblH.AutoSize = $true
+    $dlgM.Controls.Add($lblH)
+
+    $lblSubM = New-Object System.Windows.Forms.Label
+    $lblSubM.UseMnemonic = $false
+    $lblSubM.Text = "Official upstream companion from github.com/viper-community/viper-mod-manager (GPL-3.0, Ed25519 verified). Installed strictly inside .\viper\manager\."
+    $lblSubM.Font = $fontSmall; $lblSubM.ForeColor = $colMuted
+    $lblSubM.Location = New-Object System.Drawing.Point(18, 35); $lblSubM.Size = New-Object System.Drawing.Size(580, 32)
+    $dlgM.Controls.Add($lblSubM)
+
+    # Containment guarantees card
+    $pnlGuard = New-Object System.Windows.Forms.Panel
+    $pnlGuard.Location = New-Object System.Drawing.Point(18, 72)
+    $pnlGuard.Size = New-Object System.Drawing.Size(580, 108)
+    $pnlGuard.BackColor = $colCard; $pnlGuard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $dlgM.Controls.Add($pnlGuard)
+
+    $lblGH = New-Object System.Windows.Forms.Label
+    $lblGH.UseMnemonic = $false; $lblGH.Text = "PORTABLE CONTAINMENT GUARANTEES"
+    $lblGH.Font = $fontCardTag; $lblGH.ForeColor = $colOkFg
+    $lblGH.Location = New-Object System.Drawing.Point(12, 8); $lblGH.AutoSize = $true
+    $pnlGuard.Controls.Add($lblGH)
+
+    $lblGB = New-Object System.Windows.Forms.Label
+    $lblGB.UseMnemonic = $false
+    $lblGB.Text = @(
+        "- Never touches your GTA VI game files or %LOCALAPPDATA%\VIper."
+        "- Pre-seeds share_saves = false (no HKCU\Environment edits) and overlay_hotkey = ""none"" (F10 stays free)."
+        "- Inherits ButterCreme Privacy (VIPER_OFFLINE=1 and upload_logs = false whenever Privacy is ON)."
+    ) -join "`r`n"
+    $lblGB.Font = $fontSmall; $lblGB.ForeColor = $colText
+    $lblGB.Location = New-Object System.Drawing.Point(12, 28); $lblGB.Size = New-Object System.Drawing.Size(556, 72)
+    $pnlGuard.Controls.Add($lblGB)
+
+    # Mandatory-when-needed card
+    $stInit = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
+    $pnlNeed = New-Object System.Windows.Forms.Panel
+    $pnlNeed.Location = New-Object System.Drawing.Point(18, 188)
+    $pnlNeed.Size = New-Object System.Drawing.Size(580, 86)
+    $pnlNeed.BackColor = if ($stInit.AnyEnabledUiHtml) { $colWarnBg } else { $colCard }
+    $pnlNeed.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $dlgM.Controls.Add($pnlNeed)
+
+    $lblNH = New-Object System.Windows.Forms.Label
+    $lblNH.UseMnemonic = $false
+    $lblNH.Text = if ($stInit.AnyEnabledUiHtml) { "[!] MANDATORY FOR YOUR INSTALLED .UI.HTML MOD(S)" } else { "WHEN IS THIS PROCESS MANDATORY?" }
+    $lblNH.Font = $fontCardTag; $lblNH.ForeColor = if ($stInit.AnyEnabledUiHtml) { $colWarnFg } else { $colAccent }
+    $lblNH.Location = New-Object System.Drawing.Point(12, 8); $lblNH.AutoSize = $true
+    $pnlNeed.Controls.Add($lblNH)
+
+    $uiListLine = if ($stInit.AnyEnabledUiHtml) {
+        "Detected .ui.html mod(s): " + ($stInit.UiHtmlMods -join ", ") + " - install this companion to configure them."
+    } else {
+        "Only required if a mod ships a visual .ui.html config UI or if you want the in-game Ctrl+R hot-reload overlay."
+    }
+    $lblNB = New-Object System.Windows.Forms.Label
+    $lblNB.UseMnemonic = $false
+    $lblNB.Text = "Standard VIper .dll mods, the F4 Trainer, and VISE mods work cleanly WITHOUT this extra process.`r`n$uiListLine"
+    $lblNB.Font = $fontSmall; $lblNB.ForeColor = $colText
+    $lblNB.Location = New-Object System.Drawing.Point(12, 28); $lblNB.Size = New-Object System.Drawing.Size(556, 50)
+    $pnlNeed.Controls.Add($lblNB)
+
+    # Controls card
+    $pnlMgrCtrl = New-Object System.Windows.Forms.Panel
+    $pnlMgrCtrl.Location = New-Object System.Drawing.Point(18, 282)
+    $pnlMgrCtrl.Size = New-Object System.Drawing.Size(580, 144)
+    $pnlMgrCtrl.BackColor = $colCard; $pnlMgrCtrl.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $dlgM.Controls.Add($pnlMgrCtrl)
+
+    $lblMgrStat = New-Object System.Windows.Forms.Label
+    $lblMgrStat.UseMnemonic = $false; $lblMgrStat.AutoEllipsis = $true
+    $lblMgrStat.Font = $fontBtn; $lblMgrStat.ForeColor = $colText
+    $lblMgrStat.Location = New-Object System.Drawing.Point(12, 10); $lblMgrStat.Size = New-Object System.Drawing.Size(556, 20)
+    $pnlMgrCtrl.Controls.Add($lblMgrStat)
+
+    $btnMgrInstall = New-Object System.Windows.Forms.Button
+    $btnMgrInstall.UseMnemonic = $false; $btnMgrInstall.Font = $fontBtn
+    $btnMgrInstall.Location = New-Object System.Drawing.Point(12, 38); $btnMgrInstall.Size = New-Object System.Drawing.Size(242, 32)
+    $btnMgrInstall.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnMgrInstall.FlatAppearance.BorderColor = $colLaunch; $btnMgrInstall.BackColor = $colLaunch; $btnMgrInstall.ForeColor = $colAccentFg
+    $btnMgrInstall.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pnlMgrCtrl.Controls.Add($btnMgrInstall)
+
+    $btnMgrLaunch = New-Object System.Windows.Forms.Button
+    $btnMgrLaunch.UseMnemonic = $false; $btnMgrLaunch.Text = "Open VIper Mod Manager"; $btnMgrLaunch.Font = $fontSmall
+    $btnMgrLaunch.Location = New-Object System.Drawing.Point(262, 38); $btnMgrLaunch.Size = New-Object System.Drawing.Size(192, 32)
+    $btnMgrLaunch.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnMgrLaunch.FlatAppearance.BorderColor = $colBorder; $btnMgrLaunch.BackColor = $colBtnSec; $btnMgrLaunch.ForeColor = $colMuted
+    $btnMgrLaunch.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pnlMgrCtrl.Controls.Add($btnMgrLaunch)
+
+    $btnMgrRemove = New-Object System.Windows.Forms.Button
+    $btnMgrRemove.UseMnemonic = $false; $btnMgrRemove.Text = "Uninstall"; $btnMgrRemove.Font = $fontSmall
+    $btnMgrRemove.Location = New-Object System.Drawing.Point(462, 38); $btnMgrRemove.Size = New-Object System.Drawing.Size(106, 32)
+    $btnMgrRemove.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnMgrRemove.FlatAppearance.BorderColor = $colBorder; $btnMgrRemove.BackColor = $colBtnSec; $btnMgrRemove.ForeColor = $colMuted
+    $btnMgrRemove.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pnlMgrCtrl.Controls.Add($btnMgrRemove)
+
+    $chkMgrOverlay = New-Object System.Windows.Forms.CheckBox
+    $chkMgrOverlay.UseMnemonic = $false
+    $chkMgrOverlay.Text = "Allow in-game Ctrl+R live overlay host (writes .\viper\mod-manager.txt - OFF by default)"
+    $chkMgrOverlay.Font = $fontSmall; $chkMgrOverlay.ForeColor = $colMuted
+    $chkMgrOverlay.Location = New-Object System.Drawing.Point(14, 82); $chkMgrOverlay.Size = New-Object System.Drawing.Size(554, 22)
+    $pnlMgrCtrl.Controls.Add($chkMgrOverlay)
+
+    $lblMgrNote = New-Object System.Windows.Forms.Label
+    $lblMgrNote.UseMnemonic = $false; $lblMgrNote.AutoEllipsis = $true
+    $lblMgrNote.Text = "Ed25519 signature verified against pinned VIper release key before saving viper-mod-manager.exe."
+    $lblMgrNote.Font = $fontSmall; $lblMgrNote.ForeColor = $colMuted
+    $lblMgrNote.Location = New-Object System.Drawing.Point(12, 112); $lblMgrNote.Size = New-Object System.Drawing.Size(556, 20)
+    $pnlMgrCtrl.Controls.Add($lblMgrNote)
+
+    $syncMgrUi = {
+        $stM = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
+        if ($stM.HasManagerExe) {
+            $mv = if ($stM.ManagerVersion) { "v$($stM.ManagerVersion)" } else { "installed" }
+            $ov = if ($stM.AllowOverlayHost) { "ON" } else { "OFF" }
+            $lblMgrStat.Text = "Status: Installed ($mv) in .\viper\manager\  |  Ctrl+R Overlay Host: $ov"
+            $lblMgrStat.ForeColor = $colOkFg
+            $btnMgrInstall.Text = "Update / Reinstall Manager"
+            $btnMgrInstall.BackColor = $colBtnSec; $btnMgrInstall.ForeColor = $colText; $btnMgrInstall.FlatAppearance.BorderColor = $colBorder
+            $btnMgrLaunch.ForeColor = $colText; $btnMgrLaunch.FlatAppearance.BorderColor = $colAccent
+            $btnMgrRemove.ForeColor = $colErrFg; $btnMgrRemove.BackColor = [System.Drawing.Color]::FromArgb(54, 24, 28); $btnMgrRemove.FlatAppearance.BorderColor = $colErrFg
+            $chkMgrOverlay.ForeColor = $colText
+            $chkMgrOverlay.Checked = [bool]$stM.AllowOverlayHost
+        } else {
+            $lblMgrStat.Text = "Status: Not Installed (Opt-In)  |  Ctrl+R Overlay Host: OFF"
+            $lblMgrStat.ForeColor = $colMuted
+            $btnMgrInstall.Text = "Install Manager (~14.7 MB)"
+            $btnMgrInstall.BackColor = $colLaunch; $btnMgrInstall.ForeColor = $colAccentFg; $btnMgrInstall.FlatAppearance.BorderColor = $colLaunch
+            $btnMgrLaunch.ForeColor = $colMuted; $btnMgrLaunch.FlatAppearance.BorderColor = $colBorder
+            $btnMgrRemove.ForeColor = $colMuted; $btnMgrRemove.BackColor = $colBtnSec; $btnMgrRemove.FlatAppearance.BorderColor = $colBorder
+            $chkMgrOverlay.ForeColor = $colMuted
+            $chkMgrOverlay.Checked = $false
+        }
+    }
+    & $syncMgrUi
+
+    $btnMgrInstall.Add_Click({
+        $btnMgrInstall.Enabled = $false
+        $lblMgrNote.ForeColor = $colAccent
+        $lblMgrNote.Text = "Starting Ed25519-verified download..."
+        [System.Windows.Forms.Application]::DoEvents()
+        try {
+            $resM = Install-ContainedViperManager -RootDir $rootDir -BinDir $binDir -OnProgress {
+                param([string]$msgM, [int]$pctM)
+                $lblMgrNote.Text = "[$pctM%] $msgM"
+                [System.Windows.Forms.Application]::DoEvents()
+            }
+            $lblMgrNote.ForeColor = $colOkFg
+            $lblMgrNote.Text = "Installed contained VIper Mod Manager v$($resM.Version) into .\viper\manager\."
+        } catch {
+            $lblMgrNote.ForeColor = $colErrFg
+            $lblMgrNote.Text = "Install failed: $($_.Exception.Message)"
+            [System.Windows.Forms.MessageBox]::Show($dlgM, "Could not install VIper Mod Manager:`r`n`r`n$($_.Exception.Message)", "Install Failed", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        } finally {
+            $btnMgrInstall.Enabled = $true
+            & $syncMgrUi
+            Refresh-ModsTabUi
+        }
+    })
+
+    $btnMgrLaunch.Add_Click({
+        $stCur = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
+        if (-not $stCur.HasManagerExe) {
+            $lblMgrNote.ForeColor = $colWarnFg
+            $lblMgrNote.Text = "Install the Contained Manager first (click the Gold button to the left)."
+            return
+        }
+        try {
+            [void](Start-ContainedViperManager -RootDir $rootDir -BinDir $binDir)
+            $lblMgrNote.ForeColor = $colOkFg
+            $lblMgrNote.Text = "Launched VIper Mod Manager with portable VIPER_HOME=.\viper."
+        } catch {
+            [System.Windows.Forms.MessageBox]::Show($dlgM, $_.Exception.Message, "Launch Failed", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        }
+    })
+
+    $btnMgrRemove.Add_Click({
+        $stCur = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
+        if (-not $stCur.HasManagerExe) {
+            $lblMgrNote.ForeColor = $colMuted
+            $lblMgrNote.Text = "Contained VIper Mod Manager is not installed."
+            return
+        }
+        $q = [System.Windows.Forms.MessageBox]::Show($dlgM, "Uninstall contained VIper Mod Manager (.\viper\manager\) and disable Ctrl+R overlay host?`r`n`r`nAll your installed mods and settings in .\viper\mods\ will remain untouched.", "Uninstall Contained Mod Manager", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        if ($q -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        try {
+            [void](Remove-ContainedViperManager -RootDir $rootDir -BinDir $binDir)
+            $lblMgrNote.ForeColor = $colMuted
+            $lblMgrNote.Text = "Removed .\viper\manager\ and disabled .\viper\mod-manager.txt. Mods untouched."
+        } catch {
+            [System.Windows.Forms.MessageBox]::Show($dlgM, $_.Exception.Message, "Uninstall Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        }
+        & $syncMgrUi
+        Refresh-ModsTabUi
+    })
+
+    $chkMgrOverlay.Add_Click({
+        $stCur = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
+        if (-not $stCur.HasManagerExe) {
+            $chkMgrOverlay.Checked = $false
+            $lblMgrNote.ForeColor = $colWarnFg
+            $lblMgrNote.Text = "Install the Contained Manager first before enabling the Ctrl+R live overlay host."
+            return
+        }
+        try {
+            [void](Set-ViperOverlayHostEnabled -RootDir $rootDir -BinDir $binDir -Enabled ([bool]$chkMgrOverlay.Checked))
+            $lblMgrNote.ForeColor = $colOkFg
+            $lblMgrNote.Text = if ($chkMgrOverlay.Checked) { "Enabled .\viper\mod-manager.txt (Ctrl+R live overlay host active)." } else { "Removed .\viper\mod-manager.txt (Ctrl+R overlay host OFF)." }
+        } catch {
+            [System.Windows.Forms.MessageBox]::Show($dlgM, $_.Exception.Message, "Overlay Host", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        }
+        & $syncMgrUi
+        Refresh-ModsTabUi
+    })
+
+    $btnCloseM = New-Object System.Windows.Forms.Button
+    $btnCloseM.UseMnemonic = $false; $btnCloseM.Text = "Close"; $btnCloseM.Font = $fontBtn
+    $btnCloseM.Location = New-Object System.Drawing.Point(488, 438); $btnCloseM.Size = New-Object System.Drawing.Size(110, 34)
+    $btnCloseM.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnCloseM.FlatAppearance.BorderColor = $colBorder
+    $btnCloseM.BackColor = $colBtnSec; $btnCloseM.ForeColor = $colText; $btnCloseM.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnCloseM.Add_Click({ $dlgM.Close() })
+    $dlgM.Controls.Add($btnCloseM)
+    $dlgM.CancelButton = $btnCloseM
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $dlgM.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($dlgM.Width, $dlgM.Height)
+            $dlgM.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $dlgM.Width, $dlgM.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $dlgM.Close()
+        })
+    }
+    [void]$dlgM.ShowDialog($OwnerForm)
+    $dlgM.Dispose()
+}
+
+function Select-ModsSubTab([string]$SubTab) {
+    $script:modsSubTab = if ($SubTab -eq "store") { "store" } else { "installed" }
+    $isStore = ($script:modsSubTab -eq "store")
+    $pnlViperModsCard.Visible = (-not $isStore)
+    $pnlNativeModsCard.Visible = (-not $isStore)
+    $pnlModsStoreView.Visible = $isStore
+
+    if ($isStore) {
+        $btnModsSubStore.BackColor = $colAccent; $btnModsSubStore.ForeColor = $colAccentFg; $btnModsSubStore.FlatAppearance.BorderColor = $colAccent
+        $btnModsSubInstalled.BackColor = $colBtnSec; $btnModsSubInstalled.ForeColor = $colText; $btnModsSubInstalled.FlatAppearance.BorderColor = $colBorder
+        if (-not $script:viperStoreCache -or -not $script:viperStoreCache.Ok) {
+            Invoke-LoadViperStoreUi
+        } else {
+            Render-ViperStoreList
+        }
+    } else {
+        $btnModsSubInstalled.BackColor = $colAccent; $btnModsSubInstalled.ForeColor = $colAccentFg; $btnModsSubInstalled.FlatAppearance.BorderColor = $colAccent
+        $btnModsSubStore.BackColor = $colBtnSec; $btnModsSubStore.ForeColor = $colText; $btnModsSubStore.FlatAppearance.BorderColor = $colBorder
+        Refresh-ModsTabUi
+    }
+}
+
+function Invoke-LoadViperStoreUi([switch]$ForceRefresh) {
+    if (-not (Get-Command Get-VerifiedViperStoreIndex -ErrorAction SilentlyContinue)) { return }
+    $btnStoreRefresh.Enabled = $false
+    $lblStoreSigStatus.ForeColor = $colAccent
+    $lblStoreSigStatus.Text = "Verifying Ed25519 signature on VIper store-v1.toml..."
+    $lblStoreStatus.ForeColor = $colMuted
+    $lblStoreStatus.Text = "Fetching signed catalog from github.com/viper-community/viper..."
+    [System.Windows.Forms.Application]::DoEvents()
+    try {
+        $res = Get-VerifiedViperStoreIndex -RootDir $rootDir -BinDir $binDir -ForceRefresh:$ForceRefresh
+        $script:viperStoreCache = $res
+        if ($res.Ok) {
+            $viperCnt = @($res.Index.mods | Where-Object { $_.framework -ne "vise" }).Count
+            $viseCnt = @($res.Index.mods | Where-Object { $_.framework -eq "vise" }).Count
+            $btnModsSubStore.Text = "Browse Verified Store ($($res.Index.mods.Count))"
+            $srcTag = if ($res.FromCache) { "cached" } else { $res.Source }
+            $lblStoreSigStatus.ForeColor = $colOkFg
+            $lblStoreSigStatus.Text = "[Ed25519 Verified] $viperCnt VIper + $viseCnt VISE  |  #$($res.Index.serial)"
+            if ($res.RevokedFound -and $res.RevokedFound.Count -gt 0) {
+                $lblStoreStatus.ForeColor = $colErrFg
+                $lblStoreStatus.Text = "[!] Revoked mod(s) auto-disabled for safety: " + ($res.RevokedFound -join ", ")
+            } elseif ($res.Replacements -and $res.Replacements.Count -gt 0) {
+                $repMsgs = @($res.Replacements | ForEach-Object { "$($_.OldName) -> $($_.ReplacedBy)" })
+                $lblStoreStatus.ForeColor = $colWarnFg
+                $lblStoreStatus.Text = "Notice: Superseded mod(s) detected: " + ($repMsgs -join "; ")
+            } else {
+                $lblStoreStatus.ForeColor = $colMuted
+                $lblStoreStatus.Text = "Loaded verified index ($srcTag). All downloads are SHA-256 + PE verified before install."
+            }
+            $script:viperStorePageLimit = 40
+            Render-ViperStoreList
+            Refresh-ModsTabUi
+        } else {
+            $lblStoreSigStatus.ForeColor = $colErrFg
+            $lblStoreSigStatus.Text = "Store verification failed"
+            $lblStoreStatus.ForeColor = $colErrFg
+            $lblStoreStatus.Text = "Error: $($res.Error)"
+            Invoke-LockedRedraw $pnlStoreList {
+                $pnlStoreList.Controls.Clear()
+                $le = New-Object System.Windows.Forms.Label
+                $le.UseMnemonic = $false
+                $le.Text = "Could not load the Ed25519-signed VIper Store index.`r`n`r`n$($res.Error)`r`n`r`nClick 'Refresh' to retry."
+                $le.Font = $fontSmall; $le.ForeColor = $colWarnFg
+                $le.Location = New-Object System.Drawing.Point(16, 18); $le.Size = New-Object System.Drawing.Size(920, 96)
+                $pnlStoreList.Controls.Add($le)
+            }
+        }
+    } finally {
+        $btnStoreRefresh.Enabled = $true
+    }
+}
+
+function Invoke-InstallStoreModUi([object]$ModEntry) {
+    if (-not $ModEntry) { return }
+    if (Test-LarpProcessRunning) {
+        [System.Windows.Forms.MessageBox]::Show($form, "Close running larp.exe / larp-diag.exe before installing store mods.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        return
+    }
+    $st = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
+    if (-not $st.StoreConsentSeen) {
+        $cMsg = "Community mods in the VIper Store are built by third-party authors and verified by VIper's Ed25519-signed manifest (SHA-256 checked before install).`r`n`r`n" +
+                "- Mods install 100% portably inside .\viper\ (your GTA VI game folder is never modified).`r`n" +
+                "- If a mod causes a crash, toggle it off on Tab 4 or use 'Retry Without Mods' in the crash dialog.`r`n`r`nContinue installing '$($ModEntry.name)'?"
+        $ansC = [System.Windows.Forms.MessageBox]::Show($form, $cMsg, "Install Verified Community Mod", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Information)
+        if ($ansC -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        Set-ViperStoreConsentSeen $rootDir
+    }
+    if ($ModEntry.framework -eq "vise" -and -not $st.ViseInstalled) {
+        $vMsg = "'$($ModEntry.name)' is a VISE mod ($($ModEntry.file)).`r`n`r`n" +
+                "ButterCreme will automatically download & SHA-256 verify the official VISE runtime (~12.7 MB from github.com/letilav0/VISE) into .\viper\vise\ (never touching your game folder).`r`n`r`nInstall VISE runtime + '$($ModEntry.name)' now?"
+        $ansV = [System.Windows.Forms.MessageBox]::Show($form, $vMsg, "Install VISE Runtime + Mod", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        if ($ansV -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    }
+
+    $lblStoreStatus.ForeColor = $colAccent
+    $lblStoreStatus.Text = "Preparing to install $($ModEntry.name) v$($ModEntry.version)..."
+    [System.Windows.Forms.Application]::DoEvents()
+    try {
+        [void](Install-ViperStoreMod -RootDir $rootDir -BinDir $binDir -ModEntry $ModEntry -OnProgress {
+            param([string]$sMsg, [int]$pct)
+            $lblStoreStatus.Text = "[$pct%] $sMsg"
+            [System.Windows.Forms.Application]::DoEvents()
+        })
+        $lblStoreStatus.ForeColor = $colOkFg
+        $lblStoreStatus.Text = "Installed $($ModEntry.name) v$($ModEntry.version) cleanly into .\viper\."
+
+        $stNow = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
+        if (-not $stNow.Installed) {
+            $q = [System.Windows.Forms.MessageBox]::Show($form, "'$($ModEntry.name)' is installed, and VIper Framework is MANDATORY to load it in-game.`r`n`r`nInstall & enable VIper Framework now (1-click official download into .\viper\)?", "VIper Framework Required", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Information)
+            if ($q -eq [System.Windows.Forms.DialogResult]::Yes) {
+                [void](Invoke-InstallOrUpdateViperUi -SilentConfirm)
+            }
+        } elseif (-not $stNow.Enabled) {
+            $q = [System.Windows.Forms.MessageBox]::Show($form, "'$($ModEntry.name)' is installed, but VIper Framework is currently OFF.`r`n`r`nVIper Framework is mandatory to load this mod. Enable VIper Framework now?", "Enable VIper Framework?", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+            if ($q -eq [System.Windows.Forms.DialogResult]::Yes) {
+                [void](Set-ViperFrameworkEnabled -RootDir $rootDir -BinDir $binDir -Enabled $true)
+            }
+        }
+        Refresh-ModsTabUi
+    } catch {
+        $lblStoreStatus.ForeColor = $colErrFg
+        $lblStoreStatus.Text = "Install failed: $($_.Exception.Message)"
+        [System.Windows.Forms.MessageBox]::Show($form, "Could not install '$($ModEntry.name)':`r`n`r`n$($_.Exception.Message)", "Store Install Failed", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+    }
+}
+
+function Render-ViperStoreList {
+    if (-not $script:viperStoreCache -or -not $script:viperStoreCache.Ok) { return }
+    $idx = $script:viperStoreCache.Index
+    $localViper = Read-ViperStoreLocalState $rootDir
+    $localVise = Read-ViseStoreState $rootDir
+    $instViperFiles = @{}
+    foreach ($vm in @(Get-InstalledViperMods $rootDir)) { $instViperFiles[$vm.FileName.ToLowerInvariant()] = $vm }
+
+    $q = if ($txtStoreSearch.Text) { $txtStoreSearch.Text.Trim().ToLowerInvariant() } else { "" }
+    $flt = if ($script:viperStoreFilter) { $script:viperStoreFilter } else { "all" }
+
+    $filtered = New-Object System.Collections.Generic.List[object]
+    foreach ($m in $idx.mods) {
+        $isVise = ($m.framework -eq "vise")
+        $instVer = ""
+        $isInst = $false
+        if ($isVise) {
+            if ($localVise.ContainsKey($m.id)) {
+                $isInst = $true
+                $instVer = [string]$localVise[$m.id].version
+            }
+        } else {
+            if ($localViper.installed.ContainsKey($m.id)) {
+                $isInst = $true
+                $instVer = [string]$localViper.installed[$m.id].version
+            } elseif ($m.file -and $instViperFiles.ContainsKey($m.file.ToLowerInvariant())) {
+                $isInst = $true
+                $instVer = [string]$instViperFiles[$m.file.ToLowerInvariant()].Version
+            }
+        }
+        $hasUpd = $isInst -and $instVer -and $m.version -and ((Compare-BcSemVer $m.version $instVer) -gt 0)
+
+        if ($flt -eq "viper" -and $isVise) { continue }
+        if ($flt -eq "vise" -and -not $isVise) { continue }
+        if ($flt -eq "installed" -and -not $isInst) { continue }
+
+        if ($q) {
+            $hay = ("$($m.name) $($m.id) $($m.author) $($m.description) $($m.file)").ToLowerInvariant()
+            if (-not $hay.Contains($q)) { continue }
+        }
+        $filtered.Add([PSCustomObject]@{ Entry = $m; IsVise = $isVise; Installed = $isInst; InstalledVer = $instVer; HasUpdate = $hasUpd })
+    }
+
+    Invoke-LockedRedraw $pnlStoreList {
+        $pnlStoreList.Controls.Clear()
+        if ($filtered.Count -eq 0) {
+            $l0 = New-Object System.Windows.Forms.Label
+            $l0.UseMnemonic = $false
+            $l0.Text = "No mods match your current search or filter."
+            $l0.Font = $fontSmall; $l0.ForeColor = $colMuted
+            $l0.Location = New-Object System.Drawing.Point(16, 18); $l0.Size = New-Object System.Drawing.Size(500, 24)
+            $pnlStoreList.Controls.Add($l0)
+            return
+        }
+        $showN = [Math]::Min($filtered.Count, $script:viperStorePageLimit)
+        $sy = 6
+        for ($si = 0; $si -lt $showN; $si++) {
+            $rowItem = $filtered[$si]
+            $me = $rowItem.Entry
+
+            $card = New-Object System.Windows.Forms.Panel
+            $card.Location = New-Object System.Drawing.Point(6, $sy)
+            $card.Size = New-Object System.Drawing.Size(942, 64)
+            $card.BackColor = $colCard
+            $card.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+            $pnlStoreList.Controls.Add($card)
+
+            $pill = New-Object System.Windows.Forms.Label
+            $pill.UseMnemonic = $false
+            $pill.Text = if ($rowItem.IsVise) { "VISE" } else { "VIPER" }
+            $pill.Font = $fontCardTag
+            $pill.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+            $pill.BackColor = if ($rowItem.IsVise) { $colAccent2 } else { $colAccent }
+            $pill.ForeColor = $colAccentFg
+            $pill.Location = New-Object System.Drawing.Point(10, 7)
+            $pill.Size = New-Object System.Drawing.Size(48, 17)
+            $card.Controls.Add($pill)
+
+            $lblN = New-Object System.Windows.Forms.Label
+            $lblN.UseMnemonic = $false; $lblN.AutoEllipsis = $true
+            $lblN.Text = "$($me.name)  v$($me.version)"
+            $lblN.Font = $fontBtn; $lblN.ForeColor = $colText
+            $lblN.Location = New-Object System.Drawing.Point(66, 6); $lblN.Size = New-Object System.Drawing.Size(420, 19)
+            $card.Controls.Add($lblN)
+
+            $szTxt = if ($me.size -ge 1MB) { "$([math]::Round($me.size / 1MB, 1)) MB" } elseif ($me.size -gt 0) { "$([math]::Round($me.size / 1KB, 0)) KB" } else { "" }
+            $metaParts = @()
+            if ($me.author) { $metaParts += "by $($me.author)" }
+            if ($me.license) { $metaParts += $me.license }
+            if ($szTxt) { $metaParts += $szTxt }
+            $lblMeta = New-Object System.Windows.Forms.Label
+            $lblMeta.UseMnemonic = $false; $lblMeta.AutoEllipsis = $true
+            $lblMeta.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+            $lblMeta.Text = ($metaParts -join "  |  ")
+            $lblMeta.Font = $fontSmall; $lblMeta.ForeColor = $colMuted
+            $lblMeta.Location = New-Object System.Drawing.Point(490, 7); $lblMeta.Size = New-Object System.Drawing.Size(244, 17)
+            $card.Controls.Add($lblMeta)
+
+            $lblDesc = New-Object System.Windows.Forms.Label
+            $lblDesc.UseMnemonic = $false; $lblDesc.AutoEllipsis = $true
+            $lblDesc.Text = if ($me.description) { $me.description } else { $me.file }
+            $lblDesc.Font = $fontSmall; $lblDesc.ForeColor = $colMuted
+            $lblDesc.Location = New-Object System.Drawing.Point(10, 28); $lblDesc.Size = New-Object System.Drawing.Size(724, 30)
+            $card.Controls.Add($lblDesc)
+
+            $btnAct = New-Object System.Windows.Forms.Button
+            $btnAct.UseMnemonic = $false; $btnAct.Font = $fontSmall
+            $btnAct.Location = New-Object System.Drawing.Point(746, 17); $btnAct.Size = New-Object System.Drawing.Size(112, 29)
+            $btnAct.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnAct.Cursor = [System.Windows.Forms.Cursors]::Hand
+            $btnAct.Tag = $rowItem
+            if ($rowItem.HasUpdate) {
+                $btnAct.Text = "Update v$($me.version)"
+                $btnAct.BackColor = $colOkBg; $btnAct.ForeColor = $colOkFg; $btnAct.FlatAppearance.BorderColor = $colOkFg
+                $btnAct.Add_Click({ param($s, $e) Invoke-InstallStoreModUi -ModEntry $s.Tag.Entry })
+            } elseif ($rowItem.Installed) {
+                $btnAct.Text = "Remove"
+                $btnAct.BackColor = [System.Drawing.Color]::FromArgb(54, 24, 28); $btnAct.ForeColor = $colErrFg; $btnAct.FlatAppearance.BorderColor = $colErrFg
+                $btnAct.Add_Click({
+                    param($s, $e)
+                    if (Test-LarpProcessRunning) {
+                        [System.Windows.Forms.MessageBox]::Show($form, "Close running larp.exe before removing mods.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                        return
+                    }
+                    $ri = $s.Tag
+                    $qRm = [System.Windows.Forms.MessageBox]::Show($form, "Remove '$($ri.Entry.name)'?", "Remove Mod", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                    if ($qRm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+                    try {
+                        if ($ri.IsVise) { Remove-ViseMod -RootDir $rootDir -ModId $ri.Entry.id }
+                        else { Remove-ViperMod -RootDir $rootDir -FileName $ri.Entry.file -KeepConfig $true }
+                        $lblStoreStatus.ForeColor = $colMuted
+                        $lblStoreStatus.Text = "Removed $($ri.Entry.name)."
+                    } catch {}
+                    Refresh-ModsTabUi
+                })
+            } else {
+                $btnAct.Text = "Install"
+                $btnAct.BackColor = $colLaunch; $btnAct.ForeColor = $colAccentFg; $btnAct.FlatAppearance.BorderColor = $colLaunch
+                $btnAct.Add_Click({ param($s, $e) Invoke-InstallStoreModUi -ModEntry $s.Tag.Entry })
+            }
+            $card.Controls.Add($btnAct)
+
+            if ($me.source -and $me.source.StartsWith("https://", [System.StringComparison]::OrdinalIgnoreCase)) {
+                $btnSrc = New-Object System.Windows.Forms.Button
+                $btnSrc.UseMnemonic = $false; $btnSrc.Text = "Source"; $btnSrc.Font = $fontSmall
+                $btnSrc.Location = New-Object System.Drawing.Point(864, 17); $btnSrc.Size = New-Object System.Drawing.Size(66, 29)
+                $btnSrc.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnSrc.FlatAppearance.BorderColor = $colBorder
+                $btnSrc.BackColor = $colBtnSec; $btnSrc.ForeColor = $colText; $btnSrc.Cursor = [System.Windows.Forms.Cursors]::Hand
+                $btnSrc.Tag = $me.source
+                $btnSrc.Add_Click({ param($s, $e) try { Start-Process ([string]$s.Tag) } catch {} })
+                $card.Controls.Add($btnSrc)
+            }
+            $sy += 69
+        }
+
+        if ($filtered.Count -gt $showN) {
+            $btnMore = New-Object System.Windows.Forms.Button
+            $btnMore.UseMnemonic = $false
+            $btnMore.Text = "Show More Mods (showing $showN of $($filtered.Count))..."
+            $btnMore.Font = $fontBtn
+            $btnMore.Location = New-Object System.Drawing.Point(6, $sy)
+            $btnMore.Size = New-Object System.Drawing.Size(942, 32)
+            $btnMore.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnMore.FlatAppearance.BorderColor = $colAccent
+            $btnMore.BackColor = $colBtnSec; $btnMore.ForeColor = $colAccent; $btnMore.Cursor = [System.Windows.Forms.Cursors]::Hand
+            $btnMore.Add_Click({
+                $script:viperStorePageLimit += 50
+                Render-ViperStoreList
+            })
+            $pnlStoreList.Controls.Add($btnMore)
+        }
+    }
 }
 
 $btnViperInstall.Add_Click({ [void](Invoke-InstallOrUpdateViperUi) })
@@ -16445,8 +17296,37 @@ $btnViperBannerAct.Add_Click({
         $imp = Import-LegacyViperMods $rootDir
         [System.Windows.Forms.MessageBox]::Show($form, "Imported $($imp.Copied) VIper mod(s) into .\viper\mods\ ($($imp.Skipped) already present). Original files in %LOCALAPPDATA%\VIper were left untouched.", "Import Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
         Refresh-ModsTabUi
+    } elseif ($act -eq "open_manager_dlg") {
+        Show-ViperManagerDialog -OwnerForm $form
     }
 })
+
+$btnModsSubInstalled.Add_Click({ Select-ModsSubTab "installed" })
+$btnModsSubStore.Add_Click({ Select-ModsSubTab "store" })
+$btnViperManagerDlg.Add_Click({ Show-ViperManagerDialog -OwnerForm $form })
+$btnStoreRefresh.Add_Click({ Invoke-LoadViperStoreUi -ForceRefresh })
+$txtStoreSearch.Add_TextChanged({
+    $script:viperStorePageLimit = 40
+    if ($script:viperStoreCache -and $script:viperStoreCache.Ok) { Render-ViperStoreList }
+})
+$storeFilterBtns = @($btnStoreFltAll, $btnStoreFltViper, $btnStoreFltVise, $btnStoreFltInst)
+foreach ($fb in $storeFilterBtns) {
+    $fb.Add_Click({
+        param($s, $e)
+        $script:viperStoreFilter = [string]$s.Tag
+        $script:viperStorePageLimit = 40
+        foreach ($b in $storeFilterBtns) {
+            $active = ($b.Tag -eq $script:viperStoreFilter)
+            if ($active) {
+                $accentCol = if ($b.Tag -eq "vise") { $colAccent2 } else { $colAccent }
+                $b.BackColor = $accentCol; $b.ForeColor = $colAccentFg; $b.FlatAppearance.BorderColor = $accentCol
+            } else {
+                $b.BackColor = $colBtnSec; $b.ForeColor = $colText; $b.FlatAppearance.BorderColor = $colBorder
+            }
+        }
+        if ($script:viperStoreCache -and $script:viperStoreCache.Ok) { Render-ViperStoreList }
+    })
+}
 
 $onModsDragEnter = {
     param($s, $e)
@@ -17261,7 +18141,7 @@ $form.Add_Activated({
 })
 
 # Apply double-buffering to main container panels for flicker-free repainting
-foreach ($pnl in @($pnlSys, $pnlBuild, $pnlGame, $pnlDlls, $pnlMig, $pnlSetupFoot, $pnlPipe, $pnlOpts, $pnlInGame, $pnlAdvOv, $pnlAdvBeh, $pnlAdvTools, $pnlModsTop, $pnlViperModsCard, $pnlNativeModsCard)) {
+foreach ($pnl in @($pnlSys, $pnlBuild, $pnlGame, $pnlDlls, $pnlMig, $pnlSetupFoot, $pnlPipe, $pnlOpts, $pnlInGame, $pnlAdvOv, $pnlAdvBeh, $pnlAdvTools, $pnlModsTop, $pnlViperModsCard, $pnlNativeModsCard, $pnlModsStoreView)) {
     Set-DoubleBuffered $pnl
 }
 
@@ -17393,6 +18273,32 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
             )
         }
         [void](Show-LocalModPreviewDialog -Plan $mockModPlan -OwnerForm $form -CaptureTo (Join-Path $CaptureDir "17c-mod-preview-modal.png"))
+
+        # Capture Store Browser sub-view (offline mock verified index so capture is deterministic)
+        $origStoreCache = $script:viperStoreCache
+        $mockStoreMods = New-Object System.Collections.Generic.List[object]
+        $mockStoreMods.Add([PSCustomObject]@{ id = "viper-trainer"; name = "VIper Trainer (F4 / M)"; version = "0.3.12"; author = "viper-community"; description = "In-memory GTA VI trainer: vehicle spawner, weather/time, teleport, weapons, god mode, camera tools."; file = "viper_trainer.dll"; url = "https://viper-mods.com/mods/viper_trainer.dll"; sha256 = ("a" * 64); size = 188240; abi = 2; framework = "viper"; source = "https://github.com/viper-community/viper"; license = "GPL-3.0" })
+        $mockStoreMods.Add([PSCustomObject]@{ id = "model-replacer"; name = "Model Replacement Studio"; version = "1.4.2"; author = "ViceModder"; description = "Swap player and NPC ped models on the fly with persistent presets and hot-reload support."; file = "viper_model_replacement.dll"; url = "https://viper-mods.com/mods/viper_model_replacement.dll"; sha256 = ("b" * 64); size = 2327040; abi = 2; framework = "viper"; source = "https://github.com/viper-community/viper"; license = "MIT" })
+        $mockStoreMods.Add([PSCustomObject]@{ id = "vise-neon-vice"; name = "Neon Vice Weather & VFS Pack"; version = "2.1.0"; author = "letilav0"; description = "VISE VFS & Luau atmospheric lighting overhaul with live timecycle presets and zero game-folder writes."; file = "neon_vice.zip"; url = "https://viper-mods.com/vise/neon_vice.zip"; sha256 = ("c" * 64); size = 4718592; abi = 0; framework = "vise"; source = "https://github.com/letilav0/VISE"; license = "MIT" })
+        $mockStoreMods.Add([PSCustomObject]@{ id = "vise-speedometer"; name = "Digital HUD Speedometer (Luau)"; version = "1.0.5"; author = "ViceScripts"; description = "Lightweight VISE Luau vehicle speedometer and gear indicator with MPH/KMH toggle."; file = "speedometer.luau"; url = "https://viper-mods.com/vise/speedometer.luau"; sha256 = ("d" * 64); size = 18432; abi = 0; framework = "vise"; source = "https://github.com/letilav0/VISE"; license = "MIT" })
+        $script:viperStoreCache = [PSCustomObject]@{
+            Ok = $true; FromCache = $true; Source = "verified-demo"; RevokedFound = @(); Replacements = @(); Error = ""
+            Index = [PSCustomObject]@{ kind = "viper-store"; format = 1; expires = 1812931231; serial = 1797614842; mods = $mockStoreMods; revoked = @(); replaced = @() }
+        }
+        $lblStoreSigStatus.ForeColor = $colOkFg
+        $lblStoreSigStatus.Text = "[Ed25519 Verified] 82 VIper + 62 VISE  |  #1797614842"
+        $btnModsSubStore.Text = "Browse Verified Store (144)"
+        Select-ModsSubTab "store"
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 150
+        $bmp4s = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+        $form.DrawToBitmap($bmp4s, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+        $bmp4s.Save((Join-Path $CaptureDir "17d-mods-store.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp4s.Dispose()
+        $script:viperStoreCache = $origStoreCache
+        Select-ModsSubTab "installed"
+
+        [void](Show-ViperManagerDialog -OwnerForm $form -CaptureTo (Join-Path $CaptureDir "17e-viper-manager-modal.png"))
 
         Update-PresetCards $origPreset
         Show-CarryOverDialog -CaptureTo (Join-Path $CaptureDir "04-import-saves.png")

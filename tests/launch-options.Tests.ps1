@@ -540,6 +540,181 @@ try {
     Assert-Match $updRaw 'bin\\mods\.ps1' "apply-launcher-update.ps1 includes bin\mods.ps1"
     Assert-Match $updRaw 'bin\\viper-keys\.json' "apply-launcher-update.ps1 includes bin\viper-keys.json"
 
+    # ==============================================================================
+    # 12. Phase L3+L4: Verified Store Parser, Revocation/Replacement, VISE, Contained Manager
+    # ==============================================================================
+    Write-Host "`n[12] Phase L3+L4: Store Index, Revocations, VISE Runtime & Contained Manager" -ForegroundColor Cyan
+    $l34Root = Join-Path $tmpRoot "l34-sandbox"
+    New-Item -ItemType Directory -Path $l34Root -Force | Out-Null
+    $vp34 = Get-ViperPaths $l34Root
+    Ensure-ViperSafeDefaults $l34Root
+
+    # 12a. Store TOML parser ([[mod]], [[vise_mod]], [[revoked]], [[replaced]])
+    $sampleStoreToml = @"
+kind = "viper-store"
+format = 1
+expires = 1999999999
+serial = 4242
+
+[[mod]]
+id = "cool-viper"
+name = "Cool VIper Mod"
+version = "1.2.0"
+author = "Tester"
+description = "Sample VIper DLL mod"
+file = "cool_viper.dll"
+url = "https://viper-mods.com/mods/cool_viper.dll"
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+size = 12345
+abi = 2
+source = "https://github.com/viper-community/viper"
+license = "MIT"
+
+[[vise_mod]]
+id = "cool-vise"
+name = "Cool VISE Pack"
+version = "2.0.1"
+author = "Tester"
+description = "Sample VISE VFS mod"
+file = "cool_vise.zip"
+url = "https://viper-mods.com/vise/cool_vise.zip"
+sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+size = 65536
+source = "https://github.com/letilav0/VISE"
+license = "MIT"
+
+[[revoked]]
+sha256 = "PLACEHOLDER_REV_SHA"
+reason = "Corrupt test binary"
+
+[[replaced]]
+id = "old-mod"
+name = "Old Mod"
+file = "old_mod.dll"
+replaced_by = "cool-viper"
+reason = "Superseded by Cool VIper Mod"
+sha256s = ["PLACEHOLDER_REP_SHA"]
+"@
+    $badDll = Join-Path $vp34.ViperModsDir "bad_revoked.dll"
+    [System.IO.File]::WriteAllBytes($badDll, [byte[]]@(0x4D, 0x5A, 0xDE, 0xAD))
+    $badSha = (Get-FileHash -LiteralPath $badDll -Algorithm SHA256).Hash.ToLowerInvariant()
+
+    $oldDll = Join-Path $vp34.ViperModsDir "old_mod.dll"
+    [System.IO.File]::WriteAllBytes($oldDll, [byte[]]@(0x4D, 0x5A, 0x01, 0x02))
+    $oldSha = (Get-FileHash -LiteralPath $oldDll -Algorithm SHA256).Hash.ToLowerInvariant()
+
+    $sampleStoreToml = $sampleStoreToml.Replace("PLACEHOLDER_REV_SHA", $badSha).Replace("PLACEHOLDER_REP_SHA", $oldSha)
+    $parsedStore = Parse-ViperStoreToml $sampleStoreToml
+    Assert-Equal $parsedStore.kind "viper-store" "Parse-ViperStoreToml reads kind"
+    Assert-Equal $parsedStore.serial 4242 "Parse-ViperStoreToml reads serial"
+    Assert-Equal $parsedStore.mods.Count 2 "Parse-ViperStoreToml reads both [[mod]] and [[vise_mod]]"
+    Assert-Equal $parsedStore.mods[0].framework "viper" "[[mod]] tagged framework=viper"
+    Assert-Equal $parsedStore.mods[1].framework "vise" "[[vise_mod]] tagged framework=vise"
+
+    $revHits = @(Enforce-ViperStoreRevocations -RootDir $l34Root -StoreIndex $parsedStore)
+    Assert-Equal $revHits.Count 1 "Enforce-ViperStoreRevocations catches matching SHA-256"
+    Assert-True (-not (Test-Path -LiteralPath $badDll)) "Revoked DLL removed from active viper\mods\"
+    Assert-True (Test-Path -LiteralPath (Join-Path $vp34.ViperDisabledDir "bad_revoked.dll")) "Revoked DLL quarantined to viper\mods\.disabled\"
+
+    $repHits = @(Get-ViperStoreReplacementNotices -RootDir $l34Root -StoreIndex $parsedStore)
+    Assert-Equal $repHits.Count 1 "Get-ViperStoreReplacementNotices detects superseded mod"
+    Assert-Equal $repHits[0].ReplacedBy "cool-viper" "Replacement notice names replacement id"
+
+    # 12b. Store local state round-trip + Remove-ViperMod prunes .store.toml
+    $stLoc = Read-ViperStoreLocalState $l34Root
+    $stLoc.serial = 4242
+    $stLoc.installed["old-mod"] = [PSCustomObject]@{ file = "old_mod.dll"; version = "0.9.0"; sha256 = $oldSha }
+    Save-ViperStoreLocalState -RootDir $l34Root -State $stLoc
+    $stLoc2 = Read-ViperStoreLocalState $l34Root
+    Assert-Equal $stLoc2.serial 4242 "Read-ViperStoreLocalState round-trips serial"
+    Assert-True $stLoc2.installed.ContainsKey("old-mod") "Read-ViperStoreLocalState round-trips installed entry"
+    Remove-ViperMod -RootDir $l34Root -FileName "old_mod.dll" -KeepConfig $true
+    $stLoc3 = Read-ViperStoreLocalState $l34Root
+    Assert-True (-not $stLoc3.installed.ContainsKey("old-mod")) "Remove-ViperMod prunes removed mod from .store.toml"
+
+    # 12c. VISE state, VFS + companion .asi toggle, .viper-boot marker & OrphanViperMods detection
+    New-Item -ItemType Directory -Path (Join-Path $vp34.ViseDir "plugins"), (Join-Path $vp34.ViseDir "scripts"), (Join-Path $vp34.ViseDir "mods\neon-pack") -Force | Out-Null
+    [System.IO.File]::WriteAllBytes($vp34.ViseCoreDll, [byte[]]@(0x4D, 0x5A))
+    [System.IO.File]::WriteAllText((Join-Path $vp34.ViseDir ".vise-version.txt"), "v0.8.0")
+    [System.IO.File]::WriteAllBytes((Join-Path $vp34.ViseDir "plugins\neon_helper.asi"), [byte[]]@(0x4D, 0x5A))
+    [System.IO.File]::WriteAllText((Join-Path $vp34.ViseDir "mods\neon-pack\pack.txt"), "vfs-data")
+    $viseMap = @{
+        "neon-pack" = [PSCustomObject]@{
+            id = "neon-pack"; name = "Neon Pack"; file = "neon_pack.zip"; version = "1.0.0"; sha256 = ("c" * 64)
+            kind = "zip"; enabled = $true; files = @("plugins\neon_helper.asi")
+        }
+    }
+    Save-ViseStoreState -RootDir $l34Root -Map $viseMap
+    Assert-True (Update-ViseBootMarker $l34Root) "Update-ViseBootMarker returns true when vise_core.dll + enabled mod exist"
+    Assert-True (Test-Path -LiteralPath $vp34.ViseBootMarker) "Update-ViseBootMarker creates .\viper\vise\.viper-boot"
+    $stViseOrphan = Get-ViperFrameworkStatus -RootDir $l34Root -BinDir $launcherBinDir
+    Assert-True $stViseOrphan.ViseInstalled "Get-ViperFrameworkStatus detects ViseInstalled=true"
+    Assert-Equal $stViseOrphan.EnabledViseModCount 1 "Get-ViperFrameworkStatus counts enabled VISE mod"
+    Assert-True $stViseOrphan.OrphanViperMods "Enabled VISE mod without VIper Framework trips OrphanViperMods"
+
+    Set-ViseModEnabled -RootDir $l34Root -ModId "neon-pack" -Enabled $false
+    Assert-True (-not (Test-Path -LiteralPath $vp34.ViseBootMarker)) "Disabling last VISE mod removes .viper-boot"
+    Assert-True (Test-Path -LiteralPath (Join-Path $vp34.ViseDir ".disabled-vfs\neon-pack\pack.txt")) "Disabling VISE VFS mod parks mods\<id> in .disabled-vfs\"
+    Assert-True (Test-Path -LiteralPath (Join-Path $vp34.ViseDir "plugins\.disabled\neon_helper.asi")) "Disabling VISE VFS mod also disables companion .asi"
+    Set-ViseModEnabled -RootDir $l34Root -ModId "neon-pack" -Enabled $true
+    Assert-True (Test-Path -LiteralPath $vp34.ViseBootMarker) "Re-enabling VISE mod restores .viper-boot"
+    Assert-True (Test-Path -LiteralPath (Join-Path $vp34.ViseDir "plugins\neon_helper.asi")) "Re-enabling VISE mod restores companion .asi"
+    Remove-ViseMod -RootDir $l34Root -ModId "neon-pack"
+    Assert-Equal (@(Get-InstalledViseMods $l34Root).Count) 0 "Remove-ViseMod removes tracked VISE mod"
+    Assert-True (-not (Test-Path -LiteralPath $vp34.ViseBootMarker)) "Removing last VISE mod clears .viper-boot"
+
+    # 12d. Phase L4: Parse-ViperUpdateToml + Contained Manager config + Ctrl+R overlay host + Uninstall
+    $sampleUpdateToml = @"
+kind = "viper-update"
+format = 1
+expires = 1999999999
+version = "0.3.12"
+abi = 2
+
+[[file]]
+path = "viper-mod-manager.exe"
+url = "https://viper-mods.com/releases/v0.3.12/viper-mod-manager.exe"
+sha256 = "987268b7a772fcc534b4a1511a53c69fb7739cedbe2e1766960b555b574a2dde"
+size = 14702080
+"@
+    $pu = Parse-ViperUpdateToml $sampleUpdateToml
+    Assert-Equal $pu.kind "viper-update" "Parse-ViperUpdateToml reads kind"
+    Assert-Equal $pu.version "0.3.12" "Parse-ViperUpdateToml reads version"
+    Assert-Equal $pu.files.Count 1 "Parse-ViperUpdateToml reads [[file]] entry"
+    Assert-Equal $pu.files[0].path "viper-mod-manager.exe" "Parse-ViperUpdateToml reads manager exe path"
+
+    # Overlay host refused when manager exe is not installed
+    $ovRefused = $false
+    try { [void](Set-ViperOverlayHostEnabled -RootDir $l34Root -BinDir $launcherBinDir -Enabled $true) } catch { $ovRefused = $true }
+    Assert-True $ovRefused "Set-ViperOverlayHostEnabled refuses when viper-mod-manager.exe is not installed"
+
+    # Containment defaults & privacy sync
+    $mgrCfg = Ensure-ContainedViperManagerConfig -RootDir $l34Root -AllowTelemetry $false
+    $mgrTxt = [System.IO.File]::ReadAllText($mgrCfg)
+    Assert-Match $mgrTxt 'share_saves\s*=\s*false' "Contained manager pre-seeds share_saves = false"
+    Assert-Match $mgrTxt 'upload_logs\s*=\s*false' "Contained manager pre-seeds upload_logs = false when privacy ON"
+    Assert-Match $mgrTxt 'overlay_hotkey\s*=\s*"none"' "Contained manager pre-seeds overlay_hotkey = none (F10 free)"
+
+    [void](Set-ViperTelemetryAllowed -RootDir $l34Root -BinDir $launcherBinDir -Allow $true)
+    $mgrTxtOn = [System.IO.File]::ReadAllText($mgrCfg)
+    Assert-Match $mgrTxtOn 'upload_logs\s*=\s*true' "Set-ViperTelemetryAllowed syncs upload_logs = true into contained manager config"
+    Assert-Match $mgrTxtOn 'share_saves\s*=\s*false' "Set-ViperTelemetryAllowed preserves share_saves = false"
+    [void](Set-ViperTelemetryAllowed -RootDir $l34Root -BinDir $launcherBinDir -Allow $false)
+
+    # Simulate installed manager exe + Ctrl+R overlay toggle + clean uninstall keeping mods intact
+    [System.IO.File]::WriteAllBytes($vp34.ManagerExe, [byte[]]@(0x4D, 0x5A))
+    [System.IO.File]::WriteAllText((Join-Path $vp34.ManagerDir ".version.txt"), "0.3.12")
+    $keepMod = Join-Path $vp34.ViperModsDir "keep_me.dll"
+    [System.IO.File]::WriteAllBytes($keepMod, [byte[]]@(0x4D, 0x5A))
+    $stOvOn = Set-ViperOverlayHostEnabled -RootDir $l34Root -BinDir $launcherBinDir -Enabled $true
+    Assert-True $stOvOn.AllowOverlayHost "Set-ViperOverlayHostEnabled sets AllowOverlayHost=true"
+    Assert-True (Test-Path -LiteralPath $vp34.ManagerPtrFile) "Set-ViperOverlayHostEnabled writes .\viper\mod-manager.txt"
+    $stRmMgr = Remove-ContainedViperManager -RootDir $l34Root -BinDir $launcherBinDir
+    Assert-True (-not $stRmMgr.HasManagerExe) "Remove-ContainedViperManager removes .\viper\manager\"
+    Assert-True (-not $stRmMgr.AllowOverlayHost) "Remove-ContainedViperManager clears AllowOverlayHost"
+    Assert-True (-not (Test-Path -LiteralPath $vp34.ManagerPtrFile)) "Remove-ContainedViperManager removes .\viper\mod-manager.txt"
+    Assert-True (Test-Path -LiteralPath $keepMod) "Remove-ContainedViperManager leaves .\viper\mods\ untouched"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
