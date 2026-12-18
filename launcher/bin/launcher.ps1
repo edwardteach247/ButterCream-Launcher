@@ -2523,6 +2523,84 @@ function Set-HighPerfGpuBothExes {
     } catch { return $false }
 }
 
+function Get-GameConfigStoreStatus {
+    # Read-only status of opt-in HKCU\System\GameConfigStore\Children ("Remember this is a game")
+    # registration for Game Mode / dual-CCD X3D parking (`12-funk-larp 47b0184` / `larp-frontier`).
+    $gbRoot = "HKCU:\System\GameConfigStore\Children"
+    $targets = @()
+    if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $targets += $larpExe }
+    if (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $targets += $larpDiagExe }
+    $storeExists = Test-Path -LiteralPath $gbRoot
+    if ($targets.Count -eq 0) {
+        return [PSCustomObject]@{ AllSet = $true; HasTargets = $false; StoreExists = $storeExists; Status = "INFO"; Value = "No build installed yet"; Note = "Opt-in: once bin\larp.exe is installed, you can register it under HKCU\System\GameConfigStore\Children for Windows Game Mode / dual-CCD X3D core parking (no Admin required)." }
+    }
+    if (-not $storeExists) {
+        return [PSCustomObject]@{ AllSet = $false; HasTargets = $true; StoreExists = $false; Status = "INFO"; Value = "GameConfigStore unavailable"; Note = "Windows Game Bar registry store (HKCU\System\GameConfigStore\Children) was not found on this OS." }
+    }
+    $known = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    try {
+        foreach ($child in @(Get-ChildItem -LiteralPath $gbRoot -ErrorAction SilentlyContinue)) {
+            try {
+                $mp = (Get-ItemProperty -LiteralPath $child.PSPath -Name "MatchedExeFullPath" -ErrorAction SilentlyContinue).MatchedExeFullPath
+                if (-not [string]::IsNullOrWhiteSpace($mp)) { [void]$known.Add([string]$mp) }
+            } catch {}
+        }
+    } catch {}
+    $missing = @()
+    foreach ($t in $targets) {
+        if (-not $known.Contains($t)) { $missing += ([System.IO.Path]::GetFileName($t)) }
+    }
+    $ok = ($missing.Count -eq 0)
+    return [PSCustomObject]@{
+        AllSet      = $ok
+        HasTargets  = $true
+        StoreExists = $true
+        Status      = if ($ok) { "OK" } else { "INFO" }
+        Value       = if ($ok) { "Registered for " + (($targets | ForEach-Object { [System.IO.Path]::GetFileName($_) }) -join " + ") } else { "Not registered (opt-in): " + ($missing -join ", ") }
+        Note        = if ($ok) { "Registered under HKCU\System\GameConfigStore\Children ('Remember this is a game') so Windows Game Mode and dual-CCD X3D parking recognize this install." } else { "Opt-in (strictly HKCU, no Admin UAC): writes 'Remember this is a game' under HKCU\System\GameConfigStore\Children so Windows Game Mode and dual-CCD Ryzen X3D core parking recognize this install." }
+    }
+}
+
+function Register-GameConfigStoreExes {
+    # Strictly user-triggered HKCU\System\GameConfigStore\Children registration (`12-funk-larp 47b0184`).
+    $gbRoot = "HKCU:\System\GameConfigStore\Children"
+    if (-not (Test-Path -LiteralPath $gbRoot)) { return $false }
+    try {
+        Add-Type -AssemblyName System.Security -ErrorAction Stop
+        $known = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($child in @(Get-ChildItem -LiteralPath $gbRoot -ErrorAction SilentlyContinue)) {
+            try {
+                $mp = (Get-ItemProperty -LiteralPath $child.PSPath -Name "MatchedExeFullPath" -ErrorAction SilentlyContinue).MatchedExeFullPath
+                if (-not [string]::IsNullOrWhiteSpace($mp)) { [void]$known.Add([string]$mp) }
+            } catch {}
+        }
+        $registered = 0
+        foreach ($cand in @($larpExe, $larpDiagExe)) {
+            if (-not (Test-Path -LiteralPath $cand -PathType Leaf)) { continue }
+            if ($known.Contains($cand)) { $registered++; continue }
+            $nameBytes = [System.Text.Encoding]::Unicode.GetBytes([System.IO.Path]::GetFileName($cand))
+            $gbParent = [System.Security.Cryptography.ProtectedData]::Protect($nameBytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+            $gbKey = Join-Path $gbRoot ([guid]::NewGuid().ToString())
+            New-Item -Path $gbKey -Force -ErrorAction Stop | Out-Null
+            try {
+                New-ItemProperty -LiteralPath $gbKey -Name "Type" -PropertyType DWord -Value 1 -Force | Out-Null
+                New-ItemProperty -LiteralPath $gbKey -Name "Revision" -PropertyType DWord -Value 1 -Force | Out-Null
+                New-ItemProperty -LiteralPath $gbKey -Name "Flags" -PropertyType DWord -Value 17 -Force | Out-Null
+                New-ItemProperty -LiteralPath $gbKey -Name "Parent" -PropertyType Binary -Value $gbParent -Force | Out-Null
+                New-ItemProperty -LiteralPath $gbKey -Name "ExeParentDirectory" -PropertyType String -Value (Split-Path -Parent $cand) -Force | Out-Null
+                New-ItemProperty -LiteralPath $gbKey -Name "MatchedExeFullPath" -PropertyType String -Value $cand -Force | Out-Null
+                $registered++
+            } catch {
+                Remove-Item -LiteralPath $gbKey -Recurse -Force -ErrorAction SilentlyContinue
+                throw
+            }
+        }
+        return ($registered -gt 0)
+    } catch {
+        return $false
+    }
+}
+
 function Get-BatteryPowerStatus {
     $onBattery = $false
     $pct = 100
@@ -3407,6 +3485,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
 
     $devMode = Get-WinDevModeStatus
     $highPerfGpu = Get-HighPerfGpuStatus
+    $gameConfigStore = Get-GameConfigStoreStatus
     $batPower = Get-BatteryPowerStatus
     $hdrActive = $false
     try {
@@ -3471,6 +3550,15 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             ActionId    = if ($highPerfGpu.HasTargets) { "highperf" } else { "" }
             ActionLabel = if (-not $highPerfGpu.AllSet) { "Fix High-Perf GPU" } else { "Re-apply GPU Pref" }
             ActionStyle = if (-not $highPerfGpu.AllSet) { "enable" } else { "ok" }
+        },
+        [PSCustomObject]@{
+            Name        = "Windows Game Bar / X3D Registration"
+            Status      = $gameConfigStore.Status
+            Value       = $gameConfigStore.Value
+            Note        = $gameConfigStore.Note
+            ActionId    = if ($gameConfigStore.HasTargets -and $gameConfigStore.StoreExists -and -not $gameConfigStore.AllSet) { "gameconfigstore" } else { "" }
+            ActionLabel = "Register Game Mode"
+            ActionStyle = "enable"
         },
         [PSCustomObject]@{
             Name        = "NVIDIA Shader Heap (0x001ABC0F)"
@@ -3597,9 +3685,10 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         OptiScaler     = $optiScaler
         D3D12Adapters  = $d3dAdapters
         DevMode        = $devMode
-        Hags           = $hags
-        HighPerfGpu    = $highPerfGpu
-        Battery        = $batPower
+        Hags            = $hags
+        HighPerfGpu     = $highPerfGpu
+        GameConfigStore = $gameConfigStore
+        Battery         = $batPower
     }
 }
 
@@ -4794,6 +4883,45 @@ if ($Text) {
 # ==============================================================================
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+
+# Single-instance named mutex for interactive GUI launches (`12-funk-larp 47b0184`).
+# Skipped for -SelfTest, -CaptureDir, and -NoLaunch so automated checks never block or fail.
+$script:launcherGuiMutex = $null
+$script:launcherGuiMutexHeld = $false
+function Release-LauncherGuiMutex {
+    if ($script:launcherGuiMutex) {
+        try {
+            if ($script:launcherGuiMutexHeld) { $script:launcherGuiMutex.ReleaseMutex() }
+        } catch {}
+        try { $script:launcherGuiMutex.Dispose() } catch {}
+        $script:launcherGuiMutex = $null
+        $script:launcherGuiMutexHeld = $false
+    }
+}
+if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoLaunch) {
+    try {
+        $script:launcherGuiMutex = New-Object System.Threading.Mutex($false, "Local\ButterCreme-Launcher-Gui")
+        try {
+            $script:launcherGuiMutexHeld = $script:launcherGuiMutex.WaitOne(0)
+        } catch [System.Threading.AbandonedMutexException] {
+            $script:launcherGuiMutexHeld = $true
+        }
+        if (-not $script:launcherGuiMutexHeld) {
+            try { $script:launcherGuiMutex.Dispose() } catch {}
+            $script:launcherGuiMutex = $null
+            [System.Windows.Forms.MessageBox]::Show(
+                "ButterCreme Launcher is already running.`r`n`r`nSwitch to the existing launcher window instead of opening a second copy.",
+                "ButterCreme Launcher",
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Information
+            ) | Out-Null
+            exit 0
+        }
+    } catch {
+        $script:launcherGuiMutex = $null
+        $script:launcherGuiMutexHeld = $false
+    }
+}
 
 Ensure-NativeProbe
 try {
@@ -7740,6 +7868,17 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "") {
                     [System.Windows.Forms.MessageBox]::Show($sdlg, "Registered bin\larp.exe, bin\larp-diag.exe (and bin\larp-bench.exe if present) as High Performance GPU in Windows Graphics Settings.", "High-Perf GPU Registered", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
                 }
             }
+            "gameconfigstore" {
+                $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Register bin\larp.exe (and bin\larp-diag.exe if installed) as a game under HKCU\System\GameConfigStore\Children ('Remember this is a game')?`r`n`r`nStrictly per-user (HKCU, no Admin UAC). Helps Windows Game Mode and dual-CCD Ryzen X3D V-Cache core parking recognize this install.", "Register Game Mode (Opt-In)", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                    if (Register-GameConfigStoreExes) {
+                        $changed = $true
+                        [System.Windows.Forms.MessageBox]::Show($sdlg, "Registered ButterCreme under HKCU\System\GameConfigStore\Children for Windows Game Mode / X3D core parking.", "Game Mode Registered", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                    } else {
+                        [System.Windows.Forms.MessageBox]::Show($sdlg, "Could not register under HKCU\System\GameConfigStore\Children (store unavailable or no game binary installed).", "Game Mode Registration", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                    }
+                }
+            }
             "optimus_fix" {
                 if (Set-HighPerfGpuBothExes) {
                     $changed = $true
@@ -10286,6 +10425,7 @@ function Show-LauncherUpdateDialog([string]$LocalSourceOverride = "", [string]$C
             $udlg.Close()
             $form.Close()
             [System.Windows.Forms.Application]::Exit()
+            Release-LauncherGuiMutex
             [Environment]::Exit(0)
         } else {
             $btnUApply.Enabled = $true
@@ -15830,6 +15970,10 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
     })
 }
 
-[void]$form.ShowDialog()
-if ($script:advToolTip) { try { $script:advToolTip.Dispose() } catch {} }
-$form.Dispose()
+try {
+    [void]$form.ShowDialog()
+} finally {
+    if ($script:advToolTip) { try { $script:advToolTip.Dispose() } catch {} }
+    try { $form.Dispose() } catch {}
+    Release-LauncherGuiMutex
+}

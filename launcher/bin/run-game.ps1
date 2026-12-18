@@ -81,6 +81,40 @@ if (-not $NoLaunch -and -not (Test-Path -LiteralPath $d3d12Core -PathType Leaf))
     exit 1
 }
 
+# Single-instance named mutex so double-clicking Play cannot start two overlapping sessions (`12-funk-larp 47b0184`).
+$script:bcStartMutex = $null
+$script:bcStartMutexHeld = $false
+function Release-StartMutex {
+    if ($script:bcStartMutex) {
+        try {
+            if ($script:bcStartMutexHeld) { $script:bcStartMutex.ReleaseMutex() }
+        } catch {}
+        try { $script:bcStartMutex.Dispose() } catch {}
+        $script:bcStartMutex = $null
+        $script:bcStartMutexHeld = $false
+    }
+}
+if (-not $NoLaunch) {
+    try {
+        $script:bcStartMutex = New-Object System.Threading.Mutex($false, "Local\ButterCreme-Game-Start")
+        try {
+            $script:bcStartMutexHeld = $script:bcStartMutex.WaitOne(0)
+        } catch [System.Threading.AbandonedMutexException] {
+            $script:bcStartMutexHeld = $true
+        }
+        if (-not $script:bcStartMutexHeld) {
+            try { $script:bcStartMutex.Dispose() } catch {}
+            $script:bcStartMutex = $null
+            Write-Host "ButterCreme is already starting or running in another launch session. Close the running game first." -ForegroundColor Yellow
+            if (-not $NoPauseOnError -and -not $LauncherManaged) { Read-Host "Press Enter to close" }
+            exit 1
+        }
+    } catch {
+        $script:bcStartMutex = $null
+        $script:bcStartMutexHeld = $false
+    }
+}
+
 $startupWarnings = New-Object System.Collections.Generic.List[string]
 if (Test-Path -LiteralPath $d3d12Core -PathType Leaf) {
     try {
@@ -1139,6 +1173,7 @@ try {
         $writer.Flush()
         $writer.Dispose()
     }
+    Release-StartMutex
 }
 
 if ($NoLaunch) {
