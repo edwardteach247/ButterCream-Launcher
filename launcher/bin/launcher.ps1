@@ -465,6 +465,171 @@ function Test-GameFolder([string]$FolderPath) {
     }
 }
 
+function Test-GameRpfPackages([string]$FolderPath) {
+    # Pre-launch appdata0.rpf / .rpf package check (`47-clancy-larp 58b27f8` / `0781045`, #1018/#967).
+    $okObj = [PSCustomObject]@{ Ok = $true; Problem = "None"; Detail = ""; IsCloud = $false; Title = ""; Message = "" }
+    $p = Normalize-FolderPath $FolderPath
+    if ([string]::IsNullOrWhiteSpace($p) -or -not (Test-Path -LiteralPath $p -PathType Container)) { return $okObj }
+    try {
+        $rpfFiles = @(Get-ChildItem -LiteralPath $p -File -ErrorAction Stop | Where-Object { $_.Extension -ieq ".rpf" } | Sort-Object Name)
+    } catch {
+        return $okObj
+    }
+    $hasAppData = $false
+    foreach ($rf in $rpfFiles) {
+        if ($rf.Name -ieq "appdata0.rpf") { $hasAppData = $true; break }
+    }
+    if (-not $hasAppData) {
+        foreach ($rf in $rpfFiles) {
+            if ($rf.Name.StartsWith("appdata0", [System.StringComparison]::OrdinalIgnoreCase)) {
+                return [PSCustomObject]@{
+                    Ok      = $false
+                    Problem = "Renamed"
+                    Detail  = $rf.Name
+                    IsCloud = $false
+                    Title   = "Renamed Game Package (appdata0.rpf)"
+                    Message = "The game folder has '$($rf.Name)', not appdata0.rpf. The game looks for its packages by their exact names and stops within a second of starting if one is renamed (a copy often adds (1)). Rename the file to appdata0.rpf."
+                }
+            }
+        }
+        try {
+            $subDirs = @(Get-ChildItem -LiteralPath $p -Directory -ErrorAction SilentlyContinue | Sort-Object Name)
+            foreach ($sd in $subDirs) {
+                if (Test-Path -LiteralPath (Join-Path $sd.FullName "appdata0.rpf") -PathType Leaf) {
+                    return [PSCustomObject]@{
+                        Ok      = $false
+                        Problem = "Elsewhere"
+                        Detail  = $sd.Name
+                        IsCloud = $false
+                        Title   = "Game Package in Subfolder (appdata0.rpf)"
+                        Message = "appdata0.rpf is not in the game folder, but in its subfolder '$($sd.Name)'. game_scarlett_master.exe must sit in the same folder as appdata0.rpf and the other .rpf files, or the game stops within a second of starting. Choose that folder in the launcher, or move game_scarlett_master.exe next to them."
+                    }
+                }
+            }
+        } catch {}
+        return [PSCustomObject]@{
+            Ok      = $false
+            Problem = "Missing"
+            Detail  = ""
+            IsCloud = $false
+            Title   = "Missing Game Package (appdata0.rpf)"
+            Message = "There is no appdata0.rpf in the game folder. Without it the game cannot open its packages and stops within a second of starting. game_scarlett_master.exe must sit in the same folder as appdata0.rpf and the other .rpf files; choose that folder in the launcher."
+        }
+    }
+    # FILE_ATTRIBUTE_OFFLINE (0x1000) | RECALL_ON_OPEN (0x40000) | RECALL_ON_DATA_ACCESS (0x400000)
+    $cloudMask = 0x441000
+    foreach ($rf in $rpfFiles) {
+        $isCloud = (([int]$rf.Attributes -band $cloudMask) -ne 0)
+        $isEmpty = $false
+        try { $isEmpty = ($rf.Length -eq 0) } catch {}
+        if ($isEmpty -or $isCloud) {
+            return [PSCustomObject]@{
+                Ok      = $false
+                Problem = "Empty"
+                Detail  = $rf.Name
+                IsCloud = $isCloud
+                Title   = "Empty or Cloud-Only Game Package"
+                Message = "'$($rf.Name)' in the game folder is empty (0 bytes) or is a cloud-only file (OneDrive or similar) that is not stored on this PC: the game was not copied whole. Copy that file again from a complete copy of the game (or right-click and choose 'Always keep on this device')."
+            }
+        }
+    }
+    return $okObj
+}
+
+function Test-HdrFullscreenConflict([string]$IniPathOverride = "", [string]$WindowModeOverride = $null) {
+    # Warn when settings.ini enables HDR alongside Fullscreen window mode (`47-clancy-larp ac3c445`, #1014).
+    $noneObj = [PSCustomObject]@{ HasConflict = $false; HdrValue = ""; Source = ""; Message = "" }
+    $iniPath = if (-not [string]::IsNullOrWhiteSpace($IniPathOverride)) { $IniPathOverride } else { Join-Path $rootDir "data\7952987A\settings.ini" }
+    if (-not (Test-Path -LiteralPath $iniPath -PathType Leaf)) { return $noneObj }
+    $rawText = ""
+    try { $rawText = Assert-SettingsIniReadableAndValid $iniPath } catch { return $noneObj }
+    $hdrVal = ""
+    $iniWinMode = ""
+    $iniDispMode = ""
+    $iniFullscreen = ""
+    foreach ($raw in ($rawText -split "`r?`n")) {
+        $ln = $raw.Trim()
+        if ([string]::IsNullOrWhiteSpace($ln) -or $ln.StartsWith("#") -or $ln.StartsWith(";")) { continue }
+        if ($ln.StartsWith("[")) { continue }
+        if ($ln -match '^([^=]+?)\s*=\s*(.*)$') {
+            $k = $Matches[1].Trim().ToLowerInvariant()
+            $v = ($Matches[2] -replace '\s+[;#].*$', '').Trim().Trim('"').Trim("'")
+            switch ($k) {
+                "hdr"          { $hdrVal = $v }
+                "window_mode"  { $iniWinMode = $v }
+                "display_mode" { $iniDispMode = $v }
+                "fullscreen"   { $iniFullscreen = $v }
+            }
+        }
+    }
+    if ($hdrVal -notmatch '^(?i)(on|1|true)$') { return $noneObj }
+
+    $fsSource = ""
+    if ($iniWinMode -match '^(?i)(fullscreen|exclusive)$') {
+        $fsSource = "settings.ini window_mode=$iniWinMode"
+    } elseif ($iniDispMode -match '^(?i)(fullscreen|exclusive)$') {
+        $fsSource = "settings.ini display_mode=$iniDispMode"
+    } elseif ($iniFullscreen -match '^(?i)(on|1|true)$') {
+        $fsSource = "settings.ini fullscreen=$iniFullscreen"
+    } elseif ($null -ne $WindowModeOverride) {
+        if ($WindowModeOverride.Trim() -match '^(?i)(fullscreen|exclusive)$') {
+            $fsSource = "window mode=$($WindowModeOverride.Trim())"
+        }
+    } else {
+        try {
+            $mMap = Get-MenuStyleIniMap
+            if ($mMap -and $mMap.Values -and $mMap.Values.ContainsKey("display_mode")) {
+                $mv = [string]$mMap.Values["display_mode"]
+                if ($mv.Trim() -match '^(?i)(fullscreen|exclusive)$') {
+                    $fsSource = "menu_style.ini display_mode=$($mv.Trim())"
+                }
+            }
+        } catch {}
+        if (-not $fsSource) {
+            try {
+                $envMode = Get-EffectiveEngineSwitchValue -Key "LARP_DISPLAY_MODE"
+                if ($envMode -and $envMode.Trim() -match '^(?i)(fullscreen|exclusive)$') {
+                    $fsSource = "LARP_DISPLAY_MODE=$($envMode.Trim())"
+                }
+            } catch {}
+        }
+    }
+    if (-not $fsSource) { return $noneObj }
+    return [PSCustomObject]@{
+        HasConflict = $true
+        HdrValue    = $hdrVal
+        Source      = $fsSource
+        Message     = "The game's settings.ini has HDR on (hdr = $hdrVal), while the window mode is Fullscreen ($fsSource). That mix, often from a settings.ini brought over from an older folder, can leave the game stuck at startup. If it does not start, switch the window mode to Borderless, turn HDR off, or rename data\7952987A\settings.ini so it starts from the defaults."
+    }
+}
+
+function Confirm-PreLaunchGameChecks($OwnerForm, [string]$GamePath) {
+    if ($NoLaunch -or $SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { return $true }
+    $rpf = Test-GameRpfPackages $GamePath
+    if (-not $rpf.Ok) {
+        $rpfAns = [System.Windows.Forms.MessageBox]::Show(
+            $OwnerForm,
+            ($rpf.Message + "`r`n`r`nStart anyway?"),
+            $rpf.Title,
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Warning
+        )
+        if ($rpfAns -ne [System.Windows.Forms.DialogResult]::Yes) { return $false }
+    }
+    $hf = Test-HdrFullscreenConflict
+    if ($hf.HasConflict) {
+        $hfAns = [System.Windows.Forms.MessageBox]::Show(
+            $OwnerForm,
+            ($hf.Message + "`r`n`r`nStart anyway?"),
+            "HDR + Fullscreen Warning",
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Warning
+        )
+        if ($hfAns -ne [System.Windows.Forms.DialogResult]::Yes) { return $false }
+    }
+    return $true
+}
+
 function Get-SavedGameDir {
     if (-not [string]::IsNullOrWhiteSpace($GameDir)) {
         return (Normalize-FolderPath $GameDir)
@@ -13735,8 +13900,11 @@ function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
             $ttdbPath = Join-Path $gDir "data\ttdb\graphics\ttdb_graphics.ttpf"
             $ttdbOk = Test-Path -LiteralPath $ttdbPath -PathType Leaf
             $ttdbLen = if ($ttdbOk) { (Get-Item -LiteralPath $ttdbPath).Length } else { 0 }
-            $msg = "Game Folder Check:`r`n  Folder: $gDir`r`n`r`n  game_scarlett_master.exe : " + $(if ($exeOk) { "OK" } else { "MISSING!" }) + "`r`n  ttdb_graphics.ttpf       : " + $(if ($ttdbOk) { "OK ($ttdbLen bytes; expected 34,411,776)" } else { "MISSING! (Causes +0x3e42541 crash after title screen)" })
-            $icon = if ($exeOk -and $ttdbOk -and $ttdbLen -eq 34411776) { [System.Windows.Forms.MessageBoxIcon]::Information } else { [System.Windows.Forms.MessageBoxIcon]::Warning }
+            $rpfChk = Test-GameRpfPackages $gDir
+            $rpfLine = if ($rpfChk.Ok) { "OK (present and readable)" } else { "WARNING ($($rpfChk.Problem)" + $(if ($rpfChk.Detail) { ": $($rpfChk.Detail)" } else { "" }) + ")" }
+            $msg = "Game Folder Check:`r`n  Folder: $gDir`r`n`r`n  game_scarlett_master.exe : " + $(if ($exeOk) { "OK" } else { "MISSING!" }) + "`r`n  appdata0.rpf             : $rpfLine`r`n  ttdb_graphics.ttpf       : " + $(if ($ttdbOk) { "OK ($ttdbLen bytes; expected 34,411,776)" } else { "MISSING! (Causes +0x3e42541 crash after title screen)" })
+            if (-not $rpfChk.Ok) { $msg += "`r`n`r`n  Note: $($rpfChk.Message)" }
+            $icon = if ($exeOk -and $rpfChk.Ok -and $ttdbOk -and $ttdbLen -eq 34411776) { [System.Windows.Forms.MessageBoxIcon]::Information } else { [System.Windows.Forms.MessageBoxIcon]::Warning }
             [System.Windows.Forms.MessageBox]::Show($OwnerForm, $msg, "Game Folder Verification", [System.Windows.Forms.MessageBoxButtons]::OK, $icon) | Out-Null
         }
         "reset_f10" {
@@ -14958,6 +15126,7 @@ $btnAdvClearCache.Add_Click({
 $btnLaunchDiag.Add_Click({
     $gNow = Update-GameFolderStatus
     if (-not $gNow.Valid) { Select-LauncherTab "setup"; [void]$btnBrowse.Focus(); return }
+    if (-not (Confirm-PreLaunchGameChecks -OwnerForm $form -GamePath $gNow.Path)) { return }
     $dNow = Update-DllStatus
     if (-not $dNow.AllRequiredOk) { Select-LauncherTab "setup"; [void](Show-RuntimeDllsDialog -TriggeredByLaunch); return }
     if (-not (Confirm-DiagLaunchVersion -Owner $form -ActionVerb "Launch")) { return }
@@ -15235,6 +15404,8 @@ $btnLaunch.Add_Click({
         }
         if (-not $status.Valid) { return }
     }
+
+    if (-not (Confirm-PreLaunchGameChecks -OwnerForm $form -GamePath $status.Path)) { return }
 
     $dllStateNow = Update-DllStatus
     if (-not $dllStateNow.AllRequiredOk) {
