@@ -124,18 +124,88 @@ function Get-SaveSlots([string]$SavesPath) {
     return @($out | Sort-Object { if ($_.Saved) { $_.Saved } else { [datetime]::MinValue } } -Descending)
 }
 
+# Resolves Windows NTFS directory junctions / symbolic links to their canonical physical target path.
+# Adapted from larp-more-better PR #12 (`62db337` / `9dfa262`, Bole).
+function Resolve-SaveRealPath([string]$PathValue) {
+    if ([string]::IsNullOrWhiteSpace($PathValue)) { return "" }
+    try {
+        $cur = [System.IO.Path]::GetFullPath($PathValue).TrimEnd('\', '/')
+    } catch {
+        return $PathValue.TrimEnd('\', '/')
+    }
+    if (-not $cur) { return "" }
+    for ($hop = 0; $hop -lt 32; $hop++) {
+        $probe = $cur
+        $tail = @()
+        while ($probe -and -not (Test-Path -LiteralPath $probe)) {
+            $parent = Split-Path -Parent $probe
+            if (-not $parent -or $parent -eq $probe) { $probe = ""; break }
+            $tail = @(Split-Path -Leaf $probe) + $tail
+            $probe = $parent
+        }
+        if (-not $probe) { break }
+        $redirected = $false
+        $check = $probe
+        $subTail = @()
+        while ($check) {
+            $item = Get-Item -LiteralPath $check -Force -ErrorAction SilentlyContinue
+            if ($item -and $item.LinkType -and $item.Target) {
+                $tgt = @($item.Target | Where-Object { $_ } | Select-Object -First 1) -as [string]
+                if ($tgt) {
+                    if ($tgt.StartsWith('\\?\UNC\', [System.StringComparison]::OrdinalIgnoreCase)) {
+                        $tgt = '\\' + $tgt.Substring(8)
+                    } elseif ($tgt -match '^\\\\\?\\[A-Za-z]:') {
+                        $tgt = $tgt.Substring(4)
+                    } elseif ($tgt.StartsWith('\\?\')) {
+                        $tgt = $tgt.Substring(4)
+                    }
+                    if ($tgt -match '^[A-Za-z]:$') { $tgt = $tgt + '\' }
+                    if ($tgt -notmatch '^Volume\{' -and -not [System.IO.Path]::IsPathRooted($tgt)) {
+                        $checkParent = Split-Path -Parent $check
+                        if ($checkParent) { $tgt = Join-Path $checkParent $tgt }
+                    }
+                    $parts = @($subTail) + @($tail)
+                    $joined = if ($parts.Count) { Join-Path $tgt ($parts -join '\') } else { $tgt }
+                    if ($joined -match '^Volume\{') {
+                        $cur = ('\\?\' + $joined).TrimEnd('\', '/')
+                        break
+                    }
+                    try {
+                        $cur = [System.IO.Path]::GetFullPath($joined).TrimEnd('\', '/')
+                    } catch {
+                        $cur = $joined.TrimEnd('\', '/')
+                    }
+                    $redirected = $true
+                    break
+                }
+            }
+            $parent = Split-Path -Parent $check
+            if (-not $parent -or $parent -eq $check) { break }
+            $subTail = @(Split-Path -Leaf $check) + $subTail
+            $check = $parent
+        }
+        if (-not $redirected -or $cur -match '^\\\\\?\\Volume\{') { break }
+    }
+    return $cur
+}
+
 function Find-LarpSaves([string]$Root, [string]$GameDir = "") {
     $tid = Get-SaveTitleId $Root $GameDir
     $mine = [System.IO.Path]::GetFullPath((Join-Path $Root "data\$tid")).TrimEnd('\')
+    $mineReal = Resolve-SaveRealPath $mine
+    $backupsReal = Resolve-SaveRealPath (Join-Path $mine "save-backups")
     $found = [ordered]@{}
     $add = {
-        param([string]$Dir, [string]$BuildLabel)
+        param([string]$Dir, [string]$BuildLabel, [switch]$AllowBackup)
         if ([string]::IsNullOrWhiteSpace($Dir)) { return }
         try { $full = [System.IO.Path]::GetFullPath($Dir).TrimEnd('\') } catch { return }
-        if ($full -ieq $mine -or $found.Contains($full.ToLowerInvariant())) { return }
+        $real = Resolve-SaveRealPath $full
+        $realKey = $real.ToLowerInvariant()
+        if ($real -ieq $mineReal -or $found.Contains($realKey)) { return }
+        if (-not $AllowBackup -and $backupsReal -and ($real -ieq $backupsReal -or $real.StartsWith($backupsReal + '\', [System.StringComparison]::OrdinalIgnoreCase))) { return }
         $s = Get-SaveSummary (Join-Path $full "saves")
         if ($s) {
-            $found[$full.ToLowerInvariant()] = [PSCustomObject]@{
+            $found[$realKey] = [PSCustomObject]@{
                 Path     = $full
                 Build    = $BuildLabel
                 Count    = $s.Count
@@ -204,7 +274,7 @@ function Find-LarpSaves([string]$Root, [string]$GameDir = "") {
     $backups = Join-Path $mine "save-backups"
     if (Test-Path -LiteralPath $backups -PathType Container) {
         foreach ($b in @(Get-ChildItem -LiteralPath $backups -Directory -ErrorAction SilentlyContinue)) {
-            & $add $b.FullName "Backup before import ($($b.Name))"
+            & $add $b.FullName "Backup before import ($($b.Name))" -AllowBackup
         }
     }
     return @($found.Values | Sort-Object { if ($_.Modified) { $_.Modified } else { [datetime]::MinValue } } -Descending)
@@ -343,9 +413,12 @@ function Import-LarpSaves([string]$Root, [string]$Source, [switch]$ForceKeepLoca
         }
 
         $mine = Join-Path $Root "data\$tid"
-        $srcFull = [System.IO.Path]::GetFullPath($resolvedSrc).TrimEnd('\')
-        $mineFull = [System.IO.Path]::GetFullPath($mine).TrimEnd('\')
-        if ($srcFull -ieq $mineFull) {
+        $mineFull = Resolve-SaveRealPath $mine
+        $srcFull = Resolve-SaveRealPath $resolvedSrc
+        $rawSrcFull = if ($srcItem -isnot [System.IO.FileInfo]) { Resolve-SaveRealPath $Source } else { "" }
+        $mineSavesFull = Resolve-SaveRealPath (Join-Path $mine "saves")
+        $srcSavesFull = Resolve-SaveRealPath (Join-Path $resolvedSrc "saves")
+        if (($srcFull -ieq $mineFull) -or ($rawSrcFull -and $rawSrcFull -ieq $mineFull) -or ($srcSavesFull -and $srcSavesFull -ieq $mineSavesFull)) {
             return [PSCustomObject]@{ Ok = $false; BackupPath = ""; Message = "Selected folder is already this install's active saves folder."; Lines = @() }
         }
 
@@ -438,6 +511,9 @@ function Import-LarpSaveSlots([string]$Root, [string]$Source, [string[]]$SlotPat
     $srcUserLeaf = if ($srcUserDir) { Split-Path -Leaf $srcUserDir } else { $script:SaveUser }
     $mine = Join-Path $Root "data\$tid"
     $savesDst = Join-Path $mine "saves"
+    if (((Resolve-SaveRealPath $Source) -ieq (Resolve-SaveRealPath $mine)) -or ((Resolve-SaveRealPath $from) -ieq (Resolve-SaveRealPath $savesDst))) {
+        throw "Selected folder is already this install's active saves folder."
+    }
     $lines = New-Object System.Collections.Generic.List[string]
 
     if (Test-Path -LiteralPath $savesDst -PathType Container) {
