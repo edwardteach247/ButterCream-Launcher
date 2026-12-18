@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "frameworkRepo": "viper-community/viper",
+  "managerRepo": "viper-community/viper-mod-manager",
+  "viseRepo": "letilav0/VISE",
+  "mirrorBaseUrl": "https://viper-mods.com",
+  "requiredAbi": 2,
+  "minNativeCompatVersion": "0.3.13",
+  "releaseKeys": [
+    "bfd1880c40a3d1a9fe84c8558e098c4aacc4ffba27642c95e83f78553a944f55"
+  ],
+  "storeKeys": [
+    "84a9596f11b23cd23812bab8497795dfac58bbaeb941bb2b1336580dcc568a08",
+    "bfd1880c40a3d1a9fe84c8558e098c4aacc4ffba27642c95e83f78553a944f55"
+  ]
+}
