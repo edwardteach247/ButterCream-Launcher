@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")]
@@ -87,6 +87,37 @@ if (Test-Path -LiteralPath $d3d12Core -PathType Leaf) {
         $d3dVi = (Get-Item -LiteralPath $d3d12Core -ErrorAction Stop).VersionInfo
         if ($d3dVi.FileMajorPart -ne 1 -or $d3dVi.FileMinorPart -lt 620) {
             $startupWarnings.Add(("Stale D3D12Core.dll ({0}.{1}) detected - Agility SDK 1.620+ is recommended! Use 'Download DLLs...' to upgrade." -f $d3dVi.FileMajorPart, $d3dVi.FileMinorPart))
+        }
+    } catch {}
+}
+
+# Pre-launch appdata0.rpf / .rpf package check (`47-clancy-larp 58b27f8` / `0781045`, #1018/#967)
+if (-not $NoLaunch) {
+    try {
+        $rpfFiles = @(Get-ChildItem -LiteralPath $cleanGameDir -File -ErrorAction Stop | Where-Object { $_.Extension -ieq ".rpf" } | Sort-Object Name)
+        $hasAppData = $false
+        foreach ($rf in $rpfFiles) { if ($rf.Name -ieq "appdata0.rpf") { $hasAppData = $true; break } }
+        if (-not $hasAppData) {
+            $renamedRpf = $rpfFiles | Where-Object { $_.Name.StartsWith("appdata0", [System.StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
+            if ($renamedRpf) {
+                $startupWarnings.Add("Found '$($renamedRpf.Name)' instead of appdata0.rpf in the game folder - rename it to appdata0.rpf or the game may fail to start.")
+            } else {
+                $nestedRpf = Get-ChildItem -LiteralPath $cleanGameDir -Directory -ErrorAction SilentlyContinue | Sort-Object Name |
+                    Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "appdata0.rpf") -PathType Leaf } | Select-Object -First 1
+                if ($nestedRpf) {
+                    $startupWarnings.Add("appdata0.rpf is inside subfolder '$($nestedRpf.Name)' instead of next to game_scarlett_master.exe.")
+                } else {
+                    $startupWarnings.Add("appdata0.rpf is missing from the game folder - check that game_scarlett_master.exe sits beside appdata0.rpf and the other .rpf files.")
+                }
+            }
+        } else {
+            $cloudMask = 0x441000
+            foreach ($rf in $rpfFiles) {
+                if ($rf.Length -eq 0 -or (([int]$rf.Attributes -band $cloudMask) -ne 0)) {
+                    $startupWarnings.Add("Game package '$($rf.Name)' is empty (0 bytes) or a cloud-only file (OneDrive/similar) - copy it again or choose 'Always keep on this device'.")
+                    break
+                }
+            }
         }
     } catch {}
 }
@@ -877,6 +908,52 @@ if (Test-Path -LiteralPath $userPs1Path -PathType Leaf) {
     }
 }
 
+# Warn if settings.ini enables HDR alongside Fullscreen window mode (`47-clancy-larp ac3c445`, #1014)
+try {
+    if (Test-Path -LiteralPath $settingsIniPath -PathType Leaf) {
+        $hdrIniVal = ""
+        $winModeIniVal = ""
+        $dispModeIniVal = ""
+        $fsIniVal = ""
+        foreach ($rawIniLn in (Get-Content -LiteralPath $settingsIniPath -ErrorAction SilentlyContinue)) {
+            $tLn = $rawIniLn.Trim()
+            if ([string]::IsNullOrWhiteSpace($tLn) -or $tLn.StartsWith("#") -or $tLn.StartsWith(";") -or $tLn.StartsWith("[")) { continue }
+            if ($tLn -match '^([^=]+?)\s*=\s*(.*)$') {
+                $ik = $Matches[1].Trim().ToLowerInvariant()
+                $iv = ($Matches[2] -replace '\s+[;#].*$', '').Trim().Trim('"').Trim("'")
+                switch ($ik) {
+                    "hdr"          { $hdrIniVal = $iv }
+                    "window_mode"  { $winModeIniVal = $iv }
+                    "display_mode" { $dispModeIniVal = $iv }
+                    "fullscreen"   { $fsIniVal = $iv }
+                }
+            }
+        }
+        if ($hdrIniVal -match '^(?i)(on|1|true)$') {
+            $fsSrc = ""
+            if ($winModeIniVal -match '^(?i)(fullscreen|exclusive)$') { $fsSrc = "settings.ini window_mode=$winModeIniVal" }
+            elseif ($dispModeIniVal -match '^(?i)(fullscreen|exclusive)$') { $fsSrc = "settings.ini display_mode=$dispModeIniVal" }
+            elseif ($fsIniVal -match '^(?i)(on|1|true)$') { $fsSrc = "settings.ini fullscreen=$fsIniVal" }
+            else {
+                $msIniPath = Join-Path $dataDir "7952987A\menu_style.ini"
+                if (Test-Path -LiteralPath $msIniPath -PathType Leaf) {
+                    foreach ($ml in (Get-Content -LiteralPath $msIniPath -ErrorAction SilentlyContinue)) {
+                        if ($ml.Trim() -match '^(?i)display_mode\s*=\s*(fullscreen|exclusive)(?:\s|$|[;#])') {
+                            $fsSrc = "menu_style.ini display_mode=$($Matches[1])"
+                        }
+                    }
+                }
+                if (-not $fsSrc -and [string]$env:LARP_DISPLAY_MODE -match '^(?i)\s*(fullscreen|exclusive)\s*$') {
+                    $fsSrc = "LARP_DISPLAY_MODE=$($Matches[1])"
+                }
+            }
+            if ($fsSrc) {
+                $startupWarnings.Add("HDR is enabled in settings.ini (hdr=$hdrIniVal) with Fullscreen mode ($fsSrc) - this can hang startup; switch to Borderless or disable HDR if it fails to start.")
+            }
+        }
+    }
+} catch {}
+
 # Apply automatic High-Performance GPU pin AFTER overrides so LARP_DEDICATED_GPU=0 or LARP_ADAPTER=default skips it
 if ($SetHighPerfGpu) {
     $dedGpuOff = ($env:LARP_DEDICATED_GPU -eq "0") -or ([string]$env:LARP_ADAPTER).Trim().Equals("default", [System.StringComparison]::OrdinalIgnoreCase)
@@ -1385,7 +1462,7 @@ function Get-CrashDiagnosis(
                     $hints.Add("Custom output resolution assert at startup. Reset F10 resolution to default or update to the latest build.")
                     $fixes.Add("reset_f10"); $fixes.Add("update_build")
                 } elseif ($combined -match '(?i)\+0x2237178') {
-                    $hints.Add("Missing or corrupt appdata0 pack in your game folder. Re-verify your unpacked game files.")
+                    $hints.Add("Missing, renamed, or corrupt appdata0.rpf in your game folder. Check that appdata0.rpf is present under its exact name (a copy may have renamed it to appdata0 (1).rpf), sits right beside game_scarlett_master.exe, and is not 0 bytes or cloud-only.")
                     $fixes.Add("verify_game")
                 } elseif ($combined -match '(?i)\+0x2219650' -and $combined -match '(?i)\brdx\s*=\s*(?:0x)?0*882000\b') {
                     $hints.Add("Series S Native/DLAA render-target assert: Keep upscaling enabled (scale < 1.0) on Series S, or use Series X.")
