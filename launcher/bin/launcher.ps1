@@ -669,6 +669,8 @@ function Load-Prefs {
         trafficDensity     = 100
         fov                = 0
         ultimateEdition    = $false
+        viceCityPack       = $false
+        ultrawideEdgeHud   = $false
         enableMfgUnlocker  = $false
         autoMinimize       = $true
         carryOverAsk         = ""
@@ -701,6 +703,8 @@ function Load-Prefs {
             if ($null -ne $parsed.trafficDensity) { $defaults.trafficDensity = [Math]::Max(0, [Math]::Min(150, [int]$parsed.trafficDensity)) }
             if ($null -ne $parsed.fov) { $defaults.fov = [int]$parsed.fov }
             if ($null -ne $parsed.ultimateEdition) { $defaults.ultimateEdition = [bool]$parsed.ultimateEdition }
+            if ($null -ne $parsed.viceCityPack) { $defaults.viceCityPack = [bool]$parsed.viceCityPack }
+            if ($null -ne $parsed.ultrawideEdgeHud) { $defaults.ultrawideEdgeHud = [bool]$parsed.ultrawideEdgeHud }
             if ($null -ne $parsed.enableMfgUnlocker) { $defaults.enableMfgUnlocker = [bool]$parsed.enableMfgUnlocker }
             if ($null -ne $parsed.autoMinimize) { $defaults.autoMinimize = [bool]$parsed.autoMinimize }
             if ($null -ne $parsed.carryOverAsk) { $defaults.carryOverAsk = [string]$parsed.carryOverAsk }
@@ -735,6 +739,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curSkipPcPrompt = if ($p.PSObject.Properties['skipNewBuildPrecompilePrompt']) { [bool]$p.skipNewBuildPrecompilePrompt } else { $false }
         $curIgnDiagPair = if ($p.PSObject.Properties['ignoredDiagMismatchPair']) { [string]$p.ignoredDiagMismatchPair } else { "" }
         $curCacheDir = if ($p.PSObject.Properties['cacheDir']) { [string]$p.cacheDir } else { "" }
+        $curViceCity = if ($p.PSObject.Properties['viceCityPack']) { [bool]$p.viceCityPack } else { $false }
+        $curWideHud = if ($p.PSObject.Properties['ultrawideEdgeHud']) { [bool]$p.ultrawideEdgeHud } else { $false }
         $obj = [PSCustomObject]@{
             preset               = $SelectedPreset
             pipelineMode         = $SelectedPipelineMode
@@ -748,6 +754,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             trafficDensity       = [int]$p.trafficDensity
             fov                  = [int]$p.fov
             ultimateEdition      = [bool]$p.ultimateEdition
+            viceCityPack         = $curViceCity
+            ultrawideEdgeHud     = $curWideHud
             enableMfgUnlocker    = [bool]$p.enableMfgUnlocker
             autoMinimize         = [bool]$p.autoMinimize
             carryOverAsk         = [string]$p.carryOverAsk
@@ -4655,9 +4663,11 @@ function Start-SelectedGame(
     Save-Prefs $SelectedPreset $SelectedPipelineMode $PerfOverlay $SetHighPerfGpu
     $p = if ($script:prefs) { $script:prefs } else { Load-Prefs }
     $themeChoice = if ($p.PSObject.Properties['overlayTheme'] -and $p.overlayTheme) { [string]$p.overlayTheme } else { "buttercreme" }
+    $wantViceCity = ($p.PSObject.Properties['viceCityPack'] -and [bool]$p.viceCityPack)
+    $wantWideHud = ($p.PSObject.Properties['ultrawideEdgeHud'] -and [bool]$p.ultrawideEdgeHud)
     if ($NoLaunch) {
         $effHighPerfGpu = $SetHighPerfGpu -and -not (Test-EngineSwitchDisablesDedicatedGpu)
-        Write-Host "NO-LAUNCH DRY RUN: Channel=$SelectedChannel | Preset=$SelectedPreset | PipelineMode=$SelectedPipelineMode | GameDir=$SelectedGameDir | PerfOverlay=$PerfOverlay | HighPerfGpu=$effHighPerfGpu | Theme=$themeChoice | Res=$($p.resolution) | KeptMips=$($p.keptMipsMb) | Draw=$($p.drawScale) | Crowd=$($p.crowdDensity) | Traffic=$($p.trafficDensity) | FOV=$($p.fov) | Ultimate=$($p.ultimateEdition) | DisableMods=$DisableMods"
+        Write-Host "NO-LAUNCH DRY RUN: Channel=$SelectedChannel | Preset=$SelectedPreset | PipelineMode=$SelectedPipelineMode | GameDir=$SelectedGameDir | PerfOverlay=$PerfOverlay | HighPerfGpu=$effHighPerfGpu | Theme=$themeChoice | Res=$($p.resolution) | KeptMips=$($p.keptMipsMb) | Draw=$($p.drawScale) | Crowd=$($p.crowdDensity) | Traffic=$($p.trafficDensity) | FOV=$($p.fov) | Ultimate=$($p.ultimateEdition) | ViceCity=$wantViceCity | WideHud=$wantWideHud | DisableMods=$DisableMods"
         return $null
     }
     $argList = @(
@@ -4690,6 +4700,8 @@ function Start-SelectedGame(
         }
     }
     if ($p.ultimateEdition) { $argList += "-UltimateEdition" }
+    if ($wantViceCity) { $argList += "-ViceCityPack" }
+    if ($wantWideHud) { $argList += "-UltrawideEdgeHud" }
     if ($p.enableMfgUnlocker) { $argList += "-EnableMfgUnlocker" }
     if (-not [string]::IsNullOrWhiteSpace($p.savesDir) -and (Test-SafeDataDir $p.savesDir)) {
         $argList += @("-SavesDir", "`"$($p.savesDir)`"")
@@ -4872,7 +4884,7 @@ if ($Text) {
                 continue
             }
             Save-Prefs $chosenPreset $textPipe $prefs.perfOverlay $prefs.setHighPerfGpu
-            & $runGameScript -Preset $chosenPreset -PipelineMode $textPipe -GameDir $chk.Path -PerfOverlay $(if ($prefs.perfOverlay) { 1 } else { 0 }) -SetHighPerfGpu:$prefs.setHighPerfGpu -OverlayTheme $prefs.overlayTheme
+            & $runGameScript -Preset $chosenPreset -PipelineMode $textPipe -GameDir $chk.Path -PerfOverlay $(if ($prefs.perfOverlay) { 1 } else { 0 }) -SetHighPerfGpu:$prefs.setHighPerfGpu -OverlayTheme $prefs.overlayTheme -UltimateEdition:$prefs.ultimateEdition -ViceCityPack:$prefs.viceCityPack -UltrawideEdgeHud:$prefs.ultrawideEdgeHud
             exit $LASTEXITCODE
         }
     }
@@ -6494,7 +6506,7 @@ $pnlInGame.Controls.Add($btnResetInGame)
 # Right Column Card A: Launcher Preset Overrides (applies to non-ingame presets)
 $pnlAdvOv = New-Object System.Windows.Forms.Panel
 $pnlAdvOv.Location = New-Object System.Drawing.Point(570, 4)
-$pnlAdvOv.Size = New-Object System.Drawing.Size(430, 224)
+$pnlAdvOv.Size = New-Object System.Drawing.Size(430, 198)
 $pnlAdvOv.BackColor = $colCard
 $pnlAdvOv.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 Set-DoubleBuffered $pnlAdvOv
@@ -6505,19 +6517,19 @@ $lblAdvOvHdr.UseMnemonic = $false
 $lblAdvOvHdr.Text = "PRESET OVERRIDES (NON-INGAME PRESETS)"
 $lblAdvOvHdr.Font = $fontSecTitle
 $lblAdvOvHdr.ForeColor = $colAccent
-$lblAdvOvHdr.Location = New-Object System.Drawing.Point(14, 8)
+$lblAdvOvHdr.Location = New-Object System.Drawing.Point(14, 6)
 $lblAdvOvHdr.AutoSize = $true
 $pnlAdvOv.Controls.Add($lblAdvOvHdr)
 
 $lblAdvRes = New-Object System.Windows.Forms.Label
 $lblAdvRes.Text = "Resolution (16:9 / 16:10):"; $lblAdvRes.Font = $fontSmall; $lblAdvRes.ForeColor = $colText
-$lblAdvRes.Location = New-Object System.Drawing.Point(14, 34); $lblAdvRes.Size = New-Object System.Drawing.Size(156, 20)
+$lblAdvRes.Location = New-Object System.Drawing.Point(14, 29); $lblAdvRes.Size = New-Object System.Drawing.Size(156, 20)
 $pnlAdvOv.Controls.Add($lblAdvRes)
 
 $cmbAdvRes = New-Object System.Windows.Forms.ComboBox
 $cmbAdvRes.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
 $cmbAdvRes.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$cmbAdvRes.Location = New-Object System.Drawing.Point(174, 31); $cmbAdvRes.Size = New-Object System.Drawing.Size(240, 22)
+$cmbAdvRes.Location = New-Object System.Drawing.Point(174, 26); $cmbAdvRes.Size = New-Object System.Drawing.Size(240, 22)
 $cmbAdvRes.Font = $fontSmall; $cmbAdvRes.BackColor = $colInputBg; $cmbAdvRes.ForeColor = $colText
 $script:advResItems = @("default", "1280x720", "1664x936", "1920x1080", "2560x1440", "3840x2160", "3440x1440", "1280x800", "1680x1050", "1920x1200", "2560x1600", "2880x1800", "3840x2400")
 foreach ($ri in $script:advResItems) { [void]$cmbAdvRes.Items.Add($ri) }
@@ -6525,13 +6537,13 @@ $pnlAdvOv.Controls.Add($cmbAdvRes)
 
 $lblAdvMips = New-Object System.Windows.Forms.Label
 $lblAdvMips.Text = "Kept Mips (MB):"; $lblAdvMips.Font = $fontSmall; $lblAdvMips.ForeColor = $colText
-$lblAdvMips.Location = New-Object System.Drawing.Point(14, 64); $lblAdvMips.Size = New-Object System.Drawing.Size(102, 20)
+$lblAdvMips.Location = New-Object System.Drawing.Point(14, 55); $lblAdvMips.Size = New-Object System.Drawing.Size(102, 20)
 $pnlAdvOv.Controls.Add($lblAdvMips)
 
 $cmbAdvMips = New-Object System.Windows.Forms.ComboBox
 $cmbAdvMips.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
 $cmbAdvMips.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$cmbAdvMips.Location = New-Object System.Drawing.Point(118, 61); $cmbAdvMips.Size = New-Object System.Drawing.Size(92, 22)
+$cmbAdvMips.Location = New-Object System.Drawing.Point(118, 52); $cmbAdvMips.Size = New-Object System.Drawing.Size(92, 22)
 $cmbAdvMips.Font = $fontSmall; $cmbAdvMips.BackColor = $colInputBg; $cmbAdvMips.ForeColor = $colText
 $script:advMipsItems = @("auto", "256", "512", "1024", "2048", "4096", "-1")
 foreach ($mi in $script:advMipsItems) { [void]$cmbAdvMips.Items.Add($mi) }
@@ -6539,24 +6551,24 @@ $pnlAdvOv.Controls.Add($cmbAdvMips)
 
 $lblAdvStream = New-Object System.Windows.Forms.Label
 $lblAdvStream.Text = "Stream MB (0=Auto):"; $lblAdvStream.Font = $fontSmall; $lblAdvStream.ForeColor = $colText
-$lblAdvStream.Location = New-Object System.Drawing.Point(220, 64); $lblAdvStream.Size = New-Object System.Drawing.Size(118, 20)
+$lblAdvStream.Location = New-Object System.Drawing.Point(220, 55); $lblAdvStream.Size = New-Object System.Drawing.Size(118, 20)
 $pnlAdvOv.Controls.Add($lblAdvStream)
 
 $numAdvStream = New-Object System.Windows.Forms.NumericUpDown
-$numAdvStream.Location = New-Object System.Drawing.Point(342, 61); $numAdvStream.Size = New-Object System.Drawing.Size(72, 22)
+$numAdvStream.Location = New-Object System.Drawing.Point(342, 52); $numAdvStream.Size = New-Object System.Drawing.Size(72, 22)
 $numAdvStream.Minimum = 0; $numAdvStream.Maximum = 16384; $numAdvStream.Increment = 256
 $numAdvStream.BackColor = $colInputBg; $numAdvStream.ForeColor = $colText
 $pnlAdvOv.Controls.Add($numAdvStream)
 
 $lblAdvTheme = New-Object System.Windows.Forms.Label
 $lblAdvTheme.Text = "Overlay Theme:"; $lblAdvTheme.Font = $fontSmall; $lblAdvTheme.ForeColor = $colText
-$lblAdvTheme.Location = New-Object System.Drawing.Point(14, 94); $lblAdvTheme.Size = New-Object System.Drawing.Size(102, 20)
+$lblAdvTheme.Location = New-Object System.Drawing.Point(14, 81); $lblAdvTheme.Size = New-Object System.Drawing.Size(102, 20)
 $pnlAdvOv.Controls.Add($lblAdvTheme)
 
 $cmbAdvTheme = New-Object System.Windows.Forms.ComboBox
 $cmbAdvTheme.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
 $cmbAdvTheme.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$cmbAdvTheme.Location = New-Object System.Drawing.Point(118, 91); $cmbAdvTheme.Size = New-Object System.Drawing.Size(296, 22)
+$cmbAdvTheme.Location = New-Object System.Drawing.Point(118, 78); $cmbAdvTheme.Size = New-Object System.Drawing.Size(296, 22)
 $cmbAdvTheme.Font = $fontSmall; $cmbAdvTheme.BackColor = $colInputBg; $cmbAdvTheme.ForeColor = $colText
 $script:advThemeKeys = @("buttercreme", "velvet", "midnight", "obsidian", "frosting", "ingame")
 $script:advThemeLabels = @(
@@ -6572,33 +6584,33 @@ $pnlAdvOv.Controls.Add($cmbAdvTheme)
 
 $lblAdvDraw = New-Object System.Windows.Forms.Label
 $lblAdvDraw.Text = "Draw %:"; $lblAdvDraw.Font = $fontSmall; $lblAdvDraw.ForeColor = $colText
-$lblAdvDraw.Location = New-Object System.Drawing.Point(14, 126); $lblAdvDraw.Size = New-Object System.Drawing.Size(54, 20)
+$lblAdvDraw.Location = New-Object System.Drawing.Point(14, 107); $lblAdvDraw.Size = New-Object System.Drawing.Size(54, 20)
 $pnlAdvOv.Controls.Add($lblAdvDraw)
 
 $numAdvDraw = New-Object System.Windows.Forms.NumericUpDown
-$numAdvDraw.Location = New-Object System.Drawing.Point(70, 123); $numAdvDraw.Size = New-Object System.Drawing.Size(60, 22)
+$numAdvDraw.Location = New-Object System.Drawing.Point(70, 104); $numAdvDraw.Size = New-Object System.Drawing.Size(60, 22)
 $numAdvDraw.Minimum = 50; $numAdvDraw.Maximum = 200; $numAdvDraw.Increment = 5
 $numAdvDraw.BackColor = $colInputBg; $numAdvDraw.ForeColor = $colText
 $pnlAdvOv.Controls.Add($numAdvDraw)
 
 $lblAdvCrowd = New-Object System.Windows.Forms.Label
 $lblAdvCrowd.Text = "Crowd %:"; $lblAdvCrowd.Font = $fontSmall; $lblAdvCrowd.ForeColor = $colText
-$lblAdvCrowd.Location = New-Object System.Drawing.Point(142, 126); $lblAdvCrowd.Size = New-Object System.Drawing.Size(60, 20)
+$lblAdvCrowd.Location = New-Object System.Drawing.Point(142, 107); $lblAdvCrowd.Size = New-Object System.Drawing.Size(60, 20)
 $pnlAdvOv.Controls.Add($lblAdvCrowd)
 
 $numAdvCrowd = New-Object System.Windows.Forms.NumericUpDown
-$numAdvCrowd.Location = New-Object System.Drawing.Point(204, 123); $numAdvCrowd.Size = New-Object System.Drawing.Size(60, 22)
+$numAdvCrowd.Location = New-Object System.Drawing.Point(204, 104); $numAdvCrowd.Size = New-Object System.Drawing.Size(60, 22)
 $numAdvCrowd.Minimum = 0; $numAdvCrowd.Maximum = 150; $numAdvCrowd.Increment = 10
 $numAdvCrowd.BackColor = $colInputBg; $numAdvCrowd.ForeColor = $colText
 $pnlAdvOv.Controls.Add($numAdvCrowd)
 
 $lblAdvTraffic = New-Object System.Windows.Forms.Label
 $lblAdvTraffic.Text = "Traffic %:"; $lblAdvTraffic.Font = $fontSmall; $lblAdvTraffic.ForeColor = $colText
-$lblAdvTraffic.Location = New-Object System.Drawing.Point(274, 126); $lblAdvTraffic.Size = New-Object System.Drawing.Size(62, 20)
+$lblAdvTraffic.Location = New-Object System.Drawing.Point(274, 107); $lblAdvTraffic.Size = New-Object System.Drawing.Size(62, 20)
 $pnlAdvOv.Controls.Add($lblAdvTraffic)
 
 $numAdvTraffic = New-Object System.Windows.Forms.NumericUpDown
-$numAdvTraffic.Location = New-Object System.Drawing.Point(340, 123); $numAdvTraffic.Size = New-Object System.Drawing.Size(60, 22)
+$numAdvTraffic.Location = New-Object System.Drawing.Point(340, 104); $numAdvTraffic.Size = New-Object System.Drawing.Size(60, 22)
 $numAdvTraffic.Minimum = 0; $numAdvTraffic.Maximum = 150; $numAdvTraffic.Increment = 10
 $numAdvTraffic.BackColor = $colInputBg; $numAdvTraffic.ForeColor = $colText
 $pnlAdvOv.Controls.Add($numAdvTraffic)
@@ -6607,13 +6619,13 @@ $lblAdvOvTip = New-Object System.Windows.Forms.Label
 $lblAdvOvTip.UseMnemonic = $false
 $lblAdvOvTip.Text = "Applies to Max FPS, Balanced, Series S/X & Max Settings presets."
 $lblAdvOvTip.Font = $fontSmall; $lblAdvOvTip.ForeColor = $colMuted
-$lblAdvOvTip.Location = New-Object System.Drawing.Point(14, 154); $lblAdvOvTip.Size = New-Object System.Drawing.Size(402, 18)
+$lblAdvOvTip.Location = New-Object System.Drawing.Point(14, 132); $lblAdvOvTip.Size = New-Object System.Drawing.Size(402, 18)
 $pnlAdvOv.Controls.Add($lblAdvOvTip)
 
 $btnApplyAdvOv = New-Object System.Windows.Forms.Button
 $btnApplyAdvOv.Text = "Save Overrides"
 $btnApplyAdvOv.Font = $fontBtn
-$btnApplyAdvOv.Location = New-Object System.Drawing.Point(14, 182); $btnApplyAdvOv.Size = New-Object System.Drawing.Size(136, 30)
+$btnApplyAdvOv.Location = New-Object System.Drawing.Point(14, 156); $btnApplyAdvOv.Size = New-Object System.Drawing.Size(136, 30)
 $btnApplyAdvOv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnApplyAdvOv.FlatAppearance.BorderSize = 0
 $btnApplyAdvOv.BackColor = $colLaunch; $btnApplyAdvOv.ForeColor = $colAccentFg
@@ -6623,7 +6635,7 @@ $pnlAdvOv.Controls.Add($btnApplyAdvOv)
 $btnResetAdvOv = New-Object System.Windows.Forms.Button
 $btnResetAdvOv.Text = "Reset"
 $btnResetAdvOv.Font = $fontSmall
-$btnResetAdvOv.Location = New-Object System.Drawing.Point(158, 182); $btnResetAdvOv.Size = New-Object System.Drawing.Size(80, 30)
+$btnResetAdvOv.Location = New-Object System.Drawing.Point(158, 156); $btnResetAdvOv.Size = New-Object System.Drawing.Size(80, 30)
 $btnResetAdvOv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnResetAdvOv.FlatAppearance.BorderColor = $colBorder
 $btnResetAdvOv.BackColor = $colBtnSec; $btnResetAdvOv.ForeColor = $colText
@@ -6632,14 +6644,14 @@ $pnlAdvOv.Controls.Add($btnResetAdvOv)
 
 $lblAdvSaved = New-Object System.Windows.Forms.Label
 $lblAdvSaved.UseMnemonic = $false
-$lblAdvSaved.Location = New-Object System.Drawing.Point(248, 188); $lblAdvSaved.Size = New-Object System.Drawing.Size(168, 18)
+$lblAdvSaved.Location = New-Object System.Drawing.Point(248, 162); $lblAdvSaved.Size = New-Object System.Drawing.Size(168, 18)
 $lblAdvSaved.Font = $fontSmall; $lblAdvSaved.ForeColor = $colOkFg
 $pnlAdvOv.Controls.Add($lblAdvSaved)
 
 # Right Column Card B: Entitlements & Behavior
 $pnlAdvBeh = New-Object System.Windows.Forms.Panel
-$pnlAdvBeh.Location = New-Object System.Drawing.Point(570, 232)
-$pnlAdvBeh.Size = New-Object System.Drawing.Size(430, 112)
+$pnlAdvBeh.Location = New-Object System.Drawing.Point(570, 206)
+$pnlAdvBeh.Size = New-Object System.Drawing.Size(430, 148)
 $pnlAdvBeh.BackColor = $colCard
 $pnlAdvBeh.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 Set-DoubleBuffered $pnlAdvBeh
@@ -6656,17 +6668,33 @@ $pnlAdvBeh.Controls.Add($lblAdvBehHdr)
 
 $chkAdvUltimate = New-Object System.Windows.Forms.CheckBox
 $chkAdvUltimate.UseMnemonic = $false
-$chkAdvUltimate.Text = "Ultimate Edition Entitlement (LARP_OWNED)"
+$chkAdvUltimate.Text = "Ultimate Edition (9PN4LLBR8RCH)"
 $chkAdvUltimate.Font = $fontSmall; $chkAdvUltimate.ForeColor = $colText
-$chkAdvUltimate.Location = New-Object System.Drawing.Point(14, 25); $chkAdvUltimate.AutoSize = $true
+$chkAdvUltimate.Location = New-Object System.Drawing.Point(14, 24); $chkAdvUltimate.AutoSize = $true
 $chkAdvUltimate.Checked = [bool]$prefs.ultimateEdition
 $pnlAdvBeh.Controls.Add($chkAdvUltimate)
+
+$chkAdvViceCity = New-Object System.Windows.Forms.CheckBox
+$chkAdvViceCity.UseMnemonic = $false
+$chkAdvViceCity.Text = "Vice City Pack (9PLVSSH8849X)"
+$chkAdvViceCity.Font = $fontSmall; $chkAdvViceCity.ForeColor = $colText
+$chkAdvViceCity.Location = New-Object System.Drawing.Point(14, 44); $chkAdvViceCity.AutoSize = $true
+$chkAdvViceCity.Checked = [bool]$prefs.viceCityPack
+$pnlAdvBeh.Controls.Add($chkAdvViceCity)
+
+$chkAdvWideHud = New-Object System.Windows.Forms.CheckBox
+$chkAdvWideHud.UseMnemonic = $false
+$chkAdvWideHud.Text = "Ultrawide HUD: Screen edges (>16:9, Series X)"
+$chkAdvWideHud.Font = $fontSmall; $chkAdvWideHud.ForeColor = $colText
+$chkAdvWideHud.Location = New-Object System.Drawing.Point(14, 64); $chkAdvWideHud.AutoSize = $true
+$chkAdvWideHud.Checked = [bool]$prefs.ultrawideEdgeHud
+$pnlAdvBeh.Controls.Add($chkAdvWideHud)
 
 $chkAdvMfg = New-Object System.Windows.Forms.CheckBox
 $chkAdvMfg.UseMnemonic = $false
 $chkAdvMfg.Text = "Enable opt-in MFG-Unlocker (bin\mfg\MFGUnlocker.dll)"
 $chkAdvMfg.Font = $fontSmall; $chkAdvMfg.ForeColor = $colText
-$chkAdvMfg.Location = New-Object System.Drawing.Point(14, 46); $chkAdvMfg.AutoSize = $true
+$chkAdvMfg.Location = New-Object System.Drawing.Point(14, 84); $chkAdvMfg.AutoSize = $true
 $chkAdvMfg.Checked = [bool]$prefs.enableMfgUnlocker
 $pnlAdvBeh.Controls.Add($chkAdvMfg)
 
@@ -6674,7 +6702,7 @@ $chkAdvAutoMin = New-Object System.Windows.Forms.CheckBox
 $chkAdvAutoMin.UseMnemonic = $false
 $chkAdvAutoMin.Text = "Auto-minimize launcher while game runs"
 $chkAdvAutoMin.Font = $fontSmall; $chkAdvAutoMin.ForeColor = $colText
-$chkAdvAutoMin.Location = New-Object System.Drawing.Point(14, 67); $chkAdvAutoMin.AutoSize = $true
+$chkAdvAutoMin.Location = New-Object System.Drawing.Point(14, 104); $chkAdvAutoMin.AutoSize = $true
 $chkAdvAutoMin.Checked = [bool]$prefs.autoMinimize
 $pnlAdvBeh.Controls.Add($chkAdvAutoMin)
 
@@ -6682,14 +6710,14 @@ $chkAdvBypassSetup = New-Object System.Windows.Forms.CheckBox
 $chkAdvBypassSetup.UseMnemonic = $false
 $chkAdvBypassSetup.Text = "Always open to Play & Settings (skip Setup tab)"
 $chkAdvBypassSetup.Font = $fontSmall; $chkAdvBypassSetup.ForeColor = $colText
-$chkAdvBypassSetup.Location = New-Object System.Drawing.Point(14, 88); $chkAdvBypassSetup.AutoSize = $true
+$chkAdvBypassSetup.Location = New-Object System.Drawing.Point(14, 124); $chkAdvBypassSetup.AutoSize = $true
 $chkAdvBypassSetup.Checked = [bool]$prefs.bypassSetupTab
 $pnlAdvBeh.Controls.Add($chkAdvBypassSetup)
 
 # Right Column Card C: Power Tools, Controls, HDR & Cache
 $pnlAdvTools = New-Object System.Windows.Forms.Panel
-$pnlAdvTools.Location = New-Object System.Drawing.Point(570, 350)
-$pnlAdvTools.Size = New-Object System.Drawing.Size(430, 140)
+$pnlAdvTools.Location = New-Object System.Drawing.Point(570, 358)
+$pnlAdvTools.Size = New-Object System.Drawing.Size(430, 132)
 $pnlAdvTools.BackColor = $colCard
 $pnlAdvTools.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 Set-DoubleBuffered $pnlAdvTools
@@ -6708,7 +6736,7 @@ $btnAdvControls = New-Object System.Windows.Forms.Button
 $btnAdvControls.UseMnemonic = $false
 $btnAdvControls.Text = "Controls Editor..."
 $btnAdvControls.Font = $fontSmall
-$btnAdvControls.Location = New-Object System.Drawing.Point(12, 27); $btnAdvControls.Size = New-Object System.Drawing.Size(132, 26)
+$btnAdvControls.Location = New-Object System.Drawing.Point(12, 25); $btnAdvControls.Size = New-Object System.Drawing.Size(132, 25)
 $btnAdvControls.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvControls.FlatAppearance.BorderColor = $colAccent
 $btnAdvControls.BackColor = $colBtnBlue; $btnAdvControls.ForeColor = $colText
@@ -6719,7 +6747,7 @@ $btnAdvHdr = New-Object System.Windows.Forms.Button
 $btnAdvHdr.UseMnemonic = $false
 $btnAdvHdr.Text = "HDR Calibrator..."
 $btnAdvHdr.Font = $fontSmall
-$btnAdvHdr.Location = New-Object System.Drawing.Point(150, 27); $btnAdvHdr.Size = New-Object System.Drawing.Size(132, 26)
+$btnAdvHdr.Location = New-Object System.Drawing.Point(150, 25); $btnAdvHdr.Size = New-Object System.Drawing.Size(132, 25)
 $btnAdvHdr.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvHdr.FlatAppearance.BorderColor = $colAccent2
 $btnAdvHdr.BackColor = $colBtnBlue; $btnAdvHdr.ForeColor = $colText
@@ -6730,7 +6758,7 @@ $btnAdvCarry = New-Object System.Windows.Forms.Button
 $btnAdvCarry.UseMnemonic = $false
 $btnAdvCarry.Text = "Import Saves..."
 $btnAdvCarry.Font = $fontSmall
-$btnAdvCarry.Location = New-Object System.Drawing.Point(288, 27); $btnAdvCarry.Size = New-Object System.Drawing.Size(130, 26)
+$btnAdvCarry.Location = New-Object System.Drawing.Point(288, 25); $btnAdvCarry.Size = New-Object System.Drawing.Size(130, 25)
 $btnAdvCarry.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvCarry.FlatAppearance.BorderColor = $colAccent
 $btnAdvCarry.BackColor = $colBtnBlue; $btnAdvCarry.ForeColor = $colText
@@ -6741,7 +6769,7 @@ $btnAdvCachePick = New-Object System.Windows.Forms.Button
 $btnAdvCachePick.UseMnemonic = $false
 $btnAdvCachePick.Text = "Cache Folder..."
 $btnAdvCachePick.Font = $fontSmall
-$btnAdvCachePick.Location = New-Object System.Drawing.Point(12, 59); $btnAdvCachePick.Size = New-Object System.Drawing.Size(132, 26)
+$btnAdvCachePick.Location = New-Object System.Drawing.Point(12, 55); $btnAdvCachePick.Size = New-Object System.Drawing.Size(132, 25)
 $btnAdvCachePick.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvCachePick.FlatAppearance.BorderColor = $colBorder
 $btnAdvCachePick.BackColor = $colBtnSec; $btnAdvCachePick.ForeColor = $colText
@@ -6752,7 +6780,7 @@ $btnAdvClearCache = New-Object System.Windows.Forms.Button
 $btnAdvClearCache.UseMnemonic = $false
 $btnAdvClearCache.Text = "Clear Shaders"
 $btnAdvClearCache.Font = $fontSmall
-$btnAdvClearCache.Location = New-Object System.Drawing.Point(150, 59); $btnAdvClearCache.Size = New-Object System.Drawing.Size(132, 26)
+$btnAdvClearCache.Location = New-Object System.Drawing.Point(150, 55); $btnAdvClearCache.Size = New-Object System.Drawing.Size(132, 25)
 $btnAdvClearCache.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvClearCache.FlatAppearance.BorderColor = $colAccent2
 $btnAdvClearCache.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40); $btnAdvClearCache.ForeColor = $colText
@@ -6763,7 +6791,7 @@ $btnAdvNvDx = New-Object System.Windows.Forms.Button
 $btnAdvNvDx.UseMnemonic = $false
 $btnAdvNvDx.Text = "NVIDIA Heap + DX"
 $btnAdvNvDx.Font = $fontSmall
-$btnAdvNvDx.Location = New-Object System.Drawing.Point(288, 59); $btnAdvNvDx.Size = New-Object System.Drawing.Size(130, 26)
+$btnAdvNvDx.Location = New-Object System.Drawing.Point(288, 55); $btnAdvNvDx.Size = New-Object System.Drawing.Size(130, 25)
 $btnAdvNvDx.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvNvDx.FlatAppearance.BorderColor = $colBorder
 $btnAdvNvDx.BackColor = $colBtnSec; $btnAdvNvDx.ForeColor = $colText
@@ -6775,7 +6803,7 @@ $btnAdvEditEnv = New-Object System.Windows.Forms.Button
 $btnAdvEditEnv.UseMnemonic = $false
 $btnAdvEditEnv.Text = "Edit user.env"
 $btnAdvEditEnv.Font = $fontSmall
-$btnAdvEditEnv.Location = New-Object System.Drawing.Point(12, 91); $btnAdvEditEnv.Size = New-Object System.Drawing.Size(132, 24)
+$btnAdvEditEnv.Location = New-Object System.Drawing.Point(12, 85); $btnAdvEditEnv.Size = New-Object System.Drawing.Size(132, 23)
 $btnAdvEditEnv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvEditEnv.FlatAppearance.BorderColor = $colBorder
 $btnAdvEditEnv.BackColor = $colBtnSec; $btnAdvEditEnv.ForeColor = $colText
@@ -6786,7 +6814,7 @@ $btnAdvEngineSwitches = New-Object System.Windows.Forms.Button
 $btnAdvEngineSwitches.UseMnemonic = $false
 $btnAdvEngineSwitches.Text = "engine-switches.txt"
 $btnAdvEngineSwitches.Font = $fontSmall
-$btnAdvEngineSwitches.Location = New-Object System.Drawing.Point(150, 91); $btnAdvEngineSwitches.Size = New-Object System.Drawing.Size(132, 24)
+$btnAdvEngineSwitches.Location = New-Object System.Drawing.Point(150, 85); $btnAdvEngineSwitches.Size = New-Object System.Drawing.Size(132, 23)
 $btnAdvEngineSwitches.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvEngineSwitches.FlatAppearance.BorderColor = $colBorderHi
 $btnAdvEngineSwitches.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(52, 41, 34)
@@ -6797,12 +6825,15 @@ $pnlAdvTools.Controls.Add($btnAdvEngineSwitches)
 $script:advToolTip = New-Object System.Windows.Forms.ToolTip
 $script:advToolTip.AutoPopDelay = 12000
 $script:advToolTip.SetToolTip($btnAdvEngineSwitches, "Open bin\engine-switches.txt (creates a commented template if absent). Persistent KEY=VALUE / KEY=0 overrides for Play, Precompile, GPU auto-pin, and Diagnostics; survives updates.")
+$script:advToolTip.SetToolTip($chkAdvUltimate, "Adds 9PN4LLBR8RCH to LARP_OWNED (comma-merged; preserves Vice City Pack and any custom user-set LARP_OWNED entries). Use for installed add-ons you own.")
+$script:advToolTip.SetToolTip($chkAdvViceCity, "Adds 9PLVSSH8849X to LARP_OWNED (comma-merged; preserves Ultimate Edition and any custom user-set LARP_OWNED entries). Use for installed add-ons you own.")
+$script:advToolTip.SetToolTip($chkAdvWideHud, "Experimental: sets LARP_EXPERIMENTAL_VIRTUAL_HUD=1, LARP_HUD_PLACEMENT='screen edges', and LARP_HUD_SCALE='100%' on supported >16:9 resolutions (outside Series S). Restart required.")
 
 $btnAdvOpenIni = New-Object System.Windows.Forms.Button
 $btnAdvOpenIni.UseMnemonic = $false
 $btnAdvOpenIni.Text = "Open settings.ini"
 $btnAdvOpenIni.Font = $fontSmall
-$btnAdvOpenIni.Location = New-Object System.Drawing.Point(288, 91); $btnAdvOpenIni.Size = New-Object System.Drawing.Size(130, 24)
+$btnAdvOpenIni.Location = New-Object System.Drawing.Point(288, 85); $btnAdvOpenIni.Size = New-Object System.Drawing.Size(130, 23)
 $btnAdvOpenIni.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvOpenIni.FlatAppearance.BorderColor = $colBorder
 $btnAdvOpenIni.BackColor = $colBtnSec; $btnAdvOpenIni.ForeColor = $colText
@@ -6815,7 +6846,7 @@ $lblAdvCacheInfo.AutoEllipsis = $true
 $lblAdvCacheInfo.Text = if ($prefs.PSObject.Properties['cacheDir'] -and -not [string]::IsNullOrWhiteSpace($prefs.cacheDir)) { "Cache: $($prefs.cacheDir)" } else { "Cache: .\cache\ (default)" }
 $lblAdvCacheInfo.Font = $fontSmall
 $lblAdvCacheInfo.ForeColor = $colMuted
-$lblAdvCacheInfo.Location = New-Object System.Drawing.Point(12, 119); $lblAdvCacheInfo.Size = New-Object System.Drawing.Size(406, 17)
+$lblAdvCacheInfo.Location = New-Object System.Drawing.Point(12, 111); $lblAdvCacheInfo.Size = New-Object System.Drawing.Size(406, 17)
 $pnlAdvTools.Controls.Add($lblAdvCacheInfo)
 
 # ==============================================================================
@@ -7577,6 +7608,8 @@ function Sync-AdvOverridesFromPrefs {
         $numAdvTraffic.Value = [Math]::Max(0, [Math]::Min(150, [int]$script:prefs.trafficDensity))
         $numAdvStream.Value = [Math]::Max(0, [Math]::Min(16384, [int]$script:prefs.streamBudgetMb))
         $chkAdvUltimate.Checked = [bool]$script:prefs.ultimateEdition
+        $chkAdvViceCity.Checked = [bool]$script:prefs.viceCityPack
+        $chkAdvWideHud.Checked = [bool]$script:prefs.ultrawideEdgeHud
         $chkAdvMfg.Checked = [bool]$script:prefs.enableMfgUnlocker
         $chkAdvAutoMin.Checked = [bool]$script:prefs.autoMinimize
         $chkAdvBypassSetup.Checked = [bool]$script:prefs.bypassSetupTab
@@ -11565,13 +11598,23 @@ function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
 
     $chkUltimate = New-Object System.Windows.Forms.CheckBox
     $chkUltimate.UseMnemonic = $false
-    $chkUltimate.Text = "Ultimate Edition Entitlement (LARP_OWNED=9PN4LLBR8RCH)"
+    $chkUltimate.Text = "Ultimate Edition (9PN4LLBR8RCH)"
     $chkUltimate.Font = $fontBody
     $chkUltimate.ForeColor = $colText
     $chkUltimate.Location = New-Object System.Drawing.Point(12, 10)
     $chkUltimate.AutoSize = $true
     $chkUltimate.Checked = [bool]$script:prefs.ultimateEdition
     $pTog.Controls.Add($chkUltimate)
+
+    $chkViceCity = New-Object System.Windows.Forms.CheckBox
+    $chkViceCity.UseMnemonic = $false
+    $chkViceCity.Text = "Vice City Pack (9PLVSSH8849X)"
+    $chkViceCity.Font = $fontBody
+    $chkViceCity.ForeColor = $colText
+    $chkViceCity.Location = New-Object System.Drawing.Point(290, 10)
+    $chkViceCity.AutoSize = $true
+    $chkViceCity.Checked = ($script:prefs.PSObject.Properties['viceCityPack'] -and [bool]$script:prefs.viceCityPack)
+    $pTog.Controls.Add($chkViceCity)
 
     $chkAutoMin = New-Object System.Windows.Forms.CheckBox
     $chkAutoMin.UseMnemonic = $false
@@ -11692,6 +11735,7 @@ function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
         $numCrowd.Value = 100
         $numTraffic.Value = 100
         $chkUltimate.Checked = $false
+        $chkViceCity.Checked = $false
         $chkAutoMin.Checked = $true
         $chkMfgOn.Checked = $false
     })
@@ -11705,6 +11749,7 @@ function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
         $script:prefs.crowdDensity = [int]$numCrowd.Value
         $script:prefs.trafficDensity = [int]$numTraffic.Value
         $script:prefs.ultimateEdition = $chkUltimate.Checked
+        $script:prefs.viceCityPack = $chkViceCity.Checked
         $script:prefs.autoMinimize = $chkAutoMin.Checked
         $script:prefs.enableMfgUnlocker = $chkMfgOn.Checked
         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
@@ -15040,6 +15085,14 @@ $chkAdvAutoMin.Add_Click({ & $syncAutoMinChecked $chkAdvAutoMin.Checked })
 
 $chkAdvUltimate.Add_Click({
     $script:prefs.ultimateEdition = $chkAdvUltimate.Checked
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+})
+$chkAdvViceCity.Add_Click({
+    $script:prefs.viceCityPack = $chkAdvViceCity.Checked
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+})
+$chkAdvWideHud.Add_Click({
+    $script:prefs.ultrawideEdgeHud = $chkAdvWideHud.Checked
     Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
 })
 $chkAdvMfg.Add_Click({
