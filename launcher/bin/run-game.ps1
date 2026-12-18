@@ -1417,13 +1417,23 @@ function Get-CrashDiagnosis(
 
     $recentCrashLines = @()
     $recentCrashText = ""
-    if ($effDataDir) {
+    if ($effDataDir -and $null -eq $RawLogLines) {
         $crashLogPath = Join-Path $effDataDir "7952987A\crashes.log"
         try {
             if (Test-Path -LiteralPath $crashLogPath -PathType Leaf) {
                 $fi = Get-Item -LiteralPath $crashLogPath
                 if (((Get-Date) - $fi.LastWriteTime).TotalSeconds -le 120) {
-                    $recentCrashLines = @(Get-Content -LiteralPath $crashLogPath -Tail 120 -ErrorAction SilentlyContinue)
+                    $rawCrash = @(Get-Content -LiteralPath $crashLogPath -Tail 120 -ErrorAction SilentlyContinue)
+                    # Keep only the final `unix time` block so earlier crashes are never scraped into a new report.
+                    $lastBlk = -1
+                    for ($bi = $rawCrash.Count - 1; $bi -ge 0; $bi--) {
+                        if ($rawCrash[$bi] -match '^unix time \d+') { $lastBlk = $bi; break }
+                    }
+                    if ($lastBlk -ge 0) {
+                        $recentCrashLines = @($rawCrash[$lastBlk..($rawCrash.Count - 1)])
+                    } else {
+                        $recentCrashLines = $rawCrash
+                    }
                     $recentCrashText = $recentCrashLines -join "`n"
                 }
             }
@@ -1433,7 +1443,10 @@ function Get-CrashDiagnosis(
     $combinedLines = @($tailLines) + @($recentCrashLines)
     $combined = ($combinedLines -join "`n")
     $loadedMods = @(Get-LoadedModsFromLines (@($headLines) + @($tailLines)))
-    $primaryExc = Get-PrimaryUnhandledException $combinedLines $Code
+    # On DXGI device-removal/hang/reset exit codes (0x887A0005..7), scrape exceptions from the current session log only
+    # so a prior session's unhandled exception in crashes.log is not attached to the GPU hang report.
+    $isGpuDeviceExit = $Code -in @(-2005270523, -2005270522, -2005270521)
+    $primaryExc = if ($isGpuDeviceExit) { Get-PrimaryUnhandledException @($tailLines) $Code } else { Get-PrimaryUnhandledException $combinedLines $Code }
 
     # P0 Fix (`01-vodka 0f3cfc6` #2624): parse `larp: unhandled exception 0x... at <mod>+0x<off>` BEFORE
     # switching on fail-fast exit code 0xC0000409 so driver 0xC0000005 crashes are NEVER misdiagnosed as OOM/iGPU!
@@ -1482,7 +1495,11 @@ function Get-CrashDiagnosis(
     }
 
     # Priority 4: MSVCP140 / VCRUNTIME140 old/corrupt VC++ Redistributable (`47-clancy-larp 82ca75c`)
-    if (-not $title -and (($faultingModule -match '(?i)^(msvcp140|vcruntime140)') -or ($combined -match '(?i)\b(msvcp140|vcruntime140)[^\s]*\.dll'))) {
+    # Do NOT blame VC++ runtime for 0xC0000005 inside VCRUNTIME140 (e.g. memcpy given a bad pointer/length by caller),
+    # and do NOT match a bare substring in $combined when $faultingModule is already known to be a different module.
+    $isCrtMod = ($faultingModule -match '(?i)^(msvcp140|vcruntime140)') -or ([string]::IsNullOrEmpty($faultingModule) -and ($combined -match '(?i)\b(msvcp140|vcruntime140)[^\s]*\.dll'))
+    $isCrtLoaderOrAbi = ($effectiveCode -in @(-1073741515, -1073741511, -1073741701, -1073741795)) -or ($faultingModule -match '(?i)^msvcp140' -and $effectiveCode -eq -1073741819 -and $combined -match '(?i)(?:read|write)\s+0x[0-9a-f]{1,3}\b')
+    if (-not $title -and $isCrtMod -and $isCrtLoaderOrAbi) {
         $siteTag = if ($faultingModule) { " ($faultingModule+$faultingOffset)" } else { "" }
         $title = "Outdated or Corrupt Visual C++ Runtime$siteTag"
         $hints.Add("Crash inside Microsoft Visual C++ runtime (MSVCP140 / VCRUNTIME140). Install or repair the latest Microsoft Visual C++ 2015-2022 Redistributable (x64): https://aka.ms/vs/17/release/vc_redist.x64.exe")
@@ -1555,6 +1572,13 @@ function Get-CrashDiagnosis(
                 if ($faultingModule -match '(?i)(igd12|igc|igd)' -or $combined -match '(?i)igd12(um|dxva|umd)') {
                     $hints.Add("Intel GPU driver crash ($faultingModule): Update your Intel Arc/Iris graphics driver and clear the shader cache.")
                     $fixes.Add("clear_cache"); $fixes.Add("update_build")
+                }
+                if ($faultingModule -match '(?i)^(vcruntime140|msvcp140)') {
+                    $hints.Add("Fault occurred inside $faultingModule (typically a bad pointer or length passed by the game/runtime to memcpy or CRT, not a corrupt VC++ install). Share this bug report via Report Bug.")
+                    if ($combined -match '(?i)RBF resource failed its content check') {
+                        $hints.Add("Pause-menu RBF mismatch detected right before crash: update to ButterCreme 4.0.1+ (or temporarily set exit_game = off in settings.ini).")
+                        $fixes.Add("update_build")
+                    }
                 }
                 if ($combined -match '(?i)(\+0x2215c35|\+0x23cf683)') {
                     $hints.Add("Game 30s watchdog timeout hit while compiling shaders or after the GPU stopped responding. Use Pre-compile mode; during play, lower textures or update the GPU driver (longer TDR does not fix a stopped card).")
