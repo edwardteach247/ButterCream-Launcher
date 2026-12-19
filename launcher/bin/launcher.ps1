@@ -4531,6 +4531,142 @@ function Get-ModelLookupNumber($Obj, [string]$Key, [double]$DefaultVal = 0.0) {
     return $DefaultVal
 }
 
+function Get-ObservedVramInfo {
+    param(
+        [string]$RootDir = "",
+        [string]$BinDir = "",
+        [double]$GpuVramGb = 0.0,
+        [string]$ObservedPath = ""
+    )
+    $empty = [PSCustomObject]@{
+        Found      = $false
+        Path       = ""
+        PeakMb     = 0
+        PeakGb     = 0.0
+        RawPeakMb  = 0
+        BudgetMb   = 0
+        Preset     = ""
+        Timestamp  = ""
+        Severity   = "unknown"
+        BadgeText  = ""
+        DetailLine = ""
+    }
+    $cands = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($ObservedPath)) {
+        $cands.Add($ObservedPath)
+    } else {
+        if (-not [string]::IsNullOrWhiteSpace($RootDir)) {
+            $cands.Add((Join-Path $RootDir "logs\vram-observed.json"))
+        }
+        if (-not [string]::IsNullOrWhiteSpace($BinDir)) {
+            $cands.Add((Join-Path $BinDir "vram-observed.json"))
+        }
+        if (-not [string]::IsNullOrWhiteSpace($RootDir)) {
+            $cands.Add((Join-Path $RootDir "data\vram-observed.json"))
+        }
+    }
+    $pickedPath = ""
+    $obj = $null
+    foreach ($cp in $cands) {
+        if (Test-Path -LiteralPath $cp -PathType Leaf) {
+            try {
+                $raw = Get-Content -LiteralPath $cp -Raw -ErrorAction Stop
+                $parsed = $raw | ConvertFrom-Json -ErrorAction Stop
+                if ($null -ne $parsed) {
+                    $pickedPath = $cp
+                    $obj = $parsed
+                    break
+                }
+            } catch {}
+        }
+    }
+    if (-not $obj) { return $empty }
+
+    $getNum = {
+        param($Target, [string[]]$Keys)
+        foreach ($k in $Keys) {
+            foreach ($p in $Target.PSObject.Properties) {
+                if ($p.Name -ieq $k -and $null -ne $p.Value) {
+                    $d = 0.0
+                    if ([double]::TryParse([string]$p.Value, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$d)) {
+                        if (-not [double]::IsNaN($d) -and -not [double]::IsInfinity($d)) {
+                            return $d
+                        }
+                    }
+                }
+            }
+        }
+        return [double]::NaN
+    }
+    $getStr = {
+        param($Target, [string[]]$Keys)
+        foreach ($k in $Keys) {
+            foreach ($p in $Target.PSObject.Properties) {
+                if ($p.Name -ieq $k -and -not [string]::IsNullOrWhiteSpace([string]$p.Value)) {
+                    return ([string]$p.Value).Trim()
+                }
+            }
+        }
+        return ""
+    }
+
+    $peakMb = & $getNum $obj @("gamePeakMb", "gamePeakMiB", "game_peak_mib", "game_peak_mb", "peakMb", "peakMiB", "peak_mib", "peak_mb", "usedMb", "usedMiB", "used_mib", "used_mb")
+    $rawPeakMb = & $getNum $obj @("rawPeakMb", "rawPeakMiB", "raw_peak_mib", "raw_peak_mb")
+    $startMb = & $getNum $obj @("startMb", "startMiB", "start_mib", "start_mb", "idleMb", "idle_mib")
+    if ([double]::IsNaN($peakMb)) {
+        $peakGbRaw = & $getNum $obj @("peakGb", "peak_gb", "gamePeakGb", "usedGb")
+        if (-not [double]::IsNaN($peakGbRaw)) {
+            $peakMb = $peakGbRaw * 1024.0
+        } elseif (-not [double]::IsNaN($rawPeakMb) -and -not [double]::IsNaN($startMb) -and $rawPeakMb -gt $startMb) {
+            $peakMb = $rawPeakMb - $startMb
+        } elseif (-not [double]::IsNaN($rawPeakMb)) {
+            $peakMb = $rawPeakMb
+        }
+    }
+    if ([double]::IsNaN($peakMb) -or $peakMb -le 0.0 -or $peakMb -ge 524288.0) { return $empty }
+
+    $budgetMb = & $getNum $obj @("budgetMb", "budgetMiB", "budget_mib", "budget_mb")
+    if ([double]::IsNaN($budgetMb) -or $budgetMb -le 0.0 -or $budgetMb -ge 524288.0) { $budgetMb = 0.0 }
+    if ([double]::IsNaN($rawPeakMb) -or $rawPeakMb -le 0.0 -or $rawPeakMb -ge 524288.0) { $rawPeakMb = 0.0 }
+
+    $peakMbInt = [int][Math]::Round($peakMb)
+    $peakGb = [Math]::Round(($peakMb / 1024.0), 1)
+    $presetTxt = & $getStr $obj @("preset", "profile")
+    $tsTxt = & $getStr $obj @("timestamp", "recordedAt", "capturedAt", "updatedAt")
+
+    $sev = "info"
+    $limitMb = if ($budgetMb -gt 0.0) { $budgetMb } elseif ($GpuVramGb -gt 0.0) { $GpuVramGb * 1024.0 } else { 0.0 }
+    if ($limitMb -gt 0.0) {
+        $r = $peakMb / $limitMb
+        if ($r -gt 0.96) { $sev = "over" }
+        elseif ($r -gt 0.82) { $sev = "warn" }
+        else { $sev = "ok" }
+    }
+
+    $parts = New-Object System.Collections.Generic.List[string]
+    $parts.Add("Last run peak: $peakGb GB ($peakMbInt MiB)")
+    if ($rawPeakMb -gt 0.0 -and [int][Math]::Round($rawPeakMb) -ne $peakMbInt) {
+        $parts.Add("raw $([int][Math]::Round($rawPeakMb)) MiB")
+    }
+    if ($budgetMb -gt 0.0) { $parts.Add("budget $([int][Math]::Round($budgetMb)) MiB") }
+    if ($presetTxt) { $parts.Add("preset: $presetTxt") }
+    if ($tsTxt) { $parts.Add($tsTxt) }
+
+    return [PSCustomObject]@{
+        Found      = $true
+        Path       = $pickedPath
+        PeakMb     = $peakMbInt
+        PeakGb     = $peakGb
+        RawPeakMb  = [int][Math]::Round($rawPeakMb)
+        BudgetMb   = [int][Math]::Round($budgetMb)
+        Preset     = $presetTxt
+        Timestamp  = $tsTxt
+        Severity   = $sev
+        BadgeText  = "Last run: $peakGb GB"
+        DetailLine = ($parts -join "  |  ")
+    }
+}
+
 function Parse-ResolutionSpec([string]$ResText, [string]$FallbackRes = "1920x1080") {
     $use = if (-not [string]::IsNullOrWhiteSpace($ResText) -and $ResText.Trim().ToLowerInvariant() -ne "default") { $ResText.Trim() } else { $FallbackRes }
     if ($use -match '^(\d+)\s*[xX]\s*(\d+)$') {
@@ -7975,6 +8111,20 @@ $lblVramTitle.Location = New-Object System.Drawing.Point(12, 5)
 $lblVramTitle.AutoSize = $true
 $pnlVramBar.Controls.Add($lblVramTitle)
 
+$lblVramLastRun = New-Object System.Windows.Forms.Label
+$lblVramLastRun.UseMnemonic = $false
+$lblVramLastRun.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+$lblVramLastRun.Text = ""
+$lblVramLastRun.Font = $fontCardTag
+$lblVramLastRun.ForeColor = $colAccent
+$lblVramLastRun.BackColor = $colBtnSec
+$lblVramLastRun.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+$lblVramLastRun.Location = New-Object System.Drawing.Point(126, 4)
+$lblVramLastRun.Size = New-Object System.Drawing.Size(128, 19)
+$lblVramLastRun.Cursor = [System.Windows.Forms.Cursors]::Hand
+$lblVramLastRun.Visible = $false
+$pnlVramBar.Controls.Add($lblVramLastRun)
+
 $lblVramMeta = New-Object System.Windows.Forms.Label
 $lblVramMeta.UseMnemonic = $false
 $lblVramMeta.AutoEllipsis = $true
@@ -8374,9 +8524,37 @@ function Update-VramBudgetUi {
 
     $est = Get-PresetVramEstimate -PresetId $script:selectedPreset -GpuVramGb $gpuGb -OverridesObj $ov -InGameMap $ig
     $script:lastVramEst = $est
+    $obsVram = Get-ObservedVramInfo -RootDir $rootDir -BinDir $binDir -GpuVramGb $gpuGb
+    $script:lastObservedVram = $obsVram
 
     $lblVramMeta.Text = $est.SummaryLine
     $lblVramStatus.Text = $est.StatusLine
+    if ($lblVramLastRun) {
+        if ($obsVram.Found) {
+            $lblVramLastRun.Text = $obsVram.BadgeText
+            $obsCol = switch ($obsVram.Severity) {
+                "ok"    { $colOkFg }
+                "warn"  { $colWarnFg }
+                "over"  { $colErrFg }
+                default { $colAccent }
+            }
+            $lblVramLastRun.ForeColor = $obsCol
+            $lblVramLastRun.BackColor = $colBtnSec
+            $badgeSz = [System.Windows.Forms.TextRenderer]::MeasureText($obsVram.BadgeText, $fontCardTag)
+            $badgeW = [Math]::Max(104, [Math]::Min(164, ($badgeSz.Width + 14)))
+            $lblVramLastRun.Location = New-Object System.Drawing.Point(124, 4)
+            $lblVramLastRun.Size = New-Object System.Drawing.Size($badgeW, 19)
+            $lblVramLastRun.Visible = $true
+            $metaX = 124 + $badgeW + 8
+            $lblVramMeta.Location = New-Object System.Drawing.Point($metaX, 5)
+            $lblVramMeta.Size = New-Object System.Drawing.Size(([Math]::Max(120, (544 - $metaX))), 17)
+            if ($script:advToolTip) { $script:advToolTip.SetToolTip($lblVramLastRun, $obsVram.DetailLine) }
+        } else {
+            $lblVramLastRun.Visible = $false
+            $lblVramMeta.Location = New-Object System.Drawing.Point(126, 5)
+            $lblVramMeta.Size = New-Object System.Drawing.Size(418, 17)
+        }
+    }
     $btnVramAction.Text = "VRAM Breakdown..."
     switch ($est.Severity) {
         "ok" {
@@ -8540,9 +8718,12 @@ function Show-VramBreakdownDialog([string]$CaptureTo = "") {
         $rowIdx++
     }
 
+    $obsNote = if ($script:lastObservedVram -and $script:lastObservedVram.Found) {
+        "$($script:lastObservedVram.DetailLine)`r`n"
+    } else { "" }
     $vNote = New-Object System.Windows.Forms.Label
     $vNote.UseMnemonic = $false
-    $vNote.Text = "Composite estimate calibrated against $($est.CalibratedAgainst) ($($est.CalibratedDate)) Tour-Explosion runs (bin\vram-estimates.json). Real peak VRAM varies by city scene, browser/overlay usage, and driver heap."
+    $vNote.Text = "${obsNote}Composite estimate calibrated against $($est.CalibratedAgainst) ($($est.CalibratedDate)) Tour-Explosion runs (bin\vram-estimates.json). Real peak VRAM varies by city scene, browser/overlay usage, and driver heap."
     $vNote.Font = $fontSmall
     $vNote.ForeColor = $colMuted
     $vNote.Location = New-Object System.Drawing.Point(18, 344)
@@ -18987,6 +19168,7 @@ $numAdvTraffic.Add_ValueChanged($onAdvOverrideChanged)
 $numAdvStream.Add_ValueChanged($onAdvOverrideChanged)
 
 $picVramMeter.Add_Click({ Show-VramBreakdownDialog })
+$lblVramLastRun.Add_Click({ Show-VramBreakdownDialog })
 $btnVramTrim.Add_Click({
     if ($null -ne $script:vramTrimUndoState) {
         [void](Invoke-VramUndoTrim)

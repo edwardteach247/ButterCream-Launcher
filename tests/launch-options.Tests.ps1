@@ -113,11 +113,12 @@ try {
         "Parse-HardwareFeatureCheckLine",
         "Get-OptiScalerStatus",
         "Invoke-ToggleOptiScalerPark",
+        "Get-ObservedVramInfo",
         "Limit-Utf8Bytes",
         "Build-GitHubIssueUrl"
     )
     . $sb2.Block
-    Assert-Equal $sb2.Count 19 "Imported 19 testable functions from launcher.ps1"
+    Assert-Equal $sb2.Count 20 "Imported 20 testable functions from launcher.ps1"
 
     # Provide minimal script-scoped defaults used by launcher helpers when tested in isolation
     $script:rootDir = $tmpRoot
@@ -1170,6 +1171,37 @@ size = 14702080
     } finally {
         if ($null -ne $lockStream) { $lockStream.Dispose() }
     }
+
+    Write-Host "=== Observed VRAM (vram-observed.json) ===" -ForegroundColor Cyan
+    $obsMissing = Get-ObservedVramInfo -ObservedPath (Join-Path $tmpRoot "missing-vram-observed.json") -GpuVramGb 12
+    Assert-True (-not $obsMissing.Found) "Missing vram-observed.json returns Found=false"
+
+    $obsRoot = Join-Path $tmpRoot "vram-obs"
+    $obsLogs = Join-Path $obsRoot "logs"
+    New-Item -ItemType Directory -Path $obsLogs -Force | Out-Null
+    $obsFile = Join-Path $obsLogs "vram-observed.json"
+    [System.IO.File]::WriteAllText($obsFile, '{"gamePeakMb":7578,"rawPeakMb":8290,"budgetMb":12288,"preset":"seriesx","timestamp":"2026-12-19 18:00:00"}')
+    $obsOk = Get-ObservedVramInfo -RootDir $obsRoot -GpuVramGb 12
+    Assert-True $obsOk.Found "Valid vram-observed.json parsed"
+    Assert-Equal $obsOk.PeakMb 7578 "Observed PeakMb exact"
+    Assert-Equal $obsOk.PeakGb 7.4 "Observed PeakGb rounded to 1 decimal"
+    Assert-Equal $obsOk.Severity "ok" "7.4 / 12 GB classified as ok"
+    Assert-Equal $obsOk.BadgeText "Last run: 7.4 GB" "Observed badge text crisp"
+    Assert-Match $obsOk.DetailLine "raw 8290 MiB" "Observed detail includes raw peak"
+
+    [System.IO.File]::WriteAllText($obsFile, '{"rawPeakMb":9000,"startMb":700,"preset":"balanced"}')
+    $obsDelta = Get-ObservedVramInfo -RootDir $obsRoot -GpuVramGb 8
+    Assert-True $obsDelta.Found "rawPeakMb - startMb fallback parsed"
+    Assert-Equal $obsDelta.PeakMb 8300 "Game peak computed as rawPeakMb - startMb"
+    Assert-Equal $obsDelta.Severity "over" "8300 / 8192 MiB classified as over"
+
+    [System.IO.File]::WriteAllText($obsFile, '{not valid json')
+    $obsBad = Get-ObservedVramInfo -RootDir $obsRoot -GpuVramGb 12
+    Assert-True (-not $obsBad.Found) "Corrupt vram-observed.json safely ignored"
+
+    [System.IO.File]::WriteAllText($obsFile, '{"peakMb":-50}')
+    $obsNeg = Get-ObservedVramInfo -RootDir $obsRoot -GpuVramGb 12
+    Assert-True (-not $obsNeg.Found) "Negative peakMb safely ignored"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
