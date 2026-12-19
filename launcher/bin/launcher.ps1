@@ -8916,7 +8916,7 @@ function Show-VramBreakdownDialog([string]$CaptureTo = "") {
 
     $vBox = New-Object System.Windows.Forms.Panel
     $vBox.Location = New-Object System.Drawing.Point(18, 68)
-    $vBox.Size = New-Object System.Drawing.Size(624, 268)
+    $vBox.Size = New-Object System.Drawing.Size(624, 256)
     $vBox.BackColor = $colCard
     $vBox.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $vBox.AutoScroll = $true
@@ -8982,8 +8982,8 @@ function Show-VramBreakdownDialog([string]$CaptureTo = "") {
     $vNote.Text = "${obsNote}Composite estimate calibrated against $($est.CalibratedAgainst) ($($est.CalibratedDate)) Tour-Explosion runs (bin\vram-estimates.json). Real peak VRAM varies by city scene, browser/overlay usage, and driver heap."
     $vNote.Font = $fontSmall
     $vNote.ForeColor = $colMuted
-    $vNote.Location = New-Object System.Drawing.Point(18, 344)
-    $vNote.Size = New-Object System.Drawing.Size(624, 38)
+    $vNote.Location = New-Object System.Drawing.Point(18, 332)
+    $vNote.Size = New-Object System.Drawing.Size(624, 52)
     $vdlg.Controls.Add($vNote)
 
     $vTip = New-Object System.Windows.Forms.Label
