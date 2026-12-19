@@ -9,6 +9,7 @@
   <a href="https://github.com/edwardteach247/ButterCream-Launcher/releases/latest"><img src="https://img.shields.io/github/v/release/edwardteach247/ButterCream-Launcher?label=Launcher&labelColor=1B1512&color=F4C97A&style=for-the-badge" alt="Latest Launcher" /></a>
   <a href="https://github.com/edwardteach247/ButterCream/releases/latest"><img src="https://img.shields.io/github/v/release/edwardteach247/ButterCream?label=Runtime&labelColor=1B1512&color=F06E9C&style=for-the-badge" alt="Latest Runtime" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-6EE7A8?labelColor=1B1512&style=for-the-badge" alt="GPL-3.0" /></a>
+  <a href="https://ko-fi.com/edwardteach247"><img src="https://img.shields.io/badge/Support-Ko--fi-F06E9C?logo=kofi&logoColor=F4C97A&labelColor=1B1512&style=for-the-badge" alt="Support on Ko-fi" /></a>
 </p>
 
 Dedicated repository ([github.com/edwardteach247/ButterCream-Launcher](https://github.com/edwardteach247/ButterCream-Launcher)) for the portable **ButterCreme Launcher** and the unified **Release Package Builder** (`Package-ButterCreme-Release.bat` / `Release-Launcher.cmd`).
@@ -86,6 +87,12 @@ Package-Launcher-Update.bat -Tag v2.2.0 -Notes "Launcher update notes"
 - **Scrollable 6-Preset Graphics Picker & `"Use In-Game Menu Selections"` Mode:** Choose from **Max FPS**, **Balanced (1440p)**, **Standard Series S**, **Standard Series X**, **Max Settings (1440p → 4K)**, or **Use In-Game Menu Selections** (`-Preset ingame`), which omits `--console` and all graphics env locks so every F10 setting (including Console Profile) persists across **F10 → System → Restart** and future launches.
 - **In-Game Menu & Overlay Theme Picker:** Select `ButterCreme`, `Red Velvet`, `Vice Night`, `Obsidian`, `Light Frosting`, or `In-Game F10 (Unlocked)` right inside **Advanced / Tuning...** (`LARP_OVERLAY_THEME`, zero shader-cache invalidation).
 - **Binary Privacy, Signed Downloads & Reliability Tools (v2.1.0+):** Build path-prefix remapping + `Assert-BinaryPrivacyClean`, Authenticode DLL checks + `D3D12Core.dll` upgrade, Windows `PagingFiles` audit & System Managed fix, `larp tdr` 10s GPU timeout, NVIDIA Shader Heap + isolated DXCache, foreign `shader-replace` detector, crash explainer + `larp zip-logs`, offline `Precompile Shaders`, `Carry Over Prior Install`, `user.env` / `user.ps1`, and 16:10 / population / FOV / Save Manager tools.
+
+## Support Development
+
+ButterCreme Launcher is free and open source under GPL-3.0-or-later. If you'd like to help support ongoing development, you can optionally donate on Ko-fi:
+
+- **[Support ButterCreme on Ko-fi](https://ko-fi.com/edwardteach247)**
 
 ## License & Upstream Credits (GPL-3.0-or-later)
 
