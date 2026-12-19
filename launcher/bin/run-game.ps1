@@ -13,7 +13,6 @@ param(
     [ValidateSet("release", "diag")]
     [string]$Channel = "release",
 
-    [ValidateSet("none", "stutter", "gpucrash", "hang")]
     [string]$DiagProfile = "none",
     [switch]$DiagHeavyD3d12Debug,
     [switch]$DiagCardTimesAll,
@@ -669,9 +668,34 @@ $sdlPath = Join-Path $binDir "SDL3.dll"
 if (Test-Path -LiteralPath $sdlPath -PathType Leaf) {
     $env:LARP_SDL_PATH = $sdlPath
 }
-$isLiteDiag = (-not $isDiag) -and ($DiagProfile -ne "none")
-if ($Preset -ne "ingame" -or $isDiag -or $DiagProfile -eq "stutter") {
-    $env:LARP_PERF_OVERLAY = if ($PerfOverlay -ne 0 -or $isDiag -or $DiagProfile -eq "stutter") { "1" } else { "0" }
+# Normalize -DiagProfile: accepts "none", "all", or any combination of stutter,gpucrash,hang (+ or , separated)
+$diagStutter = $false
+$diagGpuCrash = $false
+$diagHang = $false
+$rawDiagProf = if ($DiagProfile) { $DiagProfile.Trim().ToLowerInvariant() } else { "none" }
+if ($rawDiagProf -and $rawDiagProf -ne "none") {
+    foreach ($tok in ($rawDiagProf -split '[,+\s]+')) {
+        switch ($tok) {
+            ""         {}
+            "none"     {}
+            "all"      { $diagStutter = $true; $diagGpuCrash = $true; $diagHang = $true }
+            "stutter"  { $diagStutter = $true }
+            "gpucrash" { $diagGpuCrash = $true }
+            "hang"     { $diagHang = $true }
+            default    { Write-Host "[WARN] Ignoring unknown DiagProfile token '$tok' (expected: none, all, stutter, gpucrash, hang)." -ForegroundColor Yellow }
+        }
+    }
+}
+$diagActiveTokens = New-Object System.Collections.Generic.List[string]
+if ($diagStutter)  { $diagActiveTokens.Add("stutter") }
+if ($diagGpuCrash) { $diagActiveTokens.Add("gpucrash") }
+if ($diagHang)     { $diagActiveTokens.Add("hang") }
+$normDiagProfile = if ($diagActiveTokens.Count -eq 3) { "all" } elseif ($diagActiveTokens.Count -gt 0) { $diagActiveTokens -join "+" } else { "none" }
+$safeDiagSlug = if ($diagActiveTokens.Count -eq 3) { "all" } elseif ($diagActiveTokens.Count -gt 0) { $diagActiveTokens -join "-" } else { "none" }
+
+$isLiteDiag = (-not $isDiag) -and ($diagActiveTokens.Count -gt 0)
+if ($Preset -ne "ingame" -or $isDiag -or $diagStutter) {
+    $env:LARP_PERF_OVERLAY = if ($PerfOverlay -ne 0 -or $isDiag -or $diagStutter) { "1" } else { "0" }
 }
 
 if ($isDiag) {
@@ -681,23 +705,22 @@ if ($isDiag) {
     $env:LARP_MEM_MAP = "0"
 } elseif ($isLiteDiag) {
     $env:LARP_LITE_DIAG = "1"
-    switch ($DiagProfile) {
-        "stutter" {
-            $env:LARP_HITCH_MS = "40"
-            $env:LARP_CARD_TIMES = if ($DiagCardTimesAll) { "all" } else { "1" }
-        }
-        "gpucrash" {
-            $env:LARP_D3D12_DRED = "1"
-            $env:LARP_SYNC_LOG = "1"
-            $env:LARP_CRASH_DUMP = "small"
-            if ($DiagHeavyD3d12Debug) {
-                $env:LARP_D3D12_DEBUG = "1"
-            }
-        }
-        "hang" {
-            $env:LARP_HITCH_MS = "40"
-            $env:LARP_SYNC_LOG = "1"
-            $env:LARP_D3D12_DRED = "auto"
+    if ($diagStutter) {
+        $env:LARP_HITCH_MS = "40"
+        $env:LARP_CARD_TIMES = if ($DiagCardTimesAll) { "all" } else { "1" }
+    }
+    if ($diagHang) {
+        $env:LARP_HITCH_MS = "40"
+        $env:LARP_SYNC_LOG = "1"
+        $env:LARP_D3D12_DRED = "auto"
+    }
+    if ($diagGpuCrash) {
+        # Full DRED breadcrumbs supersede page-fault-only ("auto") when both are enabled
+        $env:LARP_D3D12_DRED = "1"
+        $env:LARP_SYNC_LOG = "1"
+        $env:LARP_CRASH_DUMP = "small"
+        if ($DiagHeavyD3d12Debug) {
+            $env:LARP_D3D12_DEBUG = "1"
         }
     }
 }
@@ -1104,19 +1127,22 @@ if ($EnableMfgUnlocker) {
 }
 
 $ts = Get-Date -Format "yyyyMMdd-HHmmss"
-$logPrefix = if ($isDiag) { "buttercreme-DIAG-$Preset" } elseif ($isLiteDiag) { "buttercreme-LITE-$DiagProfile-$Preset" } else { "buttercreme-$Preset" }
+$logPrefix = if ($isDiag) { "buttercreme-DIAG-$Preset" } elseif ($isLiteDiag) { "buttercreme-LITE-$safeDiagSlug-$Preset" } else { "buttercreme-$Preset" }
 $logFile = Join-Path $logsDir ($logPrefix + "-" + $ts + ".log")
 $frameCsv = ""
 $phaseLog = ""
 if ($isDiag) {
     $frameCsv = Join-Path $logsDir ("buttercreme-DIAG-$Preset-$ts-frametimes.csv")
     $env:LARP_FRAME_TIMES_FILE = $frameCsv
-} elseif ($isLiteDiag -and $DiagProfile -eq "stutter") {
-    $frameCsv = Join-Path $logsDir ("buttercreme-LITE-stutter-$Preset-$ts-frametimes.csv")
-    $env:LARP_FRAME_TIMES_FILE = $frameCsv
-} elseif ($isLiteDiag -and $DiagProfile -eq "hang") {
-    $phaseLog = Join-Path $logsDir ("buttercreme-LITE-hang-$Preset-$ts-phases.log")
-    $env:LARP_PHASE_LOG = $phaseLog
+} elseif ($isLiteDiag) {
+    if ($diagStutter) {
+        $frameCsv = Join-Path $logsDir ("buttercreme-LITE-$safeDiagSlug-$Preset-$ts-frametimes.csv")
+        $env:LARP_FRAME_TIMES_FILE = $frameCsv
+    }
+    if ($diagHang) {
+        $phaseLog = Join-Path $logsDir ("buttercreme-LITE-$safeDiagSlug-$Preset-$ts-phases.log")
+        $env:LARP_PHASE_LOG = $phaseLog
+    }
 }
 
 # Update-safe user overrides (lowest -> highest):
@@ -1313,12 +1339,12 @@ if (Test-Path -LiteralPath $installedFile -PathType Leaf) {
     } catch {}
 }
 
-$chanBanner = if ($isDiag) { "DIAGNOSTIC (Debug/Profiling Only)" } elseif ($isLiteDiag) { "Normal + Lite Diagnostics ($DiagProfile)" } else { "Normal (Release)" }
+$chanBanner = if ($isDiag) { "DIAGNOSTIC (Debug/Profiling Only)" } elseif ($isLiteDiag) { "Normal + Lite Diagnostics ($normDiagProfile)" } else { "Normal (Release)" }
 try {
     $Host.UI.RawUI.WindowTitle = if ($isDiag) {
         "ButterCreme [$Channel] - $presetTitle"
     } elseif ($isLiteDiag) {
-        "ButterCreme [LiteDiag:$DiagProfile] - $presetTitle"
+        "ButterCreme [LiteDiag:$normDiagProfile] - $presetTitle"
     } else {
         "ButterCreme - $presetTitle"
     }
@@ -1376,7 +1402,7 @@ if ($isDiag) {
     Write-Both "  Note   : DIAGNOSTIC BUILD (~35-45% CPU overhead vs Normal). For debugging/profiling only." Yellow
 } elseif ($isLiteDiag) {
     $ldParts = New-Object System.Collections.Generic.List[string]
-    $ldParts.Add("profile=$DiagProfile")
+    $ldParts.Add("profile=$normDiagProfile")
     if ($env:LARP_LITE_DIAG) { $ldParts.Add("LARP_LITE_DIAG=$($env:LARP_LITE_DIAG)") }
     if ($env:LARP_HITCH_MS) { $ldParts.Add("LARP_HITCH_MS=$($env:LARP_HITCH_MS)") }
     if ($env:LARP_CARD_TIMES) { $ldParts.Add("LARP_CARD_TIMES=$($env:LARP_CARD_TIMES)") }
@@ -2237,7 +2263,7 @@ function Get-CrashDiagnosis(
         selectedCrashEntry = $bestCrashEntry
         primaryLine        = $primaryLine
         channel        = $effChannel
-        diagProfile    = if ($isDiag) { "full" } else { $DiagProfile }
+        diagProfile    = if ($isDiag) { "full" } else { $normDiagProfile }
         preset         = $effPreset
         build          = $effBuild
         title          = $title

@@ -1019,6 +1019,24 @@ size = 14702080
     Assert-Match $drLiteHang.Text 'LARP_D3D12_DRED=auto' "LiteDiag hang sets LARP_D3D12_DRED=auto"
     Assert-Match $drLiteHang.Text 'LARP_PHASE_LOG=.*-phases\.log' "LiteDiag hang sets phase log path"
 
+    $drLiteAll = Invoke-RunGameDryRun @("-Preset", "seriesx", "-DiagProfile", "all")
+    Assert-Equal $drLiteAll.ExitCode 0 "LiteDiag all exited 0"
+    Assert-Match $drLiteAll.Text 'LARP_LITE_DIAG=1' "LiteDiag all sets LARP_LITE_DIAG=1"
+    Assert-Match $drLiteAll.Text 'LARP_HITCH_MS=40' "LiteDiag all sets LARP_HITCH_MS=40"
+    Assert-Match $drLiteAll.Text 'LARP_CARD_TIMES=1' "LiteDiag all sets LARP_CARD_TIMES=1"
+    Assert-Match $drLiteAll.Text 'LARP_D3D12_DRED=1' "LiteDiag all promotes DRED=1 over auto"
+    Assert-Match $drLiteAll.Text 'LARP_SYNC_LOG=1' "LiteDiag all sets LARP_SYNC_LOG=1"
+    Assert-Match $drLiteAll.Text 'LARP_CRASH_DUMP=small' "LiteDiag all sets LARP_CRASH_DUMP=small"
+    Assert-Match $drLiteAll.Text 'LARP_FRAME_TIMES_FILE=.*-frametimes\.csv' "LiteDiag all sets frametimes CSV path"
+    Assert-Match $drLiteAll.Text 'LARP_PHASE_LOG=.*-phases\.log' "LiteDiag all sets phase log path"
+
+    $drLiteCombo = Invoke-RunGameDryRun @("-Preset", "seriesx", "-DiagProfile", "stutter+hang")
+    Assert-Equal $drLiteCombo.ExitCode 0 "LiteDiag stutter+hang exited 0"
+    Assert-Match $drLiteCombo.Text 'LARP_CARD_TIMES=1' "LiteDiag stutter+hang sets LARP_CARD_TIMES=1"
+    Assert-Match $drLiteCombo.Text 'LARP_D3D12_DRED=auto' "LiteDiag stutter+hang keeps DRED=auto without gpucrash"
+    Assert-Match $drLiteCombo.Text 'LARP_PHASE_LOG=.*-phases\.log' "LiteDiag stutter+hang sets phase log path"
+    Assert-Match $drLiteCombo.Text 'LARP_FRAME_TIMES_FILE=.*-frametimes\.csv' "LiteDiag stutter+hang sets frametimes CSV path"
+
     $liteHelperSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Get-SuggestedLiteDiagProfile")
     . ([scriptblock]::Create($liteHelperSb.Block))
     Assert-Equal (Get-SuggestedLiteDiagProfile ([PSCustomObject]@{ title = "GPU Device Removed"; exitHex = "0x887A0005" })) "gpucrash" "Suggests gpucrash for 0x887A0005"
