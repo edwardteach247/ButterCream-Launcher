@@ -316,7 +316,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.21.1"
+        launcherVersion     = "2.21.2"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -11529,7 +11529,9 @@ function Show-LauncherUpdateDialog([string]$LocalSourceOverride = "", [string]$C
         if (-not [string]::IsNullOrWhiteSpace($uState.LocalSrc)) { $uArgs += @("-LocalSource", $uState.LocalSrc) }
         $res = Invoke-BuildJson $uArgs
         if ($res -and $res.ok -and $res.updated) {
-            [System.Windows.Forms.MessageBox]::Show($udlg, "Launcher update (v$($res.fromVersion) -> v$($res.toVersion)) downloaded and verified.`r`n`r`nClick OK to close this window and restart into v$($res.toVersion).", "Updating Launcher", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            $btnUApply.Text = "Restarting into v$($res.toVersion)..."
+            $txtUpdStatus.Text = "Update verified (v$($res.fromVersion) -> v$($res.toVersion)). Restarting launcher now..."
+            [System.Windows.Forms.Application]::DoEvents()
             $udlg.Close()
             $form.Close()
             [System.Windows.Forms.Application]::Exit()
