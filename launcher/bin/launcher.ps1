@@ -316,7 +316,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.21.0"
+        launcherVersion     = "2.21.1"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -7630,13 +7630,13 @@ $btnViperBannerAct.Visible = $false
 $btnViperBannerAct.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlModsTop.Controls.Add($btnViperBannerAct)
 
-# Sub-tab bar: Installed Mods | Browse Verified Store (140+) | VIper Mod Manager (Opt-In)
+# Sub-tab bar: Installed Mods | Browse Verified Store (140+) | Credits: viper-mods.com | VIper Mod Manager (Opt-In)
 $btnModsSubInstalled = New-Object System.Windows.Forms.Button
 $btnModsSubInstalled.UseMnemonic = $false
 $btnModsSubInstalled.Text = "Installed Mods"
 $btnModsSubInstalled.Font = $fontBtn
 $btnModsSubInstalled.Location = New-Object System.Drawing.Point(0, 133)
-$btnModsSubInstalled.Size = New-Object System.Drawing.Size(172, 28)
+$btnModsSubInstalled.Size = New-Object System.Drawing.Size(136, 28)
 $btnModsSubInstalled.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModsSubInstalled.FlatAppearance.BorderColor = $colAccent
 $btnModsSubInstalled.BackColor = $colAccent
@@ -7648,8 +7648,8 @@ $btnModsSubStore = New-Object System.Windows.Forms.Button
 $btnModsSubStore.UseMnemonic = $false
 $btnModsSubStore.Text = "Browse Verified Store (140+)"
 $btnModsSubStore.Font = $fontBtn
-$btnModsSubStore.Location = New-Object System.Drawing.Point(178, 133)
-$btnModsSubStore.Size = New-Object System.Drawing.Size(244, 28)
+$btnModsSubStore.Location = New-Object System.Drawing.Point(142, 133)
+$btnModsSubStore.Size = New-Object System.Drawing.Size(212, 28)
 $btnModsSubStore.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModsSubStore.FlatAppearance.BorderColor = $colBorder
 $btnModsSubStore.BackColor = $colBtnSec
@@ -7657,23 +7657,36 @@ $btnModsSubStore.ForeColor = $colText
 $btnModsSubStore.Cursor = [System.Windows.Forms.Cursors]::Hand
 $tabMods.Controls.Add($btnModsSubStore)
 
+$btnViperSite = New-Object System.Windows.Forms.Button
+$btnViperSite.UseMnemonic = $false
+$btnViperSite.Text = "Mod loader by viper-mods.com"
+$btnViperSite.Font = $fontSmall
+$btnViperSite.Location = New-Object System.Drawing.Point(360, 133)
+$btnViperSite.Size = New-Object System.Drawing.Size(218, 28)
+$btnViperSite.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnViperSite.FlatAppearance.BorderColor = $colAccent2
+$btnViperSite.BackColor = $colBtnSec
+$btnViperSite.ForeColor = $colAccent
+$btnViperSite.Cursor = [System.Windows.Forms.Cursors]::Hand
+$tabMods.Controls.Add($btnViperSite)
+
 $lblViseMiniBadge = New-Object System.Windows.Forms.Label
 $lblViseMiniBadge.UseMnemonic = $false
 $lblViseMiniBadge.AutoEllipsis = $true
-$lblViseMiniBadge.Text = "Ed25519-signed community catalog (VIper + VISE)"
+$lblViseMiniBadge.Text = "Ed25519 verified catalog"
 $lblViseMiniBadge.Font = $fontSmall
 $lblViseMiniBadge.ForeColor = $colMuted
-$lblViseMiniBadge.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
-$lblViseMiniBadge.Location = New-Object System.Drawing.Point(432, 137)
-$lblViseMiniBadge.Size = New-Object System.Drawing.Size(296, 20)
+$lblViseMiniBadge.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+$lblViseMiniBadge.Location = New-Object System.Drawing.Point(584, 137)
+$lblViseMiniBadge.Size = New-Object System.Drawing.Size(164, 20)
 $tabMods.Controls.Add($lblViseMiniBadge)
 
 $btnViperManagerDlg = New-Object System.Windows.Forms.Button
 $btnViperManagerDlg.UseMnemonic = $false
 $btnViperManagerDlg.Text = "VIper Mod Manager (Opt-In)..."
 $btnViperManagerDlg.Font = $fontSmall
-$btnViperManagerDlg.Location = New-Object System.Drawing.Point(736, 133)
-$btnViperManagerDlg.Size = New-Object System.Drawing.Size(264, 28)
+$btnViperManagerDlg.Location = New-Object System.Drawing.Point(754, 133)
+$btnViperManagerDlg.Size = New-Object System.Drawing.Size(246, 28)
 $btnViperManagerDlg.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnViperManagerDlg.FlatAppearance.BorderColor = $colBorder
 $btnViperManagerDlg.BackColor = $colBtnSec
@@ -7867,6 +7880,7 @@ if ($script:advToolTip) {
     $script:advToolTip.SetToolTip($btnViperPrivacy, "By default ButterCreme sets VIPER_OFFLINE=1 so VIper NEVER uploads logs during play. Click to view privacy details or opt in.")
     $script:advToolTip.SetToolTip($btnViperInstall, "Downloads official SHA-256 verified VIper Framework DLLs from github.com/viper-community/viper directly into .\viper\ (never modifies game files).")
     $script:advToolTip.SetToolTip($btnViperManagerDlg, "Opt-in contained VIper Mod Manager in .\viper\manager\. Only required for .ui.html mod settings panels or Ctrl+R live in-game hot-reload overlay.")
+    $script:advToolTip.SetToolTip($btnViperSite, "Credits: VIper Framework, Mod Manager & Verified Store are provided by the VIper community (viper-mods.com). Click to visit and support their efforts.")
 }
 
 # ==============================================================================
@@ -16893,15 +16907,15 @@ function Refresh-ModsTabUi {
 
     # Sub-tab bar badges: VISE mini status + Opt-In Mod Manager button
     if ($st.ViseInstalled) {
-        $vTag = if ($st.ViseVersion) { $st.ViseVersion } else { "Installed" }
-        $bootTxt = if ($st.ViseBootActive) { "booting ($($st.EnabledViseModCount) active)" } else { "idle (0 active)" }
-        $lblViseMiniBadge.Text = "VISE $vTag in .\viper\vise\ - $bootTxt"
+        $vTag = if ($st.ViseVersion) { $st.ViseVersion } else { "ready" }
+        $bootTxt = if ($st.ViseBootActive) { "$($st.EnabledViseModCount) active" } else { "idle" }
+        $lblViseMiniBadge.Text = "VISE $vTag ($bootTxt)"
         $lblViseMiniBadge.ForeColor = if ($st.ViseBootActive) { $colAccent2 } else { $colMuted }
     } elseif ($script:viperStoreCache -and $script:viperStoreCache.Ok) {
-        $lblViseMiniBadge.Text = "Verified catalog ready ($($script:viperStoreCache.Index.mods.Count) mods)"
+        $lblViseMiniBadge.Text = "Catalog ready ($($script:viperStoreCache.Index.mods.Count))"
         $lblViseMiniBadge.ForeColor = $colOkFg
     } else {
-        $lblViseMiniBadge.Text = "Ed25519-signed community catalog (VIper + VISE)"
+        $lblViseMiniBadge.Text = "Ed25519 verified catalog"
         $lblViseMiniBadge.ForeColor = $colMuted
     }
 
@@ -17473,6 +17487,14 @@ function Show-ViperManagerDialog {
         Refresh-ModsTabUi
     })
 
+    $btnMgrVisitSite = New-Object System.Windows.Forms.Button
+    $btnMgrVisitSite.UseMnemonic = $false; $btnMgrVisitSite.Text = "Powered by viper-mods.com"; $btnMgrVisitSite.Font = $fontSmall
+    $btnMgrVisitSite.Location = New-Object System.Drawing.Point(18, 438); $btnMgrVisitSite.Size = New-Object System.Drawing.Size(218, 34)
+    $btnMgrVisitSite.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnMgrVisitSite.FlatAppearance.BorderColor = $colAccent2
+    $btnMgrVisitSite.BackColor = $colBtnSec; $btnMgrVisitSite.ForeColor = $colAccent; $btnMgrVisitSite.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnMgrVisitSite.Add_Click({ Open-ViperCreditsSite })
+    $dlgM.Controls.Add($btnMgrVisitSite)
+
     $btnCloseM = New-Object System.Windows.Forms.Button
     $btnCloseM.UseMnemonic = $false; $btnCloseM.Text = "Close"; $btnCloseM.Font = $fontBtn
     $btnCloseM.Location = New-Object System.Drawing.Point(488, 438); $btnCloseM.Size = New-Object System.Drawing.Size(110, 34)
@@ -17865,8 +17887,22 @@ $btnViperBannerAct.Add_Click({
     }
 })
 
+function Open-ViperCreditsSite {
+    $siteUrl = "https://viper-mods.com"
+    if (Get-Command Get-ViperKeyConfig -ErrorAction SilentlyContinue) {
+        try {
+            $kCfg = Get-ViperKeyConfig $binDir
+            if ($kCfg -and $kCfg.mirrorBaseUrl -and ([string]$kCfg.mirrorBaseUrl).StartsWith("https://", [System.StringComparison]::OrdinalIgnoreCase)) {
+                $siteUrl = ([string]$kCfg.mirrorBaseUrl).TrimEnd("/")
+            }
+        } catch {}
+    }
+    try { Start-Process $siteUrl } catch {}
+}
+
 $btnModsSubInstalled.Add_Click({ Select-ModsSubTab "installed" })
 $btnModsSubStore.Add_Click({ Select-ModsSubTab "store" })
+$btnViperSite.Add_Click({ Open-ViperCreditsSite })
 $btnViperManagerDlg.Add_Click({ Show-ViperManagerDialog -OwnerForm $form })
 $btnStoreRefresh.Add_Click({ Invoke-LoadViperStoreUi -ForceRefresh })
 $txtStoreSearch.Add_TextChanged({
