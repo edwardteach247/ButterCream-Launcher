@@ -316,7 +316,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.21.2"
+        launcherVersion     = "2.22.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -688,6 +688,9 @@ function Load-Prefs {
         precompileHandledBuild       = ""
         skipNewBuildPrecompilePrompt = $false
         ignoredDiagMismatchPair      = ""
+        autoLiteDiagAfterCrash       = $false
+        pendingLiteDiagProfile       = ""
+        lastLiteDiagProfile          = "stutter"
     }
     if (Test-Path -LiteralPath $prefsFile -PathType Leaf) {
         try {
@@ -722,6 +725,9 @@ function Load-Prefs {
             if ($null -ne $parsed.precompileHandledBuild) { $defaults.precompileHandledBuild = [string]$parsed.precompileHandledBuild }
             if ($null -ne $parsed.skipNewBuildPrecompilePrompt) { $defaults.skipNewBuildPrecompilePrompt = [bool]$parsed.skipNewBuildPrecompilePrompt }
             if ($null -ne $parsed.ignoredDiagMismatchPair) { $defaults.ignoredDiagMismatchPair = [string]$parsed.ignoredDiagMismatchPair }
+            if ($null -ne $parsed.autoLiteDiagAfterCrash) { $defaults.autoLiteDiagAfterCrash = [bool]$parsed.autoLiteDiagAfterCrash }
+            if ($parsed.pendingLiteDiagProfile -in @("", "stutter", "gpucrash", "hang")) { $defaults.pendingLiteDiagProfile = [string]$parsed.pendingLiteDiagProfile }
+            if ($parsed.lastLiteDiagProfile -in @("stutter", "gpucrash", "hang")) { $defaults.lastLiteDiagProfile = [string]$parsed.lastLiteDiagProfile }
         } catch {}
     }
     return $defaults
@@ -739,6 +745,9 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curPcHandled = if ($p.PSObject.Properties['precompileHandledBuild']) { [string]$p.precompileHandledBuild } else { "" }
         $curSkipPcPrompt = if ($p.PSObject.Properties['skipNewBuildPrecompilePrompt']) { [bool]$p.skipNewBuildPrecompilePrompt } else { $false }
         $curIgnDiagPair = if ($p.PSObject.Properties['ignoredDiagMismatchPair']) { [string]$p.ignoredDiagMismatchPair } else { "" }
+        $curAutoLite = if ($p.PSObject.Properties['autoLiteDiagAfterCrash']) { [bool]$p.autoLiteDiagAfterCrash } else { $false }
+        $curPendLite = if ($p.PSObject.Properties['pendingLiteDiagProfile']) { [string]$p.pendingLiteDiagProfile } else { "" }
+        $curLastLite = if ($p.PSObject.Properties['lastLiteDiagProfile'] -and $p.lastLiteDiagProfile -in @("stutter", "gpucrash", "hang")) { [string]$p.lastLiteDiagProfile } else { "stutter" }
         $curCacheDir = if ($p.PSObject.Properties['cacheDir']) { [string]$p.cacheDir } else { "" }
         $curViceCity = if ($p.PSObject.Properties['viceCityPack']) { [bool]$p.viceCityPack } else { $false }
         $curWideHud = if ($p.PSObject.Properties['ultrawideEdgeHud']) { [bool]$p.ultrawideEdgeHud } else { $false }
@@ -773,6 +782,9 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             precompileHandledBuild       = $curPcHandled
             skipNewBuildPrecompilePrompt = $curSkipPcPrompt
             ignoredDiagMismatchPair      = $curIgnDiagPair
+            autoLiteDiagAfterCrash       = $curAutoLite
+            pendingLiteDiagProfile       = $curPendLite
+            lastLiteDiagProfile          = $curLastLite
         }
         $json = $obj | ConvertTo-Json -Depth 3
         [void](Write-TextFileAtomicWithRetry -FilePath $prefsFile -Content $json -MaxWaitMs 2000)
@@ -5218,6 +5230,24 @@ function Invoke-NvidiaHeapFix([int]$TargetMb, [switch]$IsolateDxCache) {
     }
 }
 
+function Get-SuggestedLiteDiagProfile($CrashReport = $null) {
+    if (-not $CrashReport) { return "stutter" }
+    $parts = New-Object System.Collections.Generic.List[string]
+    foreach ($fn in @("title", "exitHex", "exceptionHex", "faultingModule", "primaryLine", "excerpt")) {
+        if ($CrashReport.PSObject.Properties[$fn] -and $CrashReport.$fn) {
+            $parts.Add([string]$CrashReport.$fn)
+        }
+    }
+    $blob = ($parts -join " ")
+    if ($blob -match '(?i)(0x887A|DEVICE_REMOVED|DEVICE_HUNG|DEVICE_RESET|DRED|DXGI|nvwgf2um|nvlddmkm|amdxc64|aticfx|igc\d|igvk|GPU Device|driver fault|driver crash)') {
+        return "gpucrash"
+    }
+    if ($blob -match '(?i)(watchdog|soft freeze|deadlock|stall_s|no frame has begun|timed out|hung|freeze)') {
+        return "hang"
+    }
+    return "stutter"
+}
+
 function Start-SelectedGame(
     [string]$SelectedPreset,
     [string]$SelectedPipelineMode,
@@ -5225,18 +5255,29 @@ function Start-SelectedGame(
     [bool]$PerfOverlay,
     [bool]$SetHighPerfGpu,
     [string]$SelectedChannel = "release",
+    [string]$DiagProfile = "none",
+    [switch]$DiagHeavyD3d12Debug,
+    [switch]$DiagCardTimesAll,
     [switch]$PassThru,
     [switch]$DisableMods
 ) {
     Save-GameDir $SelectedGameDir
-    Save-Prefs $SelectedPreset $SelectedPipelineMode $PerfOverlay $SetHighPerfGpu
     $p = if ($script:prefs) { $script:prefs } else { Load-Prefs }
+    $effDiagProfile = $DiagProfile
+    if ($SelectedChannel -eq "release" -and ($effDiagProfile -eq "none" -or [string]::IsNullOrWhiteSpace($effDiagProfile))) {
+        $pend = if ($p.PSObject.Properties['pendingLiteDiagProfile']) { [string]$p.pendingLiteDiagProfile } else { "" }
+        if ($pend -in @("stutter", "gpucrash", "hang")) {
+            $effDiagProfile = $pend
+            if ($script:prefs) { $script:prefs.pendingLiteDiagProfile = "" }
+        }
+    }
+    Save-Prefs $SelectedPreset $SelectedPipelineMode $PerfOverlay $SetHighPerfGpu
     $themeChoice = if ($p.PSObject.Properties['overlayTheme'] -and $p.overlayTheme) { [string]$p.overlayTheme } else { "buttercreme" }
     $wantViceCity = ($p.PSObject.Properties['viceCityPack'] -and [bool]$p.viceCityPack)
     $wantWideHud = ($p.PSObject.Properties['ultrawideEdgeHud'] -and [bool]$p.ultrawideEdgeHud)
     if ($NoLaunch) {
         $effHighPerfGpu = $SetHighPerfGpu -and -not (Test-EngineSwitchDisablesDedicatedGpu)
-        Write-Host "NO-LAUNCH DRY RUN: Channel=$SelectedChannel | Preset=$SelectedPreset | PipelineMode=$SelectedPipelineMode | GameDir=$SelectedGameDir | PerfOverlay=$PerfOverlay | HighPerfGpu=$effHighPerfGpu | Theme=$themeChoice | Res=$($p.resolution) | KeptMips=$($p.keptMipsMb) | Draw=$($p.drawScale) | Crowd=$($p.crowdDensity) | Traffic=$($p.trafficDensity) | FOV=$($p.fov) | Ultimate=$($p.ultimateEdition) | ViceCity=$wantViceCity | WideHud=$wantWideHud | DisableMods=$DisableMods"
+        Write-Host "NO-LAUNCH DRY RUN: Channel=$SelectedChannel | DiagProfile=$effDiagProfile | Preset=$SelectedPreset | PipelineMode=$SelectedPipelineMode | GameDir=$SelectedGameDir | PerfOverlay=$PerfOverlay | HighPerfGpu=$effHighPerfGpu | Theme=$themeChoice | Res=$($p.resolution) | KeptMips=$($p.keptMipsMb) | Draw=$($p.drawScale) | Crowd=$($p.crowdDensity) | Traffic=$($p.trafficDensity) | FOV=$($p.fov) | Ultimate=$($p.ultimateEdition) | ViceCity=$wantViceCity | WideHud=$wantWideHud | DisableMods=$DisableMods"
         return $null
     }
     $argList = @(
@@ -5249,6 +5290,11 @@ function Start-SelectedGame(
         "-GameDir", "`"$SelectedGameDir`"",
         "-PerfOverlay", $(if ($PerfOverlay) { "1" } else { "0" })
     )
+    if ($SelectedChannel -eq "release" -and $effDiagProfile -in @("stutter", "gpucrash", "hang")) {
+        $argList += @("-DiagProfile", $effDiagProfile)
+        if ($DiagHeavyD3d12Debug) { $argList += "-DiagHeavyD3d12Debug" }
+        if ($DiagCardTimesAll) { $argList += "-DiagCardTimesAll" }
+    }
     if ($SetHighPerfGpu) { $argList += "-SetHighPerfGpu" }
     if ($DisableMods) { $argList += "-DisableMods" }
     if ($script:gpuInfo -and $script:gpuInfo.VramGb -gt 0 -and $script:gpuInfo.VramGb -lt 9.0) { $argList += "-LowVramGpu" }
@@ -11046,10 +11092,10 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
 
 function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $ddlg = New-Object System.Windows.Forms.Form
-    $ddlg.Text = "ButterCreme Diagnostics & Trace Tools"
+    $ddlg.Text = "ButterCreme Diagnostics & Lite Trace Tools"
     $ddlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $ddlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $ddlg.ClientSize = New-Object System.Drawing.Size(660, 476)
+    $ddlg.ClientSize = New-Object System.Drawing.Size(688, 584)
     $ddlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $ddlg.MaximizeBox = $false
     $ddlg.MinimizeBox = $false
@@ -11060,67 +11106,212 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
 
     $dTitle = New-Object System.Windows.Forms.Label
     $dTitle.UseMnemonic = $false
-    $dTitle.Text = "Diagnostics & Performance Trace Tools (For Debugging)"
+    $dTitle.Text = "Diagnostics & Lite Trace Tools"
     $dTitle.Font = $fontCardTit
     $dTitle.ForeColor = $colText
     $dTitle.Location = New-Object System.Drawing.Point(20, 12)
     $dTitle.AutoSize = $true
     $ddlg.Controls.Add($dTitle)
 
-    # Warning Banner
-    $pWarn = New-Object System.Windows.Forms.Panel
-    $pWarn.Location = New-Object System.Drawing.Point(20, 42)
-    $pWarn.Size = New-Object System.Drawing.Size(620, 56)
-    $pWarn.BackColor = $colWarnCard
-    $pWarn.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-    $ddlg.Controls.Add($pWarn)
+    # Section 1: Lite Diagnostics on Normal larp.exe (Zero Download!)
+    $pLite = New-Object System.Windows.Forms.Panel
+    $pLite.Location = New-Object System.Drawing.Point(20, 42)
+    $pLite.Size = New-Object System.Drawing.Size(648, 192)
+    $pLite.BackColor = $colCard
+    $pLite.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $ddlg.Controls.Add($pLite)
 
-    $lblWarn = New-Object System.Windows.Forms.Label
-    $lblWarn.UseMnemonic = $false
-    $lblWarn.Text = "NOTE: Diagnostic builds include extra GPU pass timing & hitch instrumentation (~35-45% extra CPU overhead vs Normal). Use ONLY when helping debug or profile - use Normal mode for regular play & FPS benchmarks."
-    $lblWarn.Font = $fontSmall
-    $lblWarn.ForeColor = $colWarnFg
-    $lblWarn.Location = New-Object System.Drawing.Point(12, 8)
-    $lblWarn.Size = New-Object System.Drawing.Size(596, 42)
-    $pWarn.Controls.Add($lblWarn)
+    $lblL1 = New-Object System.Windows.Forms.Label
+    $lblL1.UseMnemonic = $false
+    $lblL1.Text = "1. LITE DIAGNOSTICS (USES FAST NORMAL BUILD - NO DOWNLOAD NEEDED)"
+    $lblL1.Font = $fontCardTag
+    $lblL1.ForeColor = $colAccent
+    $lblL1.Location = New-Object System.Drawing.Point(12, 8)
+    $lblL1.AutoSize = $true
+    $pLite.Controls.Add($lblL1)
 
-    # Status Card
-    $pStat = New-Object System.Windows.Forms.Panel
-    $pStat.Location = New-Object System.Drawing.Point(20, 106)
-    $pStat.Size = New-Object System.Drawing.Size(620, 84)
-    $pStat.BackColor = $colCard
-    $pStat.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-    $ddlg.Controls.Add($pStat)
+    $lblL1Desc = New-Object System.Windows.Forms.Label
+    $lblL1Desc.UseMnemonic = $false
+    $lblL1Desc.Text = "Enables lightweight built-in flags on bin\larp.exe (no 35-45% Diag build tax, no version mismatch). CSV and phase logs are auto-included when you click Report Bug."
+    $lblL1Desc.Font = $fontSmall
+    $lblL1Desc.ForeColor = $colMuted
+    $lblL1Desc.Location = New-Object System.Drawing.Point(12, 26)
+    $lblL1Desc.Size = New-Object System.Drawing.Size(624, 30)
+    $pLite.Controls.Add($lblL1Desc)
 
-    $lblDiagStat = New-Object System.Windows.Forms.Label
-    $lblDiagStat.UseMnemonic = $false
-    $lblDiagStat.Location = New-Object System.Drawing.Point(12, 8)
-    $lblDiagStat.Size = New-Object System.Drawing.Size(596, 68)
-    $lblDiagStat.Font = $fontSmall
-    $pStat.Controls.Add($lblDiagStat)
+    $rbLiteStutter = New-Object System.Windows.Forms.RadioButton
+    $rbLiteStutter.UseMnemonic = $false
+    $rbLiteStutter.Text = "Stutter / Low FPS"
+    $rbLiteStutter.Font = $fontSmall
+    $rbLiteStutter.ForeColor = $colText
+    $rbLiteStutter.Location = New-Object System.Drawing.Point(12, 62)
+    $rbLiteStutter.Size = New-Object System.Drawing.Size(172, 24)
+    $pLite.Controls.Add($rbLiteStutter)
 
-    # Section 1: Install / Launch Diagnostic Build
+    $rbLiteGpu = New-Object System.Windows.Forms.RadioButton
+    $rbLiteGpu.UseMnemonic = $false
+    $rbLiteGpu.Text = "GPU Crash / Device Removed"
+    $rbLiteGpu.Font = $fontSmall
+    $rbLiteGpu.ForeColor = $colText
+    $rbLiteGpu.Location = New-Object System.Drawing.Point(194, 62)
+    $rbLiteGpu.Size = New-Object System.Drawing.Size(232, 24)
+    $pLite.Controls.Add($rbLiteGpu)
+
+    $rbLiteHang = New-Object System.Windows.Forms.RadioButton
+    $rbLiteHang.UseMnemonic = $false
+    $rbLiteHang.Text = "Soft Freeze / Hang"
+    $rbLiteHang.Font = $fontSmall
+    $rbLiteHang.ForeColor = $colText
+    $rbLiteHang.Location = New-Object System.Drawing.Point(438, 62)
+    $rbLiteHang.Size = New-Object System.Drawing.Size(196, 24)
+    $pLite.Controls.Add($rbLiteHang)
+
+    $lblLiteFlags = New-Object System.Windows.Forms.Label
+    $lblLiteFlags.UseMnemonic = $false
+    $lblLiteFlags.AutoEllipsis = $true
+    $lblLiteFlags.Font = $fontSmall
+    $lblLiteFlags.ForeColor = $colOkFg
+    $lblLiteFlags.Location = New-Object System.Drawing.Point(12, 92)
+    $lblLiteFlags.Size = New-Object System.Drawing.Size(624, 20)
+    $pLite.Controls.Add($lblLiteFlags)
+
+    $chkLiteCardAll = New-Object System.Windows.Forms.CheckBox
+    $chkLiteCardAll.UseMnemonic = $false
+    $chkLiteCardAll.Text = "Full pass list (CARD_TIMES=all)"
+    $chkLiteCardAll.Font = $fontSmall
+    $chkLiteCardAll.ForeColor = $colText
+    $chkLiteCardAll.Location = New-Object System.Drawing.Point(12, 117)
+    $chkLiteCardAll.Size = New-Object System.Drawing.Size(212, 22)
+    $pLite.Controls.Add($chkLiteCardAll)
+
+    $chkLiteHeavyD3d = New-Object System.Windows.Forms.CheckBox
+    $chkLiteHeavyD3d.UseMnemonic = $false
+    $chkLiteHeavyD3d.Text = "Heavy D3D12 Debug (slow)"
+    $chkLiteHeavyD3d.Font = $fontSmall
+    $chkLiteHeavyD3d.ForeColor = $colWarnFg
+    $chkLiteHeavyD3d.Location = New-Object System.Drawing.Point(230, 117)
+    $chkLiteHeavyD3d.Size = New-Object System.Drawing.Size(202, 22)
+    $pLite.Controls.Add($chkLiteHeavyD3d)
+
+    $chkLiteAutoOnce = New-Object System.Windows.Forms.CheckBox
+    $chkLiteAutoOnce.UseMnemonic = $false
+    $chkLiteAutoOnce.Text = "Auto-run once after crash"
+    $chkLiteAutoOnce.Font = $fontSmall
+    $chkLiteAutoOnce.ForeColor = $colText
+    $chkLiteAutoOnce.Checked = [bool]($script:prefs -and $script:prefs.PSObject.Properties['autoLiteDiagAfterCrash'] -and $script:prefs.autoLiteDiagAfterCrash)
+    $chkLiteAutoOnce.Location = New-Object System.Drawing.Point(438, 117)
+    $chkLiteAutoOnce.Size = New-Object System.Drawing.Size(198, 22)
+    $pLite.Controls.Add($chkLiteAutoOnce)
+
+    $btnRunLite = New-Object System.Windows.Forms.Button
+    $btnRunLite.UseMnemonic = $false
+    $btnRunLite.Text = "Launch with Lite Diagnostics"
+    $btnRunLite.Font = $fontBtn
+    $btnRunLite.Location = New-Object System.Drawing.Point(12, 146)
+    $btnRunLite.Size = New-Object System.Drawing.Size(256, 34)
+    $btnRunLite.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRunLite.FlatAppearance.BorderSize = 0
+    $btnRunLite.BackColor = $colLaunch
+    $btnRunLite.ForeColor = $colAccentFg
+    $btnRunLite.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pLite.Controls.Add($btnRunLite)
+
+    $lblLiteNote = New-Object System.Windows.Forms.Label
+    $lblLiteNote.UseMnemonic = $false
+    $lblLiteNote.AutoEllipsis = $true
+    $lblLiteNote.Font = $fontSmall
+    $lblLiteNote.ForeColor = $colMuted
+    $lblLiteNote.Location = New-Object System.Drawing.Point(278, 154)
+    $lblLiteNote.Size = New-Object System.Drawing.Size(358, 20)
+    $pLite.Controls.Add($lblLiteNote)
+
+    $savedLiteProf = if ($script:prefs -and $script:prefs.PSObject.Properties['lastLiteDiagProfile'] -and $script:prefs.lastLiteDiagProfile -in @("stutter", "gpucrash", "hang")) { [string]$script:prefs.lastLiteDiagProfile } else { "stutter" }
+    $rbLiteStutter.Checked = ($savedLiteProf -eq "stutter")
+    $rbLiteGpu.Checked = ($savedLiteProf -eq "gpucrash")
+    $rbLiteHang.Checked = ($savedLiteProf -eq "hang")
+
+    $getSelLiteProfile = {
+        if ($rbLiteGpu.Checked) { return "gpucrash" }
+        if ($rbLiteHang.Checked) { return "hang" }
+        return "stutter"
+    }
+    $syncLiteUi = {
+        $lp = & $getSelLiteProfile
+        if ($script:prefs) { $script:prefs.lastLiteDiagProfile = $lp }
+        $chkLiteCardAll.Enabled = ($lp -eq "stutter")
+        $chkLiteHeavyD3d.Enabled = ($lp -eq "gpucrash")
+        if ($lp -eq "stutter") {
+            $ctVal = if ($chkLiteCardAll.Checked) { "all" } else { "1" }
+            $lblLiteFlags.Text = "Flags: HITCH_MS=40 | CARD_TIMES=$ctVal | frametimes.csv | Overlay=ON | LITE_DIAG=1"
+            $lblLiteFlags.ForeColor = $colOkFg
+        } elseif ($lp -eq "gpucrash") {
+            $dbgPart = if ($chkLiteHeavyD3d.Checked) { " | D3D12_DEBUG=1 (SLOW)" } else { "" }
+            $lblLiteFlags.Text = "Flags: D3D12_DRED=1 (breadcrumbs) | SYNC_LOG=1 | CRASH_DUMP=small | LITE_DIAG=1$dbgPart"
+            $lblLiteFlags.ForeColor = if ($chkLiteHeavyD3d.Checked) { $colWarnFg } else { $colOkFg }
+        } else {
+            $lblLiteFlags.Text = "Flags: HITCH_MS=40 | PHASE_LOG | SYNC_LOG=1 | D3D12_DRED=auto | LITE_DIAG=1"
+            $lblLiteFlags.ForeColor = $colOkFg
+        }
+        $pendNow = if ($script:prefs -and $script:prefs.PSObject.Properties['pendingLiteDiagProfile']) { [string]$script:prefs.pendingLiteDiagProfile } else { "" }
+        if ($pendNow) {
+            $lblLiteNote.Text = "Armed once for next Normal launch: $pendNow"
+            $lblLiteNote.ForeColor = $colWarnFg
+        } else {
+            $lblLiteNote.Text = "Zero extra download; works on any Normal release."
+            $lblLiteNote.ForeColor = $colMuted
+        }
+    }
+    $rbLiteStutter.Add_CheckedChanged({ & $syncLiteUi })
+    $rbLiteGpu.Add_CheckedChanged({ & $syncLiteUi })
+    $rbLiteHang.Add_CheckedChanged({ & $syncLiteUi })
+    $chkLiteCardAll.Add_CheckedChanged({ & $syncLiteUi })
+    $chkLiteHeavyD3d.Add_CheckedChanged({ & $syncLiteUi })
+    $chkLiteAutoOnce.Add_Click({
+        if ($script:prefs) {
+            $script:prefs.autoLiteDiagAfterCrash = [bool]$chkLiteAutoOnce.Checked
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        }
+    })
+    & $syncLiteUi
+
+    # Section 2: Escalation Full Diagnostic Build (side-by-side bin\larp-diag.exe)
     $pAct1 = New-Object System.Windows.Forms.Panel
-    $pAct1.Location = New-Object System.Drawing.Point(20, 198)
-    $pAct1.Size = New-Object System.Drawing.Size(620, 82)
+    $pAct1.Location = New-Object System.Drawing.Point(20, 244)
+    $pAct1.Size = New-Object System.Drawing.Size(648, 142)
     $pAct1.BackColor = $colCard
     $pAct1.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $ddlg.Controls.Add($pAct1)
 
     $lblA1 = New-Object System.Windows.Forms.Label
     $lblA1.UseMnemonic = $false
-    $lblA1.Text = "1. DIAGNOSTIC BUILD (SIDE-BY-SIDE bin\larp-diag.exe - SHARES ALL SDK DLLs & SHADER CACHE)"
+    $lblA1.Text = "2. FULL DIAGNOSTIC BUILD (bin\larp-diag.exe - ADVANCED / ESCALATION ONLY)"
     $lblA1.Font = $fontCardTag
-    $lblA1.ForeColor = $colAccent
+    $lblA1.ForeColor = $colAccent2
     $lblA1.Location = New-Object System.Drawing.Point(12, 8)
     $lblA1.AutoSize = $true
     $pAct1.Controls.Add($lblA1)
 
+    $lblWarn = New-Object System.Windows.Forms.Label
+    $lblWarn.UseMnemonic = $false
+    $lblWarn.Text = "Includes ~1,800 extra debug counters & TRACE logs (~35-45% CPU overhead vs Normal). Install only when specifically requested for deep debugging."
+    $lblWarn.Font = $fontSmall
+    $lblWarn.ForeColor = $colWarnFg
+    $lblWarn.Location = New-Object System.Drawing.Point(12, 26)
+    $lblWarn.Size = New-Object System.Drawing.Size(624, 34)
+    $pAct1.Controls.Add($lblWarn)
+
+    $lblDiagStat = New-Object System.Windows.Forms.Label
+    $lblDiagStat.UseMnemonic = $false
+    $lblDiagStat.Location = New-Object System.Drawing.Point(12, 62)
+    $lblDiagStat.Size = New-Object System.Drawing.Size(624, 34)
+    $lblDiagStat.Font = $fontSmall
+    $pAct1.Controls.Add($lblDiagStat)
+
     $btnDlDiag = New-Object System.Windows.Forms.Button
     $btnDlDiag.Text = "Download / Switch Diag..."
     $btnDlDiag.Font = $fontBtn
-    $btnDlDiag.Location = New-Object System.Drawing.Point(12, 34)
-    $btnDlDiag.Size = New-Object System.Drawing.Size(202, 34)
+    $btnDlDiag.Location = New-Object System.Drawing.Point(12, 99)
+    $btnDlDiag.Size = New-Object System.Drawing.Size(208, 32)
     $btnDlDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnDlDiag.FlatAppearance.BorderColor = $colAccent
     $btnDlDiag.BackColor = $colBtnBlue
@@ -11129,10 +11320,10 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $pAct1.Controls.Add($btnDlDiag)
 
     $btnRunDiag = New-Object System.Windows.Forms.Button
-    $btnRunDiag.Text = "Launch Diagnostic Build"
+    $btnRunDiag.Text = "Launch Full Diag Build"
     $btnRunDiag.Font = $fontBtn
-    $btnRunDiag.Location = New-Object System.Drawing.Point(224, 34)
-    $btnRunDiag.Size = New-Object System.Drawing.Size(208, 34)
+    $btnRunDiag.Location = New-Object System.Drawing.Point(230, 99)
+    $btnRunDiag.Size = New-Object System.Drawing.Size(212, 32)
     $btnRunDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnRunDiag.FlatAppearance.BorderColor = $colWarnFg
     $btnRunDiag.BackColor = $colWarnBg
@@ -11143,8 +11334,8 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $btnRmDiag = New-Object System.Windows.Forms.Button
     $btnRmDiag.Text = "Remove Diag Package"
     $btnRmDiag.Font = $fontSmall
-    $btnRmDiag.Location = New-Object System.Drawing.Point(442, 34)
-    $btnRmDiag.Size = New-Object System.Drawing.Size(164, 34)
+    $btnRmDiag.Location = New-Object System.Drawing.Point(452, 99)
+    $btnRmDiag.Size = New-Object System.Drawing.Size(184, 32)
     $btnRmDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnRmDiag.FlatAppearance.BorderColor = $colBorder
     $btnRmDiag.BackColor = $colBtnSec
@@ -11152,17 +11343,17 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $btnRmDiag.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pAct1.Controls.Add($btnRmDiag)
 
-    # Section 2: 1-Click Performance & Stutter Trace Collector
+    # Section 3: 1-Click Performance & Stutter Trace Collector
     $pAct2 = New-Object System.Windows.Forms.Panel
-    $pAct2.Location = New-Object System.Drawing.Point(20, 288)
-    $pAct2.Size = New-Object System.Drawing.Size(620, 126)
+    $pAct2.Location = New-Object System.Drawing.Point(20, 396)
+    $pAct2.Size = New-Object System.Drawing.Size(648, 128)
     $pAct2.BackColor = $colCard
     $pAct2.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $ddlg.Controls.Add($pAct2)
 
     $lblA2 = New-Object System.Windows.Forms.Label
     $lblA2.UseMnemonic = $false
-    $lblA2.Text = "2. COLLECT SANITIZED PERFORMANCE & STUTTER TRACE (.ZIP)"
+    $lblA2.Text = "3. COLLECT SANITIZED PERFORMANCE & STUTTER TRACE (.ZIP)"
     $lblA2.Font = $fontCardTag
     $lblA2.ForeColor = $colAccent
     $lblA2.Location = New-Object System.Drawing.Point(12, 8)
@@ -11171,11 +11362,11 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
 
     $lblA2Desc = New-Object System.Windows.Forms.Label
     $lblA2Desc.UseMnemonic = $false
-    $lblA2Desc.Text = "Records system_info.txt (exact release tag & PDB ID), CardTimes GPU pass breakdown, hitch culprits, and frametime CSV into one username-redacted .zip ready to send back."
+    $lblA2Desc.Text = "Requires Full Diag package. Records system_info.txt, CardTimes GPU passes, hitch culprits, and frametime CSV into a username-redacted .zip."
     $lblA2Desc.Font = $fontSmall
     $lblA2Desc.ForeColor = $colMuted
-    $lblA2Desc.Location = New-Object System.Drawing.Point(12, 27)
-    $lblA2Desc.Size = New-Object System.Drawing.Size(596, 30)
+    $lblA2Desc.Location = New-Object System.Drawing.Point(12, 26)
+    $lblA2Desc.Size = New-Object System.Drawing.Size(624, 32)
     $pAct2.Controls.Add($lblA2Desc)
 
     $chkAdminEtw = New-Object System.Windows.Forms.CheckBox
@@ -11183,15 +11374,15 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $chkAdminEtw.Text = "Run as Administrator (also capture 20s Windows ETW CPU+GPU trace.etl)"
     $chkAdminEtw.Font = $fontSmall
     $chkAdminEtw.ForeColor = $colText
-    $chkAdminEtw.Location = New-Object System.Drawing.Point(12, 60)
+    $chkAdminEtw.Location = New-Object System.Drawing.Point(12, 61)
     $chkAdminEtw.AutoSize = $true
     $pAct2.Controls.Add($chkAdminEtw)
 
     $btnTrace = New-Object System.Windows.Forms.Button
     $btnTrace.Text = "Collect Perf Trace (.zip)"
     $btnTrace.Font = $fontBtn
-    $btnTrace.Location = New-Object System.Drawing.Point(12, 84)
-    $btnTrace.Size = New-Object System.Drawing.Size(210, 32)
+    $btnTrace.Location = New-Object System.Drawing.Point(12, 86)
+    $btnTrace.Size = New-Object System.Drawing.Size(214, 32)
     $btnTrace.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnTrace.FlatAppearance.BorderSize = 0
     $btnTrace.BackColor = $colLaunch
@@ -11202,8 +11393,8 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $btnOpenTraces = New-Object System.Windows.Forms.Button
     $btnOpenTraces.Text = "Open Traces Folder"
     $btnOpenTraces.Font = $fontSmall
-    $btnOpenTraces.Location = New-Object System.Drawing.Point(232, 84)
-    $btnOpenTraces.Size = New-Object System.Drawing.Size(156, 32)
+    $btnOpenTraces.Location = New-Object System.Drawing.Point(236, 86)
+    $btnOpenTraces.Size = New-Object System.Drawing.Size(164, 32)
     $btnOpenTraces.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnOpenTraces.FlatAppearance.BorderColor = $colBorder
     $btnOpenTraces.BackColor = $colBtnSec
@@ -11214,8 +11405,8 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $btnOpenGuide = New-Object System.Windows.Forms.Button
     $btnOpenGuide.Text = "Tester Guide"
     $btnOpenGuide.Font = $fontSmall
-    $btnOpenGuide.Location = New-Object System.Drawing.Point(398, 84)
-    $btnOpenGuide.Size = New-Object System.Drawing.Size(116, 32)
+    $btnOpenGuide.Location = New-Object System.Drawing.Point(410, 86)
+    $btnOpenGuide.Size = New-Object System.Drawing.Size(120, 32)
     $btnOpenGuide.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnOpenGuide.FlatAppearance.BorderColor = $colBorder
     $btnOpenGuide.BackColor = $colBtnSec
@@ -11226,7 +11417,7 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $btnDClose = New-Object System.Windows.Forms.Button
     $btnDClose.Text = "Close"
     $btnDClose.Font = $fontBtn
-    $btnDClose.Location = New-Object System.Drawing.Point(540, 428)
+    $btnDClose.Location = New-Object System.Drawing.Point(568, 536)
     $btnDClose.Size = New-Object System.Drawing.Size(100, 34)
     $btnDClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnDClose.FlatAppearance.BorderColor = $colBorder
@@ -11237,26 +11428,19 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
 
     $refreshDiagUi = {
         $bs = Update-BuildStatus
-        $symInfo = if ($bs.DiagMeta -and $bs.DiagMeta.symbolsFile) {
-            "$($bs.DiagMeta.symbolsFile) on Release $($bs.DiagMeta.tag)" + $(if ($bs.DiagMeta.pdbGuid) { " (PDB $($bs.DiagMeta.pdbGuid))" } else { "" })
-        } elseif ($bs.HasDiag) {
-            "Archived separately on matching GitHub Release (not needed on tester PC)"
-        } else {
-            "Not installed"
-        }
         $mmD = Get-BuildChannelMismatch $bs
         $mmSuffix = if ($mmD.IsMismatch) {
-            if ($mmD.Kind -eq "diag_older") { "   [OLDER THAN NORMAL - update recommended]" }
-            elseif ($mmD.Kind -eq "diag_newer") { "   [NEWER THAN NORMAL]" }
-            else { "   [DIFFERS FROM NORMAL]" }
+            if ($mmD.Kind -eq "diag_older") { "  [OLDER THAN NORMAL]" }
+            elseif ($mmD.Kind -eq "diag_newer") { "  [NEWER THAN NORMAL]" }
+            else { "  [DIFFERS FROM NORMAL]" }
         } elseif ($bs.HasDiag -and $bs.HasNormal) {
-            "   [matches Normal]"
+            "  [matches Normal]"
         } else { "" }
-        $lblDiagStat.Text = "Diagnostic Build : $($bs.DiagLabel)$mmSuffix`r`nNormal Build     : $($bs.NormalLabel)`r`nDev Symbols PDB  : $symInfo"
-        $pStat.BackColor = if ($mmD.IsMismatch) { $colWarnCard } else { $colCard }
+        $lblDiagStat.Text = "Full Diag Build : $($bs.DiagLabel)$mmSuffix`r`nNormal Build    : $($bs.NormalLabel)"
+        $pAct1.BackColor = if ($mmD.IsMismatch) { $colWarnCard } else { $colCard }
         $lblDiagStat.ForeColor = if ($mmD.IsMismatch -and $mmD.Kind -eq "diag_older") { $colErrFg } elseif ($mmD.IsMismatch) { $colWarnFg } elseif ($bs.HasDiag) { $colText } else { $colMuted }
         $dShortRun = if ($bs.DiagMeta -and $bs.DiagMeta.tag) { Format-ShortBuildTag ([string]$bs.DiagMeta.tag) 10 } else { "local" }
-        $btnRunDiag.Text = if ($mmD.IsMismatch) { "Launch Diag ($dShortRun) [!]" } else { "Launch Diagnostic Build" }
+        $btnRunDiag.Text = if ($mmD.IsMismatch) { "Launch Diag ($dShortRun) [!]" } else { "Launch Full Diag Build" }
         $btnRunDiag.FlatAppearance.BorderColor = if ($mmD.IsMismatch -and $mmD.Kind -eq "diag_older") { $colErrFg } else { $colWarnFg }
         $btnRunDiag.ForeColor = if ($mmD.IsMismatch -and $mmD.Kind -eq "diag_older") { $colErrFg } else { $colWarnFg }
         $btnRunDiag.BackColor = if ($mmD.IsMismatch -and $mmD.Kind -eq "diag_older") { [System.Drawing.Color]::FromArgb(62, 24, 32) } else { $colWarnBg }
@@ -11264,7 +11448,29 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
         $btnRmDiag.Enabled = ($bs.HasDiag -or $bs.HasProfiler)
         $btnTrace.Enabled = ($bs.HasDiag -and $bs.HasProfiler)
         $btnOpenGuide.Enabled = (Test-Path -LiteralPath (Join-Path $rootDir "PROFILING-FOR-TESTERS.md") -PathType Leaf)
+        $btnRunLite.Enabled = $bs.HasNormal
     }
+
+    $btnRunLite.Add_Click({
+        $gStatus = Update-GameFolderStatus
+        if (-not $gStatus.Valid) {
+            [System.Windows.Forms.MessageBox]::Show($ddlg, "Please select your v1.0.2.1 game files folder in Step 2 first.", "Game Folder Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        $dState = Update-DllStatus
+        if (-not $dState.AllRequiredOk) {
+            [System.Windows.Forms.MessageBox]::Show($ddlg, "Required runtime DLLs are missing. Use 'Download DLLs...' in Step 3 first.", "DLLs Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        $lp = & $getSelLiteProfile
+        if ($script:prefs) {
+            $script:prefs.lastLiteDiagProfile = $lp
+            $script:prefs.pendingLiteDiagProfile = ""
+        }
+        $ovFlag = if ($lp -eq "stutter") { $true } else { [bool]$chkOverlay.Checked }
+        $ddlg.Close()
+        Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $gStatus.Path -OverlayFlag $ovFlag -DiagProfile $lp -DiagHeavyD3d12Debug:($lp -eq "gpucrash" -and $chkLiteHeavyD3d.Checked) -DiagCardTimesAll:($lp -eq "stutter" -and $chkLiteCardAll.Checked)
+    })
 
     $btnDlDiag.Add_Click({
         $bsPick = Get-InstalledBuildState
@@ -13891,6 +14097,9 @@ function Get-BugReportInputs($CrashReport = $null) {
         }
         if ($CrashReport.title) { $summaryLines.Add("- **Auto-Diagnosis:** $($CrashReport.title)") }
         if ($CrashReport.channel) { $summaryLines.Add("- **Channel / Preset:** $($CrashReport.channel) / $($CrashReport.preset)") }
+        if ($CrashReport.PSObject.Properties['diagProfile'] -and $CrashReport.diagProfile -and $CrashReport.diagProfile -ne "none") {
+            $summaryLines.Add("- **Diag Profile:** $($CrashReport.diagProfile)")
+        }
         if ($CrashReport.build) { $summaryLines.Add("- **Reported Build:** $($CrashReport.build)") }
     } else {
         $summaryLines.Add("")
@@ -13899,6 +14108,9 @@ function Get-BugReportInputs($CrashReport = $null) {
         if ($CrashReport) {
             if ($CrashReport.title) { $summaryLines.Add("- **Note:** $($CrashReport.title)") }
             if ($CrashReport.channel) { $summaryLines.Add("- **Channel / Preset:** $($CrashReport.channel) / $($CrashReport.preset)") }
+            if ($CrashReport.PSObject.Properties['diagProfile'] -and $CrashReport.diagProfile -and $CrashReport.diagProfile -ne "none") {
+                $summaryLines.Add("- **Diag Profile:** $($CrashReport.diagProfile)")
+            }
             if ($CrashReport.build) { $summaryLines.Add("- **Reported Build:** $($CrashReport.build)") }
         }
     }
@@ -13931,6 +14143,26 @@ function Get-BugReportInputs($CrashReport = $null) {
     $lcPath = Join-Path $logsRoot "last-crash.json"
     if (Test-Path -LiteralPath $lcPath -PathType Leaf) {
         try { $pickedFiles.Add((Get-Item -LiteralPath $lcPath)) } catch {}
+    }
+    # Auto-attach Lite Diag frametimes CSV and phase timeline log when present
+    $extraCsv = ""
+    $extraPhase = ""
+    if ($CrashReport) {
+        if ($CrashReport.PSObject.Properties['frameCsvFile'] -and $CrashReport.frameCsvFile) { $extraCsv = [string]$CrashReport.frameCsvFile }
+        if ($CrashReport.PSObject.Properties['phaseLogFile'] -and $CrashReport.phaseLogFile) { $extraPhase = [string]$CrashReport.phaseLogFile }
+    }
+    if (-not $extraCsv -or -not (Test-Path -LiteralPath $extraCsv -PathType Leaf)) {
+        $candCsv = Get-ChildItem -LiteralPath $logsRoot -Filter "*-frametimes.csv" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($candCsv) { $extraCsv = $candCsv.FullName }
+    }
+    if (-not $extraPhase -or -not (Test-Path -LiteralPath $extraPhase -PathType Leaf)) {
+        $candPh = Get-ChildItem -LiteralPath $logsRoot -Filter "*-phases.log" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($candPh) { $extraPhase = $candPh.FullName }
+    }
+    foreach ($ep in @($extraCsv, $extraPhase)) {
+        if ($ep -and (Test-Path -LiteralPath $ep -PathType Leaf) -and $seenPaths.Add($ep)) {
+            try { $pickedFiles.Add((Get-Item -LiteralPath $ep)) } catch {}
+        }
     }
     if (Get-Command Get-ViperPaths -ErrorAction SilentlyContinue) {
         try {
@@ -15478,7 +15710,8 @@ function Show-CrashHelperDialog($CrashReport, [string]$CaptureTo = "") {
     $cMeta = New-Object System.Windows.Forms.Label
     $cMeta.UseMnemonic = $false
     $cMeta.AutoEllipsis = $true
-    $cMeta.Text = "Exit Code: $($CrashReport.exitCode) ($($CrashReport.exitHex))  |  Preset: $($CrashReport.preset)  |  Channel: $($CrashReport.channel)  |  $($CrashReport.timestamp)"
+    $crDiagTag = if ($CrashReport.PSObject.Properties['diagProfile'] -and $CrashReport.diagProfile -and $CrashReport.diagProfile -ne "none") { "  |  LiteDiag: $($CrashReport.diagProfile)" } else { "" }
+    $cMeta.Text = "Exit Code: $($CrashReport.exitCode) ($($CrashReport.exitHex))  |  Preset: $($CrashReport.preset)  |  Channel: $($CrashReport.channel)$crDiagTag  |  $($CrashReport.timestamp)"
     $cMeta.Font = $fontSmall
     $cMeta.ForeColor = $colText
     $cMeta.Location = New-Object System.Drawing.Point(14, 31)
@@ -15588,13 +15821,19 @@ function Show-CrashHelperDialog($CrashReport, [string]$CaptureTo = "") {
     $txtEx.Text = if ($CrashReport.excerpt) { [string]$CrashReport.excerpt } else { "(No log lines captured. Click 'Report Bug' to zip full logs.)" }
     $cdlg.Controls.Add($txtEx)
 
-    # Bottom Action Bar: Report Bug (Zip Logs + GitHub Issues) | Open Self-Diagnosis | Close
+    # Bottom Action Bar: Report Bug | Retry Lite Diag | All Common Fixes | Close
+    $suggLite = Get-SuggestedLiteDiagProfile $CrashReport
+    $suggLabel = switch ($suggLite) {
+        "gpucrash" { "Retry Lite Diag (GPU)" }
+        "hang"     { "Retry Lite Diag (Hang)" }
+        default    { "Retry Lite Diag (Stutter)" }
+    }
     $btnCrashBug = New-Object System.Windows.Forms.Button
     $btnCrashBug.UseMnemonic = $false
-    $btnCrashBug.Text = "Report Bug (Zip Logs + GitHub Issues)"
+    $btnCrashBug.Text = "Report Bug (Zip Logs + GitHub)"
     $btnCrashBug.Font = $fontBtn
     $btnCrashBug.Location = New-Object System.Drawing.Point(20, 580)
-    $btnCrashBug.Size = New-Object System.Drawing.Size(300, 34)
+    $btnCrashBug.Size = New-Object System.Drawing.Size(256, 34)
     $btnCrashBug.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnCrashBug.FlatAppearance.BorderSize = 0
     $btnCrashBug.BackColor = $colLaunch
@@ -15605,12 +15844,42 @@ function Show-CrashHelperDialog($CrashReport, [string]$CaptureTo = "") {
     })
     $cdlg.Controls.Add($btnCrashBug)
 
+    $btnCrashLite = New-Object System.Windows.Forms.Button
+    $btnCrashLite.UseMnemonic = $false
+    $btnCrashLite.Text = $suggLabel
+    $btnCrashLite.Font = $fontBtn
+    $btnCrashLite.Location = New-Object System.Drawing.Point(284, 580)
+    $btnCrashLite.Size = New-Object System.Drawing.Size(196, 34)
+    $btnCrashLite.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnCrashLite.FlatAppearance.BorderColor = $colAccent2
+    $btnCrashLite.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40)
+    $btnCrashLite.ForeColor = $colText
+    $btnCrashLite.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnCrashLite.Tag = $suggLite
+    $btnCrashLite.Add_Click({
+        param($s, $e)
+        $gNow = Update-GameFolderStatus
+        if (-not $gNow.Valid) {
+            [System.Windows.Forms.MessageBox]::Show($cdlg, "Select a valid v1.0.2.1 game files in Tab 1 first.", "Game Folder Missing", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        $lpRetry = [string]$s.Tag
+        if ($script:prefs) {
+            $script:prefs.lastLiteDiagProfile = $lpRetry
+            $script:prefs.pendingLiteDiagProfile = ""
+        }
+        $ovFlag = if ($lpRetry -eq "stutter") { $true } else { [bool]$chkOverlay.Checked }
+        $cdlg.Close()
+        Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $gNow.Path -OverlayFlag $ovFlag -DiagProfile $lpRetry
+    })
+    $cdlg.Controls.Add($btnCrashLite)
+
     $btnCrashDiag = New-Object System.Windows.Forms.Button
     $btnCrashDiag.UseMnemonic = $false
     $btnCrashDiag.Text = "All Common Fixes..."
     $btnCrashDiag.Font = $fontBtn
-    $btnCrashDiag.Location = New-Object System.Drawing.Point(330, 580)
-    $btnCrashDiag.Size = New-Object System.Drawing.Size(172, 34)
+    $btnCrashDiag.Location = New-Object System.Drawing.Point(488, 580)
+    $btnCrashDiag.Size = New-Object System.Drawing.Size(146, 34)
     $btnCrashDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnCrashDiag.FlatAppearance.BorderColor = $colAccent
     $btnCrashDiag.BackColor = $colBtnBlue
@@ -15625,8 +15894,8 @@ function Show-CrashHelperDialog($CrashReport, [string]$CaptureTo = "") {
     $btnCrashClose = New-Object System.Windows.Forms.Button
     $btnCrashClose.Text = "Close"
     $btnCrashClose.Font = $fontBtn
-    $btnCrashClose.Location = New-Object System.Drawing.Point(634, 580)
-    $btnCrashClose.Size = New-Object System.Drawing.Size(106, 34)
+    $btnCrashClose.Location = New-Object System.Drawing.Point(642, 580)
+    $btnCrashClose.Size = New-Object System.Drawing.Size(98, 34)
     $btnCrashClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnCrashClose.FlatAppearance.BorderColor = $colBorder
     $btnCrashClose.BackColor = $colBtnSec
@@ -16215,6 +16484,11 @@ $script:gameWatchTimer.Add_Tick({
                     try { $crashObj = Get-Content -LiteralPath $lastCrashPath -Raw | ConvertFrom-Json } catch {}
                 }
                 if ($crashObj) {
+                    $wasAlreadyDiag = ($launchChan -eq "diag") -or ($crashObj.PSObject.Properties['diagProfile'] -and $crashObj.diagProfile -and $crashObj.diagProfile -ne "none")
+                    if (-not $wasAlreadyDiag -and $script:prefs -and $script:prefs.PSObject.Properties['autoLiteDiagAfterCrash'] -and $script:prefs.autoLiteDiagAfterCrash) {
+                        $script:prefs.pendingLiteDiagProfile = Get-SuggestedLiteDiagProfile $crashObj
+                        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                    }
                     Show-CrashHelperDialog -CrashReport $crashObj
                 } elseif ($exitCode -ne 0 -and $exitCode -ne -1073741510) {
                     $hexStr = ("0x{0:X8}" -f ($exitCode -band 0xFFFFFFFF))
@@ -16234,6 +16508,10 @@ $script:gameWatchTimer.Add_Tick({
                         logFile   = ""
                         excerpt   = ""
                     }
+                    if ($launchChan -ne "diag" -and $script:prefs -and $script:prefs.PSObject.Properties['autoLiteDiagAfterCrash'] -and $script:prefs.autoLiteDiagAfterCrash) {
+                        $script:prefs.pendingLiteDiagProfile = Get-SuggestedLiteDiagProfile $fallbackCrash
+                        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                    }
                     Show-CrashHelperDialog -CrashReport $fallbackCrash
                 }
             }
@@ -16249,7 +16527,7 @@ $script:gameWatchTimer.Add_Tick({
     }
 })
 
-function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePath, [bool]$OverlayFlag, [switch]$DisableMods) {
+function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePath, [bool]$OverlayFlag, [string]$DiagProfile = "none", [switch]$DiagHeavyD3d12Debug, [switch]$DiagCardTimesAll, [switch]$DisableMods) {
     if (-not $NoLaunch -and -not $DisableMods -and (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue)) {
         try {
             $vstLaunch = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
@@ -16273,7 +16551,7 @@ function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePa
     if (-not $NoLaunch) {
         $script:userStoppedGame = $false
         $script:watchedLaunchChannel = $SelectedChannel
-        $proc = Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $GamePath -PerfOverlay $OverlayFlag -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel $SelectedChannel -PassThru -DisableMods:$DisableMods
+        $proc = Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $GamePath -PerfOverlay $OverlayFlag -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel $SelectedChannel -DiagProfile $DiagProfile -DiagHeavyD3d12Debug:$DiagHeavyD3d12Debug -DiagCardTimesAll:$DiagCardTimesAll -PassThru -DisableMods:$DisableMods
         if ($proc) {
             $script:watchedGameProc = $proc
             $btnLaunch.Enabled = $true
@@ -16288,7 +16566,7 @@ function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePa
             return
         }
     }
-    [void](Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $GamePath -PerfOverlay $OverlayFlag -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel $SelectedChannel -DisableMods:$DisableMods)
+    [void](Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $GamePath -PerfOverlay $OverlayFlag -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel $SelectedChannel -DiagProfile $DiagProfile -DiagHeavyD3d12Debug:$DiagHeavyD3d12Debug -DiagCardTimesAll:$DiagCardTimesAll -DisableMods:$DisableMods)
     $form.Close()
 }
 
@@ -18947,6 +19225,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
             excerpt   = "ERROR larp_gpu: DXGI_ERROR_DEVICE_REMOVED (0x887A0005)`r`nERROR larp_gpu: DeviceRemovedReason = DXGI_ERROR_DEVICE_HUNG (0x887A0006)`r`n--- Last log lines ---`r`nButterCreme [release] exited with code -2005270523 (0x887A0005)."
         }
         Show-CrashHelperDialog -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "09-crash-helper.png")
+        Show-DiagnosticsDialog -CaptureTo (Join-Path $CaptureDir "19-diagnostics-dialog.png")
         $mockGtx = Test-UnsupportedNvidiaGtxGpu -Name "NVIDIA GeForce GTX 1660 SUPER"
         [void](Show-UnsupportedGtxWarningDialog -OwnerForm $form -GtxInfo $mockGtx -CaptureTo (Join-Path $CaptureDir "18-unsupported-gtx-warning.png"))
         if (Get-Command Show-ControlsEditorDialog -ErrorAction SilentlyContinue) {

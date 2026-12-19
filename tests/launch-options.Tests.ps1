@@ -983,6 +983,49 @@ size = 14702080
     Assert-Equal $drRx7kSeriesX.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for seriesx + RX 7900 XTX"
     Assert-True ($drRx7kSeriesX.Text -notmatch 'rt_local_shadows=low') "RX 7900 XTX does not trigger RX 9000 rt_local_shadows=low"
 
+    Write-Host "`n[14] Lite Diagnostics Profiles (run-game.ps1 -NoLaunch & Get-SuggestedLiteDiagProfile)" -ForegroundColor Cyan
+    $drLiteNone = Invoke-RunGameDryRun @("-Preset", "seriesx")
+    Assert-Equal $drLiteNone.ExitCode 0 "LiteDiag none exited 0"
+    Assert-True ($drLiteNone.Text -notmatch 'LARP_LITE_DIAG=') "Default Normal launch leaves LARP_LITE_DIAG unset"
+    Assert-True ($drLiteNone.Text -notmatch 'LARP_D3D12_DRED=') "Default Normal launch leaves LARP_D3D12_DRED unset"
+    Assert-True ($drLiteNone.Text -notmatch 'LARP_HITCH_MS=') "Default Normal launch leaves LARP_HITCH_MS unset"
+
+    $drLiteStutter = Invoke-RunGameDryRun @("-Preset", "seriesx", "-DiagProfile", "stutter")
+    Assert-Equal $drLiteStutter.ExitCode 0 "LiteDiag stutter exited 0"
+    Assert-Match $drLiteStutter.Text 'LARP_LITE_DIAG=1' "LiteDiag stutter sets LARP_LITE_DIAG=1"
+    Assert-Match $drLiteStutter.Text 'LARP_HITCH_MS=40' "LiteDiag stutter sets LARP_HITCH_MS=40"
+    Assert-Match $drLiteStutter.Text 'LARP_CARD_TIMES=1' "LiteDiag stutter sets LARP_CARD_TIMES=1"
+    Assert-Match $drLiteStutter.Text 'LARP_FRAME_TIMES_FILE=.*-frametimes\.csv' "LiteDiag stutter sets frametimes CSV path"
+
+    $drLiteStutterAll = Invoke-RunGameDryRun @("-Preset", "seriesx", "-DiagProfile", "stutter", "-DiagCardTimesAll")
+    Assert-Match $drLiteStutterAll.Text 'LARP_CARD_TIMES=all' "LiteDiag stutter + -DiagCardTimesAll sets LARP_CARD_TIMES=all"
+
+    $drLiteGpu = Invoke-RunGameDryRun @("-Preset", "seriesx", "-DiagProfile", "gpucrash")
+    Assert-Equal $drLiteGpu.ExitCode 0 "LiteDiag gpucrash exited 0"
+    Assert-Match $drLiteGpu.Text 'LARP_LITE_DIAG=1' "LiteDiag gpucrash sets LARP_LITE_DIAG=1"
+    Assert-Match $drLiteGpu.Text 'LARP_D3D12_DRED=1' "LiteDiag gpucrash sets LARP_D3D12_DRED=1"
+    Assert-Match $drLiteGpu.Text 'LARP_SYNC_LOG=1' "LiteDiag gpucrash sets LARP_SYNC_LOG=1"
+    Assert-Match $drLiteGpu.Text 'LARP_CRASH_DUMP=small' "LiteDiag gpucrash sets LARP_CRASH_DUMP=small"
+    Assert-True ($drLiteGpu.Text -notmatch 'LARP_D3D12_DEBUG=') "LiteDiag gpucrash leaves D3D12_DEBUG off by default"
+
+    $drLiteGpuDbg = Invoke-RunGameDryRun @("-Preset", "seriesx", "-DiagProfile", "gpucrash", "-DiagHeavyD3d12Debug")
+    Assert-Match $drLiteGpuDbg.Text 'LARP_D3D12_DEBUG=1' "LiteDiag gpucrash + -DiagHeavyD3d12Debug sets LARP_D3D12_DEBUG=1"
+
+    $drLiteHang = Invoke-RunGameDryRun @("-Preset", "seriesx", "-DiagProfile", "hang")
+    Assert-Equal $drLiteHang.ExitCode 0 "LiteDiag hang exited 0"
+    Assert-Match $drLiteHang.Text 'LARP_LITE_DIAG=1' "LiteDiag hang sets LARP_LITE_DIAG=1"
+    Assert-Match $drLiteHang.Text 'LARP_HITCH_MS=40' "LiteDiag hang sets LARP_HITCH_MS=40"
+    Assert-Match $drLiteHang.Text 'LARP_SYNC_LOG=1' "LiteDiag hang sets LARP_SYNC_LOG=1"
+    Assert-Match $drLiteHang.Text 'LARP_D3D12_DRED=auto' "LiteDiag hang sets LARP_D3D12_DRED=auto"
+    Assert-Match $drLiteHang.Text 'LARP_PHASE_LOG=.*-phases\.log' "LiteDiag hang sets phase log path"
+
+    $liteHelperSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Get-SuggestedLiteDiagProfile")
+    . ([scriptblock]::Create($liteHelperSb.Block))
+    Assert-Equal (Get-SuggestedLiteDiagProfile ([PSCustomObject]@{ title = "GPU Device Removed"; exitHex = "0x887A0005" })) "gpucrash" "Suggests gpucrash for 0x887A0005"
+    Assert-Equal (Get-SuggestedLiteDiagProfile ([PSCustomObject]@{ title = "Driver Fault"; faultingModule = "nvwgf2umx.dll" })) "gpucrash" "Suggests gpucrash for nvwgf2umx.dll"
+    Assert-Equal (Get-SuggestedLiteDiagProfile ([PSCustomObject]@{ title = "Watchdog timeout"; excerpt = "no frame has begun for 20s" })) "hang" "Suggests hang for watchdog/stall"
+    Assert-Equal (Get-SuggestedLiteDiagProfile ([PSCustomObject]@{ title = "Unexpected Exit"; exitHex = "0xC0000005" })) "stutter" "Defaults to stutter for generic exit"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
