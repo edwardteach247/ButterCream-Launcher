@@ -316,7 +316,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.20.1"
+        launcherVersion     = "2.20.2"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -5564,6 +5564,22 @@ $lblTitle.ForeColor = $colAccent
 $lblTitle.Location = New-Object System.Drawing.Point(68, 6)
 $lblTitle.AutoSize = $true
 $form.Controls.Add($lblTitle)
+
+$script:kofiSupportUrl = "https://ko-fi.com/edwardteach247"
+$btnSupportUs = New-Object System.Windows.Forms.Button
+$btnSupportUs.UseMnemonic = $false
+$btnSupportUs.Text = "Support Us (Ko-fi)"
+$btnSupportUs.Font = $fontSmall
+$btnSupportUs.Location = New-Object System.Drawing.Point(214, 12)
+$btnSupportUs.Size = New-Object System.Drawing.Size(124, 24)
+$btnSupportUs.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnSupportUs.FlatAppearance.BorderSize = 1
+$btnSupportUs.FlatAppearance.BorderColor = $colAccent2
+$btnSupportUs.FlatAppearance.MouseOverBackColor = $colCardSel
+$btnSupportUs.BackColor = $colBtnSec
+$btnSupportUs.ForeColor = $colAccent2
+$btnSupportUs.Cursor = [System.Windows.Forms.Cursors]::Hand
+$form.Controls.Add($btnSupportUs)
 
 $gpuText = $script:gpuInfo.Name
 if ($script:gpuInfo.VramGb -gt 0) { $gpuText += (" (" + $script:gpuInfo.VramGb + " GB VRAM)") }
@@ -17671,6 +17687,22 @@ $btnSysCheck.Add_Click({ Show-SystemCheckDialog })
 $btnSaves.Add_Click({ Show-SaveManagerDialog })
 $btnFixLogs.Add_Click({ Show-FixProblemsDialog })
 $btnLauncherUpd.Add_Click({ Show-LauncherUpdateDialog })
+if ($script:advToolTip) {
+    $script:advToolTip.SetToolTip($btnSupportUs, "Support ButterCreme development on Ko-fi ($($script:kofiSupportUrl))")
+}
+$btnSupportUs.Add_Click({
+    try {
+        Start-Process $script:kofiSupportUrl | Out-Null
+    } catch {
+        [System.Windows.Forms.MessageBox]::Show(
+            $form,
+            "Open this link in your browser to support ButterCreme:`r`n`r`n$($script:kofiSupportUrl)",
+            "Support Us on Ko-fi",
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Information
+        ) | Out-Null
+    }
+})
 $onOpenBuildsDialog = {
     Show-BuildsDialog
     Update-NvidiaBadge
