@@ -827,6 +827,188 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
     } catch {}
 }
 
+function Export-LauncherProfileCode($PrefsObj) {
+    # Compact, deterministic, path-free 1-line profile code: BC1:<base64url(k=v;...)>
+    # Never includes local paths (savesDir/cacheDir/localReleaseSource) or user-identifying info.
+    if (-not $PrefsObj) { return "" }
+    $getProp = {
+        param($Obj, [string]$Name, $Fallback)
+        if ($Obj.PSObject.Properties[$Name] -and $null -ne $Obj.$Name) { return $Obj.$Name }
+        return $Fallback
+    }
+    $validPresets = @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")
+    $validPipes   = @("precompile", "fast")
+    $validThemes  = @("buttercreme", "velvet", "midnight", "obsidian", "frosting", "ingame")
+    $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
+
+    $p   = ([string](& $getProp $PrefsObj "preset" "seriesx")).Trim().ToLowerInvariant()
+    if ($validPresets -notcontains $p) { $p = "seriesx" }
+    $pm  = ([string](& $getProp $PrefsObj "pipelineMode" "precompile")).Trim().ToLowerInvariant()
+    if ($validPipes -notcontains $pm) { $pm = "precompile" }
+    $ov  = if ([bool](& $getProp $PrefsObj "perfOverlay" $true)) { "1" } else { "0" }
+    $res = ([string](& $getProp $PrefsObj "resolution" "default")).Trim().ToLowerInvariant()
+    if ($res -ne "default" -and $res -notmatch '^\d{3,4}x\d{3,4}$') { $res = "default" }
+    $km  = ([string](& $getProp $PrefsObj "keptMipsMb" "auto")).Trim().ToLowerInvariant()
+    if ($validMips -notcontains $km) { $km = "auto" }
+    $ds  = [Math]::Max(50, [Math]::Min(200, [int](& $getProp $PrefsObj "drawScale" 100)))
+    $cd  = [Math]::Max(0, [Math]::Min(150, [int](& $getProp $PrefsObj "crowdDensity" 100)))
+    $td  = [Math]::Max(0, [Math]::Min(150, [int](& $getProp $PrefsObj "trafficDensity" 100)))
+    $fov = [int](& $getProp $PrefsObj "fov" 0)
+    if ($fov -ne 0) { $fov = [Math]::Max(45, [Math]::Min(120, $fov)) }
+    $ue  = if ([bool](& $getProp $PrefsObj "ultimateEdition" $false)) { "1" } else { "0" }
+    $vc  = if ([bool](& $getProp $PrefsObj "viceCityPack" $false)) { "1" } else { "0" }
+    $uw  = if ([bool](& $getProp $PrefsObj "ultrawideEdgeHud" $false)) { "1" } else { "0" }
+    $mfg = if ([bool](& $getProp $PrefsObj "enableMfgUnlocker" $false)) { "1" } else { "0" }
+    $sb  = [Math]::Max(0, [Math]::Min(16384, [int](& $getProp $PrefsObj "streamBudgetMb" 0)))
+    $c8  = if ([bool](& $getProp $PrefsObj "compact8GbAmd" $false)) { "1" } else { "0" }
+    $th  = ([string](& $getProp $PrefsObj "overlayTheme" "buttercreme")).Trim().ToLowerInvariant()
+    if ($validThemes -notcontains $th) { $th = "buttercreme" }
+
+    $kv = @(
+        "c8=$c8", "cd=$cd", "ds=$ds", "fov=$fov", "km=$km", "mfg=$mfg", "ov=$ov",
+        "p=$p", "pm=$pm", "res=$res", "sb=$sb", "td=$td", "th=$th",
+        "ue=$ue", "uw=$uw", "vc=$vc"
+    ) -join ";"
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($kv)
+    $b64 = [System.Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+    return "BC1:$b64"
+}
+
+function Import-LauncherProfileCode([string]$Code) {
+    $fail = { param([string]$Msg) [PSCustomObject]@{ Ok = $false; Error = $Msg; Values = $null; Summary = "" } }
+    if ([string]::IsNullOrWhiteSpace($Code)) { return (& $fail "Profile code is empty.") }
+    $trimmed = $Code.Trim()
+    if ($trimmed.Length -gt 512) { return (& $fail "Profile code is too long (max 512 characters).") }
+    if ($trimmed -notmatch '^BC1:([A-Za-z0-9\-_]+)$') {
+        return (& $fail "Invalid profile code format (expected BC1:<base64url>).")
+    }
+    $b64 = $Matches[1].Replace('-', '+').Replace('_', '/')
+    switch ($b64.Length % 4) {
+        2 { $b64 += "==" }
+        3 { $b64 += "=" }
+        1 { return (& $fail "Corrupt base64url length in profile code.") }
+    }
+    $rawPayload = ""
+    try {
+        $bytes = [System.Convert]::FromBase64String($b64)
+        $rawPayload = [System.Text.Encoding]::UTF8.GetString($bytes)
+    } catch {
+        return (& $fail "Could not decode base64url profile payload.")
+    }
+    if ([string]::IsNullOrWhiteSpace($rawPayload) -or $rawPayload -match '[\x00-\x1F\x7F]') {
+        return (& $fail "Profile payload is empty or contains invalid control characters.")
+    }
+
+    $validPresets = @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")
+    $validPipes   = @("precompile", "fast")
+    $validThemes  = @("buttercreme", "velvet", "midnight", "obsidian", "frosting", "ingame")
+    $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
+    $keyMap = @{
+        p = "preset"; pm = "pipelineMode"; ov = "perfOverlay"; res = "resolution"; km = "keptMipsMb";
+        ds = "drawScale"; cd = "crowdDensity"; td = "trafficDensity"; fov = "fov";
+        ue = "ultimateEdition"; vc = "viceCityPack"; uw = "ultrawideEdgeHud";
+        mfg = "enableMfgUnlocker"; sb = "streamBudgetMb"; c8 = "compact8GbAmd"; th = "overlayTheme"
+    }
+
+    $vals = [ordered]@{}
+    $seenKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    foreach ($pair in ($rawPayload -split ';')) {
+        if ([string]::IsNullOrEmpty($pair)) { continue }
+        $eqIdx = $pair.IndexOf('=')
+        if ($eqIdx -le 0 -or $eqIdx -ne $pair.LastIndexOf('=')) {
+            return (& $fail "Malformed entry in profile payload.")
+        }
+        $k = $pair.Substring(0, $eqIdx)
+        $v = $pair.Substring($eqIdx + 1)
+        if (-not $keyMap.ContainsKey($k)) { return (& $fail "Unknown key '$k' in profile code.") }
+        if (-not $seenKeys.Add($k)) { return (& $fail "Duplicate key '$k' in profile code.") }
+
+        $propName = $keyMap[$k]
+        switch ($k) {
+            "p" {
+                $vl = $v.ToLowerInvariant()
+                if ($validPresets -notcontains $vl) { return (& $fail "Invalid preset '$v'.") }
+                $vals[$propName] = $vl
+            }
+            "pm" {
+                $vl = $v.ToLowerInvariant()
+                if ($validPipes -notcontains $vl) { return (& $fail "Invalid pipelineMode '$v'.") }
+                $vals[$propName] = $vl
+            }
+            "th" {
+                $vl = $v.ToLowerInvariant()
+                if ($validThemes -notcontains $vl) { return (& $fail "Invalid overlayTheme '$v'.") }
+                $vals[$propName] = $vl
+            }
+            "km" {
+                $vl = $v.ToLowerInvariant()
+                if ($validMips -notcontains $vl) { return (& $fail "Invalid keptMipsMb '$v'.") }
+                $vals[$propName] = $vl
+            }
+            "res" {
+                $vl = $v.ToLowerInvariant()
+                if ($vl -ne "default") {
+                    if ($vl -notmatch '^(\d{3,4})x(\d{3,4})$') { return (& $fail "Invalid resolution '$v'.") }
+                    $rw = [int]$Matches[1]; $rh = [int]$Matches[2]
+                    if ($rw -lt 640 -or $rw -gt 7680 -or $rh -lt 480 -or $rh -gt 4320) {
+                        return (& $fail "Resolution out of range '$v'.")
+                    }
+                }
+                $vals[$propName] = $vl
+            }
+            { $_ -in @("ov", "ue", "vc", "uw", "mfg", "c8") } {
+                if ($v -ne "0" -and $v -ne "1") { return (& $fail "Invalid boolean for '$k'.") }
+                $vals[$propName] = ($v -eq "1")
+            }
+            "ds" {
+                $n = 0
+                if (-not [int]::TryParse($v, [ref]$n) -or $n -lt 50 -or $n -gt 200) { return (& $fail "drawScale out of range (50..200).") }
+                $vals[$propName] = $n
+            }
+            { $_ -in @("cd", "td") } {
+                $n = 0
+                if (-not [int]::TryParse($v, [ref]$n) -or $n -lt 0 -or $n -gt 150) { return (& $fail "'$k' out of range (0..150).") }
+                $vals[$propName] = $n
+            }
+            "fov" {
+                $n = 0
+                if (-not [int]::TryParse($v, [ref]$n) -or ($n -ne 0 -and ($n -lt 45 -or $n -gt 120))) { return (& $fail "fov out of range (0 or 45..120).") }
+                $vals[$propName] = $n
+            }
+            "sb" {
+                $n = 0
+                if (-not [int]::TryParse($v, [ref]$n) -or $n -lt 0 -or $n -gt 16384) { return (& $fail "streamBudgetMb out of range (0..16384).") }
+                $vals[$propName] = $n
+            }
+        }
+    }
+    if ($vals.Count -eq 0) { return (& $fail "Profile code contained no valid settings.") }
+
+    $sumParts = New-Object System.Collections.Generic.List[string]
+    if ($vals.Contains("preset")) { $sumParts.Add("Preset: $($vals['preset'])") }
+    if ($vals.Contains("pipelineMode")) { $sumParts.Add("Shaders: $($vals['pipelineMode'])") }
+    if ($vals.Contains("resolution")) { $sumParts.Add("Res: $($vals['resolution'])") }
+    if ($vals.Contains("keptMipsMb")) { $sumParts.Add("Mips: $($vals['keptMipsMb'])") }
+    if ($vals.Contains("drawScale") -or $vals.Contains("crowdDensity") -or $vals.Contains("trafficDensity")) {
+        $dsS = if ($vals.Contains("drawScale")) { "$($vals['drawScale'])%" } else { "-" }
+        $cdS = if ($vals.Contains("crowdDensity")) { "$($vals['crowdDensity'])%" } else { "-" }
+        $tdS = if ($vals.Contains("trafficDensity")) { "$($vals['trafficDensity'])%" } else { "-" }
+        $sumParts.Add("Draw/Crowd/Traffic: $dsS/$cdS/$tdS")
+    }
+    if ($vals.Contains("fov") -and [int]$vals["fov"] -gt 0) { $sumParts.Add("FOV: $($vals['fov'])") }
+    if ($vals.Contains("overlayTheme")) { $sumParts.Add("Theme: $($vals['overlayTheme'])") }
+    if ($vals.Contains("streamBudgetMb") -and [int]$vals["streamBudgetMb"] -gt 0) { $sumParts.Add("Stream: $($vals['streamBudgetMb']) MB") }
+    if ($vals.Contains("compact8GbAmd") -and $vals["compact8GbAmd"]) { $sumParts.Add("8GB-Compact") }
+    if ($vals.Contains("enableMfgUnlocker") -and $vals["enableMfgUnlocker"]) { $sumParts.Add("MFG-Unlocker") }
+
+    return [PSCustomObject]@{
+        Ok      = $true
+        Error   = ""
+        Values  = $vals
+        Summary = ($sumParts -join "  |  ")
+    }
+}
+
 function Assert-SettingsIniReadableAndValid([string]$IniPath) {
     # Refuse to overwrite unreadable or corrupt config (`18-larpcity-neo ec3880a`)
     if (-not (Test-Path -LiteralPath $IniPath -PathType Leaf)) { return "" }
@@ -6732,13 +6914,39 @@ $tabPlay.Controls.Add($lblPresetHeader)
 
 $lblPresetScrollHint = New-Object System.Windows.Forms.Label
 $lblPresetScrollHint.UseMnemonic = $false
-$lblPresetScrollHint.Text = "Scroll: User-Defined first, then lowest to highest VRAM / graphics (8 presets)"
+$lblPresetScrollHint.Text = "Scroll: User-Defined first, lowest -> highest VRAM (8 presets)"
 $lblPresetScrollHint.Font = $fontSmall
 $lblPresetScrollHint.ForeColor = $colMuted
 $lblPresetScrollHint.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-$lblPresetScrollHint.Location = New-Object System.Drawing.Point(400, 5)
-$lblPresetScrollHint.Size = New-Object System.Drawing.Size(600, 16)
+$lblPresetScrollHint.Location = New-Object System.Drawing.Point(242, 5)
+$lblPresetScrollHint.Size = New-Object System.Drawing.Size(512, 16)
 $tabPlay.Controls.Add($lblPresetScrollHint)
+
+$btnCopyProfile = New-Object System.Windows.Forms.Button
+$btnCopyProfile.UseMnemonic = $false
+$btnCopyProfile.Text = "Copy Profile"
+$btnCopyProfile.Font = $fontCardTag
+$btnCopyProfile.Location = New-Object System.Drawing.Point(764, 1)
+$btnCopyProfile.Size = New-Object System.Drawing.Size(112, 21)
+$btnCopyProfile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnCopyProfile.FlatAppearance.BorderColor = $colBorder
+$btnCopyProfile.BackColor = $colBtnSec
+$btnCopyProfile.ForeColor = $colText
+$btnCopyProfile.Cursor = [System.Windows.Forms.Cursors]::Hand
+$tabPlay.Controls.Add($btnCopyProfile)
+
+$btnImportProfile = New-Object System.Windows.Forms.Button
+$btnImportProfile.UseMnemonic = $false
+$btnImportProfile.Text = "Import Profile"
+$btnImportProfile.Font = $fontCardTag
+$btnImportProfile.Location = New-Object System.Drawing.Point(882, 1)
+$btnImportProfile.Size = New-Object System.Drawing.Size(118, 21)
+$btnImportProfile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnImportProfile.FlatAppearance.BorderColor = $colAccent
+$btnImportProfile.BackColor = $colBtnBlue
+$btnImportProfile.ForeColor = $colAccent
+$btnImportProfile.Cursor = [System.Windows.Forms.Cursors]::Hand
+$tabPlay.Controls.Add($btnImportProfile)
 
 $savedSettingsIniPath = Join-Path $rootDir "data\7952987A\settings.ini"
 $ingameDesc = if (Test-Path -LiteralPath $savedSettingsIniPath -PathType Leaf) {
@@ -19374,6 +19582,191 @@ $numAdvDraw.Add_ValueChanged($onAdvOverrideChanged)
 $numAdvCrowd.Add_ValueChanged($onAdvOverrideChanged)
 $numAdvTraffic.Add_ValueChanged($onAdvOverrideChanged)
 $numAdvStream.Add_ValueChanged($onAdvOverrideChanged)
+
+$btnCopyProfile.Add_Click({
+    $snap = [PSCustomObject]@{
+        preset            = $script:selectedPreset
+        pipelineMode      = $script:selectedPipelineMode
+        perfOverlay       = $chkOverlay.Checked
+        resolution        = [string]$script:prefs.resolution
+        keptMipsMb        = [string]$script:prefs.keptMipsMb
+        drawScale         = [int]$script:prefs.drawScale
+        crowdDensity      = [int]$script:prefs.crowdDensity
+        trafficDensity    = [int]$script:prefs.trafficDensity
+        fov               = [int]$script:prefs.fov
+        ultimateEdition   = [bool]$script:prefs.ultimateEdition
+        viceCityPack      = ($script:prefs.PSObject.Properties['viceCityPack'] -and [bool]$script:prefs.viceCityPack)
+        ultrawideEdgeHud  = ($script:prefs.PSObject.Properties['ultrawideEdgeHud'] -and [bool]$script:prefs.ultrawideEdgeHud)
+        enableMfgUnlocker = [bool]$script:prefs.enableMfgUnlocker
+        streamBudgetMb    = [int]$script:prefs.streamBudgetMb
+        compact8GbAmd     = [bool]$script:prefs.compact8GbAmd
+        overlayTheme      = [string]$script:prefs.overlayTheme
+    }
+    $code = Export-LauncherProfileCode -PrefsObj $snap
+    try { [System.Windows.Forms.Clipboard]::SetText($code) } catch {}
+    [System.Windows.Forms.MessageBox]::Show(
+        $form,
+        "Copied 1-line shareable profile code to clipboard (no file paths or personal data included):`r`n`r`n$code",
+        "Profile Code Copied",
+        [System.Windows.Forms.MessageBoxButtons]::OK,
+        [System.Windows.Forms.MessageBoxIcon]::Information
+    ) | Out-Null
+})
+
+function Show-ImportProfileCodeDialog($OwnerForm = $form) {
+    $pdlg = New-Object System.Windows.Forms.Form
+    $pdlg.Text = "Import Shareable Profile Code"
+    $pdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $pdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $pdlg.ClientSize = New-Object System.Drawing.Size(560, 224)
+    $pdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $pdlg.MaximizeBox = $false
+    $pdlg.MinimizeBox = $false
+    $pdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $pdlg.BackColor = $colBg
+    $pdlg.ForeColor = $colText
+    if ($form.Icon) { $pdlg.Icon = $form.Icon }
+    Enable-DarkTitleBar $pdlg
+
+    $pdlg.Add_Paint({
+        param($s, $ev)
+        $rect = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, $colAccent, $colAccent2, 0.0)
+        try { $ev.Graphics.FillRectangle($br, $rect) } finally { $br.Dispose() }
+    })
+
+    $lblPTitle = New-Object System.Windows.Forms.Label
+    $lblPTitle.UseMnemonic = $false
+    $lblPTitle.Text = "Paste a 1-line BC1:... profile code"
+    $lblPTitle.Font = $fontCardTit
+    $lblPTitle.ForeColor = $colAccent
+    $lblPTitle.Location = New-Object System.Drawing.Point(18, 16)
+    $lblPTitle.AutoSize = $true
+    $pdlg.Controls.Add($lblPTitle)
+
+    $lblPHint = New-Object System.Windows.Forms.Label
+    $lblPHint.UseMnemonic = $false
+    $lblPHint.Text = "Strictly validated allowlist of graphics/tuning values only (never runs code or overwrites paths)."
+    $lblPHint.Font = $fontSmall
+    $lblPHint.ForeColor = $colMuted
+    $lblPHint.Location = New-Object System.Drawing.Point(18, 42)
+    $lblPHint.Size = New-Object System.Drawing.Size(524, 18)
+    $pdlg.Controls.Add($lblPHint)
+
+    $txtPCode = New-Object System.Windows.Forms.TextBox
+    $txtPCode.Font = $fontSmall
+    $txtPCode.BackColor = $colInputBg
+    $txtPCode.ForeColor = $colText
+    $txtPCode.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $txtPCode.Location = New-Object System.Drawing.Point(18, 68)
+    $txtPCode.Size = New-Object System.Drawing.Size(524, 24)
+    $pdlg.Controls.Add($txtPCode)
+
+    $pnlPPrev = New-Object System.Windows.Forms.Panel
+    $pnlPPrev.Location = New-Object System.Drawing.Point(18, 102)
+    $pnlPPrev.Size = New-Object System.Drawing.Size(524, 64)
+    $pnlPPrev.BackColor = $colCard
+    $pnlPPrev.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pdlg.Controls.Add($pnlPPrev)
+
+    $lblPPrev = New-Object System.Windows.Forms.Label
+    $lblPPrev.UseMnemonic = $false
+    $lblPPrev.Text = "Paste a BC1:... code above to preview validated settings."
+    $lblPPrev.Font = $fontSmall
+    $lblPPrev.ForeColor = $colMuted
+    $lblPPrev.Location = New-Object System.Drawing.Point(10, 8)
+    $lblPPrev.Size = New-Object System.Drawing.Size(504, 48)
+    $pnlPPrev.Controls.Add($lblPPrev)
+
+    $btnPApply = New-Object System.Windows.Forms.Button
+    $btnPApply.UseMnemonic = $false
+    $btnPApply.Text = "Apply Profile"
+    $btnPApply.Font = $fontBtn
+    $btnPApply.Location = New-Object System.Drawing.Point(312, 178)
+    $btnPApply.Size = New-Object System.Drawing.Size(124, 30)
+    $btnPApply.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnPApply.FlatAppearance.BorderSize = 0
+    $btnPApply.BackColor = $colLaunch
+    $btnPApply.ForeColor = $colAccentFg
+    $btnPApply.Enabled = $false
+    $btnPApply.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pdlg.Controls.Add($btnPApply)
+
+    $btnPCancel = New-Object System.Windows.Forms.Button
+    $btnPCancel.Text = "Cancel"
+    $btnPCancel.Font = $fontBtn
+    $btnPCancel.Location = New-Object System.Drawing.Point(444, 178)
+    $btnPCancel.Size = New-Object System.Drawing.Size(98, 30)
+    $btnPCancel.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnPCancel.FlatAppearance.BorderColor = $colBorder
+    $btnPCancel.BackColor = $colBtnSec
+    $btnPCancel.ForeColor = $colText
+    $btnPCancel.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnPCancel.Add_Click({ $pdlg.Close() })
+    $pdlg.Controls.Add($btnPCancel)
+    $pdlg.CancelButton = $btnPCancel
+
+    $script:pendingImportedProfile = $null
+    $updatePrev = {
+        $raw = $txtPCode.Text
+        if ([string]::IsNullOrWhiteSpace($raw)) {
+            $script:pendingImportedProfile = $null
+            $lblPPrev.ForeColor = $colMuted
+            $lblPPrev.Text = "Paste a BC1:... code above to preview validated settings."
+            $btnPApply.Enabled = $false
+            return
+        }
+        $res = Import-LauncherProfileCode -Code $raw
+        if ($res.Ok) {
+            $script:pendingImportedProfile = $res
+            $lblPPrev.ForeColor = $colOkFg
+            $lblPPrev.Text = "[VALID] " + $res.Summary
+            $btnPApply.Enabled = $true
+        } else {
+            $script:pendingImportedProfile = $null
+            $lblPPrev.ForeColor = $colErrFg
+            $lblPPrev.Text = "[INVALID] " + $res.Error
+            $btnPApply.Enabled = $false
+        }
+    }
+    $txtPCode.Add_TextChanged($updatePrev)
+
+    $btnPApply.Add_Click({
+        $imp = $script:pendingImportedProfile
+        if (-not $imp -or -not $imp.Ok) { return }
+        foreach ($k in $imp.Values.Keys) {
+            $val = $imp.Values[$k]
+            if ($script:prefs.PSObject.Properties[$k]) {
+                $script:prefs.$k = $val
+            } else {
+                $script:prefs | Add-Member -NotePropertyName $k -NotePropertyValue $val -Force
+            }
+        }
+        $newPreset = if ($imp.Values.Contains("preset")) { [string]$imp.Values["preset"] } else { $script:selectedPreset }
+        $newPipe   = if ($imp.Values.Contains("pipelineMode")) { [string]$imp.Values["pipelineMode"] } else { $script:selectedPipelineMode }
+        $newOv     = if ($imp.Values.Contains("perfOverlay")) { [bool]$imp.Values["perfOverlay"] } else { $chkOverlay.Checked }
+        $chkOverlay.Checked = $newOv
+        Update-PresetCards $newPreset
+        Update-PipelineCards $newPipe
+        Sync-AdvOverridesFromPrefs
+        Save-Prefs $newPreset $newPipe $newOv $chkHighPerf.Checked
+        Update-VramBudgetUi
+        $pdlg.Close()
+        [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Profile applied and saved:`r`n`r`n$($imp.Summary)", "Profile Imported", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+    })
+
+    try {
+        $clip = [System.Windows.Forms.Clipboard]::GetText()
+        if ($clip -and $clip.Trim().StartsWith("BC1:")) {
+            $txtPCode.Text = $clip.Trim()
+        }
+    } catch {}
+
+    [void]$pdlg.ShowDialog($OwnerForm)
+    $pdlg.Dispose()
+}
+
+$btnImportProfile.Add_Click({ Show-ImportProfileCodeDialog -OwnerForm $form })
 
 $picVramMeter.Add_Click({ Show-VramBreakdownDialog })
 $lblVramLastRun.Add_Click({ Show-VramBreakdownDialog })

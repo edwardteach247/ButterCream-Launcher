@@ -119,11 +119,13 @@ try {
         "Invoke-ToggleOptiScalerPark",
         "Get-ObservedVramInfo",
         "Test-ShaderReplaceAudit",
+        "Export-LauncherProfileCode",
+        "Import-LauncherProfileCode",
         "Limit-Utf8Bytes",
         "Build-GitHubIssueUrl"
     )
     . $sb2.Block
-    Assert-Equal $sb2.Count 21 "Imported 21 testable functions from launcher.ps1"
+    Assert-Equal $sb2.Count 23 "Imported 23 testable functions from launcher.ps1"
 
     # Provide minimal script-scoped defaults used by launcher helpers when tested in isolation
     $script:rootDir = $tmpRoot
@@ -1305,6 +1307,52 @@ size = 14702080
     $cdDmp = Get-CrashDiagnosis -Code -1073741819 -RawLogLines @("larp: unhandled exception 0xC0000005 at MyOverlay.dll+0x1234") -DumpPath $dmpPath
     Assert-True ($cdDmp.thirdPartyModules -contains "DiscordHook64.dll") "Get-CrashDiagnosis merges minidump modules"
     Assert-True ($cdDmp.thirdPartyModules -contains "MyOverlay.dll") "Get-CrashDiagnosis merges log line modules"
+
+    Write-Host "=== Shareable 1-Line Profile Code (CR-10) ===" -ForegroundColor Cyan
+    $samplePrefs = [PSCustomObject]@{
+        preset             = "balanced"
+        pipelineMode       = "fast"
+        perfOverlay        = $false
+        resolution         = "2560x1440"
+        keptMipsMb         = "1024"
+        drawScale          = 110
+        crowdDensity       = 80
+        trafficDensity     = 90
+        fov                = 95
+        ultimateEdition    = $true
+        viceCityPack       = $false
+        ultrawideEdgeHud   = $true
+        enableMfgUnlocker  = $false
+        streamBudgetMb     = 4096
+        compact8GbAmd      = $false
+        overlayTheme       = "velvet"
+        savesDir           = "C:\Users\SecretUser\Documents\Saves"
+        cacheDir           = "C:\Users\SecretUser\Cache"
+    }
+    $code = Export-LauncherProfileCode -PrefsObj $samplePrefs
+    Assert-Match $code '^BC1:[A-Za-z0-9\-_]+$' "Exported profile code uses BC1 base64url format"
+    $decodedKv = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String(($code.Substring(4).Replace('-','+').Replace('_','/').PadRight([int]([Math]::Ceiling($code.Substring(4).Length / 4.0) * 4), '='))))
+    Assert-True ($decodedKv -notmatch 'SecretUser|savesDir|cacheDir') "Profile code excludes local paths and PII"
+
+    $impOk = Import-LauncherProfileCode -Code $code
+    Assert-True $impOk.Ok "Round-trip profile code imports cleanly"
+    Assert-Equal $impOk.Values["preset"] "balanced" "Preset preserved"
+    Assert-Equal $impOk.Values["pipelineMode"] "fast" "Pipeline mode preserved"
+    Assert-Equal $impOk.Values["perfOverlay"] $false "Bool false preserved"
+    Assert-Equal $impOk.Values["resolution"] "2560x1440" "Resolution preserved"
+    Assert-Equal $impOk.Values["drawScale"] 110 "Draw scale preserved"
+    Assert-Equal $impOk.Values["fov"] 95 "FOV preserved"
+    Assert-Equal $impOk.Values["streamBudgetMb"] 4096 "Stream budget preserved"
+    Assert-Equal $impOk.Values["overlayTheme"] "velvet" "Theme preserved"
+
+    Assert-True (-not (Import-LauncherProfileCode -Code "BC2:abc").Ok) "Wrong prefix rejected"
+    Assert-True (-not (Import-LauncherProfileCode -Code ("BC1:" + ("A" * 520))).Ok) "Oversize profile code rejected"
+    $injB64 = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("p=balanced;evil=calc.exe")).TrimEnd('=').Replace('+','-').Replace('/','_')
+    Assert-True (-not (Import-LauncherProfileCode -Code "BC1:$injB64").Ok) "Unknown key rejected"
+    $oobB64 = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("ds=999")).TrimEnd('=').Replace('+','-').Replace('/','_')
+    Assert-True (-not (Import-LauncherProfileCode -Code "BC1:$oobB64").Ok) "Out-of-range drawScale rejected"
+    $cmdB64 = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("p=`$(Get-Process)")).TrimEnd('=').Replace('+','-').Replace('/','_')
+    Assert-True (-not (Import-LauncherProfileCode -Code "BC1:$cmdB64").Ok) "Command-injection preset rejected"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
