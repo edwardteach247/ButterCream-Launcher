@@ -1354,6 +1354,33 @@ size = 14702080
     $cmdB64 = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("p=`$(Get-Process)")).TrimEnd('=').Replace('+','-').Replace('/','_')
     Assert-True (-not (Import-LauncherProfileCode -Code "BC1:$cmdB64").Ok) "Command-injection preset rejected"
 
+    Write-Host "=== Manifest Signature Verification (V081-9) ===" -ForegroundColor Cyan
+    $getBuildPath = Join-Path $launcherBinDir "get-build.ps1"
+    $sbGb = Get-FunctionsScriptBlock $getBuildPath @("Test-ManifestSignature")
+    . $sbGb.Block
+    $mfSample = [System.Text.Encoding]::UTF8.GetBytes('{"launcherVersion":"2.99.0"}')
+    $unsignedRes = Test-ManifestSignature -ManifestBytes $mfSample -SigBase64 "" -PubKeyBase64 ""
+    Assert-True (-not $unsignedRes.Enforced -and -not $unsignedRes.Verified) "Empty manifestPublicKey reports unsigned/not enforced"
+    $kp = New-Object System.Security.Cryptography.CngKeyCreationParameters
+    $kp.ExportPolicy = [System.Security.Cryptography.CngExportPolicies]::AllowPlaintextExport
+    $ephemKey = [System.Security.Cryptography.CngKey]::Create([System.Security.Cryptography.CngAlgorithm]::ECDsaP256, $null, $kp)
+    $ephemEcdsa = New-Object System.Security.Cryptography.ECDsaCng($ephemKey)
+    try {
+        $ephemEcdsa.HashAlgorithm = [System.Security.Cryptography.CngAlgorithm]::Sha256
+        $pubB64 = [System.Convert]::ToBase64String($ephemKey.Export([System.Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob))
+        $sigB64 = [System.Convert]::ToBase64String($ephemEcdsa.SignData($mfSample))
+        $okSig = Test-ManifestSignature -ManifestBytes $mfSample -SigBase64 $sigB64 -PubKeyBase64 $pubB64
+        Assert-True ($okSig.Enforced -and $okSig.Verified) "Valid ECDSA-P256 signature verifies"
+        $missSig = Test-ManifestSignature -ManifestBytes $mfSample -SigBase64 "" -PubKeyBase64 $pubB64
+        Assert-True ($missSig.Enforced -and -not $missSig.Verified) "Missing signature fails closed when key pinned"
+        $tampered = [System.Text.Encoding]::UTF8.GetBytes('{"launcherVersion":"9.99.0"}')
+        $badSig = Test-ManifestSignature -ManifestBytes $tampered -SigBase64 $sigB64 -PubKeyBase64 $pubB64
+        Assert-True ($badSig.Enforced -and -not $badSig.Verified) "Tampered manifest rejected"
+    } finally {
+        $ephemEcdsa.Dispose()
+        $ephemKey.Dispose()
+    }
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
