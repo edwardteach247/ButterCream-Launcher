@@ -540,6 +540,34 @@ try {
     Assert-Match $updRaw 'bin\\mods\.ps1' "apply-launcher-update.ps1 includes bin\mods.ps1"
     Assert-Match $updRaw 'bin\\viper-keys\.json' "apply-launcher-update.ps1 includes bin\viper-keys.json"
 
+    # 11f. GH #16 regression: dot-sourcing mods.ps1 must not flip run-game.ps1 to EAP=Stop
+    # (which caused native stderr tracing from larp.exe under 2>&1 to throw NativeCommandError / exit 1).
+    $eapProbeScript = @"
+`$ErrorActionPreference = "Continue"
+. "$($modsScriptPath.Replace('"', '`"'))"
+if (`$ErrorActionPreference -ne "Continue") {
+    Write-Output "EAP_LEAKED=`$ErrorActionPreference"
+    exit 2
+}
+`$got = @()
+& powershell.exe -NoProfile -Command "[Console]::Error.WriteLine('INFO stderr probe')" 2>&1 | ForEach-Object {
+    `$got += `$_.ToString()
+}
+if (`$LASTEXITCODE -ne 0 -or (`$got -join "`n") -notmatch 'INFO stderr probe') {
+    Write-Output "STDERR_CAPTURE_FAIL exit=`$LASTEXITCODE got=`$(`$got -join '|')"
+    exit 3
+}
+Write-Output "EAP_OK"
+exit 0
+"@
+    $eapEnc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($eapProbeScript))
+    $eapOut = (& powershell.exe -NoProfile -EncodedCommand $eapEnc 2>$null) -join "`n"
+    Assert-Equal $LASTEXITCODE 0 "dot-sourcing mods.ps1 preserves EAP=Continue and captures native stderr"
+    Assert-Match $eapOut 'EAP_OK' "mods.ps1 EAP probe printed EAP_OK"
+    $runGameRaw = [System.IO.File]::ReadAllText($runGamePath)
+    Assert-Match $runGameRaw '\$prevModsEap\s*=\s*\$ErrorActionPreference' "run-game.ps1 saves EAP before dot-sourcing mods.ps1"
+    Assert-Match $runGameRaw '\$ErrorActionPreference\s*=\s*"Continue"\s*\r?\n\s*do\s*\{' "run-game.ps1 enforces EAP=Continue before larp.exe 2>&1 loop"
+
     # ==============================================================================
     # 12. Phase L3+L4: Verified Store Parser, Revocation/Replacement, VISE, Contained Manager
     # ==============================================================================

@@ -2,7 +2,9 @@
 # Dot-sourced by launcher.ps1 and run-game.ps1. Pure PowerShell 5.1 (.NET Framework 4.8).
 # Strictly portable inside <LauncherRoot> - NEVER writes to $GameDir, %LOCALAPPDATA%\VIper, or HKCU\Environment.
 
-$ErrorActionPreference = "Stop"
+# Note: do NOT set top-level $ErrorActionPreference = "Stop" here; run-game.ps1
+# dot-sources this helper and requires "Continue" so native stderr (2>&1) from
+# larp.exe does not abort launch with NativeCommandError / exit 1 (GH #16).
 
 try { Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue } catch {}
 try { Add-Type -AssemblyName System.Numerics -ErrorAction SilentlyContinue } catch {}

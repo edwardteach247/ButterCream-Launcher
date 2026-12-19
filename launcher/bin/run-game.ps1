@@ -52,7 +52,8 @@ $binDir = $PSScriptRoot
 $rootDir = Split-Path -Parent $binDir
 $modsHelperScript = Join-Path $binDir "mods.ps1"
 if (Test-Path -LiteralPath $modsHelperScript -PathType Leaf) {
-    try { . $modsHelperScript } catch {}
+    $prevModsEap = $ErrorActionPreference
+    try { . $modsHelperScript } catch {} finally { $ErrorActionPreference = $prevModsEap }
 }
 $isDiag = ($Channel -eq "diag")
 $exeName = if ($isDiag) { "larp-diag.exe" } else { "larp.exe" }
@@ -1318,6 +1319,9 @@ try {
         Write-Both ("DRYRUN_SETTINGS_INI=" + ($iniPairs -join ";")) Gray
         $exitCode = 0
     } else {
+        # Ensure native stderr (INFO/WARN tracing from larp.exe) never triggers a
+        # terminating NativeCommandError under 2>&1 redirection (GH #16).
+        $ErrorActionPreference = "Continue"
         do {
             & $larpExe @runArgs 2>&1 | ForEach-Object {
                 $line = if ($null -eq $_) { "" } else { $_.ToString() }
