@@ -1643,6 +1643,143 @@ function Get-LoadedModsFromLines([string[]]$Lines) {
     return $mods.ToArray()
 }
 
+function Test-IsSystemOrOwnModule([string]$ModulePathOrName) {
+    if ([string]::IsNullOrWhiteSpace($ModulePathOrName)) { return $true }
+    $norm = $ModulePathOrName.Trim().Replace('/', '\')
+    $low = $norm.ToLowerInvariant()
+    $leaf = ""
+    try { $leaf = [System.IO.Path]::GetFileName($norm).ToLowerInvariant() } catch { $leaf = $low }
+    if ([string]::IsNullOrWhiteSpace($leaf)) { return $true }
+    if ($leaf -notmatch '\.(dll|asi)$') { return $true }
+    # OS, WinSxS, .NET & WHQL GPU driver store paths
+    if ($low -match '(?:^|\\)windows\\(?:system32|syswow64|winsxs|systemapps|microsoft\.net|assembly|servicing)\\') {
+        return $true
+    }
+    if ($low -match '\\driverstore\\filerepository\\') { return $true }
+    # ButterCreme bundled VC++ CRT & standard DirectX/Agility runtime DLLs
+    $ownSkip = @(
+        "vcruntime140.dll", "vcruntime140_1.dll",
+        "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
+        "concrt140.dll", "vccorlib140.dll",
+        "d3d12core.dll", "d3d12sdklayers.dll"
+    )
+    if ($ownSkip -contains $leaf) { return $true }
+    # Bare leaf names (no path) that are known Windows OS or stock GPU driver modules
+    $hasDir = ($norm -match '\\')
+    if (-not $hasDir) {
+        $bareOsSkip = @(
+            "ntdll.dll", "kernel32.dll", "kernelbase.dll", "ucrtbase.dll", "msvcrt.dll",
+            "user32.dll", "gdi32.dll", "gdi32full.dll", "win32u.dll", "advapi32.dll", "sechost.dll",
+            "combase.dll", "rpcrt4.dll", "ole32.dll", "oleaut32.dll", "shell32.dll", "shlwapi.dll",
+            "ws2_32.dll", "winhttp.dll", "crypt32.dll", "bcrypt.dll", "bcryptprimitives.dll",
+            "dxgi.dll", "d3d12.dll", "d3d11.dll", "dxcore.dll", "dcomp.dll", "dwmapi.dll",
+            "nvwgf2umx.dll", "nvldumdx.dll", "amdxc64.dll", "aticfx64.dll", "igd12umd64.dll", "igc64.dll",
+            "xinput1_4.dll", "xinput1_3.dll", "dinput8.dll", "winmm.dll", "version.dll", "dbghelp.dll",
+            "imm32.dll", "cfgmgr32.dll", "setupapi.dll", "powrprof.dll", "mmdevapi.dll", "audiodev.dll"
+        )
+        if ($bareOsSkip -contains $leaf) { return $true }
+    }
+    return $false
+}
+
+function Format-ThirdPartyModuleLeaf([string]$ModulePathOrName) {
+    $norm = $ModulePathOrName.Trim().Replace('/', '\')
+    $leaf = try { [System.IO.Path]::GetFileName($norm) } catch { $norm }
+    if (-not $leaf) { return "" }
+    $hasDir = ($norm -match '\\')
+    if ($hasDir -and $leaf -match '^(?i)(dxgi|d3d12|d3d11|dinput8|xinput1_3|xinput1_4|winmm|version|dbghelp)\.dll$') {
+        return "$leaf (non-system)"
+    }
+    return $leaf
+}
+
+function Get-ThirdPartyModulesFromMinidump([string]$DumpPath, [int]$MaxModules = 30) {
+    if ([string]::IsNullOrWhiteSpace($DumpPath) -or -not (Test-Path -LiteralPath $DumpPath -PathType Leaf)) { return @() }
+    $out = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $fs = $null
+    $br = $null
+    try {
+        $fi = Get-Item -LiteralPath $DumpPath -ErrorAction Stop
+        if ($fi.Length -lt 32 -or $fi.Length -gt 268435456) { return @() }
+        $fs = [System.IO.File]::Open($DumpPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $br = New-Object System.IO.BinaryReader($fs)
+        $sig = $br.ReadUInt32()
+        if ($sig -ne 0x504D444D) { return @() } # 'MDMP'
+        [void]$br.ReadUInt32() # Version
+        $numStreams = $br.ReadUInt32()
+        $dirRva = $br.ReadUInt32()
+        if ($numStreams -eq 0 -or $numStreams -gt 64) { return @() }
+        if (([int64]$dirRva + ([int64]$numStreams * 12)) -gt $fs.Length) { return @() }
+
+        [int64]$modListRva = -1
+        [int64]$modListSize = 0
+        for ($si = 0; $si -lt $numStreams; $si++) {
+            $fs.Position = [int64]$dirRva + ([int64]$si * 12)
+            $sType = $br.ReadUInt32()
+            $sSize = $br.ReadUInt32()
+            $sRva = $br.ReadUInt32()
+            if ($sType -eq 4) { # ModuleListStream
+                $modListRva = [int64]$sRva
+                $modListSize = [int64]$sSize
+                break
+            }
+        }
+        if ($modListRva -lt 0 -or $modListSize -lt 4 -or ($modListRva + 4) -gt $fs.Length) { return @() }
+        $fs.Position = $modListRva
+        $numMods = $br.ReadUInt32()
+        if ($numMods -eq 0 -or $numMods -gt 2048) { return @() }
+        $maxEntryBytes = [int64]$numMods * 108
+        if (($modListRva + 4 + $maxEntryBytes) -gt $fs.Length) { return @() }
+
+        for ($mi = 0; $mi -lt $numMods -and $out.Count -lt $MaxModules; $mi++) {
+            $entryPos = $modListRva + 4 + ([int64]$mi * 108)
+            $fs.Position = $entryPos + 20 # ModuleNameRva offset in MINIDUMP_MODULE
+            $nameRva = [int64]$br.ReadUInt32()
+            if ($nameRva -le 0 -or ($nameRva + 4) -gt $fs.Length) { continue }
+            $fs.Position = $nameRva
+            $byteLen = [int64]$br.ReadUInt32()
+            if ($byteLen -le 0 -or $byteLen -gt 2048 -or ($byteLen % 2) -ne 0 -or ($nameRva + 4 + $byteLen) -gt $fs.Length) { continue }
+            $nameBytes = $br.ReadBytes([int]$byteLen)
+            $modPath = [System.Text.Encoding]::Unicode.GetString($nameBytes).TrimEnd([char]0)
+            if (Test-IsSystemOrOwnModule $modPath) { continue }
+            $label = Format-ThirdPartyModuleLeaf $modPath
+            if ($label -and $seen.Add($label)) { $out.Add($label) }
+        }
+    } catch {
+    } finally {
+        if ($null -ne $br) { try { $br.Dispose() } catch {} }
+        if ($null -ne $fs) { try { $fs.Dispose() } catch {} }
+    }
+    return $out.ToArray()
+}
+
+function Get-ThirdPartyModulesFromLines([string[]]$Lines, [int]$MaxModules = 30) {
+    $out = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    if (-not $Lines) { return @() }
+    foreach ($ln in $Lines) {
+        if ([string]::IsNullOrWhiteSpace($ln)) { continue }
+        # Full Windows paths to DLL/ASI modules in log output (emit leaf name only - zero PII/path leak!)
+        $pathMatches = [Regex]::Matches($ln, '(?i)[A-Za-z]:[\\/][^\r\n\t"<>|?*()]+?\.(?:dll|asi)\b')
+        foreach ($pm in $pathMatches) {
+            $cand = $pm.Value.Trim()
+            if (Test-IsSystemOrOwnModule $cand) { continue }
+            $label = Format-ThirdPartyModuleLeaf $cand
+            if ($label -and $seen.Add($label) -and $out.Count -lt $MaxModules) { $out.Add($label) }
+        }
+        # Module+offset crash references (e.g. `at DiscordHook64.dll+0x1234`)
+        $offMatches = [Regex]::Matches($ln, '(?i)\bat\s+([A-Za-z0-9._-]+\.(?:dll|asi))\+0x[0-9a-f]+')
+        foreach ($om in $offMatches) {
+            $cand = $om.Groups[1].Value.Trim()
+            if (Test-IsSystemOrOwnModule $cand) { continue }
+            $label = Format-ThirdPartyModuleLeaf $cand
+            if ($label -and $seen.Add($label) -and $out.Count -lt $MaxModules) { $out.Add($label) }
+        }
+    }
+    return $out.ToArray()
+}
+
 function Get-HardwareFeatureRefusal([string[]]$Lines) {
     # Parses structured runtime adapter-rejection output from `larp.exe` (`host.rs`):
     #   missing=barycentrics|mesh_tier|shader_model sm=<...> mesh_tier=<...> driver=<...>
@@ -1880,7 +2017,8 @@ function Get-CrashDiagnosis(
     [string]$ChannelName = "",
     [string]$PresetName = "",
     [string]$BuildMeta = "",
-    [string[]]$RawLogLines = $null
+    [string[]]$RawLogLines = $null,
+    [string]$DumpPath = ""
 ) {
     $effDataDir = if ($DataDirPath) { $DataDirPath } else { $dataDir }
     $effExeName = if ($ExeFileName) { $ExeFileName } else { $exeName }
@@ -1968,6 +2106,34 @@ function Get-CrashDiagnosis(
         } catch {}
     }
     $loadedMods = $loadedModList.ToArray()
+    # Collect non-system / 3rd-party loaded DLL leaf names (no user paths) from logs & recent minidump
+    $tpList = New-Object System.Collections.Generic.List[string]
+    $tpSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($tm in @(Get-ThirdPartyModulesFromLines (@($headLines) + @($tailLines) + @($recentCrashLines)))) {
+        if ($tpSeen.Add($tm)) { $tpList.Add($tm) }
+    }
+    $effDumpPath = $DumpPath
+    if (-not $effDumpPath -and $null -eq $RawLogLines) {
+        $dmpDirs = @($logsDir, $binDir)
+        if ($effDataDir) { $dmpDirs += (Join-Path $effDataDir "7952987A") }
+        $newestDmp = $null
+        foreach ($dd in $dmpDirs) {
+            if ($dd -and (Test-Path -LiteralPath $dd -PathType Container)) {
+                foreach ($df in (Get-ChildItem -LiteralPath $dd -Filter "*.dmp" -File -ErrorAction SilentlyContinue)) {
+                    if (((Get-Date) - $df.LastWriteTime).TotalSeconds -le 180) {
+                        if ($null -eq $newestDmp -or $df.LastWriteTime -gt $newestDmp.LastWriteTime) { $newestDmp = $df }
+                    }
+                }
+            }
+        }
+        if ($newestDmp) { $effDumpPath = $newestDmp.FullName }
+    }
+    if ($effDumpPath) {
+        foreach ($tm in @(Get-ThirdPartyModulesFromMinidump -DumpPath $effDumpPath)) {
+            if ($tpSeen.Add($tm) -and $tpList.Count -lt 30) { $tpList.Add($tm) }
+        }
+    }
+    $thirdPartyModules = $tpList.ToArray()
     # On DXGI device-removal/hang/reset exit codes (0x887A0005..7), scrape exceptions from the current session log only
     # so a prior session's unhandled exception in crashes.log is not attached to the GPU hang report.
     $isGpuDeviceExit = $Code -in @(-2005270523, -2005270522, -2005270521)
@@ -2268,6 +2434,7 @@ function Get-CrashDiagnosis(
         faultingModule     = $faultingModule
         faultingOffset     = $faultingOffset
         loadedMods         = @($loadedMods)
+        thirdPartyModules  = @($thirdPartyModules)
         viperVersion       = $viperDiagVer
         viperMods          = @($viperDiagMods)
         viperViseState     = $viperDiagVise
@@ -2292,6 +2459,7 @@ function Get-CrashDiagnosis(
 # Record exact session metadata on EVERY exit (clean exit 0, Ctrl+C, or crash) so Bug Reports
 # accurately reflect Diag Profile, loaded mods, and exact play-session log/CSV/phase files.
 $sessLoadedMods = @()
+$sessThirdPartyMods = @()
 $sessViperVer = ""
 $sessViperVise = ""
 $sessViperMods = @()
@@ -2301,6 +2469,9 @@ if (Test-Path -LiteralPath $logFile -PathType Leaf) {
         $sessLines = @(Get-Content -LiteralPath $logFile -TotalCount 400 -ErrorAction SilentlyContinue)
         if ($sessLines.Count -gt 0 -and (Get-Command Get-LoadedModsFromLines -ErrorAction SilentlyContinue)) {
             $sessLoadedMods = @(Get-LoadedModsFromLines -Lines $sessLines)
+        }
+        if ($sessLines.Count -gt 0 -and (Get-Command Get-ThirdPartyModulesFromLines -ErrorAction SilentlyContinue)) {
+            $sessThirdPartyMods = @(Get-ThirdPartyModulesFromLines -Lines $sessLines)
         }
     } catch {}
 }
@@ -2340,6 +2511,7 @@ $sessObj = [PSCustomObject]@{
     frameCsvFile = if ($effFrameCsv -and (Test-Path -LiteralPath $effFrameCsv -PathType Leaf)) { $effFrameCsv } else { "" }
     phaseLogFile = if ($effPhaseLog -and (Test-Path -LiteralPath $effPhaseLog -PathType Leaf)) { $effPhaseLog } else { "" }
     loadedMods   = @($sessLoadedMods)
+    thirdPartyModules = @($sessThirdPartyMods)
     viperVersion = $sessViperVer
     viperMods    = @($sessViperMods)
     viperViseState = $sessViperVise

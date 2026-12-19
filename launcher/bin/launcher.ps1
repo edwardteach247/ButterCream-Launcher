@@ -14286,6 +14286,123 @@ function Format-CompactBytes([long]$Bytes) {
     return "$Bytes B"
 }
 
+function Test-IsSystemOrOwnModule([string]$ModulePathOrName) {
+    if ([string]::IsNullOrWhiteSpace($ModulePathOrName)) { return $true }
+    $norm = $ModulePathOrName.Trim().Replace('/', '\')
+    $low = $norm.ToLowerInvariant()
+    $leaf = ""
+    try { $leaf = [System.IO.Path]::GetFileName($norm).ToLowerInvariant() } catch { $leaf = $low }
+    if ([string]::IsNullOrWhiteSpace($leaf)) { return $true }
+    if ($leaf -notmatch '\.(dll|asi)$') { return $true }
+    if ($low -match '(?:^|\\)windows\\(?:system32|syswow64|winsxs|systemapps|microsoft\.net|assembly|servicing)\\') { return $true }
+    if ($low -match '\\driverstore\\filerepository\\') { return $true }
+    $ownSkip = @(
+        "vcruntime140.dll", "vcruntime140_1.dll",
+        "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
+        "concrt140.dll", "vccorlib140.dll",
+        "d3d12core.dll", "d3d12sdklayers.dll"
+    )
+    if ($ownSkip -contains $leaf) { return $true }
+    if ($norm -notmatch '\\') {
+        $bareOsSkip = @(
+            "ntdll.dll", "kernel32.dll", "kernelbase.dll", "ucrtbase.dll", "msvcrt.dll",
+            "user32.dll", "gdi32.dll", "gdi32full.dll", "win32u.dll", "advapi32.dll", "sechost.dll",
+            "combase.dll", "rpcrt4.dll", "ole32.dll", "oleaut32.dll", "shell32.dll", "shlwapi.dll",
+            "ws2_32.dll", "winhttp.dll", "crypt32.dll", "bcrypt.dll", "bcryptprimitives.dll",
+            "dxgi.dll", "d3d12.dll", "d3d11.dll", "dxcore.dll", "dcomp.dll", "dwmapi.dll",
+            "nvwgf2umx.dll", "nvldumdx.dll", "amdxc64.dll", "aticfx64.dll", "igd12umd64.dll", "igc64.dll",
+            "xinput1_4.dll", "xinput1_3.dll", "dinput8.dll", "winmm.dll", "version.dll", "dbghelp.dll",
+            "imm32.dll", "cfgmgr32.dll", "setupapi.dll", "powrprof.dll", "mmdevapi.dll", "audiodev.dll"
+        )
+        if ($bareOsSkip -contains $leaf) { return $true }
+    }
+    return $false
+}
+
+function Format-ThirdPartyModuleLeaf([string]$ModulePathOrName) {
+    $norm = $ModulePathOrName.Trim().Replace('/', '\')
+    $leaf = try { [System.IO.Path]::GetFileName($norm) } catch { $norm }
+    if (-not $leaf) { return "" }
+    if (($norm -match '\\') -and $leaf -match '^(?i)(dxgi|d3d12|d3d11|dinput8|xinput1_3|xinput1_4|winmm|version|dbghelp)\.dll$') {
+        return "$leaf (non-system)"
+    }
+    return $leaf
+}
+
+function Get-ThirdPartyModulesFromMinidump([string]$DumpPath, [int]$MaxModules = 30) {
+    if ([string]::IsNullOrWhiteSpace($DumpPath) -or -not (Test-Path -LiteralPath $DumpPath -PathType Leaf)) { return @() }
+    $out = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $fs = $null
+    $br = $null
+    try {
+        $fi = Get-Item -LiteralPath $DumpPath -ErrorAction Stop
+        if ($fi.Length -lt 32 -or $fi.Length -gt 268435456) { return @() }
+        $fs = [System.IO.File]::Open($DumpPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $br = New-Object System.IO.BinaryReader($fs)
+        $sig = $br.ReadUInt32()
+        if ($sig -ne 0x504D444D) { return @() }
+        [void]$br.ReadUInt32()
+        $numStreams = $br.ReadUInt32()
+        $dirRva = $br.ReadUInt32()
+        if ($numStreams -eq 0 -or $numStreams -gt 64) { return @() }
+        if (([int64]$dirRva + ([int64]$numStreams * 12)) -gt $fs.Length) { return @() }
+        [int64]$modListRva = -1
+        [int64]$modListSize = 0
+        for ($si = 0; $si -lt $numStreams; $si++) {
+            $fs.Position = [int64]$dirRva + ([int64]$si * 12)
+            $sType = $br.ReadUInt32()
+            $sSize = $br.ReadUInt32()
+            $sRva = $br.ReadUInt32()
+            if ($sType -eq 4) { $modListRva = [int64]$sRva; $modListSize = [int64]$sSize; break }
+        }
+        if ($modListRva -lt 0 -or $modListSize -lt 4 -or ($modListRva + 4) -gt $fs.Length) { return @() }
+        $fs.Position = $modListRva
+        $numMods = $br.ReadUInt32()
+        if ($numMods -eq 0 -or $numMods -gt 2048) { return @() }
+        if (($modListRva + 4 + ([int64]$numMods * 108)) -gt $fs.Length) { return @() }
+        for ($mi = 0; $mi -lt $numMods -and $out.Count -lt $MaxModules; $mi++) {
+            $fs.Position = $modListRva + 4 + ([int64]$mi * 108) + 20
+            $nameRva = [int64]$br.ReadUInt32()
+            if ($nameRva -le 0 -or ($nameRva + 4) -gt $fs.Length) { continue }
+            $fs.Position = $nameRva
+            $byteLen = [int64]$br.ReadUInt32()
+            if ($byteLen -le 0 -or $byteLen -gt 2048 -or ($byteLen % 2) -ne 0 -or ($nameRva + 4 + $byteLen) -gt $fs.Length) { continue }
+            $modPath = [System.Text.Encoding]::Unicode.GetString($br.ReadBytes([int]$byteLen)).TrimEnd([char]0)
+            if (Test-IsSystemOrOwnModule $modPath) { continue }
+            $label = Format-ThirdPartyModuleLeaf $modPath
+            if ($label -and $seen.Add($label)) { $out.Add($label) }
+        }
+    } catch {
+    } finally {
+        if ($null -ne $br) { try { $br.Dispose() } catch {} }
+        if ($null -ne $fs) { try { $fs.Dispose() } catch {} }
+    }
+    return $out.ToArray()
+}
+
+function Get-ThirdPartyModulesFromLines([string[]]$Lines, [int]$MaxModules = 30) {
+    $out = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    if (-not $Lines) { return @() }
+    foreach ($ln in $Lines) {
+        if ([string]::IsNullOrWhiteSpace($ln)) { continue }
+        foreach ($pm in [Regex]::Matches($ln, '(?i)[A-Za-z]:[\\/][^\r\n\t"<>|?*()]+?\.(?:dll|asi)\b')) {
+            $cand = $pm.Value.Trim()
+            if (Test-IsSystemOrOwnModule $cand) { continue }
+            $label = Format-ThirdPartyModuleLeaf $cand
+            if ($label -and $seen.Add($label) -and $out.Count -lt $MaxModules) { $out.Add($label) }
+        }
+        foreach ($om in [Regex]::Matches($ln, '(?i)\bat\s+([A-Za-z0-9._-]+\.(?:dll|asi))\+0x[0-9a-f]+')) {
+            $cand = $om.Groups[1].Value.Trim()
+            if (Test-IsSystemOrOwnModule $cand) { continue }
+            $label = Format-ThirdPartyModuleLeaf $cand
+            if ($label -and $seen.Add($label) -and $out.Count -lt $MaxModules) { $out.Add($label) }
+        }
+    }
+    return $out.ToArray()
+}
+
 function Resolve-BugReportSessionInfo {
     param(
         [Parameter(Mandatory = $true)][string]$LogsRoot,
@@ -14305,8 +14422,9 @@ function Resolve-BugReportSessionInfo {
         LogFile        = ""
         FrameCsvFile   = ""
         PhaseLogFile   = ""
-        LoadedMods     = @()
-        HasModSnapshot = $false
+        LoadedMods        = @()
+        ThirdPartyModules = @()
+        HasModSnapshot    = $false
         ViperVersion   = ""
         ViperMods      = @()
         ViperViseState = ""
@@ -14344,6 +14462,9 @@ function Resolve-BugReportSessionInfo {
             $out.LoadedMods = @($CrashReport.loadedMods | Where-Object { $_ })
             $out.HasModSnapshot = $true
         }
+        if ($CrashReport.PSObject.Properties['thirdPartyModules']) {
+            $out.ThirdPartyModules = @($CrashReport.thirdPartyModules | Where-Object { $_ })
+        }
         if ($CrashReport.PSObject.Properties['viperVersion'] -and $CrashReport.viperVersion) { $out.ViperVersion = [string]$CrashReport.viperVersion }
         if ($CrashReport.PSObject.Properties['viperMods']) { $out.ViperMods = @($CrashReport.viperMods | Where-Object { $_ }) }
         if ($CrashReport.PSObject.Properties['viperViseState'] -and $CrashReport.viperViseState) { $out.ViperViseState = [string]$CrashReport.viperViseState }
@@ -14364,6 +14485,9 @@ function Resolve-BugReportSessionInfo {
         if ($lsObj.PSObject.Properties['loadedMods']) {
             $out.LoadedMods = @($lsObj.loadedMods | Where-Object { $_ })
             $out.HasModSnapshot = $true
+        }
+        if ($lsObj.PSObject.Properties['thirdPartyModules']) {
+            $out.ThirdPartyModules = @($lsObj.thirdPartyModules | Where-Object { $_ })
         }
         if ($lsObj.PSObject.Properties['viperVersion'] -and $lsObj.viperVersion) { $out.ViperVersion = [string]$lsObj.viperVersion }
         if ($lsObj.PSObject.Properties['viperMods']) { $out.ViperMods = @($lsObj.viperMods | Where-Object { $_ }) }
@@ -14514,6 +14638,38 @@ function Get-BugReportInputs($CrashReport = $null) {
         } catch {}
     }
     $summaryLines.Add("- **Mods / VIper:** $modLineTxt")
+
+    # Non-system / 3rd-party loaded DLL leaf names (privacy-safe: never emits user paths)
+    $tpReportList = New-Object System.Collections.Generic.List[string]
+    $tpReportSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($tm in @($sess.ThirdPartyModules)) {
+        $tmLeaf = Format-ThirdPartyModuleLeaf ([string]$tm)
+        if ($tmLeaf -and $tpReportSeen.Add($tmLeaf)) { $tpReportList.Add($tmLeaf) }
+    }
+    if ($tpReportList.Count -eq 0 -and ($sess.Crashed -or $CrashReport)) {
+        $dmpSearchDirs = @($logsRoot, $binDir, (Join-Path $rootDir "data\7952987A"))
+        $newestDmpBug = $null
+        foreach ($dsd in $dmpSearchDirs) {
+            if (Test-Path -LiteralPath $dsd -PathType Container) {
+                foreach ($df in (Get-ChildItem -LiteralPath $dsd -Filter "*.dmp" -File -ErrorAction SilentlyContinue)) {
+                    if ($null -eq $newestDmpBug -or $df.LastWriteTime -gt $newestDmpBug.LastWriteTime) { $newestDmpBug = $df }
+                }
+            }
+        }
+        if ($newestDmpBug) {
+            foreach ($tm in @(Get-ThirdPartyModulesFromMinidump -DumpPath $newestDmpBug.FullName)) {
+                if ($tpReportSeen.Add($tm) -and $tpReportList.Count -lt 30) { $tpReportList.Add($tm) }
+            }
+        }
+    }
+    if ($tpReportList.Count -gt 0) {
+        $tpShow = @($tpReportList | Select-Object -First 25)
+        $tpTxt = $tpShow -join ", "
+        if ($tpReportList.Count -gt 25) { $tpTxt += " (+$($tpReportList.Count - 25) more)" }
+        $summaryLines.Add("- **3rd-Party Modules:** $tpTxt")
+    } elseif ($sess.Crashed -or $CrashReport) {
+        $summaryLines.Add("- **3rd-Party Modules:** None detected")
+    }
 
     if ($bs -and $bs.HasDiag) {
         $summaryLines.Add("- **Full Diag Installed:** $($bs.DiagLabel)")

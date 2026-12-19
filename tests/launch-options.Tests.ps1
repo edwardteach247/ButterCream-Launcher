@@ -89,11 +89,15 @@ try {
         "Select-BestCrashEntry",
         "Get-PrimaryUnhandledException",
         "Get-LoadedModsFromLines",
+        "Test-IsSystemOrOwnModule",
+        "Format-ThirdPartyModuleLeaf",
+        "Get-ThirdPartyModulesFromMinidump",
+        "Get-ThirdPartyModulesFromLines",
         "Get-CrashDiagnosis",
         "Write-SettingsIniAtomic"
     )
     . $sb1.Block
-    Assert-Equal $sb1.Count 9 "Imported 9 testable functions from run-game.ps1"
+    Assert-Equal $sb1.Count 13 "Imported 13 testable functions from run-game.ps1"
 
     $sb2 = Get-FunctionsScriptBlock $launcherPath @(
         "Read-TextFileWithRetry",
@@ -1229,6 +1233,78 @@ size = 14702080
     [System.IO.File]::WriteAllText((Join-Path $srEmptyDir "SHIPPED_SHADERS.txt"), "# only comment`r`n")
     $srAuditEmpty = Test-ShaderReplaceAudit -ShaderReplaceDir $srEmptyDir
     Assert-True $srAuditEmpty.ManifestEmpty "Empty SHIPPED_SHADERS.txt flagged as ManifestEmpty"
+
+    Write-Host "=== 3rd-Party Loaded Modules in Crash Reports (CR-10) ===" -ForegroundColor Cyan
+    $dmpPath = Join-Path $tmpRoot "synthetic-crash.dmp"
+    $dmpMods = @(
+        "C:\Windows\System32\kernel32.dll",
+        "C:\Windows\System32\DriverStore\FileRepository\nv_dispig.inf_amd64_1234\nvwgf2umx.dll",
+        "C:\Users\SecretUser\Games\ButterCreme\bin\vcruntime140.dll",
+        "C:\Users\SecretUser\Games\ButterCreme\bin\larp.exe",
+        "C:\Users\SecretUser\AppData\Local\Discord\DiscordHook64.dll",
+        "C:\Tools\RTSS\RTSSHooks64.dll",
+        "C:\Users\SecretUser\Games\ButterCreme\bin\winmm.dll"
+    )
+    $ms = New-Object System.IO.MemoryStream
+    $bw = New-Object System.IO.BinaryWriter($ms)
+    $headerSize = 32
+    $dirRva = $headerSize
+    $modListRva = $dirRva + 12
+    $strStartRva = $modListRva + 4 + ($dmpMods.Count * 108)
+    $nameRvas = New-Object System.Collections.Generic.List[int]
+    $strMs = New-Object System.IO.MemoryStream
+    $strBw = New-Object System.IO.BinaryWriter($strMs)
+    foreach ($mp in $dmpMods) {
+        $nameRvas.Add($strStartRva + [int]$strMs.Position)
+        $uBytes = [System.Text.Encoding]::Unicode.GetBytes($mp)
+        $strBw.Write([uint32]$uBytes.Length)
+        $strBw.Write($uBytes)
+        $strBw.Write([uint16]0)
+    }
+    $bw.Write([uint32]0x504D444D) # MDMP
+    $bw.Write([uint32]0x0000A793) # Version
+    $bw.Write([uint32]1)          # NumberOfStreams
+    $bw.Write([uint32]$dirRva)
+    $bw.Write([uint32]0); $bw.Write([uint32]0); $bw.Write([uint64]0)
+    $bw.Write([uint32]4)          # ModuleListStream
+    $bw.Write([uint32](4 + ($dmpMods.Count * 108)))
+    $bw.Write([uint32]$modListRva)
+    $bw.Write([uint32]$dmpMods.Count)
+    for ($i = 0; $i -lt $dmpMods.Count; $i++) {
+        $modBuf = New-Object byte[] 108
+        [Array]::Copy([BitConverter]::GetBytes([uint32]$nameRvas[$i]), 0, $modBuf, 20, 4)
+        $bw.Write($modBuf)
+    }
+    $bw.Write($strMs.ToArray())
+    [System.IO.File]::WriteAllBytes($dmpPath, $ms.ToArray())
+    $bw.Dispose(); $ms.Dispose(); $strBw.Dispose(); $strMs.Dispose()
+
+    $dmpRes = @(Get-ThirdPartyModulesFromMinidump -DumpPath $dmpPath)
+    Assert-Equal $dmpRes.Count 3 "Minidump parser returns only 3 non-system 3rd-party DLLs"
+    Assert-True ($dmpRes -contains "DiscordHook64.dll") "DiscordHook64.dll extracted"
+    Assert-True ($dmpRes -contains "RTSSHooks64.dll") "RTSSHooks64.dll extracted"
+    Assert-True ($dmpRes -contains "winmm.dll (non-system)") "Non-system winmm.dll proxy tagged"
+    $joinedDmp = ($dmpRes -join ", ")
+    Assert-True ($joinedDmp -notmatch 'SecretUser') "No username leaked from minidump module paths"
+    Assert-True ($joinedDmp -notmatch 'kernel32|nvwgf2umx|vcruntime140|larp\.exe') "System/driver/own modules excluded"
+
+    $badDmpPath = Join-Path $tmpRoot "corrupt.dmp"
+    [System.IO.File]::WriteAllBytes($badDmpPath, [byte[]](1,2,3,4,5))
+    Assert-Equal (@(Get-ThirdPartyModulesFromMinidump -DumpPath $badDmpPath).Count) 0 "Corrupt minidump safely ignored"
+
+    $lineRes = @(Get-ThirdPartyModulesFromLines @(
+        "Loaded plugin C:\Users\SecretUser\Mods\CoolShade.asi",
+        "larp: unhandled exception 0xC0000005 at MyOverlay.dll+0x1234",
+        "Loaded C:\Windows\System32\d3d12.dll"
+    ))
+    Assert-Equal $lineRes.Count 2 "Line parser finds 2 3rd-party modules and skips System32"
+    Assert-True ($lineRes -contains "CoolShade.asi") "ASI path reduced to leaf"
+    Assert-True ($lineRes -contains "MyOverlay.dll") "Exception offset module extracted"
+    Assert-True (($lineRes -join ",") -notmatch 'SecretUser') "No username leaked from log line paths"
+
+    $cdDmp = Get-CrashDiagnosis -Code -1073741819 -RawLogLines @("larp: unhandled exception 0xC0000005 at MyOverlay.dll+0x1234") -DumpPath $dmpPath
+    Assert-True ($cdDmp.thirdPartyModules -contains "DiscordHook64.dll") "Get-CrashDiagnosis merges minidump modules"
+    Assert-True ($cdDmp.thirdPartyModules -contains "MyOverlay.dll") "Get-CrashDiagnosis merges log line modules"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
