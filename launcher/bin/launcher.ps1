@@ -316,7 +316,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.22.1"
+        launcherVersion     = "2.22.2"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -14043,11 +14043,156 @@ function Format-CompactBytes([long]$Bytes) {
     return "$Bytes B"
 }
 
+function Resolve-BugReportSessionInfo {
+    param(
+        [Parameter(Mandatory = $true)][string]$LogsRoot,
+        $CrashReport = $null
+    )
+    $out = [PSCustomObject]@{
+        Found          = $false
+        Source         = ""
+        SessionId      = ""
+        Timestamp      = ""
+        Channel        = ""
+        DiagProfile    = "none"
+        Preset         = ""
+        Build          = ""
+        ExitCode       = $null
+        Crashed        = $false
+        LogFile        = ""
+        FrameCsvFile   = ""
+        PhaseLogFile   = ""
+        LoadedMods     = @()
+        HasModSnapshot = $false
+        ViperVersion   = ""
+        ViperMods      = @()
+        ViperViseState = ""
+        ZipBaseTag     = ""
+        DisplayLine    = ""
+    }
+
+    # 1. Prefer last-session.json when it exists (always written on every exit since v2.22.2)
+    $lsPath = Join-Path $LogsRoot "last-session.json"
+    $lsObj = $null
+    if (Test-Path -LiteralPath $lsPath -PathType Leaf) {
+        try { $lsObj = Get-Content -LiteralPath $lsPath -Raw -ErrorAction Stop | ConvertFrom-Json } catch {}
+    }
+
+    $crHasLog = ($CrashReport -and $CrashReport.PSObject.Properties['logFile'] -and -not [string]::IsNullOrWhiteSpace([string]$CrashReport.logFile))
+    $useCrashPrimary = ($CrashReport -and (
+        ($crHasLog -and (-not $lsObj -or [string]$CrashReport.logFile -ieq [string]$lsObj.logFile)) -or
+        (-not $lsObj)
+    ))
+
+    if ($useCrashPrimary) {
+        $out.Found = $true
+        $out.Source = "crash-report"
+        $out.Crashed = $true
+        if ($CrashReport.PSObject.Properties['timestamp'] -and $CrashReport.timestamp) { $out.Timestamp = [string]$CrashReport.timestamp }
+        if ($CrashReport.PSObject.Properties['channel'] -and $CrashReport.channel) { $out.Channel = [string]$CrashReport.channel }
+        if ($CrashReport.PSObject.Properties['diagProfile'] -and $CrashReport.diagProfile) { $out.DiagProfile = [string]$CrashReport.diagProfile }
+        if ($CrashReport.PSObject.Properties['preset'] -and $CrashReport.preset) { $out.Preset = [string]$CrashReport.preset }
+        if ($CrashReport.PSObject.Properties['build'] -and $CrashReport.build) { $out.Build = [string]$CrashReport.build }
+        if ($CrashReport.PSObject.Properties['exitCode']) { $out.ExitCode = $CrashReport.exitCode }
+        if ($crHasLog) { $out.LogFile = [string]$CrashReport.logFile }
+        if ($CrashReport.PSObject.Properties['frameCsvFile'] -and $CrashReport.frameCsvFile) { $out.FrameCsvFile = [string]$CrashReport.frameCsvFile }
+        if ($CrashReport.PSObject.Properties['phaseLogFile'] -and $CrashReport.phaseLogFile) { $out.PhaseLogFile = [string]$CrashReport.phaseLogFile }
+        if ($CrashReport.PSObject.Properties['loadedMods']) {
+            $out.LoadedMods = @($CrashReport.loadedMods | Where-Object { $_ })
+            $out.HasModSnapshot = $true
+        }
+        if ($CrashReport.PSObject.Properties['viperVersion'] -and $CrashReport.viperVersion) { $out.ViperVersion = [string]$CrashReport.viperVersion }
+        if ($CrashReport.PSObject.Properties['viperMods']) { $out.ViperMods = @($CrashReport.viperMods | Where-Object { $_ }) }
+        if ($CrashReport.PSObject.Properties['viperViseState'] -and $CrashReport.viperViseState) { $out.ViperViseState = [string]$CrashReport.viperViseState }
+    } elseif ($lsObj) {
+        $out.Found = $true
+        $out.Source = "last-session"
+        if ($lsObj.PSObject.Properties['sessionId'] -and $lsObj.sessionId) { $out.SessionId = [string]$lsObj.sessionId }
+        if ($lsObj.PSObject.Properties['timestamp'] -and $lsObj.timestamp) { $out.Timestamp = [string]$lsObj.timestamp }
+        if ($lsObj.PSObject.Properties['channel'] -and $lsObj.channel) { $out.Channel = [string]$lsObj.channel }
+        if ($lsObj.PSObject.Properties['diagProfile'] -and $lsObj.diagProfile) { $out.DiagProfile = [string]$lsObj.diagProfile }
+        if ($lsObj.PSObject.Properties['preset'] -and $lsObj.preset) { $out.Preset = [string]$lsObj.preset }
+        if ($lsObj.PSObject.Properties['build'] -and $lsObj.build) { $out.Build = [string]$lsObj.build }
+        if ($lsObj.PSObject.Properties['exitCode']) { $out.ExitCode = $lsObj.exitCode }
+        if ($lsObj.PSObject.Properties['crashed']) { $out.Crashed = [bool]$lsObj.crashed }
+        if ($lsObj.PSObject.Properties['logFile'] -and $lsObj.logFile) { $out.LogFile = [string]$lsObj.logFile }
+        if ($lsObj.PSObject.Properties['frameCsvFile'] -and $lsObj.frameCsvFile) { $out.FrameCsvFile = [string]$lsObj.frameCsvFile }
+        if ($lsObj.PSObject.Properties['phaseLogFile'] -and $lsObj.phaseLogFile) { $out.PhaseLogFile = [string]$lsObj.phaseLogFile }
+        if ($lsObj.PSObject.Properties['loadedMods']) {
+            $out.LoadedMods = @($lsObj.loadedMods | Where-Object { $_ })
+            $out.HasModSnapshot = $true
+        }
+        if ($lsObj.PSObject.Properties['viperVersion'] -and $lsObj.viperVersion) { $out.ViperVersion = [string]$lsObj.viperVersion }
+        if ($lsObj.PSObject.Properties['viperMods']) { $out.ViperMods = @($lsObj.viperMods | Where-Object { $_ }) }
+        if ($lsObj.PSObject.Properties['viperViseState'] -and $lsObj.viperViseState) { $out.ViperViseState = [string]$lsObj.viperViseState }
+    }
+
+    # 2. Fallback: parse newest buttercreme-*.log filename if no session JSON matched (pre-v2.22.2 sessions)
+    if (-not $out.LogFile -or -not (Test-Path -LiteralPath $out.LogFile -PathType Leaf)) {
+        if (Test-Path -LiteralPath $LogsRoot -PathType Container) {
+            $newestBcLog = Get-ChildItem -LiteralPath $LogsRoot -Filter "buttercreme-*.log" -File -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if ($newestBcLog) {
+                $out.Found = $true
+                if (-not $out.Source) { $out.Source = "log-filename" }
+                $out.LogFile = $newestBcLog.FullName
+                if (-not $out.Timestamp) { $out.Timestamp = $newestBcLog.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss") }
+            }
+        }
+    }
+    if ($out.LogFile) {
+        $lfLeaf = [System.IO.Path]::GetFileName($out.LogFile)
+        if ($lfLeaf -match '^buttercreme-LITE-(all|stutter|gpucrash|hang|(?:stutter|gpucrash|hang)(?:-(?:stutter|gpucrash|hang))+)-([a-z0-9]+)-(\d{8}-\d{6})\.log$') {
+            if (-not $out.DiagProfile -or $out.DiagProfile -eq "none") { $out.DiagProfile = $Matches[1].Replace("-", "+") }
+            if (-not $out.Preset) { $out.Preset = $Matches[2] }
+            if (-not $out.SessionId) { $out.SessionId = $Matches[3] }
+            if (-not $out.Channel) { $out.Channel = "release" }
+        } elseif ($lfLeaf -match '^buttercreme-DIAG-([a-z0-9]+)-(\d{8}-\d{6})\.log$') {
+            if (-not $out.DiagProfile -or $out.DiagProfile -eq "none") { $out.DiagProfile = "full" }
+            if (-not $out.Preset) { $out.Preset = $Matches[1] }
+            if (-not $out.SessionId) { $out.SessionId = $Matches[2] }
+            if (-not $out.Channel) { $out.Channel = "diag" }
+        } elseif ($lfLeaf -match '^buttercreme-([a-z0-9]+)-(\d{8}-\d{6})\.log$') {
+            if (-not $out.Preset) { $out.Preset = $Matches[1] }
+            if (-not $out.SessionId) { $out.SessionId = $Matches[2] }
+            if (-not $out.Channel) { $out.Channel = "release" }
+        }
+    }
+    if ($out.SessionId -and -not $out.Timestamp -and $out.SessionId -match '^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$') {
+        $out.Timestamp = "$($Matches[1])-$($Matches[2])-$($Matches[3]) $($Matches[4]):$($Matches[5]):$($Matches[6])"
+    }
+
+    # Build clean filename tag + short human display line
+    $dp = if ($out.DiagProfile) { $out.DiagProfile } else { "none" }
+    $dpSlug = if ($dp -eq "full") { "DIAG" } elseif ($dp -ne "none") { "LITE-" + ($dp -replace '[^a-zA-Z0-9]+', '-') } else { "" }
+    $tsSlug = if ($out.SessionId) { $out.SessionId } else { "" }
+    if ($dpSlug -and $tsSlug) { $out.ZipBaseTag = "$dpSlug-$tsSlug" }
+    elseif ($dpSlug) { $out.ZipBaseTag = $dpSlug }
+    elseif ($tsSlug) { $out.ZipBaseTag = $tsSlug }
+
+    if ($out.Found) {
+        $dpHuman = if ($dp -eq "full") { "Full Diag" } elseif ($dp -ne "none") { "LiteDiag: $dp" } else { "Normal" }
+        $tShort = if ($out.Timestamp -and $out.Timestamp.Length -ge 16) { $out.Timestamp.Substring(0, 16) } elseif ($out.Timestamp) { $out.Timestamp } else { $out.SessionId }
+        $parts = New-Object System.Collections.Generic.List[string]
+        if ($tShort) { $parts.Add($tShort) }
+        if ($out.Preset) { $parts.Add($out.Preset) }
+        $parts.Add($dpHuman)
+        if ($out.HasModSnapshot) {
+            $mCnt = @($out.LoadedMods).Count
+            $parts.Add($(if ($mCnt -gt 0) { "$mCnt mod(s)" } else { "no mods" }))
+        }
+        $out.DisplayLine = ($parts -join " | ")
+    }
+    return $out
+}
+
 function Get-BugReportInputs($CrashReport = $null) {
     $logsRoot = Join-Path $rootDir "logs"
     New-Item -ItemType Directory -Path $logsRoot -Force | Out-Null
-    $ts = Get-Date -Format "yyyyMMdd-HHmmss"
-    $zipPath = Join-Path $logsRoot ("buttercreme-bugreport-" + $ts + ".zip")
+    $sess = Resolve-BugReportSessionInfo -LogsRoot $logsRoot -CrashReport $CrashReport
+    $nowTs = Get-Date -Format "yyyyMMdd-HHmmss"
+    $zipTag = if ($sess.ZipBaseTag) { $sess.ZipBaseTag } else { $nowTs }
+    $zipPath = Join-Path $logsRoot ("buttercreme-bugreport-" + $zipTag + ".zip")
 
     $ramGb = 0.0
     if ("BcBugReportPacker" -as [type]) {
@@ -14069,31 +14214,32 @@ function Get-BugReportInputs($CrashReport = $null) {
     } else { "Unknown" }
     $osLine = if ($script:sysAudit -and $script:sysAudit.ReqItems -and $script:sysAudit.ReqItems.Count -gt 0) { $script:sysAudit.ReqItems[0].Value } else { [Environment]::OSVersion.VersionString }
 
+    $effPresetTxt = if ($sess.Preset) { $sess.Preset } else { $script:selectedPreset }
+    $effDiagTxt = if ($sess.DiagProfile -and $sess.DiagProfile -ne "none") { $sess.DiagProfile } else { "none" }
+    $effChanTxt = if ($sess.Channel) { $sess.Channel } else { "release" }
+
+    # Place Session, Diag Profile, and Mods right at the TOP so GitHub URL length trimming never drops them
     $summaryLines.Add("### System & Launcher Info")
     $summaryLines.Add("- **ButterCreme Build:** $bMeta")
-    if ($bs -and $bs.HasDiag) {
-        $summaryLines.Add("- **Diagnostic Build:** $($bs.DiagLabel)")
+    if ($sess.Found -and $sess.Timestamp) {
+        $logLeafNote = if ($sess.LogFile) { " ($([System.IO.Path]::GetFileName($sess.LogFile)))" } else { "" }
+        $summaryLines.Add("- **Session:** $($sess.Timestamp) | $effChanTxt | $effPresetTxt$logLeafNote")
     }
-    $summaryLines.Add("- **Launcher:** v$($script:launcherCfg.launcherVersion)")
-    $summaryLines.Add("- **Preset / Shaders:** $($script:selectedPreset) / $($script:selectedPipelineMode)")
-    $summaryLines.Add("- **GPU:** $gpuLabel")
-    if ($ramGb -gt 0) { $summaryLines.Add("- **System RAM:** $ramGb GB") }
-    $summaryLines.Add("- **OS:** $osLine")
-    if ($script:sysAudit) {
-        $summaryLines.Add("- **Checks:** $($script:sysAudit.ReqSummary)")
-        $summaryLines.Add("- **Boosts:** $($script:sysAudit.PerfSummary)")
-    }
-    try {
-        $esBug = Read-EngineSwitches -TargetBinDir $binDir
-        if (@($esBug.Entries).Count -gt 0) {
-            $esParts = @($esBug.Entries | ForEach-Object { Format-EngineSwitchDisplay -Key $_.Key -Value $_.Value -IsUnset ([bool]$_.IsUnset) })
-            $summaryLines.Add("- **Engine Switches:** " + ($esParts -join ", "))
+    $summaryLines.Add("- **Diag Profile:** $effDiagTxt")
+
+    # Mods line: prefer exact snapshot recorded during the session; fall back to current launcher state (labeled live)
+    $modLineTxt = "None"
+    if ($sess.HasModSnapshot) {
+        $mPartsS = New-Object System.Collections.Generic.List[string]
+        if ($sess.ViperVersion) {
+            $viseTag = if ($sess.ViperViseState -and $sess.ViperViseState -notin @("", "disabled")) { ", VISE=$($sess.ViperViseState)" } else { "" }
+            $mPartsS.Add("VIper v$($sess.ViperVersion)$viseTag")
         }
-        if (@($esBug.Warnings).Count -gt 0) {
-            $summaryLines.Add("- **Engine Switch Warnings:** " + (@($esBug.Warnings) -join " | "))
+        if (@($sess.LoadedMods).Count -gt 0) {
+            $mPartsS.Add((@($sess.LoadedMods) -join ", "))
         }
-    } catch {}
-    if (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue) {
+        if ($mPartsS.Count -gt 0) { $modLineTxt = ($mPartsS -join " | ") }
+    } elseif (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue) {
         try {
             $vsBug = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
             $modTagParts = New-Object System.Collections.Generic.List[string]
@@ -14120,10 +14266,34 @@ function Get-BugReportInputs($CrashReport = $null) {
             }
             if ($script:prefs -and $script:prefs.enableMfgUnlocker) { $modTagParts.Add("MFGUnlocker=ON") }
             if ($modTagParts.Count -gt 0) {
-                $summaryLines.Add("- **Mods / VIper:** " + ($modTagParts -join " | "))
+                $modLineTxt = ($modTagParts -join " | ") + " (current config)"
             }
         } catch {}
     }
+    $summaryLines.Add("- **Mods / VIper:** $modLineTxt")
+
+    if ($bs -and $bs.HasDiag) {
+        $summaryLines.Add("- **Full Diag Installed:** $($bs.DiagLabel)")
+    }
+    $summaryLines.Add("- **Launcher:** v$($script:launcherCfg.launcherVersion)")
+    $summaryLines.Add("- **Preset / Shaders:** $effPresetTxt / $($script:selectedPipelineMode)")
+    $summaryLines.Add("- **GPU:** $gpuLabel")
+    if ($ramGb -gt 0) { $summaryLines.Add("- **System RAM:** $ramGb GB") }
+    $summaryLines.Add("- **OS:** $osLine")
+    if ($script:sysAudit) {
+        $summaryLines.Add("- **Checks:** $($script:sysAudit.ReqSummary)")
+        $summaryLines.Add("- **Boosts:** $($script:sysAudit.PerfSummary)")
+    }
+    try {
+        $esBug = Read-EngineSwitches -TargetBinDir $binDir
+        if (@($esBug.Entries).Count -gt 0) {
+            $esParts = @($esBug.Entries | ForEach-Object { Format-EngineSwitchDisplay -Key $_.Key -Value $_.Value -IsUnset ([bool]$_.IsUnset) })
+            $summaryLines.Add("- **Engine Switches:** " + ($esParts -join ", "))
+        }
+        if (@($esBug.Warnings).Count -gt 0) {
+            $summaryLines.Add("- **Engine Switch Warnings:** " + (@($esBug.Warnings) -join " | "))
+        }
+    } catch {}
     $crHasCode = $false
     if ($CrashReport) {
         $crExc = if ($CrashReport.PSObject.Properties['exceptionHex'] -and $CrashReport.exceptionHex) { ([string]$CrashReport.exceptionHex).Trim() } else { "" }
@@ -14138,34 +14308,21 @@ function Get-BugReportInputs($CrashReport = $null) {
             $summaryLines.Add("- **Exit Code:** $($CrashReport.exitCode) ($($CrashReport.exitHex))")
         }
         if ($CrashReport.title) { $summaryLines.Add("- **Auto-Diagnosis:** $($CrashReport.title)") }
-        if ($CrashReport.channel) { $summaryLines.Add("- **Channel / Preset:** $($CrashReport.channel) / $($CrashReport.preset)") }
-        if ($CrashReport.PSObject.Properties['diagProfile'] -and $CrashReport.diagProfile -and $CrashReport.diagProfile -ne "none") {
-            $summaryLines.Add("- **Diag Profile:** $($CrashReport.diagProfile)")
-        }
         if ($CrashReport.build) { $summaryLines.Add("- **Reported Build:** $($CrashReport.build)") }
     } else {
         $summaryLines.Add("")
         $summaryLines.Add("### Crash Summary")
         $summaryLines.Add("- **Status:** No hard crash or exit code was recorded for this session. The attached logs and user report will need to be descriptive to diagnose this issue.")
-        if ($CrashReport) {
-            if ($CrashReport.title) { $summaryLines.Add("- **Note:** $($CrashReport.title)") }
-            if ($CrashReport.channel) { $summaryLines.Add("- **Channel / Preset:** $($CrashReport.channel) / $($CrashReport.preset)") }
-            if ($CrashReport.PSObject.Properties['diagProfile'] -and $CrashReport.diagProfile -and $CrashReport.diagProfile -ne "none") {
-                $summaryLines.Add("- **Diag Profile:** $($CrashReport.diagProfile)")
-            }
-            if ($CrashReport.build) { $summaryLines.Add("- **Reported Build:** $($CrashReport.build)") }
-        }
+        if ($CrashReport -and $CrashReport.title) { $summaryLines.Add("- **Note:** $($CrashReport.title)") }
+        if ($sess.Build) { $summaryLines.Add("- **Reported Build:** $($sess.Build)") }
     }
     $summaryText = Scrub-LogTextForPrivacy (($summaryLines -join "`r`n") + "`r`n")
 
-    # Gather up to 3 most recent unique .log files (always prioritizing the crashing log if referenced)
+    # Gather up to 3 most recent unique .log files (always prioritizing the matched session log first!)
     $seenPaths = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     $pickedFiles = New-Object System.Collections.Generic.List[object]
-    if ($CrashReport -and $CrashReport.PSObject.Properties['logFile'] -and -not [string]::IsNullOrWhiteSpace([string]$CrashReport.logFile)) {
-        $crLog = [string]$CrashReport.logFile
-        if ((Test-Path -LiteralPath $crLog -PathType Leaf) -and $seenPaths.Add($crLog)) {
-            try { $pickedFiles.Add((Get-Item -LiteralPath $crLog)) } catch {}
-        }
+    if ($sess.LogFile -and (Test-Path -LiteralPath $sess.LogFile -PathType Leaf) -and $seenPaths.Add($sess.LogFile)) {
+        try { $pickedFiles.Add((Get-Item -LiteralPath $sess.LogFile)) } catch {}
     }
     $searchDirs = @($logsRoot, $rootDir, $binDir, (Join-Path $rootDir "data\7952987A"))
     $logCands = New-Object System.Collections.Generic.List[object]
@@ -14182,17 +14339,18 @@ function Get-BugReportInputs($CrashReport = $null) {
             $pickedFiles.Add($lf)
         }
     }
+    $lsJsonPath = Join-Path $logsRoot "last-session.json"
+    if ((Test-Path -LiteralPath $lsJsonPath -PathType Leaf) -and $seenPaths.Add($lsJsonPath)) {
+        try { $pickedFiles.Add((Get-Item -LiteralPath $lsJsonPath)) } catch {}
+    }
+    # Only include last-crash.json when this report actually corresponds to a crash (avoids attaching stale crashes!)
     $lcPath = Join-Path $logsRoot "last-crash.json"
-    if (Test-Path -LiteralPath $lcPath -PathType Leaf) {
+    if (($crHasCode -or $sess.Crashed) -and (Test-Path -LiteralPath $lcPath -PathType Leaf) -and $seenPaths.Add($lcPath)) {
         try { $pickedFiles.Add((Get-Item -LiteralPath $lcPath)) } catch {}
     }
-    # Auto-attach Lite Diag frametimes CSV and phase timeline log when present
-    $extraCsv = ""
-    $extraPhase = ""
-    if ($CrashReport) {
-        if ($CrashReport.PSObject.Properties['frameCsvFile'] -and $CrashReport.frameCsvFile) { $extraCsv = [string]$CrashReport.frameCsvFile }
-        if ($CrashReport.PSObject.Properties['phaseLogFile'] -and $CrashReport.phaseLogFile) { $extraPhase = [string]$CrashReport.phaseLogFile }
-    }
+    # Auto-attach matched session's Lite Diag frametimes CSV and phase timeline log when present
+    $extraCsv = $sess.FrameCsvFile
+    $extraPhase = $sess.PhaseLogFile
     if (-not $extraCsv -or -not (Test-Path -LiteralPath $extraCsv -PathType Leaf)) {
         $candCsv = Get-ChildItem -LiteralPath $logsRoot -Filter "*-frametimes.csv" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if ($candCsv) { $extraCsv = $candCsv.FullName }
@@ -14242,11 +14400,12 @@ function Get-BugReportInputs($CrashReport = $null) {
     }
 
     return [PSCustomObject]@{
-        ZipPath     = $zipPath
-        SummaryText = $summaryText
-        RamGb       = $ramGb
-        SrcPaths    = [string[]]$srcPaths.ToArray()
-        EntryNames  = [string[]]$entryNames.ToArray()
+        ZipPath        = $zipPath
+        SummaryText    = $summaryText
+        RamGb          = $ramGb
+        SrcPaths       = [string[]]$srcPaths.ToArray()
+        EntryNames     = [string[]]$entryNames.ToArray()
+        SessionSummary = [string]$sess.DisplayLine
     }
 }
 
@@ -14268,9 +14427,10 @@ function New-SanitizedBugReportZip($CrashReport = $null, [string]$UserReportText
             ZipSizes  = $zSizes
             ZipBytes  = [long]$packer.ZipBytes
             Files     = @($packer.GetIncludedFiles())
-            Markdown  = $inp.SummaryText.Trim()
-            RamGb     = [double]$inp.RamGb
-            Error     = [string]$packer.Error
+            Markdown       = $inp.SummaryText.Trim()
+            RamGb          = [double]$inp.RamGb
+            SessionSummary = [string]$inp.SessionSummary
+            Error          = [string]$packer.Error
         }
     }
     # Fallback when C# compilation is unavailable
@@ -14601,8 +14761,9 @@ function Show-BugReportComposerDialog($OwnerForm = $form, $CrashReport = $null, 
             ZipBytes  = if ($pk) { [long]$pk.ZipBytes } else { [long]0 }
             Files     = if ($pk) { @($pk.GetIncludedFiles()) } else { @() }
             Markdown  = if ($inp) { $inp.SummaryText.Trim() } else { "" }
-            RamGb     = if ($inp) { [double]$inp.RamGb } else { 0.0 }
-            UserNotes = [string]$st.UserNotes
+            RamGb          = if ($inp) { [double]$inp.RamGb } else { 0.0 }
+            SessionSummary = if ($inp -and $inp.PSObject.Properties['SessionSummary']) { [string]$inp.SessionSummary } else { "" }
+            UserNotes      = [string]$st.UserNotes
             UserTitle = [string]$st.UserTitle
             Error     = if ($pk) { [string]$pk.Error } else { "" }
         }
@@ -14804,6 +14965,10 @@ function Show-BugReportComposerDialog($OwnerForm = $form, $CrashReport = $null, 
                 $pk = New-Object BcBugReportPacker
                 $st.Inputs = $inp
                 $st.Packer = $pk
+                if ($inp.SessionSummary) {
+                    $lblSub.Text = "Matched session: $($inp.SessionSummary)"
+                    $lblSub.ForeColor = $colOkFg
+                }
                 & $updateFitHint
                 [void]$pk.StartAsync($inp.ZipPath, $inp.SummaryText, $inp.SrcPaths, $inp.EntryNames, [string]$env:USERNAME, [string]$env:USERPROFILE, $true)
                 if ($st.CancelRequested) {
@@ -15067,7 +15232,7 @@ function Build-GitHubIssueUrl {
     return $finalUrl
 }
 
-function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [long]$ZipBytes = 0, [string[]]$ZipPaths = @(), [long[]]$ZipSizes = @(), [bool]$UrlTruncated = $false, [bool]$ExcerptOnlyTrimmed = $false, [bool]$HasUserNotes = $true, [string]$CaptureTo = "") {
+function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [long]$ZipBytes = 0, [string[]]$ZipPaths = @(), [long[]]$ZipSizes = @(), [bool]$UrlTruncated = $false, [bool]$ExcerptOnlyTrimmed = $false, [bool]$HasUserNotes = $true, [string]$SessionSummary = "", [string]$CaptureTo = "") {
     $allPaths = @($ZipPaths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     if ($allPaths.Count -eq 0 -and -not [string]::IsNullOrWhiteSpace($ZipPath)) { $allPaths = @($ZipPath) }
     $allSizes = @($ZipSizes)
@@ -15174,7 +15339,10 @@ function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [l
 
         $lblPriv = New-Object System.Windows.Forms.Label
         $lblPriv.UseMnemonic = $false
-        $lblPriv.Text = if ($HasUserNotes) {
+        $lblPriv.AutoEllipsis = $true
+        $lblPriv.Text = if ($SessionSummary) {
+            "Session: $SessionSummary  |  Username scrubbed."
+        } elseif ($HasUserNotes) {
             "Your notes were saved inside the .zip. Windows username was scrubbed."
         } else {
             "Your Windows username was automatically scrubbed for privacy."
@@ -15332,7 +15500,8 @@ function Invoke-ReportBugHelper($OwnerForm = $form, $CrashReport = $null, [switc
     try { Start-Process $issueInfo.Url } catch {}
 
     $excerptOnly = ($issueInfo.ExcerptTrimmed -and -not $issueInfo.HeaderTrimmed -and -not $issueInfo.NotesTrimmed)
-    Show-BugReportReadyDialog -OwnerForm $OwnerForm -ZipPath $res.ZipPath -ZipBytes $res.ZipBytes -ZipPaths $allZipPaths -ZipSizes $allZipSizes -UrlTruncated $issueInfo.UrlTruncated -ExcerptOnlyTrimmed $excerptOnly -HasUserNotes (-not [string]::IsNullOrWhiteSpace($uNotes))
+    $sessSumOut = if ($res.PSObject.Properties['SessionSummary']) { [string]$res.SessionSummary } else { "" }
+    Show-BugReportReadyDialog -OwnerForm $OwnerForm -ZipPath $res.ZipPath -ZipBytes $res.ZipBytes -ZipPaths $allZipPaths -ZipSizes $allZipSizes -UrlTruncated $issueInfo.UrlTruncated -ExcerptOnlyTrimmed $excerptOnly -HasUserNotes (-not [string]::IsNullOrWhiteSpace($uNotes)) -SessionSummary $sessSumOut
     return $res
 }
 
@@ -19291,7 +19460,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         [void](Show-BugReportComposerDialog -OwnerForm $form -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "15-bugreport-composer-packing.png") -CaptureMock @{ Ready = $false; Frac = 0.62; Step = "Packing larp-diag-20261217.log (1/3) - 134.2 MB / 216.5 MB"; Pct = "62%"; Notes = "Driving down Vice Beach at night with rain after turning DLSS-FG 2x on. Ran smooth for ~20s, then froze for a couple seconds and closed." })
         [void](Show-BugReportComposerDialog -OwnerForm $form -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "15b-bugreport-composer-ready.png") -CaptureMock @{ Ready = $true; Frac = 1.0; Step = "Log bundle ready (4.2 MB) - username scrubbed"; Pct = "Ready"; Notes = "Driving down Vice Beach at night with rain after turning DLSS-FG 2x on. Ran smooth for ~20s, then froze for a couple seconds and closed." })
         [void](Show-BugReportComposerDialog -OwnerForm $form -CrashReport $null -CaptureTo (Join-Path $CaptureDir "15c-bugreport-composer-nocrash.png") -CaptureMock @{ Ready = $true; Frac = 1.0; Step = "Log bundle ready (1.1 MB) - username scrubbed"; Pct = "Ready"; Notes = "" })
-        Show-BugReportReadyDialog -OwnerForm $form -ZipPath "C:\ButterCreme\logs\buttercreme-bugreport-20261217-115200.zip" -ZipBytes 4404019 -UrlTruncated $false -HasUserNotes $true -CaptureTo (Join-Path $CaptureDir "16-bugreport-ready.png")
+        Show-BugReportReadyDialog -OwnerForm $form -ZipPath "C:\ButterCreme\logs\buttercreme-bugreport-LITE-all-20261219-143200.zip" -ZipBytes 4404019 -UrlTruncated $false -HasUserNotes $true -SessionSummary "2026-12-19 14:32 | seriesx | LiteDiag: all | 2 mod(s)" -CaptureTo (Join-Path $CaptureDir "16-bugreport-ready.png")
         Show-BugReportReadyDialog -OwnerForm $form -ZipPaths @("C:\ButterCreme\logs\buttercreme-bugreport-20261217-175900-part1of3.zip","C:\ButterCreme\logs\buttercreme-bugreport-20261217-175900-part2of3.zip","C:\ButterCreme\logs\buttercreme-bugreport-20261217-175900-part3of3.zip") -ZipSizes @([long]23173529,[long]23068672,[long]8808038) -UrlTruncated $false -HasUserNotes $true -CaptureTo (Join-Path $CaptureDir "16b-bugreport-ready-split.png")
         $savedBsCap = $script:buildState
         try {

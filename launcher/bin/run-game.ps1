@@ -518,6 +518,7 @@ function Read-EngineSwitches([string]$TargetBinDir) {
 
 # Clear any previous crash report so the launcher only surfaces crashes from this session
 $lastCrashJsonPath = Join-Path $logsDir "last-crash.json"
+$lastSessionJsonPath = Join-Path $logsDir "last-session.json"
 if (Test-Path -LiteralPath $lastCrashJsonPath -PathType Leaf) {
     Remove-Item -LiteralPath $lastCrashJsonPath -Force -ErrorAction SilentlyContinue
 }
@@ -2276,8 +2277,73 @@ function Get-CrashDiagnosis(
     }
 }
 
+# Record exact session metadata on EVERY exit (clean exit 0, Ctrl+C, or crash) so Bug Reports
+# accurately reflect Diag Profile, loaded mods, and exact play-session log/CSV/phase files.
+$sessLoadedMods = @()
+$sessViperVer = ""
+$sessViperVise = ""
+$sessViperMods = @()
+$sessViperRefused = @()
+if (Test-Path -LiteralPath $logFile -PathType Leaf) {
+    try {
+        $sessLines = @(Get-Content -LiteralPath $logFile -TotalCount 400 -ErrorAction SilentlyContinue)
+        if ($sessLines.Count -gt 0 -and (Get-Command Get-LoadedModsFromLines -ErrorAction SilentlyContinue)) {
+            $sessLoadedMods = @(Get-LoadedModsFromLines -Lines $sessLines)
+        }
+    } catch {}
+}
+if (Get-Command Read-ViperSessionStatus -ErrorAction SilentlyContinue) {
+    try {
+        $vstSess = Read-ViperSessionStatus -RootDir $rootDir
+        if ($vstSess -and $vstSess.Found) {
+            $sessViperVer = [string]$vstSess.CoreVersion
+            $sessViperVise = [string]$vstSess.ViseState
+            $sessViperMods = @($vstSess.ModsLoaded)
+            $sessViperRefused = @($vstSess.ModsRefused)
+            foreach ($vmS in $sessViperMods) {
+                $vtS = "VIper:$vmS"
+                if ($sessLoadedMods -notcontains $vtS) { $sessLoadedMods += $vtS }
+            }
+            if ($sessViperVise -and $sessViperVise -notin @("", "disabled")) {
+                $vtV = "VIper:VISE($sessViperVise)"
+                if ($sessLoadedMods -notcontains $vtV) { $sessLoadedMods += $vtV }
+            }
+        }
+    } catch {}
+}
+$sessCrashed = ($exitCode -ne 0 -and $exitCode -ne -1073741510)
+$sessHex = ("0x{0:X8}" -f ($exitCode -band 0xFFFFFFFF))
+$sessDiagProf = if ($isDiag) { "full" } else { $normDiagProfile }
+$sessObj = [PSCustomObject]@{
+    sessionId    = $ts
+    timestamp    = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+    exitCode     = $exitCode
+    exitHex      = $sessHex
+    crashed      = $sessCrashed
+    channel      = $Channel
+    diagProfile  = $sessDiagProf
+    preset       = $Preset
+    build        = $buildMetaText
+    logFile      = $logFile
+    frameCsvFile = if ($effFrameCsv -and (Test-Path -LiteralPath $effFrameCsv -PathType Leaf)) { $effFrameCsv } else { "" }
+    phaseLogFile = if ($effPhaseLog -and (Test-Path -LiteralPath $effPhaseLog -PathType Leaf)) { $effPhaseLog } else { "" }
+    loadedMods   = @($sessLoadedMods)
+    viperVersion = $sessViperVer
+    viperMods    = @($sessViperMods)
+    viperViseState = $sessViperVise
+    viperRefused = @($sessViperRefused)
+}
+try {
+    [System.IO.File]::WriteAllText($lastSessionJsonPath, ($sessObj | ConvertTo-Json -Depth 4), $utf8NoBom)
+} catch {}
+
+# Clear stale last-crash.json after a clean exit so future non-crash bug reports don't attach an old crash
+if ($exitCode -eq 0 -and (Test-Path -LiteralPath $lastCrashJsonPath -PathType Leaf)) {
+    try { Remove-Item -LiteralPath $lastCrashJsonPath -Force -ErrorAction SilentlyContinue } catch {}
+}
+
 # Ignore normal exit (0) and Ctrl+C (-1073741510 / 0xC000013A)
-if ($exitCode -ne 0 -and $exitCode -ne -1073741510) {
+if ($sessCrashed) {
     $diag = Get-CrashDiagnosis -Code $exitCode -SessionLogPath $logFile
     try {
         $crashJson = $diag | ConvertTo-Json -Depth 4

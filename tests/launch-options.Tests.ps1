@@ -1044,6 +1044,54 @@ size = 14702080
     Assert-Equal (Get-SuggestedLiteDiagProfile ([PSCustomObject]@{ title = "Watchdog timeout"; excerpt = "no frame has begun for 20s" })) "hang" "Suggests hang for watchdog/stall"
     Assert-Equal (Get-SuggestedLiteDiagProfile ([PSCustomObject]@{ title = "Unexpected Exit"; exitHex = "0xC0000005" })) "stutter" "Defaults to stutter for generic exit"
 
+    Write-Host "`n[15] Non-Crash Bug Report Session Tracking (Resolve-BugReportSessionInfo)" -ForegroundColor Cyan
+    $sessHelperSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Resolve-BugReportSessionInfo")
+    . ([scriptblock]::Create($sessHelperSb.Block))
+
+    # 15a. Clean-exit last-session.json with LiteDiag=all + loaded mods
+    $sLogs1 = Join-Path $tmpRoot "sess-json-logs"
+    New-Item -ItemType Directory -Path $sLogs1 -Force | Out-Null
+    $sLogFile1 = Join-Path $sLogs1 "buttercreme-LITE-all-seriesx-20261219-143200.log"
+    [System.IO.File]::WriteAllText($sLogFile1, "ok")
+    $sJson1 = [PSCustomObject]@{
+        sessionId    = "20261219-143200"
+        timestamp    = "2026-12-19 14:32:00"
+        exitCode     = 0
+        exitHex      = "0x00000000"
+        crashed      = $false
+        channel      = "release"
+        diagProfile  = "all"
+        preset       = "seriesx"
+        build        = "tag=4.5.0"
+        logFile      = $sLogFile1
+        frameCsvFile = ""
+        phaseLogFile = ""
+        loadedMods   = @("VIper:viper_trainer.dll")
+        viperVersion = "0.3.12"
+        viperMods    = @("viper_trainer.dll")
+        viperViseState = ""
+    }
+    [System.IO.File]::WriteAllText((Join-Path $sLogs1 "last-session.json"), ($sJson1 | ConvertTo-Json -Depth 4))
+    $resS1 = Resolve-BugReportSessionInfo -LogsRoot $sLogs1 -CrashReport $null
+    Assert-True $resS1.Found "Resolve-BugReportSessionInfo finds last-session.json"
+    Assert-Equal $resS1.DiagProfile "all" "Clean-exit session preserves diagProfile=all"
+    Assert-Equal $resS1.Preset "seriesx" "Clean-exit session preserves preset=seriesx"
+    Assert-True (-not $resS1.Crashed) "Clean-exit session reports Crashed=false"
+    Assert-True $resS1.HasModSnapshot "Clean-exit session carries exact mod snapshot"
+    Assert-Equal $resS1.ZipBaseTag "LITE-all-20261219-143200" "Zip filename tag embeds LiteDiag + session timestamp"
+    Assert-Match $resS1.DisplayLine '2026-12-19 14:32.*seriesx.*LiteDiag: all.*1 mod\(s\)' "DisplayLine clearly identifies last play"
+
+    # 15b. Fallback to buttercreme-LITE-*.log filename when last-session.json is absent
+    $sLogs2 = Join-Path $tmpRoot "sess-fallback-logs"
+    New-Item -ItemType Directory -Path $sLogs2 -Force | Out-Null
+    $sLogFile2 = Join-Path $sLogs2 "buttercreme-LITE-stutter-hang-maxsettings-20261219-141005.log"
+    [System.IO.File]::WriteAllText($sLogFile2, "ok")
+    $resS2 = Resolve-BugReportSessionInfo -LogsRoot $sLogs2 -CrashReport $null
+    Assert-True $resS2.Found "Fallback finds newest buttercreme-LITE log"
+    Assert-Equal $resS2.DiagProfile "stutter+hang" "Fallback parses combined stutter+hang from filename"
+    Assert-Equal $resS2.Preset "maxsettings" "Fallback parses preset from filename"
+    Assert-Equal $resS2.ZipBaseTag "LITE-stutter-hang-20261219-141005" "Fallback zip tag embeds profile + timestamp"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
