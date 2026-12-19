@@ -1092,6 +1092,85 @@ size = 14702080
     Assert-Equal $resS2.Preset "maxsettings" "Fallback parses preset from filename"
     Assert-Equal $resS2.ZipBaseTag "LITE-stutter-hang-20261219-141005" "Fallback zip tag embeds profile + timestamp"
 
+    Write-Host "`n[16] GPU Driver Cache Scanner & Safe Cleaner (sandboxed temp dir only)" -ForegroundColor Cyan
+    $gpuCacheSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Get-GpuDriverCacheTargets", "Clear-GpuDriverCacheTarget")
+    . ([scriptblock]::Create($gpuCacheSb.Block))
+
+    $gcLad = Join-Path $tmpRoot "gc-lad"
+    $gcCache = Join-Path $tmpRoot "gc-cache"
+    $gcBcNv = Join-Path $gcCache "nv-dxcache"
+    $gcNv = Join-Path $gcLad "NVIDIA\DXCache"
+    $gcD3d = Join-Path $gcLad "D3DSCache"
+    $gcAmd = Join-Path $gcLad "AMD\DxCache"
+    $gcIntel = Join-Path $gcLad "Intel\ShaderCache"
+    $gcUnlisted = Join-Path $tmpRoot "gc-unlisted-saves"
+    foreach ($d in @($gcBcNv, $gcNv, $gcD3d, $gcAmd, $gcIntel, $gcUnlisted, (Join-Path $gcNv "sub\deep"))) {
+        New-Item -ItemType Directory -Path $d -Force | Out-Null
+    }
+    [System.IO.File]::WriteAllBytes((Join-Path $gcBcNv "bc.bin"), (New-Object byte[] 100))
+    [System.IO.File]::WriteAllBytes((Join-Path $gcNv "a.nvph"), (New-Object byte[] 250))
+    [System.IO.File]::WriteAllBytes((Join-Path $gcNv "sub\deep\b.nvph"), (New-Object byte[] 150))
+    $gcLockedPath = Join-Path $gcNv "locked.nvph"
+    [System.IO.File]::WriteAllBytes($gcLockedPath, (New-Object byte[] 75))
+    [System.IO.File]::WriteAllBytes((Join-Path $gcD3d "d.bin"), (New-Object byte[] 40))
+    [System.IO.File]::WriteAllBytes((Join-Path $gcAmd "m.bin"), (New-Object byte[] 60))
+    [System.IO.File]::WriteAllBytes((Join-Path $gcIntel "i.bin"), (New-Object byte[] 25))
+    [System.IO.File]::WriteAllBytes((Join-Path $gcUnlisted "save.dat"), (New-Object byte[] 10))
+
+    $targets = @(Get-GpuDriverCacheTargets -LocalAppDataOverride $gcLad -CacheDirOverride $gcCache)
+    Assert-Equal $targets.Count 5 "Scanner finds all 5 mock GPU cache folders"
+    $tBc = $targets | Where-Object { $_.Id -eq "bc_nv_dxcache" } | Select-Object -First 1
+    $tNv = $targets | Where-Object { $_.Id -eq "nv_dxcache" } | Select-Object -First 1
+    Assert-True ($null -ne $tBc -and $tBc.Scope -eq "buttercreme" -and $tBc.Bytes -eq 100 -and $tBc.FileCount -eq 1) "ButterCreme isolated nv-dxcache tagged scope=buttercreme with exact size/count"
+    Assert-True ($null -ne $tNv -and $tNv.Scope -eq "system" -and $tNv.Bytes -eq 475 -and $tNv.FileCount -eq 3) "NVIDIA DXCache tagged scope=system with exact recursive size/count"
+    foreach ($tOtherId in @("win_d3dscache", "amd_dxcache", "intel_cache")) {
+        $tOther = $targets | Where-Object { $_.Id -eq $tOtherId } | Select-Object -First 1
+        Assert-True ($null -ne $tOther -and $tOther.Scope -eq "system") "$tOtherId detected with scope=system"
+    }
+
+    $allowedRoots = @($targets | ForEach-Object { $_.Path })
+    $refused = Clear-GpuDriverCacheTarget -Path $gcUnlisted -AllowedRoots $allowedRoots -SkipRunningCheck
+    Assert-True (-not $refused.Ok) "Cleaner refuses directory outside AllowedRoots"
+    Assert-True (Test-Path -LiteralPath (Join-Path $gcUnlisted "save.dat") -PathType Leaf) "Unlisted directory file remains untouched"
+
+    $gcJunction = Join-Path $tmpRoot "gc-junction"
+    $gcJunctionTarget = Join-Path $tmpRoot "gc-junction-target"
+    New-Item -ItemType Directory -Path $gcJunctionTarget -Force | Out-Null
+    [System.IO.File]::WriteAllBytes((Join-Path $gcJunctionTarget "keep.bin"), (New-Object byte[] 32))
+    $junctionOk = $false
+    try {
+        New-Item -ItemType Junction -Path $gcJunction -Target $gcJunctionTarget -ErrorAction Stop | Out-Null
+        $junctionOk = $true
+    } catch {}
+    if ($junctionOk) {
+        try {
+            $jRes = Clear-GpuDriverCacheTarget -Path $gcJunction -AllowedRoots @($gcJunction) -SkipRunningCheck
+            Assert-True (-not $jRes.Ok) "Cleaner refuses symlink/junction root directory"
+            Assert-Match $jRes.Error 'symlink/junction' "Junction refusal error explains reparse point safety"
+            Assert-True (Test-Path -LiteralPath (Join-Path $gcJunctionTarget "keep.bin") -PathType Leaf) "Junction target file remains untouched"
+        } finally {
+            if (Test-Path -LiteralPath $gcJunction) {
+                [System.IO.Directory]::Delete($gcJunction, $false)
+            }
+        }
+    }
+
+    $lockStream = $null
+    try {
+        $lockStream = [System.IO.File]::Open($gcLockedPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        $cleanRes = Clear-GpuDriverCacheTarget -Path $gcNv -AllowedRoots $allowedRoots -SkipRunningCheck
+        Assert-True $cleanRes.Ok "Cleaner succeeds on mock NVIDIA DXCache with locked file"
+        Assert-Equal $cleanRes.DeletedFiles 2 "Unlocked root + nested files deleted"
+        Assert-Equal $cleanRes.FreedBytes 400 "FreedBytes matches unlocked file sizes (250 + 150)"
+        Assert-Equal $cleanRes.SkippedFiles 1 "Locked file skipped without throwing"
+        Assert-Equal $cleanRes.SkippedBytes 75 "SkippedBytes matches locked file size"
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $gcNv "sub") -PathType Container)) "Empty nested subdir pruned after cleanup"
+        Assert-True (Test-Path -LiteralPath $gcNv -PathType Container) "Root cache directory kept intact"
+        Assert-True (Test-Path -LiteralPath $gcLockedPath -PathType Leaf) "Locked file remains intact"
+    } finally {
+        if ($null -ne $lockStream) { $lockStream.Dispose() }
+    }
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

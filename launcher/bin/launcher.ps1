@@ -316,7 +316,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.22.2"
+        launcherVersion     = "2.23.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -7539,8 +7539,20 @@ $lblAdvCacheInfo.AutoEllipsis = $true
 $lblAdvCacheInfo.Text = if ($prefs.PSObject.Properties['cacheDir'] -and -not [string]::IsNullOrWhiteSpace($prefs.cacheDir)) { "Cache: $($prefs.cacheDir)" } else { "Cache: .\cache\ (default)" }
 $lblAdvCacheInfo.Font = $fontSmall
 $lblAdvCacheInfo.ForeColor = $colMuted
-$lblAdvCacheInfo.Location = New-Object System.Drawing.Point(12, 111); $lblAdvCacheInfo.Size = New-Object System.Drawing.Size(406, 17)
+$lblAdvCacheInfo.Location = New-Object System.Drawing.Point(12, 111); $lblAdvCacheInfo.Size = New-Object System.Drawing.Size(270, 17)
 $pnlAdvTools.Controls.Add($lblAdvCacheInfo)
+
+$btnAdvDriverCache = New-Object System.Windows.Forms.Button
+$btnAdvDriverCache.UseMnemonic = $false
+$btnAdvDriverCache.Text = "Driver Cache..."
+$btnAdvDriverCache.Font = $fontCardTag
+$btnAdvDriverCache.Location = New-Object System.Drawing.Point(288, 109); $btnAdvDriverCache.Size = New-Object System.Drawing.Size(130, 20)
+$btnAdvDriverCache.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnAdvDriverCache.FlatAppearance.BorderColor = $colAccent2
+$btnAdvDriverCache.BackColor = $colBtnSec; $btnAdvDriverCache.ForeColor = $colAccent
+$btnAdvDriverCache.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlAdvTools.Controls.Add($btnAdvDriverCache)
+$script:advToolTip.SetToolTip($btnAdvDriverCache, "Inspect and safely clean Windows D3DSCache and NVIDIA/AMD/Intel driver shader caches (manual only, skips locked files).")
 
 # ==============================================================================
 # TAB 4: MODS (Portable VIper Framework + Native mods\ + Privacy & Drag-Drop)
@@ -15703,6 +15715,7 @@ function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
         "update_build" { Show-BuildsDialog }
         "import_saves" { Show-CarryOverDialog }
         "system_check" { Show-SystemCheckDialog -FocusBoosts }
+        "gpu_driver_cache" { Show-GpuDriverCacheDialog -OwnerForm $OwnerForm }
         "open_setup"   { Select-LauncherTab "setup" }
         "report_bug"   { [void](Invoke-ReportBugHelper -OwnerForm $OwnerForm) }
     }
@@ -15716,6 +15729,7 @@ function Get-FixActionButtonMeta([string]$ActionId) {
         "highperf_dev"    { return [PSCustomObject]@{ Text = "Fix High-Perf GPU"; Style = "gold" } }
         "clean_shaders"   { return [PSCustomObject]@{ Text = "Clean Foreign Shaders"; Style = "gold" } }
         "clear_cache"     { return [PSCustomObject]@{ Text = "Clear Shader Cache"; Style = "berry" } }
+        "gpu_driver_cache" { return [PSCustomObject]@{ Text = "Clean Driver Cache..."; Style = "berry" } }
         "lower_preset"    { return [PSCustomObject]@{ Text = "Switch Lighter Preset"; Style = "gold" } }
         "verify_game"     { return [PSCustomObject]@{ Text = "Verify Game Folder"; Style = "gold" } }
         "reset_f10"       { return [PSCustomObject]@{ Text = "Reset Resolution"; Style = "gold" } }
@@ -16121,6 +16135,466 @@ function Show-CrashHelperDialog($CrashReport, [string]$CaptureTo = "") {
     $cdlg.Dispose()
 }
 
+function Get-GpuDriverCacheTargets {
+    param(
+        [string]$LocalAppDataOverride = "",
+        [string]$CacheDirOverride = ""
+    )
+    $lad = if (-not [string]::IsNullOrWhiteSpace($LocalAppDataOverride)) { $LocalAppDataOverride } else { [string]$env:LOCALAPPDATA }
+    $cDir = if (-not [string]::IsNullOrWhiteSpace($CacheDirOverride)) { $CacheDirOverride } elseif (Get-Command Get-ActiveCacheDir -ErrorAction SilentlyContinue) { Get-ActiveCacheDir } else { "" }
+
+    $candidates = New-Object System.Collections.Generic.List[object]
+    if (-not [string]::IsNullOrWhiteSpace($cDir)) {
+        $candidates.Add([PSCustomObject]@{ Id = "bc_nv_dxcache"; Name = "ButterCreme Isolated NVIDIA DXCache"; Path = (Join-Path $cDir "nv-dxcache"); Scope = "buttercreme"; Note = "ButterCreme only - does not affect other games." })
+    }
+    if (-not [string]::IsNullOrWhiteSpace($lad)) {
+        $candidates.Add([PSCustomObject]@{ Id = "win_d3dscache"; Name = "Windows Direct3D Cache (D3DSCache)"; Path = (Join-Path $lad "D3DSCache"); Scope = "system"; Note = "Shared across all DirectX games and apps." })
+        $candidates.Add([PSCustomObject]@{ Id = "nv_dxcache"; Name = "NVIDIA DXCache"; Path = (Join-Path $lad "NVIDIA\DXCache"); Scope = "system"; Note = "Shared across all DirectX/Vulkan games." })
+        $candidates.Add([PSCustomObject]@{ Id = "nv_glcache"; Name = "NVIDIA GLCache"; Path = (Join-Path $lad "NVIDIA\GLCache"); Scope = "system"; Note = "Shared across all OpenGL/Vulkan apps." })
+        $candidates.Add([PSCustomObject]@{ Id = "nv_optix"; Name = "NVIDIA OptiX Cache"; Path = (Join-Path $lad "NVIDIA\OptixCache"); Scope = "system"; Note = "Shared across ray-tracing / OptiX apps." })
+        $candidates.Add([PSCustomObject]@{ Id = "amd_dxcache"; Name = "AMD DxCache"; Path = (Join-Path $lad "AMD\DxCache"); Scope = "system"; Note = "Shared across all DirectX games." })
+        $candidates.Add([PSCustomObject]@{ Id = "amd_dxccache"; Name = "AMD DxcCache"; Path = (Join-Path $lad "AMD\DxcCache"); Scope = "system"; Note = "Shared across DX12 / DXC shader compiles." })
+        $candidates.Add([PSCustomObject]@{ Id = "amd_vkcache"; Name = "AMD VkCache"; Path = (Join-Path $lad "AMD\VkCache"); Scope = "system"; Note = "Shared across Vulkan games and apps." })
+        $candidates.Add([PSCustomObject]@{ Id = "intel_cache"; Name = "Intel ShaderCache"; Path = (Join-Path $lad "Intel\ShaderCache"); Scope = "system"; Note = "Shared across DirectX/Vulkan apps." })
+    }
+
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $results = New-Object System.Collections.Generic.List[object]
+    foreach ($cand in $candidates) {
+        if (-not (Test-Path -LiteralPath $cand.Path -PathType Container)) { continue }
+        $fullPath = ""
+        try { $fullPath = [System.IO.Path]::GetFullPath($cand.Path).TrimEnd('\', '/') } catch { continue }
+        if (-not $seen.Add($fullPath)) { continue }
+
+        $isReparse = $false
+        try {
+            $rootInfo = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop
+            if (($rootInfo.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { $isReparse = $true }
+        } catch { continue }
+
+        [int64]$totalBytes = 0
+        $fileCount = 0
+        if (-not $isReparse) {
+            # Iterative stack walk so reparse-point subdirectories are never traversed
+            $stack = New-Object System.Collections.Generic.Stack[string]
+            $stack.Push($fullPath)
+            while ($stack.Count -gt 0) {
+                $cur = $stack.Pop()
+                $di = $null
+                try { $di = New-Object System.IO.DirectoryInfo($cur) } catch { continue }
+                try {
+                    foreach ($f in $di.EnumerateFiles()) {
+                        $totalBytes += [int64]$f.Length
+                        $fileCount++
+                    }
+                } catch {}
+                try {
+                    foreach ($sd in $di.EnumerateDirectories()) {
+                        if (($sd.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                            $stack.Push($sd.FullName)
+                        }
+                    }
+                } catch {}
+            }
+        }
+        $results.Add([PSCustomObject]@{
+            Id             = $cand.Id
+            Name           = $cand.Name
+            Path           = $fullPath
+            Scope          = $cand.Scope
+            Note           = $cand.Note
+            Bytes          = $totalBytes
+            FileCount      = $fileCount
+            IsReparsePoint = $isReparse
+        })
+    }
+    return @($results.ToArray())
+}
+
+function Clear-GpuDriverCacheTarget {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [string[]]$AllowedRoots = @(),
+        [switch]$SkipRunningCheck
+    )
+    $res = [PSCustomObject]@{
+        Ok           = $false
+        Path         = $Path
+        DeletedFiles = 0
+        SkippedFiles = 0
+        FreedBytes   = [int64]0
+        SkippedBytes = [int64]0
+        Error        = ""
+    }
+    if (-not $SkipRunningCheck -and (Get-Command Test-LarpProcessRunning -ErrorAction SilentlyContinue) -and (Test-LarpProcessRunning)) {
+        $res.Error = "Close running larp.exe / larp-diag.exe before cleaning GPU driver caches."
+        return $res
+    }
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Container)) {
+        $res.Error = "Cache folder not found: $Path"
+        return $res
+    }
+    $fullPath = ""
+    try { $fullPath = [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/') } catch {
+        $res.Error = "Invalid cache folder path."
+        return $res
+    }
+    if ($AllowedRoots -and $AllowedRoots.Count -gt 0) {
+        $matched = $false
+        foreach ($ar in $AllowedRoots) {
+            if ([string]::IsNullOrWhiteSpace($ar)) { continue }
+            $arNorm = ""
+            try { $arNorm = [System.IO.Path]::GetFullPath($ar).TrimEnd('\', '/') } catch { continue }
+            if ($fullPath.Equals($arNorm, [System.StringComparison]::OrdinalIgnoreCase)) { $matched = $true; break }
+        }
+        if (-not $matched) {
+            $res.Error = "Refusing to clean unrecognized directory outside known GPU cache folders."
+            return $res
+        }
+    }
+    try {
+        $rootInfo = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop
+        if (($rootInfo.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            $res.Error = "Refusing to clean symlink/junction cache folder: $fullPath"
+            return $res
+        }
+    } catch {
+        $res.Error = $_.Exception.Message
+        return $res
+    }
+
+    # Collect subdirectories bottom-up (never traversing reparse points) and remove files individually
+    $dirs = New-Object System.Collections.Generic.List[string]
+    $stack = New-Object System.Collections.Generic.Stack[string]
+    $stack.Push($fullPath)
+    while ($stack.Count -gt 0) {
+        $cur = $stack.Pop()
+        $di = $null
+        try { $di = New-Object System.IO.DirectoryInfo($cur) } catch { continue }
+        try {
+            foreach ($fi in $di.EnumerateFiles()) {
+                $len = [int64]$fi.Length
+                try {
+                    if ($fi.IsReadOnly) { $fi.IsReadOnly = $false }
+                    $fi.Delete()
+                    $res.DeletedFiles++
+                    $res.FreedBytes += $len
+                } catch {
+                    $res.SkippedFiles++
+                    $res.SkippedBytes += $len
+                }
+            }
+        } catch {}
+        try {
+            foreach ($sd in $di.EnumerateDirectories()) {
+                if (($sd.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                    $dirs.Add($sd.FullName)
+                    $stack.Push($sd.FullName)
+                }
+            }
+        } catch {}
+    }
+    # Prune now-empty nested subdirectories (always keeping the root cache folder itself)
+    for ($i = ($dirs.Count - 1); $i -ge 0; $i--) {
+        try {
+            $d = $dirs[$i]
+            $diCheck = New-Object System.IO.DirectoryInfo($d)
+            if ($diCheck.Exists -and @($diCheck.EnumerateFileSystemInfos()).Count -eq 0) {
+                $diCheck.Delete($false)
+            }
+        } catch {}
+    }
+    $res.Ok = $true
+    return $res
+}
+
+function Show-GpuDriverCacheDialog {
+    param(
+        $OwnerForm = $form,
+        [string]$CaptureTo = "",
+        [object[]]$TargetsOverride = $null
+    )
+    $gdlg = New-Object System.Windows.Forms.Form
+    $gdlg.Text = "Clean GPU Driver Shader Cache"
+    $gdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $gdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $gdlg.ClientSize = New-Object System.Drawing.Size(644, 488)
+    $gdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $gdlg.MaximizeBox = $false
+    $gdlg.MinimizeBox = $false
+    $gdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $gdlg.BackColor = $colBg
+    $gdlg.ForeColor = $colText
+    Enable-DarkTitleBar $gdlg
+    Set-DoubleBuffered $gdlg
+
+    $lblHdr = New-Object System.Windows.Forms.Label
+    $lblHdr.UseMnemonic = $false
+    $lblHdr.Text = "Clean GPU Driver Shader Cache (Manual & Safe)"
+    $lblHdr.Font = $fontCardTit
+    $lblHdr.ForeColor = $colAccent
+    $lblHdr.Location = New-Object System.Drawing.Point(20, 14)
+    $lblHdr.Size = New-Object System.Drawing.Size(604, 24)
+    $gdlg.Controls.Add($lblHdr)
+
+    $pWarn = New-Object System.Windows.Forms.Panel
+    $pWarn.Location = New-Object System.Drawing.Point(20, 44)
+    $pWarn.Size = New-Object System.Drawing.Size(604, 62)
+    $pWarn.BackColor = $colWarnCard
+    $pWarn.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $gdlg.Controls.Add($pWarn)
+
+    $lblWarn = New-Object System.Windows.Forms.Label
+    $lblWarn.UseMnemonic = $false
+    $lblWarn.Text = "Safe to clean: Windows and GPU drivers rebuild these automatically. Your saves, game files, and ButterCreme's own cache\ are NOT touched. System-wide caches are shared across ALL games/apps (expect one-time recompile stutter); locked in-use files are safely skipped."
+    $lblWarn.Font = $fontSmall
+    $lblWarn.ForeColor = $colText
+    $lblWarn.Location = New-Object System.Drawing.Point(12, 7)
+    $lblWarn.Size = New-Object System.Drawing.Size(580, 48)
+    $pWarn.Controls.Add($lblWarn)
+
+    $lblGrowthNote = New-Object System.Windows.Forms.Label
+    $lblGrowthNote.UseMnemonic = $false
+    $lblGrowthNote.AutoEllipsis = $true
+    $lblGrowthNote.Font = $fontCardTag
+    $lblGrowthNote.ForeColor = $colMuted
+    $lblGrowthNote.Location = New-Object System.Drawing.Point(20, 114)
+    $lblGrowthNote.Size = New-Object System.Drawing.Size(604, 18)
+    $gdlg.Controls.Add($lblGrowthNote)
+
+    $pnlList = New-Object System.Windows.Forms.Panel
+    $pnlList.Location = New-Object System.Drawing.Point(20, 136)
+    $pnlList.Size = New-Object System.Drawing.Size(604, 250)
+    $pnlList.BackColor = $colCard
+    $pnlList.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pnlList.AutoScroll = $true
+    Set-DoubleBuffered $pnlList
+    $gdlg.Controls.Add($pnlList)
+
+    $btnSelAll = New-Object System.Windows.Forms.Button
+    $btnSelAll.UseMnemonic = $false; $btnSelAll.Text = "Select All"; $btnSelAll.Font = $fontSmall
+    $btnSelAll.Location = New-Object System.Drawing.Point(20, 396); $btnSelAll.Size = New-Object System.Drawing.Size(86, 26)
+    $btnSelAll.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnSelAll.FlatAppearance.BorderColor = $colBorder
+    $btnSelAll.BackColor = $colBtnSec; $btnSelAll.ForeColor = $colText; $btnSelAll.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $gdlg.Controls.Add($btnSelAll)
+
+    $btnSelNone = New-Object System.Windows.Forms.Button
+    $btnSelNone.UseMnemonic = $false; $btnSelNone.Text = "Select None"; $btnSelNone.Font = $fontSmall
+    $btnSelNone.Location = New-Object System.Drawing.Point(112, 396); $btnSelNone.Size = New-Object System.Drawing.Size(92, 26)
+    $btnSelNone.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnSelNone.FlatAppearance.BorderColor = $colBorder
+    $btnSelNone.BackColor = $colBtnSec; $btnSelNone.ForeColor = $colText; $btnSelNone.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $gdlg.Controls.Add($btnSelNone)
+
+    $btnRescan = New-Object System.Windows.Forms.Button
+    $btnRescan.UseMnemonic = $false; $btnRescan.Text = "Rescan"; $btnRescan.Font = $fontSmall
+    $btnRescan.Location = New-Object System.Drawing.Point(210, 396); $btnRescan.Size = New-Object System.Drawing.Size(74, 26)
+    $btnRescan.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnRescan.FlatAppearance.BorderColor = $colBorder
+    $btnRescan.BackColor = $colBtnSec; $btnRescan.ForeColor = $colText; $btnRescan.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $gdlg.Controls.Add($btnRescan)
+
+    $lblSelTotal = New-Object System.Windows.Forms.Label
+    $lblSelTotal.UseMnemonic = $false; $lblSelTotal.AutoEllipsis = $true
+    $lblSelTotal.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+    $lblSelTotal.Font = $fontCardTag; $lblSelTotal.ForeColor = $colAccent
+    $lblSelTotal.Location = New-Object System.Drawing.Point(294, 399); $lblSelTotal.Size = New-Object System.Drawing.Size(330, 20)
+    $gdlg.Controls.Add($lblSelTotal)
+
+    $lblStatus = New-Object System.Windows.Forms.Label
+    $lblStatus.UseMnemonic = $false; $lblStatus.AutoEllipsis = $true
+    $lblStatus.Text = "System-wide caches start unchecked for safety.`r`nCheck folders above to clean."
+    $lblStatus.Font = $fontSmall; $lblStatus.ForeColor = $colMuted
+    $lblStatus.Location = New-Object System.Drawing.Point(20, 434); $lblStatus.Size = New-Object System.Drawing.Size(316, 34)
+    $gdlg.Controls.Add($lblStatus)
+
+    $btnClean = New-Object System.Windows.Forms.Button
+    $btnClean.UseMnemonic = $false; $btnClean.Text = "Clean Selected"; $btnClean.Font = $fontBtn
+    $btnClean.Location = New-Object System.Drawing.Point(344, 434); $btnClean.Size = New-Object System.Drawing.Size(170, 36)
+    $btnClean.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnClean.FlatAppearance.BorderSize = 0
+    $btnClean.BackColor = $colLaunch; $btnClean.ForeColor = $colAccentFg; $btnClean.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $gdlg.Controls.Add($btnClean)
+
+    $btnCloseG = New-Object System.Windows.Forms.Button
+    $btnCloseG.Text = "Close"; $btnCloseG.Font = $fontBtn
+    $btnCloseG.Location = New-Object System.Drawing.Point(522, 434); $btnCloseG.Size = New-Object System.Drawing.Size(102, 36)
+    $btnCloseG.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnCloseG.FlatAppearance.BorderColor = $colBorder
+    $btnCloseG.BackColor = $colBtnSec; $btnCloseG.ForeColor = $colText; $btnCloseG.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnCloseG.Add_Click({ $gdlg.Close() })
+    $gdlg.Controls.Add($btnCloseG)
+    $gdlg.CancelButton = $btnCloseG
+
+    $script:gpuCacheRows = New-Object System.Collections.Generic.List[object]
+
+    $updateSelTotal = {
+        [int64]$selB = 0
+        $selN = 0
+        foreach ($r in $script:gpuCacheRows) {
+            if ($r.Check.Checked -and $r.Check.Enabled) {
+                $selB += [int64]$r.Target.Bytes
+                $selN++
+            }
+        }
+        $lblSelTotal.Text = if ($selN -gt 0) { "Selected: $selN folder(s) - $(Format-CompactBytes $selB)" } else { "Selected: None (check folders above)" }
+        $btnClean.Enabled = ($selN -gt 0)
+        $btnClean.BackColor = if ($selN -gt 0) { $colLaunch } else { $colBtnSec }
+        $btnClean.ForeColor = if ($selN -gt 0) { $colAccentFg } else { $colMuted }
+    }
+
+    $populateCacheList = {
+        param([bool]$UseOverride = $false)
+        $targets = if ($UseOverride -and $null -ne $TargetsOverride) { @($TargetsOverride) } else { @(Get-GpuDriverCacheTargets) }
+        $script:gpuCacheRows.Clear()
+        Invoke-LockedRedraw $pnlList {
+            $pnlList.Controls.Clear()
+            if ($targets.Count -eq 0) {
+                $lblEmpty = New-Object System.Windows.Forms.Label
+                $lblEmpty.UseMnemonic = $false
+                $lblEmpty.Text = "No Windows D3DSCache or GPU driver shader cache folders were found on this PC."
+                $lblEmpty.Font = $fontSmall; $lblEmpty.ForeColor = $colMuted
+                $lblEmpty.Location = New-Object System.Drawing.Point(16, 18); $lblEmpty.Size = New-Object System.Drawing.Size(560, 36)
+                $pnlList.Controls.Add($lblEmpty)
+                $lblGrowthNote.Text = "Total detected GPU driver caches: 0 B"
+                $lblGrowthNote.ForeColor = $colMuted
+                return
+            }
+
+            [int64]$totAll = 0
+            [int64]$totSys = 0
+            $ry = 8
+            foreach ($t in $targets) {
+                $totAll += [int64]$t.Bytes
+                if ($t.Scope -eq "system") { $totSys += [int64]$t.Bytes }
+
+                $row = New-Object System.Windows.Forms.Panel
+                $row.Location = New-Object System.Drawing.Point(8, $ry)
+                $row.Size = New-Object System.Drawing.Size(564, 58)
+                $row.BackColor = $colBg
+                $row.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+                $pnlList.Controls.Add($row)
+
+                $chk = New-Object System.Windows.Forms.CheckBox
+                $chk.UseMnemonic = $false; $chk.Text = ""
+                $chk.Enabled = (-not $t.IsReparsePoint) -and ($t.FileCount -gt 0)
+                # Safety: only ButterCreme-isolated cache starts checked; system-wide caches require explicit opt-in
+                $chk.Checked = ($chk.Enabled -and $t.Scope -eq "buttercreme")
+                $chk.Location = New-Object System.Drawing.Point(10, 19); $chk.Size = New-Object System.Drawing.Size(20, 20)
+                $chk.Add_CheckedChanged($updateSelTotal)
+                $row.Controls.Add($chk)
+
+                $pill = New-Object System.Windows.Forms.Label
+                $pill.UseMnemonic = $false
+                $pill.Text = if ($t.Scope -eq "buttercreme") { "BC ONLY" } else { "SYSTEM" }
+                $pill.Font = $fontCardTag
+                $pill.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+                $pill.BackColor = if ($t.Scope -eq "buttercreme") { $colAccent } else { $colAccent2 }
+                $pill.ForeColor = $colAccentFg
+                $pill.Location = New-Object System.Drawing.Point(34, 8); $pill.Size = New-Object System.Drawing.Size(62, 17)
+                $row.Controls.Add($pill)
+
+                $lblNm = New-Object System.Windows.Forms.Label
+                $lblNm.UseMnemonic = $false; $lblNm.AutoEllipsis = $true
+                $lblNm.Text = $t.Name
+                $lblNm.Font = $fontBtn; $lblNm.ForeColor = $colText
+                $lblNm.Location = New-Object System.Drawing.Point(102, 6); $lblNm.Size = New-Object System.Drawing.Size(330, 19)
+                $row.Controls.Add($lblNm)
+
+                $szLbl = if ($t.IsReparsePoint) { "Symlink (skip)" } else { "$(Format-CompactBytes $t.Bytes)  ($($t.FileCount) files)" }
+                $lblSz = New-Object System.Windows.Forms.Label
+                $lblSz.UseMnemonic = $false; $lblSz.AutoEllipsis = $true
+                $lblSz.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+                $lblSz.Text = $szLbl
+                $lblSz.Font = $fontCardTag
+                $lblSz.ForeColor = if ($t.IsReparsePoint) { $colErrFg } elseif ($t.Bytes -ge 5GB) { $colWarnFg } else { $colOkFg }
+                $lblSz.Location = New-Object System.Drawing.Point(434, 7); $lblSz.Size = New-Object System.Drawing.Size(120, 18)
+                $row.Controls.Add($lblSz)
+
+                $lblDesc = New-Object System.Windows.Forms.Label
+                $lblDesc.UseMnemonic = $false; $lblDesc.AutoEllipsis = $true
+                $lblDesc.Text = "$($t.Note)  $($t.Path)"
+                $lblDesc.Font = $fontSmall; $lblDesc.ForeColor = $colMuted
+                $lblDesc.Location = New-Object System.Drawing.Point(34, 30); $lblDesc.Size = New-Object System.Drawing.Size(520, 18)
+                $row.Controls.Add($lblDesc)
+
+                $script:gpuCacheRows.Add([PSCustomObject]@{ Target = $t; Check = $chk })
+                $ry += 64
+            }
+
+            if ($totSys -ge 10GB) {
+                $lblGrowthNote.Text = "[!] Large GPU driver caches detected: $(Format-CompactBytes $totAll) total ($(Format-CompactBytes $totSys) system-wide)"
+                $lblGrowthNote.ForeColor = $colWarnFg
+            } else {
+                $lblGrowthNote.Text = "Detected GPU driver caches: $(Format-CompactBytes $totAll) total across $($targets.Count) folder(s)"
+                $lblGrowthNote.ForeColor = $colMuted
+            }
+        }
+        & $updateSelTotal
+    }
+
+    $btnSelAll.Add_Click({ foreach ($r in $script:gpuCacheRows) { if ($r.Check.Enabled) { $r.Check.Checked = $true } } })
+    $btnSelNone.Add_Click({ foreach ($r in $script:gpuCacheRows) { $r.Check.Checked = $false } })
+    $btnRescan.Add_Click({
+        $lblStatus.ForeColor = $colMuted
+        $lblStatus.Text = "Rescanning cache folders..."
+        [System.Windows.Forms.Application]::DoEvents()
+        & $populateCacheList $false
+        $lblStatus.Text = "Scan updated."
+    })
+
+    $btnClean.Add_Click({
+        if (Test-LarpProcessRunning) {
+            [System.Windows.Forms.MessageBox]::Show($gdlg, "Close running larp.exe / larp-diag.exe before cleaning GPU driver caches.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        $picked = @($script:gpuCacheRows | Where-Object { $_.Check.Checked -and $_.Check.Enabled } | ForEach-Object { $_.Target })
+        if ($picked.Count -eq 0) { return }
+        [int64]$estB = 0; $hasSys = $false
+        foreach ($pt in $picked) { $estB += [int64]$pt.Bytes; if ($pt.Scope -eq "system") { $hasSys = $true } }
+        $namesList = ($picked | ForEach-Object { "  - $($_.Name) ($(Format-CompactBytes $_.Bytes))" }) -join "`r`n"
+        $sysNote = if ($hasSys) { "`r`n`r`nNote: System-wide caches are shared across ALL games & apps on this PC. They will rebuild shaders once on next launch." } else { "" }
+        $q = [System.Windows.Forms.MessageBox]::Show($gdlg, "Clean $($picked.Count) selected cache folder(s) (~$(Format-CompactBytes $estB))?`r`n`r`n$namesList$sysNote`r`n`r`nLocked files currently in use will be skipped safely.", "Confirm GPU Driver Cache Cleanup", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        if ($q -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+
+        $allowed = @(Get-GpuDriverCacheTargets | ForEach-Object { $_.Path })
+        [int64]$freedTot = 0; $delTot = 0; $skipTot = 0; $errs = New-Object System.Collections.Generic.List[string]
+        $btnClean.Enabled = $false; $btnRescan.Enabled = $false
+        $lblStatus.ForeColor = $colAccent
+        foreach ($pt in $picked) {
+            $lblStatus.Text = "Cleaning $($pt.Name)..."
+            [System.Windows.Forms.Application]::DoEvents()
+            $r = Clear-GpuDriverCacheTarget -Path $pt.Path -AllowedRoots $allowed
+            if ($r.Ok) {
+                $freedTot += [int64]$r.FreedBytes
+                $delTot += [int]$r.DeletedFiles
+                $skipTot += [int]$r.SkippedFiles
+            } elseif ($r.Error) {
+                $errs.Add("$($pt.Name): $($r.Error)")
+            }
+        }
+        $btnRescan.Enabled = $true
+        & $populateCacheList $false
+        $skipMsg = if ($skipTot -gt 0) { " ($skipTot locked file(s) skipped)" } else { "" }
+        $lblStatus.ForeColor = if ($errs.Count -gt 0) { $colWarnFg } else { $colOkFg }
+        $lblStatus.Text = "Freed $(Format-CompactBytes $freedTot) ($delTot files)$skipMsg."
+        $doneMsg = "Cleaned $delTot file(s) and freed $(Format-CompactBytes $freedTot).$skipMsg"
+        if ($errs.Count -gt 0) { $doneMsg += "`r`n`r`nWarnings:`r`n" + ($errs -join "`r`n") }
+        [System.Windows.Forms.MessageBox]::Show($gdlg, $doneMsg, "GPU Driver Cache Cleaned", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+    })
+
+    & $populateCacheList ($null -ne $TargetsOverride)
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $gdlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($gdlg.Width, $gdlg.Height)
+            $gdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $gdlg.Width, $gdlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $gdlg.Close()
+        })
+    }
+    [void]$gdlg.ShowDialog($OwnerForm)
+    $gdlg.Dispose()
+}
+
 function Show-FixProblemsDialog([string]$CaptureTo = "") {
     $fdlg = New-Object System.Windows.Forms.Form
     $fdlg.Text = "ButterCreme Fast Self-Diagnosis, Logs & Bug Reporter"
@@ -16195,6 +16669,7 @@ function Show-FixProblemsDialog([string]$CaptureTo = "") {
     $symptoms = @(
         @{ Title = "Crashes after loading / GPU Device Removed (-2005270523 / 0x887A0005 / 0x887A0006)"; Desc = "Apply NVIDIA Shader Heap + Isolated Unlimited DXCache (or raise Windows GPU TDR timeout to 10s). On 8-12 GB cards, also try Max FPS or Series S."; Btn = "Fix GPU Heap / TDR"; Action = "gpu_heap"; Style = "gold" },
         @{ Title = "AMD RX 9060 / 9070 shader compiler crash (-1073741819 / 0xC0000005 / amdxc64)"; Desc = "Update to the latest ButterCreme release and clear the launcher cache\ folder so corrupt cached DXIL shaders rebuild cleanly."; Btn = "Clear Shader Cache"; Action = "clear_cache"; Style = "berry" },
+        @{ Title = "Low disk space / GPU driver cache growing huge (NVIDIA DXCache, D3DSCache, AMD DxCache)"; Desc = "Driver shader caches can grow past 10-25 GB over time. Safe to clean manually while the game is closed (skips locked files; other games rebuild once)."; Btn = "Clean Driver Cache..."; Action = "gpu_driver_cache"; Style = "berry" },
         @{ Title = "AMD RX 9000 / 9070 XT blocky or staircase indoor shadows"; Desc = "RT-enabled launcher presets now auto-apply rt_local_shadows = low on RX 9000 (RDNA 4) GPUs (sun shadows stay clean at high). Use this button if you play in User-Defined (In-Game) mode - takes effect on next game restart."; Btn = "Set Local Shdw Low"; Action = "rx9000_local_shadows"; Style = "berry" },
         @{ Title = "Black screen / Wrong GPU / WaterTarget: no host copy (-1073740791 / 0xC0000409)"; Desc = "Pin both larp.exe & larp-diag.exe to your dedicated High-Performance GPU (fixes laptops/iGPUs) and switch to Max FPS / Series S on 8-12 GB cards."; Btn = "Fix High-Perf GPU"; Action = "highperf_dev"; Style = "gold" },
         @{ Title = "Out of memory / Paging file too small (Error 1455 / 0x8007000E)"; Desc = "Set Windows Pagefile on $($env:SystemDrive) to System Managed (Admin UAC + reboot) and keep 20+ GB free on your system drive."; Btn = "Fix Pagefile (Admin)"; Action = "pagefile"; Style = "gold" },
@@ -18657,6 +19132,7 @@ $btnAdvNvDx.Add_Click({
         Update-SystemBar -Reprobe
     }
 })
+$btnAdvDriverCache.Add_Click({ Show-GpuDriverCacheDialog -OwnerForm $form })
 $btnAdvCarry.Add_Click({ Show-CarryOverDialog })
 $btnAdvControls.Add_Click({
     if (Get-Command Show-ControlsEditorDialog -ErrorAction SilentlyContinue) {
@@ -19427,6 +19903,12 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         }
         Show-CrashHelperDialog -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "09-crash-helper.png")
         Show-DiagnosticsDialog -CaptureTo (Join-Path $CaptureDir "19-diagnostics-dialog.png")
+        $mockCacheTargets = @(
+            [PSCustomObject]@{ Id = "bc_nv_dxcache"; Name = "ButterCreme Isolated NVIDIA DXCache"; Path = "C:\ButterCreme\cache\nv-dxcache"; Scope = "buttercreme"; Note = "ButterCreme only - does not affect other games."; Bytes = [int64]6442450944; FileCount = 48; IsReparsePoint = $false },
+            [PSCustomObject]@{ Id = "nv_dxcache"; Name = "NVIDIA DXCache"; Path = "C:\Users\<USER>\AppData\Local\NVIDIA\DXCache"; Scope = "system"; Note = "Shared across all DirectX/Vulkan games."; Bytes = [int64]23986176000; FileCount = 194; IsReparsePoint = $false },
+            [PSCustomObject]@{ Id = "win_d3dscache"; Name = "Windows Direct3D Cache (D3DSCache)"; Path = "C:\Users\<USER>\AppData\Local\D3DSCache"; Scope = "system"; Note = "Shared across all DirectX games and apps."; Bytes = [int64]3435973836; FileCount = 56; IsReparsePoint = $false }
+        )
+        Show-GpuDriverCacheDialog -OwnerForm $form -TargetsOverride $mockCacheTargets -CaptureTo (Join-Path $CaptureDir "20-gpu-driver-cache.png")
         $mockGtx = Test-UnsupportedNvidiaGtxGpu -Name "NVIDIA GeForce GTX 1660 SUPER"
         [void](Show-UnsupportedGtxWarningDialog -OwnerForm $form -GtxInfo $mockGtx -CaptureTo (Join-Path $CaptureDir "18-unsupported-gtx-warning.png"))
         if (Get-Command Show-ControlsEditorDialog -ErrorAction SilentlyContinue) {
