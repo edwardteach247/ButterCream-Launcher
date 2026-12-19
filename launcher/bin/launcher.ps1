@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [ValidateSet("", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")]
     [string]$Preset = "",
@@ -2429,8 +2429,9 @@ function Invoke-ParkForeignRootD3D12([string]$BinFolder = "") {
 }
 
 function Get-NvidiaGpuClassification([string]$Name = "", [int]$VendorId = 0, [int]$DeviceId = 0, [string]$PnpDeviceId = "") {
-    # PCI VEN_10DE/DEV_xxxx RTX series fallback (`26-mandy 910a519c1` + `1e86ea9c6`)
-    # + Workstation RTX A / Ada / PRO Blackwell name classifier (`03-gimzzy 9cde189`).
+    # PCI VEN_10DE/DEV_xxxx RTX/GTX classifier (`26-mandy 910a519c1` + `1e86ea9c6`)
+    # + Workstation RTX A / Ada / PRO Blackwell rules (`03-gimzzy 9cde189`)
+    # + Unsupported NVIDIA GeForce GTX detection (`47-clancy-larp 977ff3c`).
     $vid = $VendorId
     $did = $DeviceId
     if ($PnpDeviceId) {
@@ -2444,6 +2445,7 @@ function Get-NvidiaGpuClassification([string]$Name = "", [int]$VendorId = 0, [in
     $series = 0
     $arch = "unknown"
     $isWorkstation = $false
+    $isUnsupportedGtx = $false
     $byPciFallback = $false
 
     if ($isNvidia) {
@@ -2464,7 +2466,15 @@ function Get-NvidiaGpuClassification([string]$Name = "", [int]$VendorId = 0, [in
         elseif ($upper -match '\bRTX\s*(40\d\d)\b') { $series = 40; $arch = "ada" }
         elseif ($upper -match '\bRTX\s*(30\d\d)\b') { $series = 30; $arch = "ampere" }
         elseif ($upper -match '\bRTX\s*(20\d\d)\b') { $series = 20; $arch = "turing" }
-        # 5. PCI VEN_10DE / DEV_xxxx fallback when name is scrambled or omits NVIDIA keywords (`26-mandy 910a519c1`)
+        # 5. Unsupported NVIDIA GeForce GTX (GTX 16xx Turing lacks DXR 1.1/DLSS; GTX 10xx Pascal & older lack mesh shaders/DXR 1.1)
+        elseif ($upper -match '\bGTX\b' -and $upper -notmatch '\bRTX\b') {
+            $isUnsupportedGtx = $true
+            if ($upper -match '\bGTX\s*16\d\d\b') { $arch = "turing-gtx" }
+            elseif ($upper -match '\bGTX\s*10\d\d\b') { $arch = "pascal" }
+            elseif ($upper -match '\bGTX\s*9\d\d\b') { $arch = "maxwell" }
+            else { $arch = "legacy-gtx" }
+        }
+        # 6. PCI VEN_10DE / DEV_xxxx fallback when name is scrambled or omits NVIDIA keywords (`26-mandy 910a519c1`)
         elseif ($vid -eq 0x10DE -and $did -gt 0 -and ($upper -notmatch '\b(RTX|GTX|GEFORCE|QUADRO|TITAN|NVIDIA)\b')) {
             if (($did -ge 0x2B80 -and $did -le 0x2DFF) -or ($did -ge 0x2F00 -and $did -le 0x2F7F)) {
                 $series = 50; $arch = "blackwell"; $byPciFallback = $true
@@ -2474,11 +2484,15 @@ function Get-NvidiaGpuClassification([string]$Name = "", [int]$VendorId = 0, [in
                 $series = 30; $arch = "ampere"; $byPciFallback = $true
             } elseif ($did -ge 0x1E00 -and $did -le 0x1F7F) {
                 $series = 20; $arch = "turing"; $byPciFallback = $true
+            } elseif (($did -ge 0x1F80 -and $did -le 0x1FFF) -or ($did -ge 0x2180 -and $did -le 0x21FF)) {
+                $isUnsupportedGtx = $true; $arch = "turing-gtx"; $byPciFallback = $true
+            } elseif ($did -ge 0x1B00 -and $did -le 0x1CFF) {
+                $isUnsupportedGtx = $true; $arch = "pascal"; $byPciFallback = $true
             }
         }
     }
 
-    $tag = if ($isWorkstation) { "Workstation RTX ($arch)" } elseif ($byPciFallback) { "RTX ${series}-series via PCI ID (0x$($did.ToString('X4')))" } elseif ($series -gt 0) { "RTX ${series}-series ($arch)" } else { "" }
+    $tag = if ($isWorkstation) { "Workstation RTX ($arch)" } elseif ($isUnsupportedGtx) { "Unsupported GTX ($arch)" } elseif ($byPciFallback) { "RTX ${series}-series via PCI ID (0x$($did.ToString('X4')))" } elseif ($series -gt 0) { "RTX ${series}-series ($arch)" } else { "" }
 
     return [PSCustomObject]@{
         IsNvidia              = $isNvidia
@@ -2487,9 +2501,302 @@ function Get-NvidiaGpuClassification([string]$Name = "", [int]$VendorId = 0, [in
         Series                = $series
         Arch                  = $arch
         IsWorkstation         = $isWorkstation
+        IsUnsupportedGtx      = $isUnsupportedGtx
         DetectedByPciFallback = $byPciFallback
         DisplayTag            = $tag
     }
+}
+
+function Test-UnsupportedNvidiaGtxGpu([string]$Name = "", [int]$VendorId = 0, [int]$DeviceId = 0, [string]$PnpDeviceId = "") {
+    # Pre-launch unsupported NVIDIA GeForce GTX detector (`47-clancy-larp 977ff3c` / `17249f4`).
+    # RTX 20+, Workstation RTX, AMD RDNA 2+ (RX 6000/7000/9000), and Intel Arc are unaffected.
+    $cls = Get-NvidiaGpuClassification -Name $Name -VendorId $VendorId -DeviceId $DeviceId -PnpDeviceId $PnpDeviceId
+    $cleanName = if ($Name) { ($Name -replace '\0.*$', '' -replace '\s+', ' ').Trim() } else { "" }
+    if (-not $cls.IsUnsupportedGtx) {
+        return [PSCustomObject]@{
+            IsUnsupportedGtx = $false
+            GpuName          = $cleanName
+            Arch             = $cls.Arch
+            Reason           = ""
+            ShortWarning     = ""
+            Detail           = ""
+        }
+    }
+    $reason = if ($cls.Arch -eq "turing-gtx") {
+        "NVIDIA GeForce GTX 16-series (Turing) GPUs lack hardware DXR 1.1 ray tracing and DLSS required for ButterCreme."
+    } elseif ($cls.Arch -eq "pascal") {
+        "NVIDIA GeForce GTX 10-series (Pascal) GPUs lack hardware Mesh Shaders, SV_Barycentrics, and DXR 1.1 (DirectX 12 Ultimate)."
+    } else {
+        "NVIDIA GeForce GTX GPUs lack required DirectX 12 Ultimate hardware (Mesh Shaders, SV_Barycentrics, and DXR 1.1)."
+    }
+    $shortWarn = "Unsupported NVIDIA GTX GPU ($cleanName) - requires RTX 20+, AMD RX 6000+, or Intel Arc."
+    $detail = "Your graphics card ($cleanName) is an NVIDIA GeForce GTX, which is not supported. $reason On NVIDIA, ButterCreme supports GeForce RTX 20 or newer (plus AMD Radeon RX 6000 or newer and Intel Arc with a current driver)."
+    return [PSCustomObject]@{
+        IsUnsupportedGtx = $true
+        GpuName          = $cleanName
+        Arch             = $cls.Arch
+        Reason           = $reason
+        ShortWarning     = $shortWarn
+        Detail           = $detail
+    }
+}
+
+function Test-AmdRx9000Gpu([string]$Name = "", [int]$VendorId = 0, [int]$DeviceId = 0, [string]$PnpDeviceId = "") {
+    # Detects AMD Radeon RX 9000 / R9000 (RDNA 4) GPUs (e.g. RX 9070 XT, RX 9060 XT, Radeon AI PRO R9700).
+    $vid = $VendorId
+    $did = $DeviceId
+    if ($PnpDeviceId) {
+        if ($vid -eq 0 -and $PnpDeviceId -match '(?i)VEN_([0-9A-F]{4})') { $vid = [Convert]::ToInt32($Matches[1], 16) }
+        if ($did -eq 0 -and $PnpDeviceId -match '(?i)DEV_([0-9A-F]{4})') { $did = [Convert]::ToInt32($Matches[1], 16) }
+    }
+    if ($vid -ne 0 -and $vid -ne 0x1002) { return $false }
+    $cleanName = if ($Name) { ($Name -replace '\0.*$', '' -replace '\s+', ' ').Trim() } else { "" }
+    $upper = $cleanName.ToUpperInvariant()
+    if ($upper -match '\b(NVIDIA|GEFORCE|RTX|GTX|INTEL|ARC)\b') { return $false }
+    $isAmd = ($vid -eq 0x1002) -or ($upper -match '\b(AMD|RADEON)\b')
+    if (-not $isAmd) { return $false }
+    if ($upper -match '(?:^|[^A-Z0-9])R(?:X)?\s*9\d{3}(?:[^0-9]|$)') { return $true }
+    if ($upper -match '\bRDNA\s*4\b') { return $true }
+    if ($vid -eq 0x1002 -and $did -ge 0x7550 -and $did -le 0x759F) { return $true }
+    return $false
+}
+
+function Resolve-Rx9000RtLocalShadows([string]$PresetName, [bool]$IsRx9000, [string]$RayTracingEnv = "") {
+    # Clean-room ButterCreme RDNA 4 local-shadow guard (`W11E++-4` / `25-victory-bogdy cd1dd79` concept):
+    # When applying an RT-enabled preset on AMD RX 9000 (RDNA 4), auto-set rt_local_shadows = low
+    # to avoid blocky/staircase indoor shadow regressions. Never overwrites 'ingame' user selections
+    # or runs where ray tracing is explicitly disabled.
+    $pLow = if ($PresetName) { $PresetName.Trim().ToLowerInvariant() } else { "" }
+    if (-not $IsRx9000) {
+        return [PSCustomObject]@{ Apply = $false; Value = ""; Note = "" }
+    }
+    if ($pLow -eq "ingame" -or [string]::IsNullOrWhiteSpace($pLow)) {
+        return [PSCustomObject]@{ Apply = $false; Value = ""; Note = "" }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($RayTracingEnv) -and $RayTracingEnv.Trim() -match '^(?i)(off|0|false|none)$') {
+        return [PSCustomObject]@{ Apply = $false; Value = ""; Note = "" }
+    }
+    return [PSCustomObject]@{
+        Apply = $true
+        Value = "low"
+        Note  = "AMD RX 9000 (RDNA 4): auto-sets rt_local_shadows = low for RT preset '$pLow' to avoid blocky indoor local-shadow regressions."
+    }
+}
+
+function Parse-RadeonSoftwareVersion([string]$Raw) {
+    if ([string]::IsNullOrWhiteSpace($Raw)) { return $null }
+    $clean = $Raw.Trim().Trim('"').Trim("'")
+    if ($clean -notmatch '^(\d+)\.(\d+)(?:\.(\d+))?(?:\.(\d+))?$') { return $null }
+    try {
+        return [PSCustomObject]@{
+            Major = [int]$Matches[1]
+            Minor = [int]$Matches[2]
+            Patch = if ($Matches[3]) { [int]$Matches[3] } else { 0 }
+            Build = if ($Matches[4]) { [int]$Matches[4] } else { 0 }
+            Raw   = $clean
+        }
+    } catch { return $null }
+}
+
+function Compare-ParsedRadeonVersion($A, $B) {
+    if ($null -eq $A -and $null -eq $B) { return 0 }
+    if ($null -eq $A) { return -1 }
+    if ($null -eq $B) { return 1 }
+    foreach ($field in @("Major", "Minor", "Patch", "Build")) {
+        $va = [int]$A.$field
+        $vb = [int]$B.$field
+        if ($va -ne $vb) {
+            return $(if ($va -gt $vb) { 1 } else { -1 })
+        }
+    }
+    return 0
+}
+
+function Select-HighestRadeonSoftwareVersion([object[]]$Entries, [string]$TargetGpuName = "") {
+    # Parses ALL valid RadeonSoftwareVersion entries across display adapter subkeys and picks
+    # the highest semantic version (order-independent, avoiding stale iGPU/secondary subkeys;
+    # ref `60-vodka-rdna f71a742`). Prefers entries matching TargetGpuName when present.
+    if (-not $Entries -or $Entries.Count -eq 0) { return "" }
+    $targetClean = if ($TargetGpuName) { $TargetGpuName.Trim() } else { "" }
+    $bestMatched = $null
+    $bestAny = $null
+
+    foreach ($ent in $Entries) {
+        if ($null -eq $ent) { continue }
+        $verStr = ""
+        $descStr = ""
+        if ($ent -is [string]) {
+            $verStr = $ent
+        } else {
+            if ($ent.PSObject.Properties['RadeonSoftwareVersion']) { $verStr = [string]$ent.RadeonSoftwareVersion }
+            elseif ($ent.PSObject.Properties['Version']) { $verStr = [string]$ent.Version }
+            if ($ent.PSObject.Properties['DriverDesc']) { $descStr = [string]$ent.DriverDesc }
+            elseif ($ent.PSObject.Properties['Name']) { $descStr = [string]$ent.Name }
+        }
+        $parsed = Parse-RadeonSoftwareVersion $verStr
+        if ($null -eq $parsed) { continue }
+
+        if ($targetClean -and -not [string]::IsNullOrWhiteSpace($descStr) -and $descStr.Trim().Equals($targetClean, [System.StringComparison]::OrdinalIgnoreCase)) {
+            if ((Compare-ParsedRadeonVersion $parsed $bestMatched) -gt 0) {
+                $bestMatched = $parsed
+            }
+        }
+        if ((Compare-ParsedRadeonVersion $parsed $bestAny) -gt 0) {
+            $bestAny = $parsed
+        }
+    }
+
+    if ($null -ne $bestMatched) { return $bestMatched.Raw }
+    if ($null -ne $bestAny) { return $bestAny.Raw }
+    return ""
+}
+
+function Get-AmdRadeonDriverVersion([string]$TargetGpuName = "", [object[]]$RegistryEntriesOverride = $null) {
+    if ($null -ne $RegistryEntriesOverride) {
+        return (Select-HighestRadeonSoftwareVersion -Entries $RegistryEntriesOverride -TargetGpuName $TargetGpuName)
+    }
+    $entries = New-Object System.Collections.Generic.List[object]
+    try {
+        $regPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*"
+        foreach ($sub in @(Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue)) {
+            $rv = $null
+            if ($sub.PSObject.Properties['RadeonSoftwareVersion']) { $rv = [string]$sub.RadeonSoftwareVersion }
+            if ([string]::IsNullOrWhiteSpace($rv)) { continue }
+            $dd = if ($sub.PSObject.Properties['DriverDesc']) { [string]$sub.DriverDesc } else { "" }
+            $entries.Add([PSCustomObject]@{ DriverDesc = $dd; RadeonSoftwareVersion = $rv })
+        }
+    } catch {}
+    $best = Select-HighestRadeonSoftwareVersion -Entries $entries.ToArray() -TargetGpuName $TargetGpuName
+    if (-not [string]::IsNullOrWhiteSpace($best)) { return $best }
+
+    # Fallback: HKLM\SOFTWARE\AMD\CN
+    try {
+        $cn = Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\AMD\CN" -Name "RadeonSoftwareVersion" -ErrorAction SilentlyContinue
+        if ($cn -and $cn.RadeonSoftwareVersion) {
+            $p = Parse-RadeonSoftwareVersion ([string]$cn.RadeonSoftwareVersion)
+            if ($p) { return $p.Raw }
+        }
+    } catch {}
+    return ""
+}
+
+function Parse-HardwareFeatureCheckLine([string]$Text) {
+    # Parses structured adapter-rejection output from `larp.exe` (`host.rs`):
+    #   missing=barycentrics|mesh_tier|shader_model sm=<...> mesh_tier=<...> driver=<...>
+    # (tab- or space-separated; comma- or pipe-delimited missing tokens; ref `47-clancy-larp 17249f4`).
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+    $lines = @($Text -split "`r?`n")
+    for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+        $ln = [string]$lines[$i]
+        if ([string]::IsNullOrWhiteSpace($ln)) { continue }
+        $hasStructured = ($ln -match '(?i)\bmissing=([^\s\t]+)') -or ($ln -match '(?i)\bcaps=missing\b')
+        $hasSaidLine = ($ln -match '(?i)SV_Barycentrics\s+(yes|no|unknown),\s*mesh shader tier\s+([^\s,]+),\s*shader model\s+([^\s(]+)\s*\(6\.6 needed:\s*(yes|no|unknown)\)(?:,\s*driver\s+([^,\r\n]+))?')
+        if (-not $hasStructured -and -not $hasSaidLine) { continue }
+
+        $missingList = New-Object System.Collections.Generic.List[string]
+        $smVal = ""
+        $meshTierRaw = ""
+        $driverVal = ""
+        $adapterName = ""
+
+        if ($ln -match "`t") {
+            $tabParts = $ln -split "`t"
+            if ($tabParts.Count -ge 2 -and $tabParts[0] -notmatch '=') {
+                $adapterName = $tabParts[0].Trim()
+            }
+        }
+
+        if ($ln -match '(?i)\bmissing=([^\s\t]+)') {
+            foreach ($tok in ($Matches[1] -split '[,|]')) {
+                $ct = $tok.Trim().ToLowerInvariant()
+                if ($ct -and $ct -ne "none" -and -not $missingList.Contains($ct)) { $missingList.Add($ct) }
+            }
+        }
+        if ($missingList.Count -eq 0 -and -not ($ln -match '(?i)\bcaps=missing\b') -and -not $hasSaidLine) { continue }
+        if ($ln -match '(?i)\bsm=([^\s\t,;]+)') { $smVal = $Matches[1].Trim() }
+        if ($ln -match '(?i)\bmesh_tier=([^\s\t,;]+)') { $meshTierRaw = $Matches[1].Trim() }
+        if ($ln -match '(?i)\bdriver=([^\s\t,;]+)') { $driverVal = $Matches[1].Trim() }
+
+        if ($hasSaidLine -and $ln -match '(?i)SV_Barycentrics\s+(yes|no|unknown),\s*mesh shader tier\s+([^\s,]+),\s*shader model\s+([^\s(]+)\s*\(6\.6 needed:\s*(yes|no|unknown)\)(?:,\s*driver\s+([^,\r\n]+))?') {
+            $bWord = $Matches[1].ToLowerInvariant()
+            $mtWord = $Matches[2].Trim()
+            $smWord = $Matches[3].Trim()
+            $sm66Word = $Matches[4].ToLowerInvariant()
+            $drvWord = if ($Matches[5]) { $Matches[5].Trim().TrimEnd('.') } else { "" }
+            if ($bWord -eq "no" -and -not $missingList.Contains("barycentrics")) { $missingList.Add("barycentrics") }
+            if ($mtWord -match '^(?i)(none|0)$') {
+                if (-not $missingList.Contains("mesh_tier")) { $missingList.Add("mesh_tier") }
+            } elseif ($sm66Word -eq "no" -and -not $missingList.Contains("shader_model")) {
+                $missingList.Add("shader_model")
+            }
+            if (-not $smVal -and $smWord -ne "unknown") { $smVal = $smWord }
+            if (-not $meshTierRaw -and $mtWord -ne "unknown") {
+                $meshTierRaw = if ($mtWord -eq "none") { "0" } elseif ($mtWord -eq "1") { "10" } else { $mtWord }
+            }
+            if (-not $driverVal -and $drvWord -and $drvWord -notmatch '(?i)not given') { $driverVal = $drvWord }
+        }
+
+        $friendly = New-Object System.Collections.Generic.List[string]
+        foreach ($m in $missingList) {
+            switch ($m) {
+                "barycentrics" { $friendly.Add("SV_Barycentrics") }
+                "mesh_tier"    { $friendly.Add("Mesh Shaders (Tier 1)") }
+                "shader_model" {
+                    if ($smVal) { $friendly.Add("Shader Model 6.6 (GPU reported $smVal)") }
+                    else { $friendly.Add("Shader Model 6.6") }
+                }
+                default        { $friendly.Add($m) }
+            }
+        }
+        if ($friendly.Count -eq 0) {
+            $friendly.Add("SV_Barycentrics, Mesh Shaders, or Shader Model 6.6")
+        }
+
+        $meshLabel = "Unknown"
+        if (-not [string]::IsNullOrWhiteSpace($meshTierRaw)) {
+            if ($meshTierRaw -match '^(?i)(0|none)$') {
+                $meshLabel = "None (0)"
+            } elseif ($meshTierRaw -match '^\d+$') {
+                $mtNum = [int]$meshTierRaw
+                if ($mtNum -ge 10 -and ($mtNum % 10) -eq 0) { $meshLabel = "Tier $([int]($mtNum / 10)) ($mtNum)" }
+                elseif ($mtNum -eq 1) { $meshLabel = "Tier 1 (10)" }
+                else { $meshLabel = "$mtNum" }
+            } else {
+                $meshLabel = $meshTierRaw
+            }
+        }
+
+        $hasMeshHw = ($meshTierRaw -match '^\d+$' -and [int]$meshTierRaw -ge 1) -and (-not $missingList.Contains("mesh_tier"))
+        $likelyOldDriver = ($missingList.Contains("shader_model") -and $hasMeshHw)
+
+        $detailParts = New-Object System.Collections.Generic.List[string]
+        if ($smVal) { $detailParts.Add("Shader Model $smVal") }
+        if ($meshLabel -ne "Unknown") { $detailParts.Add("Mesh Tier $meshLabel") }
+        if ($driverVal) { $detailParts.Add("Driver $driverVal") }
+        $capText = if ($detailParts.Count -gt 0) { $detailParts -join ", " } else { "details unavailable" }
+
+        $guidance = if ($likelyOldDriver) {
+            "Likely outdated graphics driver: your GPU supports Mesh Shaders ($meshLabel) but only reports Shader Model $smVal. Install the latest NVIDIA, AMD Adrenalin, or Intel Arc driver and relaunch."
+        } else {
+            "First update to the latest NVIDIA, AMD Adrenalin, or Intel Arc driver, and on dual-GPU laptops pin bin\larp.exe to your dedicated GPU. If it still fails on a current driver, the GPU lacks required DirectX 12 Ultimate hardware (supported: NVIDIA RTX 20+, AMD RX 6000+, Intel Arc; NVIDIA GTX cards are not supported)."
+        }
+
+        return [PSCustomObject]@{
+            Matched         = $true
+            AdapterName     = $adapterName
+            MissingTokens   = $missingList.ToArray()
+            MissingFriendly = $friendly.ToArray()
+            ShaderModel     = $smVal
+            MeshTierRaw     = $meshTierRaw
+            MeshTierLabel   = $meshLabel
+            DriverVersion   = $driverVal
+            LikelyOldDriver = $likelyOldDriver
+            Summary         = "Missing: $($friendly -join ', ') ($capText)"
+            Guidance        = $guidance
+            RawLine         = $ln.Trim()
+        }
+    }
+    return $null
 }
 
 function Get-HighPerfGpuStatus {
@@ -3540,7 +3847,8 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     } catch {}
 
     # 4. GPU, Multi-GPU D3D12 Features (`37-legend a33bccb`) & Resizable BAR (`51-larp-battlemage ee57513` OPTIONS16 + cfgmgr32 fallback)
-    $gpuOk = ($GpuInfo.Name -notmatch 'Microsoft Basic|Detecting' -and ($GpuInfo.VramGb -eq 0 -or $GpuInfo.VramGb -ge 6.0))
+    $isUnsupportedGtx = ($GpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and [bool]$GpuInfo.IsUnsupportedGtx)
+    $gpuOk = (-not $isUnsupportedGtx -and $GpuInfo.Name -notmatch 'Microsoft Basic|Detecting' -and ($GpuInfo.VramGb -eq 0 -or $GpuInfo.VramGb -ge 6.0))
     $gpuState = if (-not $gpuOk) { "FAIL" } elseif ($GpuInfo.VramGb -gt 0 -and $GpuInfo.VramGb -lt 8.0) { "WARN" } else { "PASS" }
 
     $d3dAdapters = @()
@@ -3658,22 +3966,30 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     $d3dFeatStatus = "INFO"
     $d3dFeatVal = "D3D12 adapter check unavailable"
     $d3dFeatNote = "Checks SM 6.6, Resource Binding Tier 3, Mesh Shaders, Barycentrics, DXR 1.1 & Enhanced Barriers per GPU."
-    if ($d3dAdapters.Count -gt 0) {
+    $amdVerTag = if ($GpuInfo.PSObject.Properties['IsAmd'] -and $GpuInfo.IsAmd -and $GpuInfo.PSObject.Properties['AmdDriverVersion'] -and $GpuInfo.AmdDriverVersion) { " | Adrenalin $($GpuInfo.AmdDriverVersion)" } else { "" }
+    if ($isUnsupportedGtx) {
+        $gtxDetail = if ($GpuInfo.PSObject.Properties['GtxInfo'] -and $GpuInfo.GtxInfo) { $GpuInfo.GtxInfo.Detail } else { "NVIDIA GeForce GTX cards are not supported (requires NVIDIA GeForce RTX 20+, AMD Radeon RX 6000+, or Intel Arc)." }
+        $d3dFeatStatus = "FAIL"
+        $d3dFeatVal = "Unsupported NVIDIA GeForce GTX (RTX 20+ required)"
+        $d3dFeatNote = $gtxDetail
+    } elseif ($d3dAdapters.Count -gt 0) {
         if ($capableGpus.Count -gt 0) {
             $d3dFeatStatus = if ($isMultiGpuOptimus -and -not (Get-HighPerfGpuStatus).AllSet) { "WARN" } else { "PASS" }
             $smMaj = ($primaryD3D.ShaderModel -shr 4) -band 0xF
             $smMin = $primaryD3D.ShaderModel -band 0xF
-            $d3dFeatVal = "$($capableGpus.Count)/$($d3dAdapters.Count) GPU(s) ready (SM $smMaj.$smMin, Tier $($primaryD3D.ResourceBindingTier), DXR 1.1, Mesh, EB)"
+            $d3dFeatVal = "$($capableGpus.Count)/$($d3dAdapters.Count) GPU(s) ready (SM $smMaj.$smMin, Tier $($primaryD3D.ResourceBindingTier), DXR 1.1, Mesh, EB)$amdVerTag"
             if ($isMultiGpuOptimus) {
                 $d3dFeatNote = "Multi-GPU / Optimus detected ($($d3dAdapters.Count) GPUs: " + (($d3dAdapters | ForEach-Object { "$($_.Name) [$(if ($_.FullyCapable) { 'OK' } else { 'Missing: ' + $_.MissingFeatures })]" }) -join "; ") + "). Use 'Fix Optimus dGPU' to pin dedicated GPU."
             } else {
-                $d3dFeatNote = "All required D3D12 features verified on $($primaryD3D.Name): SM $smMaj.$smMin, Binding Tier $($primaryD3D.ResourceBindingTier), Mesh Shaders, Barycentrics, DXR 1.1, Enhanced Barriers."
+                $d3dFeatNote = "All required D3D12 features verified on $($primaryD3D.Name): SM $smMaj.$smMin, Binding Tier $($primaryD3D.ResourceBindingTier), Mesh Shaders, Barycentrics, DXR 1.1, Enhanced Barriers.$amdVerTag"
             }
         } else {
             $d3dFeatStatus = "FAIL"
-            $d3dFeatVal = "Missing required D3D12 features on $($d3dAdapters.Count) GPU(s)"
-            $d3dFeatNote = ($d3dAdapters | ForEach-Object { "$($_.Name): missing $($_.MissingFeatures)" }) -join " | "
+            $d3dFeatVal = "Missing required D3D12 features on $($d3dAdapters.Count) GPU(s)$amdVerTag"
+            $d3dFeatNote = (($d3dAdapters | ForEach-Object { "$($_.Name): missing $($_.MissingFeatures)" }) -join " | ") + " - Update your graphics driver first (or select your dedicated GPU on dual-GPU PCs). Supported: NVIDIA RTX 20+, AMD RX 6000+, or Intel Arc (NVIDIA GTX cards are not supported)."
         }
+    } elseif ($amdVerTag) {
+        $d3dFeatVal = "D3D12 adapter check unavailable$amdVerTag"
     }
 
     # Build structured Requirement & Nice-to-Have rows
@@ -4060,12 +4376,17 @@ function Get-GpuSummary {
         } catch {}
     }
 
-    # Classify NVIDIA via PCI VEN_10DE/DEV_xxxx fallback + Workstation RTX A / Ada / PRO Blackwell rules
+    # Classify NVIDIA via PCI VEN_10DE/DEV_xxxx fallback + Workstation RTX A / Ada / PRO Blackwell + GTX rules
     $nvClass = Get-NvidiaGpuClassification -Name $gpuName -VendorId $vendorId -DeviceId $deviceId -PnpDeviceId $pnpId
+    $gtxInfo = Test-UnsupportedNvidiaGtxGpu -Name $gpuName -VendorId $vendorId -DeviceId $deviceId -PnpDeviceId $pnpId
     if ($nvClass.IsNvidia) { $isNvidia = $true }
     if ($nvClass.DetectedByPciFallback -and $nvClass.DisplayTag) {
         $gpuName = "$gpuName [$($nvClass.DisplayTag)]"
     }
+
+    $isAmd = (-not $isNvidia) -and (($nvClass.VendorId -eq 0x1002) -or ($gpuName -match '(?i)\b(AMD|Radeon)\b'))
+    $isAmdRx9000 = $isAmd -and (Test-AmdRx9000Gpu -Name $gpuName -VendorId $nvClass.VendorId -DeviceId $nvClass.DeviceId -PnpDeviceId $pnpId)
+    $amdDriverVer = if ($isAmd) { Get-AmdRadeonDriverVersion -TargetGpuName $gpuName } else { "" }
 
     if ($MockVramGb -gt 0) {
         $vramGb = [math]::Round($MockVramGb, 1)
@@ -4074,9 +4395,12 @@ function Get-GpuSummary {
 
     $recHeapMb = if ($vramGb -gt 0 -and $vramGb -lt 11.5) { 1024 } else { 2048 }
     $heapOk = $true
-    $heapLabel = "Not needed (AMD/Intel GPU)"
+    $heapLabel = if ($isAmd -and $amdDriverVer) { "AMD Adrenalin $amdDriverVer (no NVIDIA heap needed)" } else { "Not needed (AMD/Intel GPU)" }
     $dxCacheIsolated = $false
-    if ($isNvidia) {
+    if ($isNvidia -and $gtxInfo.IsUnsupportedGtx) {
+        $heapOk = $false
+        $heapLabel = "Unsupported NVIDIA GTX (RTX 20+ required)"
+    } elseif ($isNvidia) {
         $heapOk = $false
         $probeExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
         $heapLabel = if ($probeExe) { "Needs Setup (default 512 MiB)" } else { "Download Game Build first to check" }
@@ -4105,20 +4429,25 @@ function Get-GpuSummary {
     }
 
     return [PSCustomObject]@{
-        IsNvidia        = $isNvidia
-        Name            = $gpuName
-        VramGb          = $vramGb
-        VendorId        = $nvClass.VendorId
-        DeviceId        = $nvClass.DeviceId
-        RtxSeries       = $nvClass.Series
-        Arch            = $nvClass.Arch
-        IsWorkstation   = $nvClass.IsWorkstation
-        IsUma           = $isUma
-        D3D12Adapters   = $d3dAdapters
-        RecHeapMb       = $recHeapMb
-        HeapOk          = $heapOk
-        HeapLabel       = $heapLabel
-        DxCacheIsolated = $dxCacheIsolated
+        IsNvidia         = $isNvidia
+        IsUnsupportedGtx = [bool]$gtxInfo.IsUnsupportedGtx
+        GtxInfo          = $gtxInfo
+        IsAmd            = $isAmd
+        IsAmdRx9000      = $isAmdRx9000
+        AmdDriverVersion = $amdDriverVer
+        Name             = $gpuName
+        VramGb           = $vramGb
+        VendorId         = $nvClass.VendorId
+        DeviceId         = $nvClass.DeviceId
+        RtxSeries        = $nvClass.Series
+        Arch             = $nvClass.Arch
+        IsWorkstation    = $nvClass.IsWorkstation
+        IsUma            = $isUma
+        D3D12Adapters    = $d3dAdapters
+        RecHeapMb        = $recHeapMb
+        HeapOk           = $heapOk
+        HeapLabel        = $heapLabel
+        DxCacheIsolated  = $dxCacheIsolated
     }
 }
 
@@ -4923,6 +5252,7 @@ function Start-SelectedGame(
     if ($SetHighPerfGpu) { $argList += "-SetHighPerfGpu" }
     if ($DisableMods) { $argList += "-DisableMods" }
     if ($script:gpuInfo -and $script:gpuInfo.VramGb -gt 0 -and $script:gpuInfo.VramGb -lt 9.0) { $argList += "-LowVramGpu" }
+    if ($script:gpuInfo -and $script:gpuInfo.PSObject.Properties['IsAmdRx9000'] -and $script:gpuInfo.IsAmdRx9000) { $argList += "-AmdRx9000" }
     if ($SelectedPreset -eq "ingame") {
         $argList += "-NoLauncherSync"
     } else {
@@ -4961,6 +5291,12 @@ function Start-SelectedGame(
 # --- Direct CLI preset launch ---
 if (-not [string]::IsNullOrWhiteSpace($Preset)) {
     $gpu = Get-GpuSummary
+    if ($gpu.PSObject.Properties['IsUnsupportedGtx'] -and $gpu.IsUnsupportedGtx) {
+        Write-Host "======================================================================" -ForegroundColor Red
+        Write-Host ("  [WARNING] " + $gpu.GtxInfo.ShortWarning) -ForegroundColor Red
+        Write-Host ("  " + $gpu.GtxInfo.Detail) -ForegroundColor Yellow
+        Write-Host "======================================================================" -ForegroundColor Red
+    }
     $dlls = Test-RuntimeDlls $gpu.IsNvidia
     if (-not $dlls.AllRequiredOk) {
         Write-Host "======================================================================" -ForegroundColor Yellow
@@ -5003,10 +5339,20 @@ if (-not [string]::IsNullOrWhiteSpace($Preset)) {
     Save-GameDir $chk.Path
     Save-Prefs $Preset $activePipe $prefs.perfOverlay $prefs.setHighPerfGpu
     if ($NoLaunch) {
-        Write-Host "DRY-RUN OK: Preset=$Preset | PipelineMode=$activePipe | GameDir=$($chk.Path) | Theme=$($prefs.overlayTheme) | AllRequiredDllsOk=$($dlls.AllRequiredOk)"
+        $rx9000ResCli = Resolve-Rx9000RtLocalShadows -PresetName $Preset -IsRx9000 ([bool]($gpu.PSObject.Properties['IsAmdRx9000'] -and $gpu.IsAmdRx9000))
+        Write-Host "DRY-RUN OK: Preset=$Preset | PipelineMode=$activePipe | GameDir=$($chk.Path) | Theme=$($prefs.overlayTheme) | AllRequiredDllsOk=$($dlls.AllRequiredOk) | Rx9000AutoRtLocalShadows=$($rx9000ResCli.Apply)"
         exit 0
     }
-    & $runGameScript -Preset $Preset -PipelineMode $activePipe -GameDir $chk.Path -PerfOverlay $(if ($prefs.perfOverlay) { 1 } else { 0 }) -SetHighPerfGpu:$prefs.setHighPerfGpu -OverlayTheme $prefs.overlayTheme
+    $cliRunArgs = @{
+        Preset         = $Preset
+        PipelineMode   = $activePipe
+        GameDir        = $chk.Path
+        PerfOverlay    = $(if ($prefs.perfOverlay) { 1 } else { 0 })
+        SetHighPerfGpu = [bool]$prefs.setHighPerfGpu
+        OverlayTheme   = $prefs.overlayTheme
+    }
+    if ($gpu.PSObject.Properties['IsAmdRx9000'] -and $gpu.IsAmdRx9000) { $cliRunArgs["AmdRx9000"] = $true }
+    & $runGameScript @cliRunArgs
     exit $LASTEXITCODE
 }
 
@@ -6581,6 +6927,9 @@ $onInGameWheel = {
 }
 $pnlInGameScroll.Add_MouseWheel($onInGameWheel)
 
+$script:advToolTip = New-Object System.Windows.Forms.ToolTip
+$script:advToolTip.AutoPopDelay = 12000
+
 # Full pre-boot F10 settings catalog (exact Rust settings.ini [picture]/[untested] & menu_style.ini keys)
 $inGameSections = @(
     [PSCustomObject]@{
@@ -6610,7 +6959,7 @@ $inGameSections = @(
         )
     },
     [PSCustomObject]@{
-        Title = "GRAPHICS QUALITY & RAY TRACING"
+        Title = "GRAPHICS QUALITY & RAY TRACING  (* = restart required)"
         Items = @(
             @{ Store = "picture";  Key = "graphics";                    Label = "Graphics Tier";    Default = "default"; Opts = @("default", "ultra") },
             @{ Store = "picture";  Key = "ray_tracing";                 Label = "Ray Tracing";      Default = "default"; Opts = @("default", "off", "reduced", "full") },
@@ -6624,7 +6973,8 @@ $inGameSections = @(
             @{ Store = "untested"; Key = "volumetrics_quality";          Label = "Volumetrics";      Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
             @{ Store = "untested"; Key = "ambient_lighting_quality";     Label = "Ambient Lighting"; Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
             @{ Store = "untested"; Key = "particle_lighting_quality";    Label = "Particle Light";   Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
-            @{ Store = "untested"; Key = "volumetrics_raymarch_quality"; Label = "Vol. Raymarch";    Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") }
+            @{ Store = "untested"; Key = "volumetrics_raymarch_quality"; Label = "Vol. Raymarch";    Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
+            @{ Store = "untested"; Key = "volumetrics_raymarch_resolution_unclamped"; Label = "Vol. Full Res*"; Default = "default"; Opts = @("default", "off", "on"); RestartRequired = $true; Tooltip = "Volumetric full resolution (volumetrics_raymarch_resolution_unclamped): ray marching of volumetric effects at unclamped resolution. Restart required: changing this setting requires restarting the game (toggling live in-game can trigger DXGI device loss)." }
         )
     },
     [PSCustomObject]@{
@@ -6689,6 +7039,10 @@ foreach ($sec in $inGameSections) {
         $cb.ForeColor = $colText
         foreach ($o in $it.Opts) { [void]$cb.Items.Add($o) }
         $cb.SelectedIndex = 0
+        if ($it.ContainsKey('Tooltip') -and $it.Tooltip -and $script:advToolTip) {
+            $script:advToolTip.SetToolTip($lb, [string]$it.Tooltip)
+            $script:advToolTip.SetToolTip($cb, [string]$it.Tooltip)
+        }
         if ($it.Key -in @("upscaler", "frame_generator", "reflex", "anti_lag2")) {
             $cb.Tag = $it.Key
             $cb.Add_SelectedIndexChanged({
@@ -6722,6 +7076,13 @@ foreach ($sec in $inGameSections) {
                     $lblIniStatus.Text = "Ready (unsaved changes - click Save In-Game Settings to write settings.ini)"
                     $lblIniStatus.ForeColor = $colMuted
                 }
+            })
+        } elseif ($it.ContainsKey('RestartRequired') -and $it.RestartRequired) {
+            $cb.Tag = $it.Key
+            $cb.Add_SelectedIndexChanged({
+                if ($script:suppressVramEvents) { return }
+                $lblIniStatus.Text = "Restart required: changing $($this.Tag) takes effect only after restarting the game - click Save In-Game Settings."
+                $lblIniStatus.ForeColor = $colWarnFg
             })
         }
         $pnlInGameScroll.Controls.Add($cb)
@@ -7098,8 +7459,6 @@ $btnAdvEngineSwitches.BackColor = $colBtnSec; $btnAdvEngineSwitches.ForeColor = 
 $btnAdvEngineSwitches.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlAdvTools.Controls.Add($btnAdvEngineSwitches)
 
-$script:advToolTip = New-Object System.Windows.Forms.ToolTip
-$script:advToolTip.AutoPopDelay = 12000
 $script:advToolTip.SetToolTip($btnAdvEngineSwitches, "Open bin\engine-switches.txt (creates a commented template if absent). Persistent KEY=VALUE / KEY=0 overrides for Play, Precompile, GPU auto-pin, and Diagnostics; survives updates.")
 $script:advToolTip.SetToolTip($chkAdvUltimate, "Adds 9PN4LLBR8RCH to LARP_OWNED (comma-merged; preserves Vice City Pack and any custom user-set LARP_OWNED entries). Use for installed add-ons you own.")
 $script:advToolTip.SetToolTip($chkAdvViceCity, "Adds 9PLVSSH8849X to LARP_OWNED (comma-merged; preserves Ultimate Edition and any custom user-set LARP_OWNED entries). Use for installed add-ons you own.")
@@ -8415,6 +8774,7 @@ function Update-PresetCards([string]$ChosenId) {
     if ($pnlPresets.IsHandleCreated) {
         try { $pnlPresets.ScrollControlIntoView($script:cardMap[$ChosenId].Panel) } catch {}
     }
+    if (Get-Command Update-Rx9000StatusHint -ErrorAction SilentlyContinue) { Update-Rx9000StatusHint }
     if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
     if (Get-Command Update-SetupReadinessState -ErrorAction SilentlyContinue) { Update-SetupReadinessState }
 }
@@ -9027,9 +9387,40 @@ function Invoke-PromptToggleWinDevMode {
     }
 }
 
+function Update-Rx9000StatusHint {
+    if (-not $script:gpuInfo -or -not ($script:gpuInfo.PSObject.Properties['IsAmdRx9000'] -and $script:gpuInfo.IsAmdRx9000)) { return }
+    if (-not $lblNvStatus) { return }
+    $rxAdj = Resolve-Rx9000RtLocalShadows -PresetName $script:selectedPreset -IsRx9000 $true
+    $drvPart = if ($script:gpuInfo.PSObject.Properties['AmdDriverVersion'] -and $script:gpuInfo.AmdDriverVersion) { " | Adrenalin $($script:gpuInfo.AmdDriverVersion)" } else { "" }
+    $lblNvStatus.Width = 336
+    if ($rxAdj.Apply) {
+        $lblNvStatus.Text = "RX 9000: auto rt_local_shadows=low (RT preset)"
+        $lblNvStatus.ForeColor = $colAccent
+        if ($script:advToolTip) {
+            $script:advToolTip.SetToolTip($lblNvStatus, "$($rxAdj.Note)$drvPart")
+        }
+    } else {
+        $lblNvStatus.Text = "RX 9000 (In-Game): F10 owns rt_local_shadows$drvPart"
+        $lblNvStatus.ForeColor = $colOkFg
+        if ($script:advToolTip) {
+            $script:advToolTip.SetToolTip($lblNvStatus, "AMD RX 9000 (RDNA 4) detected$drvPart. In User-Defined (In-Game) mode, your F10 settings.ini is untouched; if you see blocky indoor shadows, set rt_local_shadows = low via Fix / Logs.")
+        }
+    }
+}
+
 function Update-NvidiaBadge {
     $script:gpuInfo = Get-GpuSummary
-    if ($script:gpuInfo.IsNvidia) {
+    if ($script:gpuInfo.IsNvidia -and $script:gpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and $script:gpuInfo.IsUnsupportedGtx) {
+        $lblNvStatus.Width = 336
+        $lblNvStatus.Text = "NVIDIA GTX (Unsupported): RTX 20+ required"
+        $lblNvStatus.ForeColor = $colErrFg
+        $btnNvFix.Visible = $false
+        if ($btnSysNvQuick) { $btnSysNvQuick.Visible = $false }
+        if ($script:advToolTip -and $script:gpuInfo.GtxInfo) {
+            $script:advToolTip.SetToolTip($lblNvStatus, $script:gpuInfo.GtxInfo.Detail)
+        }
+    } elseif ($script:gpuInfo.IsNvidia) {
+        $lblNvStatus.Width = 212
         $btnNvFix.Visible = $true
         if ($btnSysNvQuick) { $btnSysNvQuick.Visible = $true }
         if ($script:gpuInfo.HeapOk) {
@@ -9051,7 +9442,12 @@ function Update-NvidiaBadge {
                 $nb.FlatAppearance.BorderColor = $colWarnFg
             }
         }
+    } elseif ($script:gpuInfo.PSObject.Properties['IsAmdRx9000'] -and $script:gpuInfo.IsAmdRx9000) {
+        $btnNvFix.Visible = $false
+        if ($btnSysNvQuick) { $btnSysNvQuick.Visible = $false }
+        Update-Rx9000StatusHint
     } else {
+        $lblNvStatus.Width = 336
         $lblNvStatus.Text = "GPU Ready: " + $script:gpuInfo.HeapLabel
         $lblNvStatus.ForeColor = $colOkFg
         $btnNvFix.Visible = $false
@@ -14879,6 +15275,158 @@ function Get-FixActionButtonMeta([string]$ActionId) {
     }
 }
 
+function Show-UnsupportedGtxWarningDialog {
+    param(
+        $OwnerForm = $form,
+        $GtxInfo = $null,
+        [string]$CaptureTo = ""
+    )
+    if (-not $GtxInfo) {
+        $GtxInfo = Test-UnsupportedNvidiaGtxGpu -Name $(if ($script:gpuInfo) { $script:gpuInfo.Name } else { "NVIDIA GeForce GTX" })
+    }
+    $gdlg = New-Object System.Windows.Forms.Form
+    $gdlg.Text = "ButterCreme - Unsupported NVIDIA GTX GPU Warning"
+    $gdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $gdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $gdlg.ClientSize = New-Object System.Drawing.Size(590, 356)
+    $gdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $gdlg.MaximizeBox = $false
+    $gdlg.MinimizeBox = $false
+    $gdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $gdlg.BackColor = $colBg
+    $gdlg.ForeColor = $colText
+    try { if ($form.Icon) { $gdlg.Icon = $form.Icon } } catch {}
+    Enable-DarkTitleBar $gdlg
+    Set-DoubleBuffered $gdlg
+
+    $gdlg.Add_Paint({
+        param($s, $ev)
+        $barRect = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $barBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            $barRect, $colAccent, $colAccent2, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal
+        )
+        try { $ev.Graphics.FillRectangle($barBrush, $barRect) } finally { $barBrush.Dispose() }
+    })
+
+    # Alert Header Card (Dark Cherry + Cherry Glaze)
+    $gHdr = New-Object System.Windows.Forms.Panel
+    $gHdr.Location = New-Object System.Drawing.Point(20, 16)
+    $gHdr.Size = New-Object System.Drawing.Size(550, 62)
+    $gHdr.BackColor = $colErrCard
+    $gHdr.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $gdlg.Controls.Add($gHdr)
+
+    $gTitle = New-Object System.Windows.Forms.Label
+    $gTitle.UseMnemonic = $false
+    $gTitle.Text = "Unsupported NVIDIA GeForce GTX GPU Detected"
+    $gTitle.Font = $fontCardTit
+    $gTitle.ForeColor = $colErrFg
+    $gTitle.Location = New-Object System.Drawing.Point(14, 9)
+    $gTitle.Size = New-Object System.Drawing.Size(522, 22)
+    $gHdr.Controls.Add($gTitle)
+
+    $gGpuLbl = New-Object System.Windows.Forms.Label
+    $gGpuLbl.UseMnemonic = $false
+    $gGpuLbl.AutoEllipsis = $true
+    $gGpuLbl.Text = "Detected GPU: $($GtxInfo.GpuName)"
+    $gGpuLbl.Font = $fontSmall
+    $gGpuLbl.ForeColor = $colText
+    $gGpuLbl.Location = New-Object System.Drawing.Point(14, 34)
+    $gGpuLbl.Size = New-Object System.Drawing.Size(522, 18)
+    $gHdr.Controls.Add($gGpuLbl)
+
+    # Explanation Card (Warm Amber + Salted Caramel + Vanilla Frosting ink)
+    $gBodyCard = New-Object System.Windows.Forms.Panel
+    $gBodyCard.Location = New-Object System.Drawing.Point(20, 88)
+    $gBodyCard.Size = New-Object System.Drawing.Size(550, 198)
+    $gBodyCard.BackColor = $colWarnCard
+    $gBodyCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $gdlg.Controls.Add($gBodyCard)
+
+    $gSecHdr = New-Object System.Windows.Forms.Label
+    $gSecHdr.UseMnemonic = $false
+    $gSecHdr.Text = "WHY THIS GPU IS NOT SUPPORTED"
+    $gSecHdr.Font = $fontSecTitle
+    $gSecHdr.ForeColor = $colWarnFg
+    $gSecHdr.Location = New-Object System.Drawing.Point(14, 10)
+    $gSecHdr.AutoSize = $true
+    $gBodyCard.Controls.Add($gSecHdr)
+
+    $gBody = New-Object System.Windows.Forms.Label
+    $gBody.UseMnemonic = $false
+    $gBody.UseCompatibleTextRendering = $false
+    $gBody.Text = (
+        "$($GtxInfo.Reason)`r`n`r`n" +
+        "Supported GPUs (DirectX 12 Ultimate):`r`n" +
+        "  - NVIDIA GeForce RTX 20 series or newer (GTX cards are not supported)`r`n" +
+        "  - AMD Radeon RX 6000 series or newer (RDNA 2 / 3 / 4)`r`n" +
+        "  - Intel Arc (with a current graphics driver)`r`n`r`n" +
+        "If this PC also has a supported GPU, assign bin\larp.exe to it in Windows Settings > System > Display > Graphics."
+    )
+    $gBody.Font = $fontBody
+    $gBody.ForeColor = $colText
+    $gBody.Location = New-Object System.Drawing.Point(14, 34)
+    $gBody.Size = New-Object System.Drawing.Size(522, 154)
+    $gBodyCard.Controls.Add($gBody)
+
+    # Primary CTA: Buttercreme Gold fill + Deep Espresso ink (NEVER white on gold!)
+    $btnGtxBack = New-Object System.Windows.Forms.Button
+    $btnGtxBack.UseMnemonic = $false
+    $btnGtxBack.Text = "Go Back (Recommended)"
+    $btnGtxBack.Font = $fontBtn
+    $btnGtxBack.Location = New-Object System.Drawing.Point(20, 302)
+    $btnGtxBack.Size = New-Object System.Drawing.Size(230, 36)
+    $btnGtxBack.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnGtxBack.FlatAppearance.BorderSize = 0
+    $btnGtxBack.BackColor = $colLaunch
+    $btnGtxBack.ForeColor = $colAccentFg
+    $btnGtxBack.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnGtxBack.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $gdlg.Controls.Add($btnGtxBack)
+
+    # Secondary button: Cocoa Velvet + Berry Rose border
+    $btnGtxAnyway = New-Object System.Windows.Forms.Button
+    $btnGtxAnyway.UseMnemonic = $false
+    $btnGtxAnyway.Text = "Launch Anyway (Unsupported)"
+    $btnGtxAnyway.Font = $fontBtn
+    $btnGtxAnyway.Location = New-Object System.Drawing.Point(340, 302)
+    $btnGtxAnyway.Size = New-Object System.Drawing.Size(230, 36)
+    $btnGtxAnyway.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnGtxAnyway.FlatAppearance.BorderColor = $colAccent2
+    $btnGtxAnyway.BackColor = $colBtnSec
+    $btnGtxAnyway.ForeColor = $colText
+    $btnGtxAnyway.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnGtxAnyway.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $gdlg.Controls.Add($btnGtxAnyway)
+
+    $gdlg.AcceptButton = $btnGtxBack
+    $gdlg.CancelButton = $btnGtxBack
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $gdlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($gdlg.Width, $gdlg.Height)
+            $gdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $gdlg.Width, $gdlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $gdlg.Close()
+        })
+    }
+
+    $dr = $gdlg.ShowDialog($OwnerForm)
+    $gdlg.Dispose()
+    return ($dr -eq [System.Windows.Forms.DialogResult]::OK)
+}
+
+function Confirm-PreLaunchGpuWarning($OwnerForm, $GpuInfo) {
+    if ($NoLaunch -or $SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { return $true }
+    if ($GpuInfo -and $GpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and $GpuInfo.IsUnsupportedGtx) {
+        return (Show-UnsupportedGtxWarningDialog -OwnerForm $OwnerForm -GtxInfo $GpuInfo.GtxInfo)
+    }
+    return $true
+}
+
 function Show-CrashHelperDialog($CrashReport, [string]$CaptureTo = "") {
     if (-not $CrashReport) { return }
     $cdlg = New-Object System.Windows.Forms.Form
@@ -15161,7 +15709,7 @@ function Show-FixProblemsDialog([string]$CaptureTo = "") {
     $symptoms = @(
         @{ Title = "Crashes after loading / GPU Device Removed (-2005270523 / 0x887A0005 / 0x887A0006)"; Desc = "Apply NVIDIA Shader Heap + Isolated Unlimited DXCache (or raise Windows GPU TDR timeout to 10s). On 8-12 GB cards, also try Max FPS or Series S."; Btn = "Fix GPU Heap / TDR"; Action = "gpu_heap"; Style = "gold" },
         @{ Title = "AMD RX 9060 / 9070 shader compiler crash (-1073741819 / 0xC0000005 / amdxc64)"; Desc = "Update to the latest ButterCreme release and clear the launcher cache\ folder so corrupt cached DXIL shaders rebuild cleanly."; Btn = "Clear Shader Cache"; Action = "clear_cache"; Style = "berry" },
-        @{ Title = "AMD RX 9000 / 9070 XT blocky or staircase indoor shadows"; Desc = "Workaround on RX 9070 XT (RDNA 4): blocky indoor shadows clear when rt_local_shadows = low is set in settings.ini ([untested]) before launching (sun shadows stay fine at high). Changing it live in F10 requires a restart."; Btn = "Set Local Shdw Low"; Action = "rx9000_local_shadows"; Style = "berry" },
+        @{ Title = "AMD RX 9000 / 9070 XT blocky or staircase indoor shadows"; Desc = "RT-enabled launcher presets now auto-apply rt_local_shadows = low on RX 9000 (RDNA 4) GPUs (sun shadows stay clean at high). Use this button if you play in User-Defined (In-Game) mode - takes effect on next game restart."; Btn = "Set Local Shdw Low"; Action = "rx9000_local_shadows"; Style = "berry" },
         @{ Title = "Black screen / Wrong GPU / WaterTarget: no host copy (-1073740791 / 0xC0000409)"; Desc = "Pin both larp.exe & larp-diag.exe to your dedicated High-Performance GPU (fixes laptops/iGPUs) and switch to Max FPS / Series S on 8-12 GB cards."; Btn = "Fix High-Perf GPU"; Action = "highperf_dev"; Style = "gold" },
         @{ Title = "Out of memory / Paging file too small (Error 1455 / 0x8007000E)"; Desc = "Set Windows Pagefile on $($env:SystemDrive) to System Managed (Admin UAC + reboot) and keep 20+ GB free on your system drive."; Btn = "Fix Pagefile (Admin)"; Action = "pagefile"; Style = "gold" },
         @{ Title = "Crash after title screen or Frame 0 assert (-2147483645 / +0x3e42541 / +0x247af2d)"; Desc = "Verify <game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf (34,411,776 bytes) exists for +0x3e42541, or reset custom resolution for +0x247af2d."; Btn = "Verify Game Folder"; Action = "verify_game"; Style = "gold" },
@@ -17676,6 +18224,7 @@ $btnAdvClearCache.Add_Click({
 $btnLaunchDiag.Add_Click({
     $gNow = Update-GameFolderStatus
     if (-not $gNow.Valid) { Select-LauncherTab "setup"; [void]$btnBrowse.Focus(); return }
+    if (-not (Confirm-PreLaunchGpuWarning -OwnerForm $form -GpuInfo $script:gpuInfo)) { return }
     if (-not (Confirm-PreLaunchGameChecks -OwnerForm $form -GamePath $gNow.Path)) { return }
     $dNow = Update-DllStatus
     if (-not $dNow.AllRequiredOk) { Select-LauncherTab "setup"; [void](Show-RuntimeDllsDialog -TriggeredByLaunch); return }
@@ -17955,6 +18504,8 @@ $btnLaunch.Add_Click({
         if ($cpuAns -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     }
 
+    if (-not (Confirm-PreLaunchGpuWarning -OwnerForm $form -GpuInfo $script:gpuInfo)) { return }
+
     $status = Update-GameFolderStatus
     if (-not $status.Valid) {
         $resMsg = [System.Windows.Forms.MessageBox]::Show(
@@ -17979,7 +18530,7 @@ $btnLaunch.Add_Click({
         if (-not $dllStateNow.AllRequiredOk) { return }
     }
 
-    if ($script:gpuInfo.IsNvidia -and -not $script:gpuInfo.HeapOk) {
+    if ($script:gpuInfo.IsNvidia -and -not ($script:gpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and $script:gpuInfo.IsUnsupportedGtx) -and -not $script:gpuInfo.HeapOk) {
         $rec = $script:gpuInfo.RecHeapMb
         $nvAns = [System.Windows.Forms.MessageBox]::Show(
             $form,
@@ -18358,6 +18909,8 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
             excerpt   = "ERROR larp_gpu: DXGI_ERROR_DEVICE_REMOVED (0x887A0005)`r`nERROR larp_gpu: DeviceRemovedReason = DXGI_ERROR_DEVICE_HUNG (0x887A0006)`r`n--- Last log lines ---`r`nButterCreme [release] exited with code -2005270523 (0x887A0005)."
         }
         Show-CrashHelperDialog -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "09-crash-helper.png")
+        $mockGtx = Test-UnsupportedNvidiaGtxGpu -Name "NVIDIA GeForce GTX 1660 SUPER"
+        [void](Show-UnsupportedGtxWarningDialog -OwnerForm $form -GtxInfo $mockGtx -CaptureTo (Join-Path $CaptureDir "18-unsupported-gtx-warning.png"))
         if (Get-Command Show-ControlsEditorDialog -ErrorAction SilentlyContinue) {
             Show-ControlsEditorDialog -OwnerForm $form -RootDir $rootDir -CaptureTo (Join-Path $CaptureDir "10-controls-editor.png")
         }

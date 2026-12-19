@@ -33,6 +33,8 @@ param(
     [switch]$Compact8GbAmd,
     [switch]$Compact6Gb,
     [switch]$LowVramGpu,
+    [switch]$AmdRx9000,
+    [string]$GpuNameOverride = "",
     [switch]$DisableMods,
     [switch]$NoLauncherSync,
     [switch]$UltimateEdition,
@@ -768,7 +770,7 @@ switch ($Preset) {
             vehicle_texture_limit                      = "ultra"
             vehicle_hd_count                           = "2"
             volumetrics_lighting_quality               = "medium"
-            volumetrics_raymarch_resolution_unclamped  = "on"
+            volumetrics_raymarch_resolution_unclamped  = "on"  # Startup-only setting (When::Start); written pre-launch before boot
             water_lighting_quality                     = "high"
             water_simulation_quality                   = "high"
             water_surface_wave_sim_quality             = "high"
@@ -915,7 +917,80 @@ if ($DisableMods) {
         $startupWarnings.Add("$($viperStatusAtLaunch.EnabledViperModCount) VIper mod(s) are in viper\mods\ while VIper Framework is OFF - enable VIper in Tab 4 (Mods) to load them.")
     }
 }
-# Apply preset settings.ini updates (unlocked F10 upscaler_mode + PS5 Pro / UMA / W8E-1 keys)
+function Test-AmdRx9000Gpu([string]$Name = "", [int]$VendorId = 0, [int]$DeviceId = 0, [string]$PnpDeviceId = "") {
+    # Detects AMD Radeon RX 9000 / R9000 (RDNA 4) GPUs (e.g. RX 9070 XT, RX 9060 XT, Radeon AI PRO R9700).
+    $vid = $VendorId
+    $did = $DeviceId
+    if ($PnpDeviceId) {
+        if ($vid -eq 0 -and $PnpDeviceId -match '(?i)VEN_([0-9A-F]{4})') { $vid = [Convert]::ToInt32($Matches[1], 16) }
+        if ($did -eq 0 -and $PnpDeviceId -match '(?i)DEV_([0-9A-F]{4})') { $did = [Convert]::ToInt32($Matches[1], 16) }
+    }
+    if ($vid -ne 0 -and $vid -ne 0x1002) { return $false }
+    $cleanName = if ($Name) { ($Name -replace '\0.*$', '' -replace '\s+', ' ').Trim() } else { "" }
+    $upper = $cleanName.ToUpperInvariant()
+    if ($upper -match '\b(NVIDIA|GEFORCE|RTX|GTX|INTEL|ARC)\b') { return $false }
+    $isAmd = ($vid -eq 0x1002) -or ($upper -match '\b(AMD|RADEON)\b')
+    if (-not $isAmd) { return $false }
+    if ($upper -match '(?:^|[^A-Z0-9])R(?:X)?\s*9\d{3}(?:[^0-9]|$)') { return $true }
+    if ($upper -match '\bRDNA\s*4\b') { return $true }
+    if ($vid -eq 0x1002 -and $did -ge 0x7550 -and $did -le 0x759F) { return $true }
+    return $false
+}
+
+function Resolve-Rx9000RtLocalShadows([string]$PresetName, [bool]$IsRx9000, [string]$RayTracingEnv = "") {
+    # Clean-room ButterCreme RDNA 4 local-shadow guard (`W11E++-4` / `25-victory-bogdy cd1dd79` concept):
+    # Automatically sets rt_local_shadows = low on RT-enabled presets when running on AMD RX 9000 (RDNA 4)
+    # to avoid blocky/staircase indoor local-shadow regressions. Never overwrites 'ingame' user selections
+    # or runs where ray tracing is explicitly disabled.
+    $pLow = if ($PresetName) { $PresetName.Trim().ToLowerInvariant() } else { "" }
+    if (-not $IsRx9000) {
+        return [PSCustomObject]@{ Apply = $false; Value = ""; Note = "" }
+    }
+    if ($pLow -eq "ingame" -or [string]::IsNullOrWhiteSpace($pLow)) {
+        return [PSCustomObject]@{ Apply = $false; Value = ""; Note = "" }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($RayTracingEnv) -and $RayTracingEnv.Trim() -match '^(?i)(off|0|false|none)$') {
+        return [PSCustomObject]@{ Apply = $false; Value = ""; Note = "" }
+    }
+    return [PSCustomObject]@{
+        Apply = $true
+        Value = "low"
+        Note  = "AMD RX 9000 (RDNA 4) detected: automatically set rt_local_shadows = low for RT-enabled preset '$pLow' to avoid RDNA 4 local-shadow regressions."
+    }
+}
+
+function Get-LocalAmdRx9000Status {
+    try {
+        $regPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*"
+        foreach ($ad in @(Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue)) {
+            $dd = if ($ad.PSObject.Properties['DriverDesc']) { [string]$ad.DriverDesc } else { "" }
+            $mid = if ($ad.PSObject.Properties['MatchingDeviceId']) { [string]$ad.MatchingDeviceId } else { "" }
+            if ($dd -and (Test-AmdRx9000Gpu -Name $dd -PnpDeviceId $mid)) {
+                return $true
+            }
+        }
+    } catch {}
+    return $false
+}
+
+# W11E++-4: On AMD RX 9000 (RDNA 4), auto-apply rt_local_shadows = low for RT-enabled presets
+$rx9000LogNote = ""
+$isRx9000Detected = $false
+if ($AmdRx9000) {
+    $isRx9000Detected = $true
+} elseif (-not [string]::IsNullOrWhiteSpace($GpuNameOverride)) {
+    $isRx9000Detected = Test-AmdRx9000Gpu -Name $GpuNameOverride
+} elseif (-not $NoLaunch) {
+    $isRx9000Detected = Get-LocalAmdRx9000Status
+}
+$rx9000Rt = Resolve-Rx9000RtLocalShadows -PresetName $Preset -IsRx9000 $isRx9000Detected -RayTracingEnv ([string]$env:LARP_RAY_TRACING)
+if ($rx9000Rt.Apply) {
+    $presetUntestedIni["rt_local_shadows"] = $rx9000Rt.Value
+    $tuningNotes.Add("RX9000-Auto: rt_local_shadows=low (RDNA 4)")
+    $rx9000LogNote = $rx9000Rt.Note
+}
+
+# Apply preset settings.ini updates (unlocked F10 upscaler_mode + PS5 Pro / UMA / W8E-1 / RX 9000 keys)
 $settingsIniPath = Join-Path $dataDir "7952987A\settings.ini"
 if (-not $NoLaunch -and ($presetPictureIni.Count -gt 0 -or $presetUntestedIni.Count -gt 0)) {
     try {
@@ -1224,6 +1299,9 @@ Write-Both ("  Mode   : " + $presetSummary) Gray
 if ($tuningNotes.Count -gt 0) {
     Write-Both ("  Tuning : " + ($tuningNotes -join " | ")) Magenta
 }
+if ($rx9000LogNote) {
+    Write-Both ("  [RX9000] " + $rx9000LogNote) Yellow
+}
 if ($engineSwitchKeys.Count -gt 0) {
     Write-Both ("  engine-switches.txt: " + ($engineSwitchKeys -join ", ")) DarkYellow
 }
@@ -1462,6 +1540,235 @@ function Get-LoadedModsFromLines([string[]]$Lines) {
     return $mods.ToArray()
 }
 
+function Get-HardwareFeatureRefusal([string[]]$Lines) {
+    # Parses structured runtime adapter-rejection output from `larp.exe` (`host.rs`):
+    #   missing=barycentrics|mesh_tier|shader_model sm=<...> mesh_tier=<...> driver=<...>
+    # Also parses `CardCaps::said()` refusal text and legacy `caps=missing` lines (`47-clancy-larp 17249f4`).
+    if (-not $Lines -or $Lines.Count -eq 0) { return $null }
+    for ($i = $Lines.Count - 1; $i -ge 0; $i--) {
+        $ln = [string]$Lines[$i]
+        if ([string]::IsNullOrWhiteSpace($ln)) { continue }
+        $hasStructured = ($ln -match '(?i)\bmissing=([^\s\t]+)') -or ($ln -match '(?i)\bcaps=missing\b')
+        $hasSaidLine = ($ln -match '(?i)SV_Barycentrics\s+(yes|no|unknown),\s*mesh shader tier\s+([^\s,]+),\s*shader model\s+([^\s(]+)\s*\(6\.6 needed:\s*(yes|no|unknown)\)(?:,\s*driver\s+([^,\r\n]+))?')
+        if (-not $hasStructured -and -not $hasSaidLine) { continue }
+
+        $missingList = New-Object System.Collections.Generic.List[string]
+        $smVal = ""
+        $meshTierRaw = ""
+        $driverVal = ""
+        $adapterName = ""
+
+        if ($ln -match "`t") {
+            $tabParts = $ln -split "`t"
+            if ($tabParts.Count -ge 2 -and $tabParts[0] -notmatch '=') {
+                $adapterName = $tabParts[0].Trim()
+            }
+        }
+
+        if ($ln -match '(?i)\bmissing=([^\s\t]+)') {
+            foreach ($tok in ($Matches[1] -split '[,|]')) {
+                $ct = $tok.Trim().ToLowerInvariant()
+                if ($ct -and $ct -ne "none" -and -not $missingList.Contains($ct)) { $missingList.Add($ct) }
+            }
+        }
+        if ($missingList.Count -eq 0 -and -not ($ln -match '(?i)\bcaps=missing\b') -and -not $hasSaidLine) { continue }
+        if ($ln -match '(?i)\bsm=([^\s\t,;]+)') { $smVal = $Matches[1].Trim() }
+        if ($ln -match '(?i)\bmesh_tier=([^\s\t,;]+)') { $meshTierRaw = $Matches[1].Trim() }
+        if ($ln -match '(?i)\bdriver=([^\s\t,;]+)') { $driverVal = $Matches[1].Trim() }
+
+        if ($hasSaidLine -and $ln -match '(?i)SV_Barycentrics\s+(yes|no|unknown),\s*mesh shader tier\s+([^\s,]+),\s*shader model\s+([^\s(]+)\s*\(6\.6 needed:\s*(yes|no|unknown)\)(?:,\s*driver\s+([^,\r\n]+))?') {
+            $bWord = $Matches[1].ToLowerInvariant()
+            $mtWord = $Matches[2].Trim()
+            $smWord = $Matches[3].Trim()
+            $sm66Word = $Matches[4].ToLowerInvariant()
+            $drvWord = if ($Matches[5]) { $Matches[5].Trim().TrimEnd('.') } else { "" }
+            if ($bWord -eq "no" -and -not $missingList.Contains("barycentrics")) { $missingList.Add("barycentrics") }
+            if ($mtWord -match '^(?i)(none|0)$') {
+                if (-not $missingList.Contains("mesh_tier")) { $missingList.Add("mesh_tier") }
+            } elseif ($sm66Word -eq "no" -and -not $missingList.Contains("shader_model")) {
+                $missingList.Add("shader_model")
+            }
+            if (-not $smVal -and $smWord -ne "unknown") { $smVal = $smWord }
+            if (-not $meshTierRaw -and $mtWord -ne "unknown") {
+                $meshTierRaw = if ($mtWord -eq "none") { "0" } elseif ($mtWord -eq "1") { "10" } else { $mtWord }
+            }
+            if (-not $driverVal -and $drvWord -and $drvWord -notmatch '(?i)not given') { $driverVal = $drvWord }
+        }
+
+        $friendly = New-Object System.Collections.Generic.List[string]
+        foreach ($m in $missingList) {
+            switch ($m) {
+                "barycentrics" { $friendly.Add("SV_Barycentrics") }
+                "mesh_tier"    { $friendly.Add("Mesh Shaders (Tier 1)") }
+                "shader_model" {
+                    if ($smVal) { $friendly.Add("Shader Model 6.6 (GPU reported $smVal)") }
+                    else { $friendly.Add("Shader Model 6.6") }
+                }
+                default        { $friendly.Add($m) }
+            }
+        }
+        if ($friendly.Count -eq 0) {
+            $friendly.Add("SV_Barycentrics, Mesh Shaders, or Shader Model 6.6")
+        }
+
+        $meshLabel = "Unknown"
+        if (-not [string]::IsNullOrWhiteSpace($meshTierRaw)) {
+            if ($meshTierRaw -match '^(?i)(0|none)$') {
+                $meshLabel = "None (0)"
+            } elseif ($meshTierRaw -match '^\d+$') {
+                $mtNum = [int]$meshTierRaw
+                if ($mtNum -ge 10 -and ($mtNum % 10) -eq 0) { $meshLabel = "Tier $([int]($mtNum / 10)) ($mtNum)" }
+                elseif ($mtNum -eq 1) { $meshLabel = "Tier 1 (10)" }
+                else { $meshLabel = "$mtNum" }
+            } else {
+                $meshLabel = $meshTierRaw
+            }
+        }
+
+        $hasMeshHw = ($meshTierRaw -match '^\d+$' -and [int]$meshTierRaw -ge 1) -and (-not $missingList.Contains("mesh_tier"))
+        $likelyOldDriver = ($missingList.Contains("shader_model") -and $hasMeshHw)
+
+        $capParts = New-Object System.Collections.Generic.List[string]
+        if ($smVal) { $capParts.Add("Shader Model $smVal") }
+        if ($meshLabel -ne "Unknown") { $capParts.Add("Mesh Tier $meshLabel") }
+        if ($driverVal) { $capParts.Add("Driver $driverVal") }
+        $capStr = if ($capParts.Count -gt 0) { $capParts -join ", " } else { "capabilities not reported" }
+
+        return [PSCustomObject]@{
+            Matched         = $true
+            AdapterName     = $adapterName
+            MissingTokens   = $missingList.ToArray()
+            MissingFriendly = $friendly.ToArray()
+            ShaderModel     = $smVal
+            MeshTierRaw     = $meshTierRaw
+            MeshTierLabel   = $meshLabel
+            DriverVersion   = $driverVal
+            LikelyOldDriver = $likelyOldDriver
+            Summary         = "Missing: $($friendly -join ', ') ($capStr)"
+            RawLine         = $ln.Trim()
+        }
+    }
+    return $null
+}
+
+function Test-CrashEntryHasFaultAddress([string]$Text) {
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
+    if ($Text -match '(?i)page fault(?:\s+at)?\s+0x[0-9a-f]+') { return $true }
+    if ($Text -match '(?i)\bpage fault\b') { return $true }
+    if ($Text -match '(?i)\bbreadcrumbs\b') { return $true }
+    if ($Text -match '(?i)fault(?:ing)?\s+(?:va|address|at)\s*[:=]?\s*0x[0-9a-f]+') { return $true }
+    if ($Text -match '(?i)(?:unhandled|first-chance)\s+exception\s+0x[0-9a-f]+\s+at\s+(?:[^\s+]+\+0x[0-9a-f]+|0x[0-9a-f]+)') { return $true }
+    if ($Text -match '(?i)\bat\s+(?:[A-Za-z0-9._-]+\+0x[0-9a-f]+|0x[0-9a-f]{2,})') { return $true }
+    if ($Text -match '(?i)\b(?:gpu\s*va|va|rip|addr|address)\s*[:=]?\s*0x[0-9a-f]{4,}') { return $true }
+    return $false
+}
+
+function Select-BestCrashEntry([string[]]$Lines) {
+    # Selects the newest crash entry, breaking same-second timestamp ties by preferring entries with
+    # an explicit fault address / page fault / breadcrumbs (`47-clancy-larp 43be999`), else the later one.
+    # Supports both `crashes.log` (`unix time <sec>`) blocks and timestamped `larp.log`/`stderr.log` lines.
+    if (-not $Lines -or $Lines.Count -eq 0) {
+        return [PSCustomObject]@{ Found = $false; Mode = "none"; Timestamp = ""; HasFaultAddress = $false; Lines = @(); Text = ""; PrimaryLine = "" }
+    }
+
+    # Mode 1: `unix time <sec>` structured blocks (crashes.log format)
+    $unixStarts = New-Object System.Collections.Generic.List[int]
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        if ([string]$Lines[$i] -match '^unix time (\d+)') {
+            $unixStarts.Add($i)
+        }
+    }
+    if ($unixStarts.Count -gt 0) {
+        $best = $null
+        for ($bi = 0; $bi -lt $unixStarts.Count; $bi++) {
+            $sIdx = $unixStarts[$bi]
+            $eIdx = if (($bi + 1) -lt $unixStarts.Count) { $unixStarts[$bi + 1] - 1 } else { $Lines.Count - 1 }
+            $blkLines = @($Lines[$sIdx..$eIdx])
+            $blkText = ($blkLines -join "`n")
+            [int64]$secVal = 0
+            if ([string]$blkLines[0] -match '^unix time (\d+)') {
+                try { $secVal = [int64]$Matches[1] } catch { $secVal = 0 }
+            }
+            $hasAddr = Test-CrashEntryHasFaultAddress $blkText
+            $pLine = ""
+            foreach ($bl in $blkLines) {
+                $bt = ([string]$bl).Trim()
+                if (-not $bt -or $bt -match '^unix time \d+') { continue }
+                if (-not $pLine) { $pLine = $bt }
+                if (Test-CrashEntryHasFaultAddress $bt) { $pLine = $bt; break }
+            }
+            $cand = [PSCustomObject]@{
+                Found           = $true
+                Mode            = "unix_time"
+                Timestamp       = $secVal.ToString()
+                TimestampSec    = $secVal
+                HasFaultAddress = $hasAddr
+                OrderIndex      = $bi
+                Lines           = $blkLines
+                Text            = $blkText
+                PrimaryLine     = $pLine
+            }
+            if ($null -eq $best) {
+                $best = $cand
+            } elseif ($cand.TimestampSec -gt $best.TimestampSec) {
+                $best = $cand
+            } elseif ($cand.TimestampSec -eq $best.TimestampSec) {
+                if ($cand.HasFaultAddress -and -not $best.HasFaultAddress) {
+                    $best = $cand
+                } elseif ($cand.HasFaultAddress -eq $best.HasFaultAddress -and $cand.OrderIndex -gt $best.OrderIndex) {
+                    $best = $cand
+                }
+            }
+        }
+        return $best
+    }
+
+    # Mode 2: Timestamped crash lines in `larp.log` / `stderr.log` (ISO-8601 or HH:MM:SS)
+    $crashLineRe = '(?i)(host GPU failure|device removed|device hung|unhandled exception|page fault|fault(?:ing)?\s+(?:va|address)|breadcrumbs|\bfatal\b|out of memory|commit limit|os error 1455|ERROR_COMMITMENT_LIMIT|0x887a000[567]|0xc0000005|0xc0000409)'
+    $bestLog = $null
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        $ln = [string]$Lines[$i]
+        if ([string]::IsNullOrWhiteSpace($ln)) { continue }
+        $tr = $ln.Trim()
+        if ($tr -notmatch $crashLineRe) { continue }
+        $tsKey = ""
+        if ($tr -match '^\[?(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\]?\s+') {
+            $tsKey = "$($Matches[1]) $($Matches[2])"
+        } elseif ($tr -match '^\[?(\d{2}:\d{2}:\d{2})(?:\.\d+)?\]?\s+') {
+            $tsKey = $Matches[1]
+        } else {
+            continue
+        }
+        $hasAddr = Test-CrashEntryHasFaultAddress $tr
+        $cand = [PSCustomObject]@{
+            Found           = $true
+            Mode            = "log_timestamp"
+            Timestamp       = $tsKey
+            HasFaultAddress = $hasAddr
+            OrderIndex      = $i
+            Lines           = @($tr)
+            Text            = $tr
+            PrimaryLine     = $tr
+        }
+        if ($null -eq $bestLog) {
+            $bestLog = $cand
+        } else {
+            $cmp = [string]::CompareOrdinal($cand.Timestamp, $bestLog.Timestamp)
+            if ($cmp -gt 0) {
+                $bestLog = $cand
+            } elseif ($cmp -eq 0) {
+                if ($cand.HasFaultAddress -and -not $bestLog.HasFaultAddress) {
+                    $bestLog = $cand
+                } elseif ($cand.HasFaultAddress -eq $bestLog.HasFaultAddress -and $cand.OrderIndex -gt $bestLog.OrderIndex) {
+                    $bestLog = $cand
+                }
+            }
+        }
+    }
+    if ($null -ne $bestLog) { return $bestLog }
+    return [PSCustomObject]@{ Found = $false; Mode = "none"; Timestamp = ""; HasFaultAddress = $false; Lines = @(); Text = ""; PrimaryLine = "" }
+}
+
 function Get-CrashDiagnosis(
     [int]$Code,
     [string]$SessionLogPath = "",
@@ -1501,14 +1808,11 @@ function Get-CrashDiagnosis(
             if (Test-Path -LiteralPath $crashLogPath -PathType Leaf) {
                 $fi = Get-Item -LiteralPath $crashLogPath
                 if (((Get-Date) - $fi.LastWriteTime).TotalSeconds -le 120) {
-                    $rawCrash = @(Get-Content -LiteralPath $crashLogPath -Tail 120 -ErrorAction SilentlyContinue)
-                    # Keep only the final `unix time` block so earlier crashes are never scraped into a new report.
-                    $lastBlk = -1
-                    for ($bi = $rawCrash.Count - 1; $bi -ge 0; $bi--) {
-                        if ($rawCrash[$bi] -match '^unix time \d+') { $lastBlk = $bi; break }
-                    }
-                    if ($lastBlk -ge 0) {
-                        $recentCrashLines = @($rawCrash[$lastBlk..($rawCrash.Count - 1)])
+                    $rawCrash = @(Get-Content -LiteralPath $crashLogPath -Tail 160 -ErrorAction SilentlyContinue)
+                    # Select newest `unix time` block, breaking same-second ties by preferring explicit fault address (`47-clancy-larp 43be999`).
+                    $bestFileCrash = Select-BestCrashEntry $rawCrash
+                    if ($bestFileCrash.Found) {
+                        $recentCrashLines = @($bestFileCrash.Lines)
                     } else {
                         $recentCrashLines = $rawCrash
                     }
@@ -1519,7 +1823,19 @@ function Get-CrashDiagnosis(
     }
 
     $combinedLines = @($tailLines) + @($recentCrashLines)
-    $combined = ($combinedLines -join "`n")
+    $bestCrashEntry = Select-BestCrashEntry $combinedLines
+    # When RawLogLines directly supplies multiple `unix time` crash blocks, scope diagnosis to the winning block
+    # (plus any non-`unix time` preamble lines) so same-second or older weaker blocks do not override it.
+    $diagLines = $combinedLines
+    if ($null -ne $RawLogLines -and $bestCrashEntry.Found -and $bestCrashEntry.Mode -eq "unix_time") {
+        $preamble = New-Object System.Collections.Generic.List[string]
+        foreach ($rl in $RawLogLines) {
+            if ([string]$rl -match '^unix time \d+') { break }
+            $preamble.Add([string]$rl)
+        }
+        $diagLines = @($preamble.ToArray()) + @($bestCrashEntry.Lines)
+    }
+    $combined = ($diagLines -join "`n")
     $loadedModList = New-Object System.Collections.Generic.List[string]
     $loadedModSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($lm in @(Get-LoadedModsFromLines (@($headLines) + @($tailLines)))) {
@@ -1552,7 +1868,7 @@ function Get-CrashDiagnosis(
     # On DXGI device-removal/hang/reset exit codes (0x887A0005..7), scrape exceptions from the current session log only
     # so a prior session's unhandled exception in crashes.log is not attached to the GPU hang report.
     $isGpuDeviceExit = $Code -in @(-2005270523, -2005270522, -2005270521)
-    $primaryExc = if ($isGpuDeviceExit) { Get-PrimaryUnhandledException @($tailLines) $Code } else { Get-PrimaryUnhandledException $combinedLines $Code }
+    $primaryExc = if ($isGpuDeviceExit) { Get-PrimaryUnhandledException @($tailLines) $Code } else { Get-PrimaryUnhandledException $diagLines $Code }
 
     # P0 Fix (`01-vodka 0f3cfc6` #2624): parse `larp: unhandled exception 0x... at <mod>+0x<off>` BEFORE
     # switching on fail-fast exit code 0xC0000409 so driver 0xC0000005 crashes are NEVER misdiagnosed as OOM/iGPU!
@@ -1575,10 +1891,46 @@ function Get-CrashDiagnosis(
     $fixes = New-Object System.Collections.Generic.List[string]
     $title = ""
 
-    # Priority 1: OOM / Windows Pagefile exhaustion
-    if ($combined -match '(?i)(paging file is too small|os error 1455|LLVM ERROR:\s*out of memory|memory allocation of \d+ bytes failed|refused to commit pages|0x8007000e)') {
+    # Priority 0: Structured hardware feature-check rejection (`W12E-6b`, `47-clancy-larp 17249f4` / `977ff3c`)
+    $hwRefusal = Get-HardwareFeatureRefusal $diagLines
+    if ($hwRefusal -and $hwRefusal.Matched) {
+        $missJoin = ($hwRefusal.MissingFriendly -join ", ")
+        $title = "GPU Feature Check Failed (Missing: $missJoin)"
+        $capDetails = New-Object System.Collections.Generic.List[string]
+        if ($hwRefusal.ShaderModel) { $capDetails.Add("Shader Model $($hwRefusal.ShaderModel)") }
+        if ($hwRefusal.MeshTierLabel -ne "Unknown") { $capDetails.Add("Mesh Shader Tier $($hwRefusal.MeshTierLabel)") }
+        if ($hwRefusal.DriverVersion) { $capDetails.Add("Driver $($hwRefusal.DriverVersion)") }
+        $capLine = if ($capDetails.Count -gt 0) { " Reported by GPU: " + ($capDetails -join ", ") + "." } else { "" }
+        $adapterPrefix = if ($hwRefusal.AdapterName) { "Adapter '$($hwRefusal.AdapterName)' failed" } else { "Graphics adapter failed" }
+        $hints.Add("$adapterPrefix required D3D12 feature check: missing $missJoin.$capLine")
+        if ($hwRefusal.LikelyOldDriver) {
+            $hints.Add("Most likely cause: an outdated graphics driver! Your GPU reports Mesh Shader support ($($hwRefusal.MeshTierLabel)), so installing the newest NVIDIA, AMD Adrenalin, or Intel Arc driver usually enables Shader Model 6.6 and resolves this.")
+        } else {
+            $hints.Add("First, install the newest graphics driver from NVIDIA, AMD, or Intel (an old driver can hide DirectX 12 Ultimate features). On dual-GPU laptops/PCs, click 'Fix High-Perf GPU' or assign bin\$effExeName to your dedicated GPU in Windows Graphics Settings.")
+        }
+        $hints.Add("If the same check still fails with a current driver on your dedicated GPU, the card lacks required DirectX 12 Ultimate hardware (SV_Barycentrics, Mesh Shaders, Shader Model 6.6). Supported GPUs: NVIDIA GeForce RTX 20 or newer (GTX cards are not supported), AMD Radeon RX 6000 or newer, or Intel Arc.")
+        $fixes.Add("highperf_dev"); $fixes.Add("system_check")
+    }
+
+    # Priority 1a: Win32 1455 (`ERROR_COMMITMENT_LIMIT`) / Virtual Memory Commit Limit / Alloc-Error Hook (`W12E-6c`, `47-clancy-larp 61f1260`)
+    if (-not $title -and $combined -match '(?i)(commit limit was reached|virtual memory commit limit|ERROR_COMMITMENT_LIMIT|os error 1455|win32(?:\s+error)?\s*[:=]?\s*1455\b|error(?:\s+code)?\s*[:=]?\s*1455\b|0x800705af|0x0*5af\b|paging file is too small|refused to commit pages)') {
+        $title = "Windows Virtual Memory Commit Limit Reached (Win32 1455)"
+        $commitDetail = ""
+        if ($combined -match '(?i)allocation of (\d+) bytes was refused.*?commit in use (\d+)\s*MB of a limit of (\d+)\s*MB') {
+            $commitDetail = " (refused $($Matches[1]) bytes; Windows commit in use $($Matches[2]) MB / $($Matches[3]) MB limit)"
+        } elseif ($combined -match '(?i)commit in use (\d+)\s*MB of a limit of (\d+)\s*MB') {
+            $commitDetail = " (Windows commit in use $($Matches[1]) MB / $($Matches[2]) MB limit)"
+        }
+        $hints.Add("Windows reached its virtual memory commit limit (RAM + pagefile combined - Win32 error 1455 / ERROR_COMMITMENT_LIMIT)$commitDetail.")
+        $hints.Add("Increase your Windows Pagefile: click 'Fix Pagefile (Admin)' to set System Managed on a drive with 20+ GB free space (or set a manual minimum of at least 16-32 GB in Windows Virtual Memory settings), then reboot.")
+        $hints.Add("Close memory-heavy apps (web browsers, Discord, IDEs) before launching, or switch to a lighter VRAM/memory preset.")
+        $fixes.Add("pagefile"); $fixes.Add("lower_preset")
+    }
+
+    # Priority 1b: General OOM / Allocation Refusal (without commit-limit 1455)
+    if (-not $title -and $combined -match '(?i)(out of memory:\s*an allocation of \d+ bytes was refused|LLVM ERROR:\s*out of memory|memory allocation of \d+ bytes failed|0x8007000e|E_OUTOFMEMORY)') {
         $title = "Out of Memory / Pagefile Too Small"
-        $hints.Add("Windows ran out of commit memory (RAM + Pagefile) during shader compilation or world streaming.")
+        $hints.Add("Windows ran out of memory or VRAM during shader compilation or world streaming.")
         $hints.Add("Click 'Fix Pagefile (Admin)' to set System Managed pagefile (keep 20+ GB free on your system drive).")
         $hints.Add("Close browsers/apps before launching, or switch to a lighter VRAM preset.")
         $fixes.Add("pagefile"); $fixes.Add("lower_preset")
@@ -1777,7 +2129,7 @@ function Get-CrashDiagnosis(
     }
 
     # Build a concise, relevant log excerpt (up to 28 lines)
-    $errMatches = @($tailLines | Where-Object { $_ -match '(?i)(error|panic|assert|exception|fatal|0x[0-9a-f]{6,}|removed|hung|failed|WaterTarget|amdxc64|nvwgf2umx|msvcp140|vcruntime140|ttdb_graphics)' } | Select-Object -Last 12)
+    $errMatches = @($tailLines | Where-Object { $_ -match '(?i)(error|panic|assert|exception|fatal|0x[0-9a-f]{6,}|removed|hung|failed|WaterTarget|amdxc64|nvwgf2umx|msvcp140|vcruntime140|ttdb_graphics|1455|commit limit|ERROR_COMMITMENT_LIMIT|missing=|shader_model|mesh_tier|barycentrics|page fault|breadcrumbs|out of memory)' } | Select-Object -Last 12)
     $endTail = @($tailLines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 16)
     $exList = New-Object System.Collections.Generic.List[string]
     foreach ($ln in $errMatches) {
@@ -1792,22 +2144,34 @@ function Get-CrashDiagnosis(
         $excerpt = ($excerpt + "`r`n--- crashes.log ---`r`n" + $recentCrashText.Trim()).Trim()
     }
 
-    $primaryLine = if ($primaryExc) { $primaryExc.RawLine } elseif ($errMatches.Count -gt 0) { [string]$errMatches[$errMatches.Count - 1] } else { "" }
+    $primaryLine = if ($primaryExc) {
+        $primaryExc.RawLine
+    } elseif ($hwRefusal -and $hwRefusal.Matched) {
+        $hwRefusal.RawLine
+    } elseif ($bestCrashEntry -and $bestCrashEntry.Found -and -not [string]::IsNullOrWhiteSpace($bestCrashEntry.PrimaryLine)) {
+        $bestCrashEntry.PrimaryLine
+    } elseif ($errMatches.Count -gt 0) {
+        [string]$errMatches[$errMatches.Count - 1]
+    } else {
+        ""
+    }
 
     return [PSCustomObject]@{
-        timestamp      = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
-        exitCode       = $Code
-        exitHex        = $hexStr
-        exceptionCode  = $exceptionCode
-        exceptionHex   = $exceptionHex
-        faultingModule = $faultingModule
-        faultingOffset = $faultingOffset
-        loadedMods     = @($loadedMods)
-        viperVersion   = $viperDiagVer
-        viperMods      = @($viperDiagMods)
-        viperViseState = $viperDiagVise
-        viperRefused   = @($viperDiagRefused)
-        primaryLine    = $primaryLine
+        timestamp          = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+        exitCode           = $Code
+        exitHex            = $hexStr
+        exceptionCode      = $exceptionCode
+        exceptionHex       = $exceptionHex
+        faultingModule     = $faultingModule
+        faultingOffset     = $faultingOffset
+        loadedMods         = @($loadedMods)
+        viperVersion       = $viperDiagVer
+        viperMods          = @($viperDiagMods)
+        viperViseState     = $viperDiagVise
+        viperRefused       = @($viperDiagRefused)
+        hardwareRefusal    = $hwRefusal
+        selectedCrashEntry = $bestCrashEntry
+        primaryLine        = $primaryLine
         channel        = $effChannel
         preset         = $effPreset
         build          = $effBuild
