@@ -169,29 +169,41 @@ if (-not $NoLaunch) {
     } catch {}
 }
 
-# Foreign shader-replace check against shipped-shaders.txt
+# Foreign shader-replace check against shipped-shaders.txt (warn only - never auto-delete)
 try {
     $srDir = Join-Path $binDir "shader-replace"
     $manifestTxt = Join-Path $srDir "shipped-shaders.txt"
+    if (-not (Test-Path -LiteralPath $manifestTxt -PathType Leaf)) {
+        $altManifestTxt = Join-Path $srDir "SHIPPED_SHADERS.txt"
+        if (Test-Path -LiteralPath $altManifestTxt -PathType Leaf) { $manifestTxt = $altManifestTxt }
+    }
     if (Test-Path -LiteralPath $srDir -PathType Container) {
         if (Test-Path -LiteralPath (Join-Path $srDir ".shader-pack-version") -PathType Leaf) {
-            $startupWarnings.Add("Third-party Victory/ReVictory shader pack marker (.shader-pack-version) found in bin\shader-replace\ - may conflict with ButterCreme shaders!")
+            $startupWarnings.Add("Third-party Victory/ReVictory shader pack marker (.shader-pack-version) found in bin\shader-replace\ - may conflict with ButterCreme shaders (not deleted automatically).")
         }
         if (Test-Path -LiteralPath $manifestTxt -PathType Leaf) {
             $shippedSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
             foreach ($ln in (Get-Content -LiteralPath $manifestTxt -ErrorAction SilentlyContinue)) {
-                $t = $ln.Trim().Replace('\', '/')
-                if ($t) { [void]$shippedSet.Add($t) }
+                $t = ([string]$ln).Trim().Replace('\', '/')
+                if (-not $t -or $t.StartsWith("#")) { continue }
+                [void]$shippedSet.Add($t)
             }
+            $foreignSamples = New-Object System.Collections.Generic.List[string]
             $foreignCount = 0
+            $srRootLen = $srDir.TrimEnd('\', '/').Length + 1
             Get-ChildItem -LiteralPath $srDir -Recurse -File -ErrorAction SilentlyContinue |
                 Where-Object { $_.Extension -in @(".dxil", ".views", ".interface") } |
                 ForEach-Object {
-                    $rel = $_.FullName.Substring($srDir.Length + 1).Replace('\', '/')
-                    if (-not $shippedSet.Contains($rel)) { $foreignCount++ }
+                    $rel = $_.FullName.Substring($srRootLen).Replace('\', '/')
+                    if (-not $shippedSet.Contains($rel)) {
+                        $foreignCount++
+                        if ($foreignSamples.Count -lt 3) { $foreignSamples.Add($rel) }
+                    }
                 }
             if ($foreignCount -gt 0) {
-                $startupWarnings.Add("$foreignCount unrecognized foreign shader file(s) found in bin\shader-replace\ (use System Check -> 'Remove Foreign Shaders').")
+                $fPrev = $foreignSamples -join ", "
+                if ($foreignCount -gt $foreignSamples.Count) { $fPrev += " (+$($foreignCount - $foreignSamples.Count) more)" }
+                $startupWarnings.Add("$foreignCount unrecognized foreign/stale shader file(s) found in bin\shader-replace\ [$fPrev] - not deleted automatically (use System Check -> 'Clean Foreign').")
             }
         }
     }

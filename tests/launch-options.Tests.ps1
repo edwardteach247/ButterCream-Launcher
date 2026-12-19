@@ -114,11 +114,12 @@ try {
         "Get-OptiScalerStatus",
         "Invoke-ToggleOptiScalerPark",
         "Get-ObservedVramInfo",
+        "Test-ShaderReplaceAudit",
         "Limit-Utf8Bytes",
         "Build-GitHubIssueUrl"
     )
     . $sb2.Block
-    Assert-Equal $sb2.Count 20 "Imported 20 testable functions from launcher.ps1"
+    Assert-Equal $sb2.Count 21 "Imported 21 testable functions from launcher.ps1"
 
     # Provide minimal script-scoped defaults used by launcher helpers when tested in isolation
     $script:rootDir = $tmpRoot
@@ -1202,6 +1203,32 @@ size = 14702080
     [System.IO.File]::WriteAllText($obsFile, '{"peakMb":-50}')
     $obsNeg = Get-ObservedVramInfo -RootDir $obsRoot -GpuVramGb 12
     Assert-True (-not $obsNeg.Found) "Negative peakMb safely ignored"
+
+    Write-Host "=== SHIPPED_SHADERS Foreign-Pack Audit ===" -ForegroundColor Cyan
+    $srCleanDir = Join-Path $tmpRoot "sr-clean"
+    New-Item -ItemType Directory -Path (Join-Path $srCleanDir "sub") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $srCleanDir "shipped-shaders.txt"), "# header comment`r`na.dxil`r`nsub/b.views`r`n")
+    [System.IO.File]::WriteAllText((Join-Path $srCleanDir "a.dxil"), "x")
+    [System.IO.File]::WriteAllText((Join-Path $srCleanDir "sub\b.views"), "y")
+    $srAuditOk = Test-ShaderReplaceAudit -ShaderReplaceDir $srCleanDir
+    Assert-True $srAuditOk.IsClean "Matching shipped-shaders.txt is clean"
+    Assert-Equal $srAuditOk.ManifestEntryCount 2 "Comments skipped in manifest entry count"
+
+    [System.IO.File]::WriteAllText((Join-Path $srCleanDir "sub\foreign.dxil"), "z")
+    [System.IO.File]::WriteAllText((Join-Path $srCleanDir ".shader-pack-version"), "9.9")
+    $srAuditDirty = Test-ShaderReplaceAudit -ShaderReplaceDir $srCleanDir
+    Assert-True (-not $srAuditDirty.IsClean) "Foreign shader + marker detected"
+    Assert-Equal $srAuditDirty.ForeignCount 2 "Detects marker and foreign dxil"
+    Assert-True ($srAuditDirty.ForeignRelFiles -contains ".shader-pack-version") "Marker listed in ForeignRelFiles"
+    Assert-True ($srAuditDirty.ForeignRelFiles -contains "sub/foreign.dxil") "Foreign relative path normalized"
+    Assert-True (Test-Path -LiteralPath (Join-Path $srCleanDir "sub\foreign.dxil") -PathType Leaf) "Audit never silently deletes foreign shader"
+    Assert-True (Test-Path -LiteralPath (Join-Path $srCleanDir ".shader-pack-version") -PathType Leaf) "Audit never silently deletes pack marker"
+
+    $srEmptyDir = Join-Path $tmpRoot "sr-empty"
+    New-Item -ItemType Directory -Path $srEmptyDir -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $srEmptyDir "SHIPPED_SHADERS.txt"), "# only comment`r`n")
+    $srAuditEmpty = Test-ShaderReplaceAudit -ShaderReplaceDir $srEmptyDir
+    Assert-True $srAuditEmpty.ManifestEmpty "Empty SHIPPED_SHADERS.txt flagged as ManifestEmpty"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {

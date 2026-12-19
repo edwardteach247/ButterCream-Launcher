@@ -628,6 +628,23 @@ function Confirm-PreLaunchGameChecks($OwnerForm, [string]$GamePath) {
         )
         if ($hfAns -ne [System.Windows.Forms.DialogResult]::Yes) { return $false }
     }
+    if (Get-Command Test-ShaderReplaceAudit -ErrorAction SilentlyContinue) {
+        $sa = Test-ShaderReplaceAudit
+        if (-not $sa.IsClean) {
+            $sampleList = @($sa.ForeignRelFiles | Select-Object -First 5)
+            $extraCnt = $sa.ForeignCount - $sampleList.Count
+            $sampleText = ($sampleList | ForEach-Object { "  - $_" }) -join "`r`n"
+            if ($extraCnt -gt 0) { $sampleText += "`r`n  - ...and $extraCnt more" }
+            $srAns = [System.Windows.Forms.MessageBox]::Show(
+                $OwnerForm,
+                ("Detected $($sa.ForeignCount) foreign/stale shader replacement file(s) outside ButterCreme's shipped manifest (bin\shader-replace\):`r`n$sampleText`r`n`r`nButterCreme never deletes these files automatically. They may cause visual glitches or crashes. Review via System Check -> 'Clean Foreign' if unintended.`r`n`r`nStart anyway?"),
+                "Foreign Shader Pack Detected",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Warning
+            )
+            if ($srAns -ne [System.Windows.Forms.DialogResult]::Yes) { return $false }
+        }
+    }
     return $true
 }
 
@@ -1937,33 +1954,64 @@ function Get-ConflictProcesses {
     }
 }
 
-function Test-ShaderReplaceAudit {
-    $srDir = Join-Path $binDir "shader-replace"
+function Test-ShaderReplaceAudit([string]$ShaderReplaceDir = "") {
+    $srDir = if (-not [string]::IsNullOrWhiteSpace($ShaderReplaceDir)) { $ShaderReplaceDir } else { Join-Path $binDir "shader-replace" }
     $manifestPath = Join-Path $srDir "shipped-shaders.txt"
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        $altManifest = Join-Path $srDir "SHIPPED_SHADERS.txt"
+        if (Test-Path -LiteralPath $altManifest -PathType Leaf) { $manifestPath = $altManifest }
+    }
     $markerPath = Join-Path $srDir ".shader-pack-version"
     $foreign = New-Object System.Collections.Generic.List[string]
+    $foreignRel = New-Object System.Collections.Generic.List[string]
     $hasMarker = (Test-Path -LiteralPath $markerPath -PathType Leaf)
     $hasManifest = (Test-Path -LiteralPath $manifestPath -PathType Leaf)
-    if ($hasMarker) { $foreign.Add($markerPath) }
+    $manifestCount = 0
+    if ($hasMarker) {
+        $foreign.Add($markerPath)
+        $foreignRel.Add(".shader-pack-version")
+    }
     if ((Test-Path -LiteralPath $srDir -PathType Container) -and $hasManifest) {
         $shipped = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($ln in (Get-Content -LiteralPath $manifestPath -ErrorAction SilentlyContinue)) {
-            $t = $ln.Trim().Replace('\', '/')
-            if ($t) { [void]$shipped.Add($t) }
+            $t = ([string]$ln).Trim().Replace('\', '/')
+            if (-not $t -or $t.StartsWith("#")) { continue }
+            if ($shipped.Add($t)) { $manifestCount++ }
         }
+        $srRootLen = $srDir.TrimEnd('\', '/').Length + 1
         Get-ChildItem -LiteralPath $srDir -Recurse -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Extension -in @(".dxil", ".views", ".interface") } |
             ForEach-Object {
-                $rel = $_.FullName.Substring($srDir.Length + 1).Replace('\', '/')
-                if (-not $shipped.Contains($rel)) { $foreign.Add($_.FullName) }
+                $rel = $_.FullName.Substring($srRootLen).Replace('\', '/')
+                if (-not $shipped.Contains($rel)) {
+                    $foreign.Add($_.FullName)
+                    $foreignRel.Add($rel)
+                }
             }
     }
+    $manifestEmpty = ($hasManifest -and $manifestCount -eq 0)
+    $summary = if ($foreign.Count -gt 0) {
+        $prev = @($foreignRel | Select-Object -First 3) -join ", "
+        if ($foreign.Count -gt 3) { $prev += " (+$($foreign.Count - 3) more)" }
+        "$($foreign.Count) foreign/stale file(s): $prev"
+    } elseif ($manifestEmpty) {
+        "shipped-shaders.txt is empty or unreadable"
+    } elseif ($hasManifest) {
+        "Clean ($manifestCount shipped entries)"
+    } else {
+        "Local / unverified manifest"
+    }
     return [PSCustomObject]@{
-        HasManifest  = $hasManifest
-        HasPackMark  = $hasMarker
-        ForeignFiles = $foreign.ToArray()
-        ForeignCount = $foreign.Count
-        IsClean      = ($foreign.Count -eq 0)
+        HasManifest        = $hasManifest
+        HasPackMark        = $hasMarker
+        ManifestPath       = if ($hasManifest) { $manifestPath } else { "" }
+        ManifestEntryCount = $manifestCount
+        ManifestEmpty      = $manifestEmpty
+        ForeignFiles       = $foreign.ToArray()
+        ForeignRelFiles    = $foreignRel.ToArray()
+        ForeignCount       = $foreign.Count
+        IsClean            = ($foreign.Count -eq 0)
+        Summary            = $summary
     }
 }
 
@@ -4183,9 +4231,9 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         },
         [PSCustomObject]@{
             Name        = "Replacement Shaders Integrity"
-            Status      = if (-not $shaderAudit.IsClean) { "TIP" } elseif ($shaderAudit.HasManifest) { "OK" } else { "INFO" }
-            Value       = if (-not $shaderAudit.IsClean) { "$($shaderAudit.ForeignCount) foreign file(s) in bin\shader-replace\" } elseif ($shaderAudit.HasManifest) { "Clean (matches shipped manifest)" } else { "Local / unverified manifest" }
-            Note        = if (-not $shaderAudit.IsClean) { "Foreign or third-party shader pack files detected! Remove them to avoid visual glitches and crashes." } else { "bin\shader-replace\ contains only official ButterCreme replacement shaders." }
+            Status      = if (-not $shaderAudit.IsClean -or $shaderAudit.ManifestEmpty) { "TIP" } elseif ($shaderAudit.HasManifest) { "OK" } else { "INFO" }
+            Value       = if (-not $shaderAudit.IsClean) { "$($shaderAudit.ForeignCount) foreign file(s) in bin\shader-replace\" } else { $shaderAudit.Summary }
+            Note        = if (-not $shaderAudit.IsClean) { "Foreign or stale shader pack files detected ($($shaderAudit.Summary)). Never removed automatically - review before cleaning to avoid visual glitches and crashes." } elseif ($shaderAudit.ManifestEmpty) { "shipped-shaders.txt has 0 entries; reinstall the build if you want manifest verification." } else { "bin\shader-replace\ contains only official ButterCreme replacement shaders." }
             ActionId    = if (-not $shaderAudit.IsClean) { "foreign_shaders" } else { "" }
             ActionLabel = "Clean Foreign ($($shaderAudit.ForeignCount))"
             ActionStyle = "warn"
@@ -9309,7 +9357,9 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "") {
             "foreign_shaders" {
                 $sa = Test-ShaderReplaceAudit
                 if (-not $sa.IsClean) {
-                    $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Remove $($sa.ForeignCount) unrecognized foreign file(s) from bin\shader-replace\?`r`n`r`nOfficial shipped ButterCreme shaders will not be touched.", "Remove Foreign Shaders", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                    $preview = (@($sa.ForeignRelFiles | Select-Object -First 10) | ForEach-Object { "  - $_" }) -join "`r`n"
+                    if ($sa.ForeignCount -gt 10) { $preview += "`r`n  - ...and $($sa.ForeignCount - 10) more" }
+                    $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Remove $($sa.ForeignCount) unrecognized foreign file(s) from bin\shader-replace\?`r`n`r`n$preview`r`n`r`nOfficial shipped ButterCreme shaders will not be touched.", "Remove Foreign Shaders", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
                     if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
                         $removed = 0
                         foreach ($fp in $sa.ForeignFiles) {
@@ -15751,7 +15801,9 @@ function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
         "clean_shaders" {
             $sa = Test-ShaderReplaceAudit
             if (-not $sa.IsClean) {
-                if ([System.Windows.Forms.MessageBox]::Show($OwnerForm, "Found $($sa.ForeignCount) unrecognized foreign file(s) in bin\shader-replace\. Remove them?", "Foreign Shaders Found", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning) -eq [System.Windows.Forms.DialogResult]::Yes) {
+                $preview = (@($sa.ForeignRelFiles | Select-Object -First 10) | ForEach-Object { "  - $_" }) -join "`r`n"
+                if ($sa.ForeignCount -gt 10) { $preview += "`r`n  - ...and $($sa.ForeignCount - 10) more" }
+                if ([System.Windows.Forms.MessageBox]::Show($OwnerForm, "Found $($sa.ForeignCount) unrecognized foreign file(s) in bin\shader-replace\:`r`n`r`n$preview`r`n`r`nRemove them? Official shipped ButterCreme shaders will not be touched.", "Foreign Shaders Found", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning) -eq [System.Windows.Forms.DialogResult]::Yes) {
                     foreach ($fp in $sa.ForeignFiles) { try { Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue } catch {} }
                     Update-SystemBar -Reprobe
                     [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Foreign shaders removed.", "Done", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
