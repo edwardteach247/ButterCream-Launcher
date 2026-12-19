@@ -82,13 +82,18 @@ New-Item -ItemType Directory -Path $tmpRoot -Force | Out-Null
 try {
     Write-Host "=== 1. Loading Pure Functions via PowerShell 5.1 AST ===" -ForegroundColor Cyan
     $sb1 = Get-FunctionsScriptBlock $runGamePath @(
+        "Test-AmdRx9000Gpu",
+        "Resolve-Rx9000RtLocalShadows",
+        "Get-HardwareFeatureRefusal",
+        "Test-CrashEntryHasFaultAddress",
+        "Select-BestCrashEntry",
         "Get-PrimaryUnhandledException",
         "Get-LoadedModsFromLines",
         "Get-CrashDiagnosis",
         "Write-SettingsIniAtomic"
     )
     . $sb1.Block
-    Assert-Equal $sb1.Count 4 "Imported 4 testable functions from run-game.ps1"
+    Assert-Equal $sb1.Count 9 "Imported 9 testable functions from run-game.ps1"
 
     $sb2 = Get-FunctionsScriptBlock $launcherPath @(
         "Read-TextFileWithRetry",
@@ -98,13 +103,21 @@ try {
         "Invoke-CleanForeignSettingsIniWithBackup",
         "Get-PagefileAudit",
         "Get-NvidiaGpuClassification",
+        "Test-UnsupportedNvidiaGtxGpu",
+        "Test-AmdRx9000Gpu",
+        "Resolve-Rx9000RtLocalShadows",
+        "Parse-RadeonSoftwareVersion",
+        "Compare-ParsedRadeonVersion",
+        "Select-HighestRadeonSoftwareVersion",
+        "Get-AmdRadeonDriverVersion",
+        "Parse-HardwareFeatureCheckLine",
         "Get-OptiScalerStatus",
         "Invoke-ToggleOptiScalerPark",
         "Limit-Utf8Bytes",
         "Build-GitHubIssueUrl"
     )
     . $sb2.Block
-    Assert-Equal $sb2.Count 11 "Imported 11 testable functions from launcher.ps1"
+    Assert-Equal $sb2.Count 19 "Imported 19 testable functions from launcher.ps1"
 
     # Provide minimal script-scoped defaults used by launcher helpers when tested in isolation
     $script:rootDir = $tmpRoot
@@ -742,6 +755,233 @@ size = 14702080
     Assert-True (-not $stRmMgr.AllowOverlayHost) "Remove-ContainedViperManager clears AllowOverlayHost"
     Assert-True (-not (Test-Path -LiteralPath $vp34.ManagerPtrFile)) "Remove-ContainedViperManager removes .\viper\mod-manager.txt"
     Assert-True (Test-Path -LiteralPath $keepMod) "Remove-ContainedViperManager leaves .\viper\mods\ untouched"
+
+    # ==============================================================================
+    # 13. W12E-6 & W11E++-4: GTX Warning, Hardware Feature Parsing, Crash Tie-Break,
+    #     Win32 1455 Pagefile Hint, Restart Hint, RX 9000 RT & Highest Radeon Version
+    # ==============================================================================
+    Write-Host "`n=== 13. W12E-6 & W11E++-4 Tests ===" -ForegroundColor Cyan
+
+    # 13a. W12E-6a: Unsupported NVIDIA GTX detection (Turing GTX 16xx, Pascal GTX 10xx, older GTX & PCI fallback)
+    foreach ($gtxCase in @(
+        @{ Name = "NVIDIA GeForce GTX 1660 SUPER"; Arch = "turing-gtx" },
+        @{ Name = "NVIDIA GeForce GTX 1650";       Arch = "turing-gtx" },
+        @{ Name = "NVIDIA GeForce GTX 1080 Ti";    Arch = "pascal" },
+        @{ Name = "GeForce GTX 1060 6GB";          Arch = "pascal" },
+        @{ Name = "NVIDIA GeForce GTX 980 Ti";     Arch = "maxwell" }
+    )) {
+        $gr = Test-UnsupportedNvidiaGtxGpu -Name $gtxCase.Name
+        Assert-True $gr.IsUnsupportedGtx "Unsupported GTX flagged: $($gtxCase.Name)"
+        Assert-Equal $gr.Arch $gtxCase.Arch "GTX arch classified cleanly for $($gtxCase.Name)"
+        Assert-Match $gr.Detail 'RTX 20' "GTX warning detail names RTX 20+ requirement"
+    }
+    $gtxPci16 = Test-UnsupportedNvidiaGtxGpu -Name "Unknown Display" -PnpDeviceId "PCI\VEN_10DE&DEV_2184"
+    Assert-True $gtxPci16.IsUnsupportedGtx "PCI fallback DEV_2184 flags scrambled GTX 1660"
+    $gtxPci10 = Test-UnsupportedNvidiaGtxGpu -Name "Unknown Display" -PnpDeviceId "PCI\VEN_10DE&DEV_1B80"
+    Assert-True $gtxPci10.IsUnsupportedGtx "PCI fallback DEV_1B80 flags scrambled GTX 1080"
+
+    foreach ($okGpu in @(
+        "NVIDIA GeForce RTX 2060",
+        "NVIDIA GeForce RTX 3060",
+        "NVIDIA GeForce RTX 4090 Laptop GPU",
+        "NVIDIA GeForce RTX 5070 Ti",
+        "NVIDIA RTX A4500 Laptop GPU",
+        "NVIDIA RTX 4000 SFF Ada Generation",
+        "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "AMD Radeon RX 6600",
+        "AMD Radeon RX 7900 XTX",
+        "AMD Radeon RX 9070 XT",
+        "Intel(R) Arc(TM) A750 Graphics",
+        "Intel(R) Arc(TM) B580 Graphics"
+    )) {
+        $okRes = Test-UnsupportedNvidiaGtxGpu -Name $okGpu
+        Assert-True (-not $okRes.IsUnsupportedGtx) "Supported GPU unaffected by GTX warning: $okGpu"
+    }
+
+    # 13b. W12E-6b: Structured hardware feature-check parsing (`missing=... sm=... mesh_tier=... driver=...`)
+    $arcLine = "Intel(R) Arc(TM) A750 Graphics`t8096`t0x8086`trebar=on`tbar=on`tcaps=missing`tomm=off`tmissing=shader_model`tsm=6.5`tmesh_tier=10`tdriver=30.0.101.1191"
+    $hwArc = Get-HardwareFeatureRefusal @($arcLine)
+    Assert-True ($null -ne $hwArc -and $hwArc.Matched) "Parsed tab-delimited structured refusal line"
+    Assert-Equal $hwArc.AdapterName "Intel(R) Arc(TM) A750 Graphics" "Extracted adapter name from structured line"
+    Assert-True ($hwArc.MissingTokens -contains "shader_model") "Extracted missing=shader_model"
+    Assert-Equal $hwArc.ShaderModel "6.5" "Extracted sm=6.5"
+    Assert-Equal $hwArc.MeshTierRaw "10" "Extracted mesh_tier=10"
+    Assert-Equal $hwArc.MeshTierLabel "Tier 1 (10)" "Formatted mesh_tier=10 as Tier 1 (10)"
+    Assert-Equal $hwArc.DriverVersion "30.0.101.1191" "Extracted driver=30.0.101.1191"
+    Assert-True $hwArc.LikelyOldDriver "Mesh tier 10 + sm=6.5 flags LikelyOldDriver"
+
+    $dHwArc = Get-CrashDiagnosis -Code 1 -RawLogLines @("ERROR larp_gpu::host: $arcLine") -DataDirPath (Join-Path $tmpRoot "empty-data")
+    Assert-Match $dHwArc.title 'Shader Model 6\.6.*6\.5' "Crash diagnosis title names Shader Model 6.6 (6.5)"
+    Assert-Match ($dHwArc.hints -join " ") '30\.0\.101\.1191' "Crash diagnosis hints include driver version"
+    Assert-Match ($dHwArc.hints -join " ") 'outdated graphics driver' "Crash diagnosis hints guide driver update first"
+    Assert-True (($dHwArc.fixes -contains "highperf_dev") -and ($dHwArc.fixes -contains "system_check")) "Feature-check refusal offers highperf_dev and system_check"
+
+    $pipeLine = "ERROR larp_gpu::host: adapter rejected: missing=barycentrics|mesh_tier sm=6.4 mesh_tier=0 driver=27.21.14.5671"
+    $hwPipe = Parse-HardwareFeatureCheckLine $pipeLine
+    Assert-True ($null -ne $hwPipe -and $hwPipe.Matched) "launcher.ps1 Parse-HardwareFeatureCheckLine parses pipe-delimited missing="
+    Assert-True (($hwPipe.MissingTokens -contains "barycentrics") -and ($hwPipe.MissingTokens -contains "mesh_tier")) "Parsed both barycentrics and mesh_tier"
+    Assert-Equal $hwPipe.MeshTierLabel "None (0)" "Formatted mesh_tier=0 as None (0)"
+    Assert-True (-not $hwPipe.LikelyOldDriver) "Missing mesh_tier does not set LikelyOldDriver"
+    Assert-Match $hwPipe.Guidance 'RTX 20\+' "Guidance names RTX 20+ supported floor"
+    Assert-Match $hwPipe.Guidance 'GTX cards are not supported' "Guidance does not falsely claim GTX 16 support"
+
+    $saidLine = "ERROR larp_gpu::host: card refused. What the card said: SV_Barycentrics yes, mesh shader tier 1, shader model 6.5 (6.6 needed: no), driver 31.0.101.5186."
+    $hwSaid = Get-HardwareFeatureRefusal @($saidLine)
+    Assert-True ($null -ne $hwSaid -and $hwSaid.Matched) "Parsed CardCaps::said() refusal text"
+    Assert-True ($hwSaid.MissingTokens -contains "shader_model") "CardCaps::said() identifies missing shader_model"
+    Assert-Equal $hwSaid.DriverVersion "31.0.101.5186" "CardCaps::said() extracts driver version"
+
+    $okAdapterLine = "AMD Radeon RX 7800 XT`t16368`t0x1002`trebar=on`tbar=on`tcaps=ok`tomm=off`tsm=6.8`tmesh_tier=10`tdriver=32.0.21001.9005"
+    Assert-True ($null -eq (Get-HardwareFeatureRefusal @($okAdapterLine))) "Healthy caps=ok adapter line does not trigger refusal"
+    Assert-True ($null -eq (Get-HardwareFeatureRefusal @("INFO larp_gpu: adapter ok missing=none sm=6.8"))) "missing=none does not trigger refusal"
+
+    # 13c. W12E-6c: Same-second crash-entry tie-break (`47-clancy-larp 43be999`) & Win32 1455 Pagefile Hint (`61f1260`)
+    $twiceSameSec = @(
+        "unix time 500, process 7, zrox_mode=off",
+        "larp: host GPU failure: device removed; page fault at 0x30",
+        "unix time 500, process 7, zrox_mode=off",
+        "larp: host GPU failure: found by a placed buffer's creation"
+    )
+    $bestTwice = Select-BestCrashEntry $twiceSameSec
+    Assert-True $bestTwice.Found "Select-BestCrashEntry finds winning unix_time block"
+    Assert-True $bestTwice.HasFaultAddress "Same-second tie prefers block with explicit fault address"
+    Assert-Match $bestTwice.PrimaryLine 'page fault at 0x30' "Same-second tie selects page fault at 0x30 over generic second entry"
+
+    $twiceRev = @(
+        "unix time 500, process 7, zrox_mode=off",
+        "larp: host GPU failure: found by a placed buffer's creation",
+        "unix time 500, process 7, zrox_mode=off",
+        "larp: host GPU failure: device removed; page fault at 0x30"
+    )
+    $bestRev = Select-BestCrashEntry $twiceRev
+    Assert-Match $bestRev.PrimaryLine 'page fault at 0x30' "Same-second tie picks fault-address block when it appears second too"
+
+    $plainSameSec = @(
+        "unix time 500, process 7",
+        "larp: host GPU failure: first generic stop",
+        "unix time 500, process 7",
+        "larp: host GPU failure: second generic stop"
+    )
+    $bestPlain = Select-BestCrashEntry $plainSameSec
+    Assert-Match $bestPlain.PrimaryLine 'second generic stop' "Full same-second tie without fault address prefers later entry"
+
+    $newerSec = @(
+        "unix time 500, process 7",
+        "larp: host GPU failure: device removed; page fault at 0x30",
+        "unix time 501, process 7",
+        "larp: host GPU failure: newer crash without address"
+    )
+    $bestNewer = Select-BestCrashEntry $newerSec
+    Assert-Match $bestNewer.PrimaryLine 'newer crash without address' "Strictly newer timestamp second beats older fault-address entry"
+
+    $isoLogSameSec = @(
+        "2026-12-18T12:00:05.120111Z ERROR larp_gpu: host GPU failure: device removed; page fault at 0x00000030",
+        "2026-12-18T12:00:05.890444Z ERROR larp_gpu: host GPU failure: found by a placed buffer's creation"
+    )
+    $bestIso = Select-BestCrashEntry $isoLogSameSec
+    Assert-True ($bestIso.Found -and $bestIso.HasFaultAddress) "ISO timestamp same-second tie prefers explicit fault address"
+    Assert-Match $bestIso.PrimaryLine 'page fault at 0x00000030' "ISO log same-second tie selects fault-address line"
+    $dTie = Get-CrashDiagnosis -Code (-2005270523) -RawLogLines $isoLogSameSec -DataDirPath (Join-Path $tmpRoot "empty-data")
+    Assert-Match $dTie.primaryLine 'page fault at 0x00000030' "Get-CrashDiagnosis surfaces fault-address winner as primaryLine"
+
+    # Win32 1455 / ERROR_COMMITMENT_LIMIT / alloc-error hook pagefile hint
+    $allocHookLines = @(
+        "unix time 1766001000, process 12, zrox_mode=off",
+        "larp: out of memory: an allocation of 116736 bytes was refused; the PC's commit limit was reached (commit in use 23900 MB of a limit of 23960 MB, RAM and page file together; this process 9693 MB)"
+    )
+    $d1455 = Get-CrashDiagnosis -Code (-1073740791) -RawLogLines $allocHookLines -DataDirPath (Join-Path $tmpRoot "empty-data")
+    Assert-Match $d1455.title 'Commit Limit.*1455' "Alloc-error hook commit-limit triggers Win32 1455 diagnosis title"
+    Assert-Match ($d1455.hints -join " ") '23900 MB / 23960 MB' "Win32 1455 hint surfaces exact commit usage and limit"
+    Assert-Match ($d1455.hints -join " ") 'Increase your Windows Pagefile' "Win32 1455 hint provides actionable Windows Pagefile increase instructions"
+    Assert-True (($d1455.fixes -contains "pagefile")) "Win32 1455 recommends pagefile fix"
+
+    $raw1455Lines = @("ERROR larp: VirtualAlloc failed with ERROR_COMMITMENT_LIMIT (os error 1455)")
+    $dRaw1455 = Get-CrashDiagnosis -Code 1 -RawLogLines $raw1455Lines -DataDirPath (Join-Path $tmpRoot "empty-data")
+    Assert-Match $dRaw1455.title 'Commit Limit.*1455' "Explicit ERROR_COMMITMENT_LIMIT / os error 1455 triggers Win32 1455 diagnosis"
+
+    $nonCommitOom = @("larp: out of memory: an allocation of 10 bytes was refused (commit in use 1 MB of a limit of 9 MB)")
+    $dNonCommit = Get-CrashDiagnosis -Code (-1073740791) -RawLogLines $nonCommitOom -DataDirPath (Join-Path $tmpRoot "empty-data")
+    Assert-Equal $dNonCommit.title "Out of Memory / Pagefile Too Small" "Non-commit-limit alloc refusal routes to general OOM diagnosis"
+
+    # 13d. W12E-6d: Restart-required hint for volumetrics_raymarch_resolution_unclamped
+    $launcherRaw = [System.IO.File]::ReadAllText($launcherPath)
+    Assert-Match $launcherRaw 'Key\s*=\s*"volumetrics_raymarch_resolution_unclamped"[^\r\n]*RestartRequired\s*=\s*\$true' "Tab 3 exposes volumetrics_raymarch_resolution_unclamped with RestartRequired=true"
+    Assert-Match $launcherRaw 'volumetrics_raymarch_resolution_unclamped[^\r\n]*requires restarting the game' "volumetrics_raymarch_resolution_unclamped tooltip clearly notes game restart is required"
+
+    # 13e. W11E++-4: Highest parsed RadeonSoftwareVersion across subkeys (order-independent)
+    $vHigh = Parse-RadeonSoftwareVersion "26.11.2"
+    $vLow  = Parse-RadeonSoftwareVersion "26.8.1"
+    Assert-True ($null -ne $vHigh -and $vHigh.Major -eq 26 -and $vHigh.Minor -eq 11 -and $vHigh.Patch -eq 2) "Parse-RadeonSoftwareVersion parses 26.11.2"
+    Assert-True ((Compare-ParsedRadeonVersion $vHigh $vLow) -gt 0) "Semantic version comparison ranks 26.11.2 > 26.8.1 (not string sort)"
+    Assert-True ($null -eq (Parse-RadeonSoftwareVersion "not-a-version")) "Parse-RadeonSoftwareVersion rejects invalid string"
+
+    $regOrderOldFirst = @(
+        [PSCustomObject]@{ DriverDesc = "AMD Radeon(TM) Graphics";  RadeonSoftwareVersion = "24.10.1" },
+        [PSCustomObject]@{ DriverDesc = "AMD Radeon RX 9070 XT";    RadeonSoftwareVersion = "26.8.1" },
+        [PSCustomObject]@{ DriverDesc = "AMD Radeon RX 9070 XT";    RadeonSoftwareVersion = "26.11.2" }
+    )
+    $regOrderNewFirst = @(
+        [PSCustomObject]@{ DriverDesc = "AMD Radeon RX 9070 XT";    RadeonSoftwareVersion = "26.11.2" },
+        [PSCustomObject]@{ DriverDesc = "AMD Radeon RX 9070 XT";    RadeonSoftwareVersion = "26.8.1" },
+        [PSCustomObject]@{ DriverDesc = "AMD Radeon(TM) Graphics";  RadeonSoftwareVersion = "24.10.1" }
+    )
+    Assert-Equal (Get-AmdRadeonDriverVersion -TargetGpuName "AMD Radeon RX 9070 XT" -RegistryEntriesOverride $regOrderOldFirst) "26.11.2" "Highest RadeonSoftwareVersion picked when older subkey appears first"
+    Assert-Equal (Get-AmdRadeonDriverVersion -TargetGpuName "AMD Radeon RX 9070 XT" -RegistryEntriesOverride $regOrderNewFirst) "26.11.2" "Highest RadeonSoftwareVersion picked when newer subkey appears first"
+    $regFallbackAny = @(
+        [PSCustomObject]@{ DriverDesc = "AMD Radeon(TM) Graphics";  RadeonSoftwareVersion = "25.3.1" },
+        [PSCustomObject]@{ DriverDesc = "AMD Radeon RX 9060 XT";    RadeonSoftwareVersion = "26.12.1" }
+    )
+    Assert-Equal (Get-AmdRadeonDriverVersion -TargetGpuName "Unknown AMD Display" -RegistryEntriesOverride $regFallbackAny) "26.12.1" "Falls back to highest valid RadeonSoftwareVersion across all subkeys"
+
+    # 13f. W11E++-4: AMD RX 9000 detection & auto rt_local_shadows = low on RT-enabled presets
+    foreach ($r4Name in @(
+        "AMD Radeon RX 9070 XT",
+        "AMD Radeon RX 9070",
+        "AMD Radeon RX 9070 GRE",
+        "AMD Radeon RX 9060 XT",
+        "AMD Radeon RX9070XT",
+        "AMD Radeon AI PRO R9700"
+    )) {
+        Assert-True (Test-AmdRx9000Gpu -Name $r4Name -VendorId 0x1002) "Test-AmdRx9000Gpu detects RDNA 4 GPU: $r4Name"
+    }
+    Assert-True (Test-AmdRx9000Gpu -Name "AMD Radeon Graphics" -PnpDeviceId "PCI\VEN_1002&DEV_7550") "Test-AmdRx9000Gpu detects Navi 48 PCI ID fallback"
+    foreach ($nonR4 in @(
+        "AMD Radeon RX 7900 XTX",
+        "AMD Radeon RX 6800 XT",
+        "AMD Radeon RX 580",
+        "AMD Radeon(TM) 890M Graphics",
+        "AMD Radeon PRO W7900",
+        "AMD Radeon R9 390",
+        "NVIDIA GeForce RTX 4090",
+        "NVIDIA GeForce RTX 9070",
+        "Intel(R) Arc(TM) B580 Graphics"
+    )) {
+        Assert-True (-not (Test-AmdRx9000Gpu -Name $nonR4)) "Test-AmdRx9000Gpu rejects non-RX-9000 GPU: $nonR4"
+    }
+
+    Assert-True (Resolve-Rx9000RtLocalShadows -PresetName "seriesx" -IsRx9000 $true).Apply "RX 9000 applies rt_local_shadows=low for seriesx"
+    Assert-Equal (Resolve-Rx9000RtLocalShadows -PresetName "maxsettings" -IsRx9000 $true).Value "low" "RX 9000 sets value to low"
+    Assert-True (-not (Resolve-Rx9000RtLocalShadows -PresetName "ingame" -IsRx9000 $true).Apply) "RX 9000 does not overwrite ingame preset"
+    Assert-True (-not (Resolve-Rx9000RtLocalShadows -PresetName "seriesx" -IsRx9000 $true -RayTracingEnv "off").Apply) "RX 9000 skips override when LARP_RAY_TRACING=off"
+    Assert-True (-not (Resolve-Rx9000RtLocalShadows -PresetName "seriesx" -IsRx9000 $false).Apply) "Non-RX-9000 GPU does not set rt_local_shadows=low"
+
+    # End-to-end run-game.ps1 -NoLaunch verification for RX 9000 auto rt_local_shadows = low
+    $drRx9kSeriesX = Invoke-RunGameDryRun @("-Preset", "seriesx", "-AmdRx9000")
+    Assert-Equal $drRx9kSeriesX.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for seriesx + -AmdRx9000"
+    Assert-Match $drRx9kSeriesX.Text 'untested\.rt_local_shadows=low' "RX 9000 RT preset seriesx writes untested.rt_local_shadows=low"
+    Assert-Match $drRx9kSeriesX.Text '\[RX9000\]' "RX 9000 RT preset logs clear [RX9000] note"
+
+    $drRx9kMax = Invoke-RunGameDryRun @("-Preset", "maxsettings", "-GpuNameOverride", "AMD Radeon RX 9070 XT")
+    Assert-Equal $drRx9kMax.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for maxsettings + RX 9070 XT"
+    Assert-Match $drRx9kMax.Text 'untested\.rt_local_shadows=low' "RX 9070 XT maxsettings writes untested.rt_local_shadows=low"
+
+    $drRx9kInGame = Invoke-RunGameDryRun @("-Preset", "ingame", "-AmdRx9000")
+    Assert-Equal $drRx9kInGame.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for ingame + -AmdRx9000"
+    Assert-True ($drRx9kInGame.Text -notmatch 'rt_local_shadows=low') "RX 9000 ingame mode leaves user settings.ini untouched"
+
+    $drRx7kSeriesX = Invoke-RunGameDryRun @("-Preset", "seriesx", "-GpuNameOverride", "AMD Radeon RX 7900 XTX")
+    Assert-Equal $drRx7kSeriesX.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for seriesx + RX 7900 XTX"
+    Assert-True ($drRx7kSeriesX.Text -notmatch 'rt_local_shadows=low') "RX 7900 XTX does not trigger RX 9000 rt_local_shadows=low"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
