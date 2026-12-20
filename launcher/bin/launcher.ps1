@@ -316,7 +316,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.26.1"
+        launcherVersion     = "2.27.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -713,6 +713,7 @@ function Load-Prefs {
         liteDiagStutter              = $true
         liteDiagGpuCrash             = $true
         liteDiagHang                 = $true
+        autoOpenBugReportAfterDiag   = $true
     }
     if (Test-Path -LiteralPath $prefsFile -PathType Leaf) {
         try {
@@ -755,6 +756,7 @@ function Load-Prefs {
             if ($null -ne $parsed.liteDiagStutter) { $defaults.liteDiagStutter = [bool]$parsed.liteDiagStutter }
             if ($null -ne $parsed.liteDiagGpuCrash) { $defaults.liteDiagGpuCrash = [bool]$parsed.liteDiagGpuCrash }
             if ($null -ne $parsed.liteDiagHang) { $defaults.liteDiagHang = [bool]$parsed.liteDiagHang }
+            if ($null -ne $parsed.autoOpenBugReportAfterDiag) { $defaults.autoOpenBugReportAfterDiag = [bool]$parsed.autoOpenBugReportAfterDiag }
         } catch {}
     }
     return $defaults
@@ -780,6 +782,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curLdStutter = if ($p.PSObject.Properties['liteDiagStutter']) { [bool]$p.liteDiagStutter } else { $true }
         $curLdGpu = if ($p.PSObject.Properties['liteDiagGpuCrash']) { [bool]$p.liteDiagGpuCrash } else { $true }
         $curLdHang = if ($p.PSObject.Properties['liteDiagHang']) { [bool]$p.liteDiagHang } else { $true }
+        $curAutoBugDiag = if ($p.PSObject.Properties['autoOpenBugReportAfterDiag']) { [bool]$p.autoOpenBugReportAfterDiag } else { $true }
         $curCacheDir = if ($p.PSObject.Properties['cacheDir']) { [string]$p.cacheDir } else { "" }
         $curViceCity = if ($p.PSObject.Properties['viceCityPack']) { [bool]$p.viceCityPack } else { $false }
         $curWideHud = if ($p.PSObject.Properties['ultrawideEdgeHud']) { [bool]$p.ultrawideEdgeHud } else { $false }
@@ -822,6 +825,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             liteDiagStutter              = $curLdStutter
             liteDiagGpuCrash             = $curLdGpu
             liteDiagHang                 = $curLdHang
+            autoOpenBugReportAfterDiag   = $curAutoBugDiag
         }
         $json = $obj | ConvertTo-Json -Depth 3
         [void](Write-TextFileAtomicWithRetry -FilePath $prefsFile -Content $json -MaxWaitMs 2000)
@@ -6255,6 +6259,18 @@ function Invoke-NvidiaHeapFix([int]$TargetMb, [switch]$IsolateDxCache) {
     }
 }
 
+function Test-ShouldAutoOpenBugReportAfterRun {
+    param(
+        [string]$Channel = "release",
+        [string]$DiagProfile = "none",
+        [bool]$AutoOpenEnabled = $true,
+        [bool]$HadCrashDialog = $false
+    )
+    if (-not $AutoOpenEnabled -or $HadCrashDialog) { return $false }
+    $isCustomDiag = ($Channel -eq "diag") -or (-not [string]::IsNullOrWhiteSpace($DiagProfile) -and $DiagProfile -ne "none")
+    return $isCustomDiag
+}
+
 function Get-SuggestedLiteDiagProfile($CrashReport = $null) {
     if (-not $CrashReport) { return "stutter" }
     $parts = New-Object System.Collections.Generic.List[string]
@@ -7007,14 +7023,14 @@ $lblSub.Text = "Launcher v$($script:launcherCfg.launcherVersion)  |  GPU: $gpuTe
 $lblSub.Font = $fontSubHdr
 $lblSub.ForeColor = $colMuted
 $lblSub.Location = New-Object System.Drawing.Point(82, 45)
-$lblSub.Size = New-Object System.Drawing.Size(458, 20)
+$lblSub.Size = New-Object System.Drawing.Size(446, 20)
 $form.Controls.Add($lblSub)
 
 $btnImportTop = New-Object System.Windows.Forms.Button
 $btnImportTop.Text = "Import Saves"
 $btnImportTop.Font = $fontSmall
-$btnImportTop.Location = New-Object System.Drawing.Point(556, 20)
-$btnImportTop.Size = New-Object System.Drawing.Size(126, 36)
+$btnImportTop.Location = New-Object System.Drawing.Point(550, 20)
+$btnImportTop.Size = New-Object System.Drawing.Size(114, 36)
 $btnImportTop.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnImportTop.FlatAppearance.BorderColor = $colBorder
 $btnImportTop.BackColor = $colBtnSec
@@ -7025,8 +7041,8 @@ $form.Controls.Add($btnImportTop)
 $btnSaves = New-Object System.Windows.Forms.Button
 $btnSaves.Text = "Saves"
 $btnSaves.Font = $fontSmall
-$btnSaves.Location = New-Object System.Drawing.Point(692, 20)
-$btnSaves.Size = New-Object System.Drawing.Size(78, 36)
+$btnSaves.Location = New-Object System.Drawing.Point(674, 20)
+$btnSaves.Size = New-Object System.Drawing.Size(74, 36)
 $btnSaves.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSaves.FlatAppearance.BorderColor = $colBorder
 $btnSaves.BackColor = $colBtnSec
@@ -7035,10 +7051,11 @@ $btnSaves.Cursor = [System.Windows.Forms.Cursors]::Hand
 $form.Controls.Add($btnSaves)
 
 $btnFixLogs = New-Object System.Windows.Forms.Button
-$btnFixLogs.Text = "Fix / Logs"
+$btnFixLogs.UseMnemonic = $false
+$btnFixLogs.Text = "Diag & Fixes"
 $btnFixLogs.Font = $fontSmall
-$btnFixLogs.Location = New-Object System.Drawing.Point(780, 20)
-$btnFixLogs.Size = New-Object System.Drawing.Size(96, 36)
+$btnFixLogs.Location = New-Object System.Drawing.Point(758, 20)
+$btnFixLogs.Size = New-Object System.Drawing.Size(118, 36)
 $btnFixLogs.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnFixLogs.FlatAppearance.BorderColor = $colBorder
 $btnFixLogs.BackColor = $colBtnSec
@@ -12315,53 +12332,137 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
     [void](Update-BuildStatus)
 }
 
-function Show-DiagnosticsDialog([string]$CaptureTo = "") {
-    $ddlg = New-Object System.Windows.Forms.Form
-    $ddlg.Text = "ButterCreme Diagnostics & Lite Trace Tools"
-    $ddlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
-    $ddlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $ddlg.ClientSize = New-Object System.Drawing.Size(688, 584)
-    $ddlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
-    $ddlg.MaximizeBox = $false
-    $ddlg.MinimizeBox = $false
-    $ddlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
-    $ddlg.BackColor = $colBg
-    $ddlg.ForeColor = $colText
-    Enable-DarkTitleBar $ddlg
+function Show-DiagnosticsHubDialog {
+    param(
+        [ValidateSet("diag", "fixes", "logs")][string]$InitialTab = "diag",
+        [string]$CaptureTo = ""
+    )
+    $hdlg = New-Object System.Windows.Forms.Form
+    $hdlg.Text = "ButterCreme Diagnostics, Common Fixes & Bug Reporter"
+    $hdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $hdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $hdlg.ClientSize = New-Object System.Drawing.Size(800, 682)
+    $hdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $hdlg.MaximizeBox = $false
+    $hdlg.MinimizeBox = $false
+    $hdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $hdlg.BackColor = $colBg
+    $hdlg.ForeColor = $colText
+    try { if ($form.Icon) { $hdlg.Icon = $form.Icon } } catch {}
+    Enable-DarkTitleBar $hdlg
+    Set-DoubleBuffered $hdlg
 
-    $dTitle = New-Object System.Windows.Forms.Label
-    $dTitle.UseMnemonic = $false
-    $dTitle.Text = "Diagnostics & Lite Trace Tools"
-    $dTitle.Font = $fontCardTit
-    $dTitle.ForeColor = $colText
-    $dTitle.Location = New-Object System.Drawing.Point(20, 12)
-    $dTitle.AutoSize = $true
-    $ddlg.Controls.Add($dTitle)
+    $hdlg.Add_Paint({
+        param($s, $ev)
+        $barRect = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $barBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            $barRect, $colAccent, $colAccent2, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal
+        )
+        try { $ev.Graphics.FillRectangle($barBrush, $barRect) } finally { $barBrush.Dispose() }
+    })
+
+    # Unified 3-tab header bar
+    $btnTabDiag = New-Object System.Windows.Forms.Button
+    $btnTabDiag.UseMnemonic = $false
+    $btnTabDiag.Text = "Diagnostics & Traces"
+    $btnTabDiag.Font = $fontBtn
+    $btnTabDiag.Location = New-Object System.Drawing.Point(20, 14)
+    $btnTabDiag.Size = New-Object System.Drawing.Size(194, 34)
+    $btnTabDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnTabDiag.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $hdlg.Controls.Add($btnTabDiag)
+
+    $btnTabFix = New-Object System.Windows.Forms.Button
+    $btnTabFix.UseMnemonic = $false
+    $btnTabFix.Text = "Common Fixes"
+    $btnTabFix.Font = $fontBtn
+    $btnTabFix.Location = New-Object System.Drawing.Point(222, 14)
+    $btnTabFix.Size = New-Object System.Drawing.Size(150, 34)
+    $btnTabFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnTabFix.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $hdlg.Controls.Add($btnTabFix)
+
+    $btnTabLogs = New-Object System.Windows.Forms.Button
+    $btnTabLogs.UseMnemonic = $false
+    $btnTabLogs.Text = "Live Logs"
+    $btnTabLogs.Font = $fontBtn
+    $btnTabLogs.Location = New-Object System.Drawing.Point(380, 14)
+    $btnTabLogs.Size = New-Object System.Drawing.Size(124, 34)
+    $btnTabLogs.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnTabLogs.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $hdlg.Controls.Add($btnTabLogs)
+
+    $lastCrashFile = Join-Path $rootDir "logs\last-crash.json"
+    if (Test-Path -LiteralPath $lastCrashFile -PathType Leaf) {
+        $btnViewLastCrash = New-Object System.Windows.Forms.Button
+        $btnViewLastCrash.UseMnemonic = $false
+        $btnViewLastCrash.Text = "View Last Crash Helper"
+        $btnViewLastCrash.Font = $fontSmall
+        $btnViewLastCrash.Location = New-Object System.Drawing.Point(588, 14)
+        $btnViewLastCrash.Size = New-Object System.Drawing.Size(192, 34)
+        $btnViewLastCrash.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnViewLastCrash.FlatAppearance.BorderColor = $colErrFg
+        $btnViewLastCrash.BackColor = $colErrCard
+        $btnViewLastCrash.ForeColor = $colErrFg
+        $btnViewLastCrash.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnViewLastCrash.Add_Click({
+            try {
+                $cr = Get-Content -LiteralPath $lastCrashFile -Raw | ConvertFrom-Json
+                if ($cr) { Show-CrashHelperDialog -CrashReport $cr }
+            } catch {}
+        })
+        $hdlg.Controls.Add($btnViewLastCrash)
+    }
+
+    # Shared preflight helper for launching Lite Diag, Full Diag, or Perf Trace
+    $checkDiagLaunchReady = {
+        $gStatus = Update-GameFolderStatus
+        if (-not $gStatus.Valid) {
+            [System.Windows.Forms.MessageBox]::Show($hdlg, "Please select your v1.0.2.1 game files folder in Tab 1 first.", "Game Folder Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return $null
+        }
+        $dState = Update-DllStatus
+        if (-not $dState.AllRequiredOk) {
+            [System.Windows.Forms.MessageBox]::Show($hdlg, "Required runtime DLLs are missing. Use 'Download / Manage DLLs...' in Tab 1 first.", "DLLs Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return $null
+        }
+        return $gStatus
+    }
+
+    # ------------------------------------------------------------------
+    # TAB 1: Diagnostics & Traces (Lite Diag + Full Diag + Perf Trace)
+    # ------------------------------------------------------------------
+    $pDiag = New-Object System.Windows.Forms.Panel
+    $pDiag.Location = New-Object System.Drawing.Point(20, 58)
+    $pDiag.Size = New-Object System.Drawing.Size(760, 550)
+    $pDiag.BackColor = $colBg
+    Set-DoubleBuffered $pDiag
+    $hdlg.Controls.Add($pDiag)
 
     # Section 1: Lite Diagnostics on Normal larp.exe (Zero Download!)
     $pLite = New-Object System.Windows.Forms.Panel
-    $pLite.Location = New-Object System.Drawing.Point(20, 42)
-    $pLite.Size = New-Object System.Drawing.Size(648, 192)
+    $pLite.Location = New-Object System.Drawing.Point(0, 0)
+    $pLite.Size = New-Object System.Drawing.Size(760, 224)
     $pLite.BackColor = $colCard
     $pLite.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-    $ddlg.Controls.Add($pLite)
+    $pDiag.Controls.Add($pLite)
 
     $lblL1 = New-Object System.Windows.Forms.Label
     $lblL1.UseMnemonic = $false
     $lblL1.Text = "1. LITE DIAGNOSTICS (USES FAST NORMAL BUILD - NO DOWNLOAD NEEDED)"
     $lblL1.Font = $fontCardTag
     $lblL1.ForeColor = $colAccent
-    $lblL1.Location = New-Object System.Drawing.Point(12, 8)
+    $lblL1.Location = New-Object System.Drawing.Point(16, 10)
     $lblL1.AutoSize = $true
     $pLite.Controls.Add($lblL1)
 
     $lblL1Desc = New-Object System.Windows.Forms.Label
     $lblL1Desc.UseMnemonic = $false
-    $lblL1Desc.Text = "Leave all 3 checked (default) to catch ANY issue in one play session on bin\larp.exe - no guessing or repeating a crash 3 times. CSV & phase logs attach automatically to Bug Reports."
+    $lblL1Desc.Text = "Leave all 3 checked (default) to catch ANY issue in one play session on bin\larp.exe - no guessing or repeating a crash 3 times. CSV & phase logs attach automatically when you open the Bug Report."
     $lblL1Desc.Font = $fontSmall
     $lblL1Desc.ForeColor = $colMuted
-    $lblL1Desc.Location = New-Object System.Drawing.Point(12, 26)
-    $lblL1Desc.Size = New-Object System.Drawing.Size(624, 30)
+    $lblL1Desc.Location = New-Object System.Drawing.Point(16, 30)
+    $lblL1Desc.Size = New-Object System.Drawing.Size(728, 30)
     $pLite.Controls.Add($lblL1Desc)
 
     $chkLiteStutter = New-Object System.Windows.Forms.CheckBox
@@ -12370,8 +12471,8 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $chkLiteStutter.Font = $fontSmall
     $chkLiteStutter.ForeColor = $colText
     $chkLiteStutter.Checked = if ($script:prefs -and $script:prefs.PSObject.Properties['liteDiagStutter']) { [bool]$script:prefs.liteDiagStutter } else { $true }
-    $chkLiteStutter.Location = New-Object System.Drawing.Point(12, 62)
-    $chkLiteStutter.Size = New-Object System.Drawing.Size(176, 24)
+    $chkLiteStutter.Location = New-Object System.Drawing.Point(16, 66)
+    $chkLiteStutter.Size = New-Object System.Drawing.Size(210, 24)
     $pLite.Controls.Add($chkLiteStutter)
 
     $chkLiteGpu = New-Object System.Windows.Forms.CheckBox
@@ -12380,8 +12481,8 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $chkLiteGpu.Font = $fontSmall
     $chkLiteGpu.ForeColor = $colText
     $chkLiteGpu.Checked = if ($script:prefs -and $script:prefs.PSObject.Properties['liteDiagGpuCrash']) { [bool]$script:prefs.liteDiagGpuCrash } else { $true }
-    $chkLiteGpu.Location = New-Object System.Drawing.Point(196, 62)
-    $chkLiteGpu.Size = New-Object System.Drawing.Size(232, 24)
+    $chkLiteGpu.Location = New-Object System.Drawing.Point(242, 66)
+    $chkLiteGpu.Size = New-Object System.Drawing.Size(264, 24)
     $pLite.Controls.Add($chkLiteGpu)
 
     $chkLiteHang = New-Object System.Windows.Forms.CheckBox
@@ -12390,8 +12491,8 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $chkLiteHang.Font = $fontSmall
     $chkLiteHang.ForeColor = $colText
     $chkLiteHang.Checked = if ($script:prefs -and $script:prefs.PSObject.Properties['liteDiagHang']) { [bool]$script:prefs.liteDiagHang } else { $true }
-    $chkLiteHang.Location = New-Object System.Drawing.Point(438, 62)
-    $chkLiteHang.Size = New-Object System.Drawing.Size(196, 24)
+    $chkLiteHang.Location = New-Object System.Drawing.Point(524, 66)
+    $chkLiteHang.Size = New-Object System.Drawing.Size(216, 24)
     $pLite.Controls.Add($chkLiteHang)
 
     $lblLiteFlags = New-Object System.Windows.Forms.Label
@@ -12399,8 +12500,8 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $lblLiteFlags.AutoEllipsis = $true
     $lblLiteFlags.Font = $fontSmall
     $lblLiteFlags.ForeColor = $colOkFg
-    $lblLiteFlags.Location = New-Object System.Drawing.Point(12, 92)
-    $lblLiteFlags.Size = New-Object System.Drawing.Size(624, 20)
+    $lblLiteFlags.Location = New-Object System.Drawing.Point(16, 96)
+    $lblLiteFlags.Size = New-Object System.Drawing.Size(728, 20)
     $pLite.Controls.Add($lblLiteFlags)
 
     $chkLiteCardAll = New-Object System.Windows.Forms.CheckBox
@@ -12408,8 +12509,8 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $chkLiteCardAll.Text = "Full pass list (CARD_TIMES=all)"
     $chkLiteCardAll.Font = $fontSmall
     $chkLiteCardAll.ForeColor = $colText
-    $chkLiteCardAll.Location = New-Object System.Drawing.Point(12, 117)
-    $chkLiteCardAll.Size = New-Object System.Drawing.Size(212, 22)
+    $chkLiteCardAll.Location = New-Object System.Drawing.Point(16, 122)
+    $chkLiteCardAll.Size = New-Object System.Drawing.Size(222, 22)
     $pLite.Controls.Add($chkLiteCardAll)
 
     $chkLiteHeavyD3d = New-Object System.Windows.Forms.CheckBox
@@ -12417,8 +12518,8 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $chkLiteHeavyD3d.Text = "Heavy D3D12 Debug (slow)"
     $chkLiteHeavyD3d.Font = $fontSmall
     $chkLiteHeavyD3d.ForeColor = $colWarnFg
-    $chkLiteHeavyD3d.Location = New-Object System.Drawing.Point(230, 117)
-    $chkLiteHeavyD3d.Size = New-Object System.Drawing.Size(202, 22)
+    $chkLiteHeavyD3d.Location = New-Object System.Drawing.Point(248, 122)
+    $chkLiteHeavyD3d.Size = New-Object System.Drawing.Size(214, 22)
     $pLite.Controls.Add($chkLiteHeavyD3d)
 
     $chkLiteAutoOnce = New-Object System.Windows.Forms.CheckBox
@@ -12427,16 +12528,26 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $chkLiteAutoOnce.Font = $fontSmall
     $chkLiteAutoOnce.ForeColor = $colText
     $chkLiteAutoOnce.Checked = [bool]($script:prefs -and $script:prefs.PSObject.Properties['autoLiteDiagAfterCrash'] -and $script:prefs.autoLiteDiagAfterCrash)
-    $chkLiteAutoOnce.Location = New-Object System.Drawing.Point(438, 117)
-    $chkLiteAutoOnce.Size = New-Object System.Drawing.Size(198, 22)
+    $chkLiteAutoOnce.Location = New-Object System.Drawing.Point(476, 122)
+    $chkLiteAutoOnce.Size = New-Object System.Drawing.Size(260, 22)
     $pLite.Controls.Add($chkLiteAutoOnce)
+
+    $chkAutoBugAfterDiag = New-Object System.Windows.Forms.CheckBox
+    $chkAutoBugAfterDiag.UseMnemonic = $false
+    $chkAutoBugAfterDiag.Text = "Auto-open GitHub Bug Report after any Lite or Full diagnostics run finishes"
+    $chkAutoBugAfterDiag.Font = $fontSmall
+    $chkAutoBugAfterDiag.ForeColor = $colAccent
+    $chkAutoBugAfterDiag.Checked = if ($script:prefs -and $script:prefs.PSObject.Properties['autoOpenBugReportAfterDiag']) { [bool]$script:prefs.autoOpenBugReportAfterDiag } else { $true }
+    $chkAutoBugAfterDiag.Location = New-Object System.Drawing.Point(16, 148)
+    $chkAutoBugAfterDiag.Size = New-Object System.Drawing.Size(600, 22)
+    $pLite.Controls.Add($chkAutoBugAfterDiag)
 
     $btnRunLite = New-Object System.Windows.Forms.Button
     $btnRunLite.UseMnemonic = $false
     $btnRunLite.Text = "Launch with Lite Diagnostics"
     $btnRunLite.Font = $fontBtn
-    $btnRunLite.Location = New-Object System.Drawing.Point(12, 146)
-    $btnRunLite.Size = New-Object System.Drawing.Size(256, 34)
+    $btnRunLite.Location = New-Object System.Drawing.Point(16, 176)
+    $btnRunLite.Size = New-Object System.Drawing.Size(272, 36)
     $btnRunLite.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnRunLite.FlatAppearance.BorderSize = 0
     $btnRunLite.BackColor = $colLaunch
@@ -12449,8 +12560,8 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $lblLiteNote.AutoEllipsis = $true
     $lblLiteNote.Font = $fontSmall
     $lblLiteNote.ForeColor = $colMuted
-    $lblLiteNote.Location = New-Object System.Drawing.Point(278, 154)
-    $lblLiteNote.Size = New-Object System.Drawing.Size(358, 20)
+    $lblLiteNote.Location = New-Object System.Drawing.Point(300, 184)
+    $lblLiteNote.Size = New-Object System.Drawing.Size(444, 20)
     $pLite.Controls.Add($lblLiteNote)
 
     $getSelLiteProfile = {
@@ -12505,7 +12616,7 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
             $lblLiteNote.Text = "Armed once for next Normal launch: $pendNow"
             $lblLiteNote.ForeColor = $colWarnFg
         } else {
-            $lblLiteNote.Text = "No extra download; works on any Normal release."
+            $lblLiteNote.Text = "No extra download; opens Bug Report when your session ends."
             $lblLiteNote.ForeColor = $colMuted
         }
     }
@@ -12520,22 +12631,28 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
             Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
         }
     })
+    $chkAutoBugAfterDiag.Add_Click({
+        if ($script:prefs) {
+            $script:prefs.autoOpenBugReportAfterDiag = [bool]$chkAutoBugAfterDiag.Checked
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        }
+    })
     & $syncLiteUi
 
     # Section 2: Escalation Full Diagnostic Build (side-by-side bin\larp-diag.exe)
     $pAct1 = New-Object System.Windows.Forms.Panel
-    $pAct1.Location = New-Object System.Drawing.Point(20, 244)
-    $pAct1.Size = New-Object System.Drawing.Size(648, 142)
+    $pAct1.Location = New-Object System.Drawing.Point(0, 238)
+    $pAct1.Size = New-Object System.Drawing.Size(760, 156)
     $pAct1.BackColor = $colCard
     $pAct1.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-    $ddlg.Controls.Add($pAct1)
+    $pDiag.Controls.Add($pAct1)
 
     $lblA1 = New-Object System.Windows.Forms.Label
     $lblA1.UseMnemonic = $false
     $lblA1.Text = "2. FULL DIAGNOSTIC BUILD (bin\larp-diag.exe - ADVANCED / ESCALATION ONLY)"
     $lblA1.Font = $fontCardTag
     $lblA1.ForeColor = $colAccent2
-    $lblA1.Location = New-Object System.Drawing.Point(12, 8)
+    $lblA1.Location = New-Object System.Drawing.Point(16, 10)
     $lblA1.AutoSize = $true
     $pAct1.Controls.Add($lblA1)
 
@@ -12544,22 +12661,22 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $lblWarn.Text = "Includes ~1,800 extra debug counters & TRACE logs (~35-45% CPU overhead vs Normal). Install only when specifically requested for deep debugging."
     $lblWarn.Font = $fontSmall
     $lblWarn.ForeColor = $colWarnFg
-    $lblWarn.Location = New-Object System.Drawing.Point(12, 26)
-    $lblWarn.Size = New-Object System.Drawing.Size(624, 34)
+    $lblWarn.Location = New-Object System.Drawing.Point(16, 30)
+    $lblWarn.Size = New-Object System.Drawing.Size(728, 34)
     $pAct1.Controls.Add($lblWarn)
 
     $lblDiagStat = New-Object System.Windows.Forms.Label
     $lblDiagStat.UseMnemonic = $false
-    $lblDiagStat.Location = New-Object System.Drawing.Point(12, 62)
-    $lblDiagStat.Size = New-Object System.Drawing.Size(624, 34)
+    $lblDiagStat.Location = New-Object System.Drawing.Point(16, 66)
+    $lblDiagStat.Size = New-Object System.Drawing.Size(728, 34)
     $lblDiagStat.Font = $fontSmall
     $pAct1.Controls.Add($lblDiagStat)
 
     $btnDlDiag = New-Object System.Windows.Forms.Button
     $btnDlDiag.Text = "Download / Switch Diag..."
     $btnDlDiag.Font = $fontBtn
-    $btnDlDiag.Location = New-Object System.Drawing.Point(12, 99)
-    $btnDlDiag.Size = New-Object System.Drawing.Size(208, 32)
+    $btnDlDiag.Location = New-Object System.Drawing.Point(16, 106)
+    $btnDlDiag.Size = New-Object System.Drawing.Size(236, 34)
     $btnDlDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnDlDiag.FlatAppearance.BorderColor = $colAccent
     $btnDlDiag.BackColor = $colBtnBlue
@@ -12570,8 +12687,8 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $btnRunDiag = New-Object System.Windows.Forms.Button
     $btnRunDiag.Text = "Launch Full Diag Build"
     $btnRunDiag.Font = $fontBtn
-    $btnRunDiag.Location = New-Object System.Drawing.Point(230, 99)
-    $btnRunDiag.Size = New-Object System.Drawing.Size(212, 32)
+    $btnRunDiag.Location = New-Object System.Drawing.Point(264, 106)
+    $btnRunDiag.Size = New-Object System.Drawing.Size(242, 34)
     $btnRunDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnRunDiag.FlatAppearance.BorderColor = $colWarnFg
     $btnRunDiag.BackColor = $colWarnBg
@@ -12582,8 +12699,8 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $btnRmDiag = New-Object System.Windows.Forms.Button
     $btnRmDiag.Text = "Remove Diag Package"
     $btnRmDiag.Font = $fontSmall
-    $btnRmDiag.Location = New-Object System.Drawing.Point(452, 99)
-    $btnRmDiag.Size = New-Object System.Drawing.Size(184, 32)
+    $btnRmDiag.Location = New-Object System.Drawing.Point(518, 106)
+    $btnRmDiag.Size = New-Object System.Drawing.Size(226, 34)
     $btnRmDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnRmDiag.FlatAppearance.BorderColor = $colBorder
     $btnRmDiag.BackColor = $colBtnSec
@@ -12593,28 +12710,28 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
 
     # Section 3: 1-Click Performance & Stutter Trace Collector
     $pAct2 = New-Object System.Windows.Forms.Panel
-    $pAct2.Location = New-Object System.Drawing.Point(20, 396)
-    $pAct2.Size = New-Object System.Drawing.Size(648, 128)
+    $pAct2.Location = New-Object System.Drawing.Point(0, 408)
+    $pAct2.Size = New-Object System.Drawing.Size(760, 140)
     $pAct2.BackColor = $colCard
     $pAct2.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-    $ddlg.Controls.Add($pAct2)
+    $pDiag.Controls.Add($pAct2)
 
     $lblA2 = New-Object System.Windows.Forms.Label
     $lblA2.UseMnemonic = $false
     $lblA2.Text = "3. COLLECT SANITIZED PERFORMANCE & STUTTER TRACE (.ZIP)"
     $lblA2.Font = $fontCardTag
     $lblA2.ForeColor = $colAccent
-    $lblA2.Location = New-Object System.Drawing.Point(12, 8)
+    $lblA2.Location = New-Object System.Drawing.Point(16, 10)
     $lblA2.AutoSize = $true
     $pAct2.Controls.Add($lblA2)
 
     $lblA2Desc = New-Object System.Windows.Forms.Label
     $lblA2Desc.UseMnemonic = $false
-    $lblA2Desc.Text = "Requires Full Diag package. Records system_info.txt, CardTimes GPU passes, hitch culprits, and frametime CSV into a username-redacted .zip."
+    $lblA2Desc.Text = "Requires Full Diag package. Records system_info.txt, CardTimes GPU passes, hitch culprits, and frametime CSV into a username-redacted .zip inside runs\profiles\."
     $lblA2Desc.Font = $fontSmall
     $lblA2Desc.ForeColor = $colMuted
-    $lblA2Desc.Location = New-Object System.Drawing.Point(12, 26)
-    $lblA2Desc.Size = New-Object System.Drawing.Size(624, 32)
+    $lblA2Desc.Location = New-Object System.Drawing.Point(16, 30)
+    $lblA2Desc.Size = New-Object System.Drawing.Size(728, 32)
     $pAct2.Controls.Add($lblA2Desc)
 
     $chkAdminEtw = New-Object System.Windows.Forms.CheckBox
@@ -12622,15 +12739,15 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $chkAdminEtw.Text = "Run as Administrator (also capture 20s Windows ETW CPU+GPU trace.etl)"
     $chkAdminEtw.Font = $fontSmall
     $chkAdminEtw.ForeColor = $colText
-    $chkAdminEtw.Location = New-Object System.Drawing.Point(12, 61)
+    $chkAdminEtw.Location = New-Object System.Drawing.Point(16, 66)
     $chkAdminEtw.AutoSize = $true
     $pAct2.Controls.Add($chkAdminEtw)
 
     $btnTrace = New-Object System.Windows.Forms.Button
     $btnTrace.Text = "Collect Perf Trace (.zip)"
     $btnTrace.Font = $fontBtn
-    $btnTrace.Location = New-Object System.Drawing.Point(12, 86)
-    $btnTrace.Size = New-Object System.Drawing.Size(214, 32)
+    $btnTrace.Location = New-Object System.Drawing.Point(16, 94)
+    $btnTrace.Size = New-Object System.Drawing.Size(236, 34)
     $btnTrace.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnTrace.FlatAppearance.BorderSize = 0
     $btnTrace.BackColor = $colLaunch
@@ -12641,8 +12758,8 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $btnOpenTraces = New-Object System.Windows.Forms.Button
     $btnOpenTraces.Text = "Open Traces Folder"
     $btnOpenTraces.Font = $fontSmall
-    $btnOpenTraces.Location = New-Object System.Drawing.Point(236, 86)
-    $btnOpenTraces.Size = New-Object System.Drawing.Size(164, 32)
+    $btnOpenTraces.Location = New-Object System.Drawing.Point(264, 94)
+    $btnOpenTraces.Size = New-Object System.Drawing.Size(184, 34)
     $btnOpenTraces.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnOpenTraces.FlatAppearance.BorderColor = $colBorder
     $btnOpenTraces.BackColor = $colBtnSec
@@ -12653,8 +12770,8 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $btnOpenGuide = New-Object System.Windows.Forms.Button
     $btnOpenGuide.Text = "Tester Guide"
     $btnOpenGuide.Font = $fontSmall
-    $btnOpenGuide.Location = New-Object System.Drawing.Point(410, 86)
-    $btnOpenGuide.Size = New-Object System.Drawing.Size(120, 32)
+    $btnOpenGuide.Location = New-Object System.Drawing.Point(460, 94)
+    $btnOpenGuide.Size = New-Object System.Drawing.Size(140, 34)
     $btnOpenGuide.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnOpenGuide.FlatAppearance.BorderColor = $colBorder
     $btnOpenGuide.BackColor = $colBtnSec
@@ -12662,17 +12779,227 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     $btnOpenGuide.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pAct2.Controls.Add($btnOpenGuide)
 
+    # ------------------------------------------------------------------
+    # TAB 2: Common Fixes (Fast Self-Diagnosis Symptom Cards)
+    # ------------------------------------------------------------------
+    $pFix = New-Object System.Windows.Forms.Panel
+    $pFix.Location = New-Object System.Drawing.Point(20, 58)
+    $pFix.Size = New-Object System.Drawing.Size(760, 550)
+    $pFix.AutoScroll = $true
+    $pFix.BackColor = $colBg
+    $pFix.Visible = $false
+    Set-DoubleBuffered $pFix
+    $hdlg.Controls.Add($pFix)
+
+    $symptoms = @(
+        @{ Title = "Crashes after loading / GPU Device Removed (-2005270523 / 0x887A0005 / 0x887A0006)"; Desc = "Apply NVIDIA Shader Heap + Isolated Unlimited DXCache (or raise Windows GPU TDR timeout to 10s). On 8-12 GB cards, also try Max FPS or Series S."; Btn = "Fix GPU Heap / TDR"; Action = "gpu_heap"; Style = "gold" },
+        @{ Title = "AMD RX 9060 / 9070 shader compiler crash (-1073741819 / 0xC0000005 / amdxc64)"; Desc = "Update to the latest ButterCreme release and clear the launcher cache\ folder so corrupt cached DXIL shaders rebuild cleanly."; Btn = "Clear Shader Cache"; Action = "clear_cache"; Style = "berry" },
+        @{ Title = "Low disk space / GPU driver cache growing huge (NVIDIA DXCache, D3DSCache, AMD DxCache)"; Desc = "Driver shader caches can grow past 10-25 GB over time. Safe to clean manually while the game is closed (skips locked files; other games rebuild once)."; Btn = "Clean Driver Cache..."; Action = "gpu_driver_cache"; Style = "berry" },
+        @{ Title = "AMD RX 9000 / 9070 XT blocky or staircase indoor shadows"; Desc = "RT-enabled launcher presets now auto-apply rt_local_shadows = low on RX 9000 (RDNA 4) GPUs (sun shadows stay clean at high). Use this button if you play in User-Defined (In-Game) mode - takes effect on next game restart."; Btn = "Set Local Shdw Low"; Action = "rx9000_local_shadows"; Style = "berry" },
+        @{ Title = "Black screen / Wrong GPU / WaterTarget: no host copy (-1073740791 / 0xC0000409)"; Desc = "Pin both larp.exe & larp-diag.exe to your dedicated High-Performance GPU (fixes laptops/iGPUs) and switch to Max FPS / Series S on 8-12 GB cards."; Btn = "Fix High-Perf GPU"; Action = "highperf_dev"; Style = "gold" },
+        @{ Title = "Out of memory / Paging file too small (Error 1455 / 0x8007000E)"; Desc = "Set Windows Pagefile on $($env:SystemDrive) to System Managed (Admin UAC + reboot) and keep 20+ GB free on your system drive."; Btn = "Fix Pagefile (Admin)"; Action = "pagefile"; Style = "gold" },
+        @{ Title = "Crash after title screen or Frame 0 assert (-2147483645 / +0x3e42541 / +0x247af2d)"; Desc = "Verify <game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf (34,411,776 bytes) exists for +0x3e42541, or reset custom resolution for +0x247af2d."; Btn = "Verify Game Folder"; Action = "verify_game"; Style = "gold" },
+        @{ Title = "Keyboard, Mouse, or Controller doesn't respond at startup"; Desc = "Wait for the top shader compilation bar to reach 100% before pressing inputs! For DualSense/controllers, close Steam, DS4Windows, and reWASD."; Btn = "Scan Conflicts"; Action = "check_conflicts"; Style = "sec" },
+        @{ Title = "Visual glitches / Broken shadows / 'no replacement shaders' error"; Desc = "Remove unrecognized foreign shaders in bin\shader-replace\ (or re-download the Normal build if shader-replace\ is missing)."; Btn = "Audit & Clean Shaders"; Action = "clean_shaders"; Style = "gold" },
+        @{ Title = "Won't start / Missing DLLs / Agility SDK mismatch (0xC0000135 / 0x887E0003)"; Desc = "Verify or re-download required SDK DLLs (D3D12 Agility 1.620+, DXC, DLSS/FSR) or install Visual C++ 2015-2022 x64 Redistributable."; Btn = "Check Runtime DLLs"; Action = "dlls"; Style = "gold" },
+        @{ Title = "Transferring saves from Darner / Victory / LARP or missing phone audio"; Desc = "Use the built-in Save Importer (copies both saves\ and storage\ safely) and update to the latest ButterCreme release for fixed phone-call voice audio."; Btn = "Import Saves..."; Action = "import_saves"; Style = "sec" }
+    )
+    $wrapFlags = [System.Windows.Forms.TextFormatFlags]::WordBreak
+    $cardW = 732; $txtW = 532; $measureW = 522; $btnW = 164; $btnH = 30; $sy = 2
+    foreach ($sym in $symptoms) {
+        $tSz = [System.Windows.Forms.TextRenderer]::MeasureText($sym.Title, $fontBtn, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
+        $dSz = [System.Windows.Forms.TextRenderer]::MeasureText($sym.Desc, $fontSmall, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
+        $tH = [Math]::Max(20, ($tSz.Height + 4))
+        $dH = [Math]::Max(20, ($dSz.Height + 6))
+        $cardH = [Math]::Max(68, (10 + $tH + 4 + $dH + 10))
+
+        $card = New-Object System.Windows.Forms.Panel
+        $card.Location = New-Object System.Drawing.Point(2, $sy)
+        $card.Size = New-Object System.Drawing.Size($cardW, $cardH)
+        $card.BackColor = $colCard
+        $card.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+
+        $lt = New-Object System.Windows.Forms.Label
+        $lt.UseMnemonic = $false; $lt.UseCompatibleTextRendering = $false
+        $lt.Text = $sym.Title; $lt.Font = $fontBtn; $lt.ForeColor = $colText
+        $lt.Location = New-Object System.Drawing.Point(14, 9); $lt.Size = New-Object System.Drawing.Size($txtW, $tH)
+        $card.Controls.Add($lt)
+
+        $ld = New-Object System.Windows.Forms.Label
+        $ld.UseMnemonic = $false; $ld.UseCompatibleTextRendering = $false
+        $ld.Text = $sym.Desc; $ld.Font = $fontSmall; $ld.ForeColor = $colMuted
+        $ld.Location = New-Object System.Drawing.Point(14, (9 + $tH + 4)); $ld.Size = New-Object System.Drawing.Size($txtW, $dH)
+        $card.Controls.Add($ld)
+
+        $ba = New-Object System.Windows.Forms.Button
+        $ba.UseMnemonic = $false; $ba.Text = $sym.Btn; $ba.Font = $fontCardTag; $ba.Tag = $sym.Action
+        $ba.Location = New-Object System.Drawing.Point(($cardW - $btnW - 14), ([Math]::Max(12, [int][Math]::Floor(($cardH - $btnH) / 2))))
+        $ba.Size = New-Object System.Drawing.Size($btnW, $btnH)
+        $ba.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        if ($sym.Style -eq "gold") {
+            $ba.BackColor = $colLaunch; $ba.ForeColor = $colAccentFg; $ba.FlatAppearance.BorderSize = 0
+        } elseif ($sym.Style -eq "berry") {
+            $ba.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40); $ba.ForeColor = $colText; $ba.FlatAppearance.BorderColor = $colAccent2
+        } else {
+            $ba.BackColor = $colBtnBlue; $ba.ForeColor = $colText; $ba.FlatAppearance.BorderColor = $colAccent
+        }
+        $ba.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $ba.Add_Click({ param($s, $e) Invoke-LauncherFixAction -ActionId ([string]$s.Tag) -OwnerForm $hdlg })
+        $card.Controls.Add($ba)
+        $pFix.Controls.Add($card)
+        $sy += ($cardH + 8)
+    }
+
+    # ------------------------------------------------------------------
+    # TAB 3: Live Console / Logs Viewer
+    # ------------------------------------------------------------------
+    $pLogs = New-Object System.Windows.Forms.Panel
+    $pLogs.Location = New-Object System.Drawing.Point(20, 58)
+    $pLogs.Size = New-Object System.Drawing.Size(760, 550)
+    $pLogs.BackColor = $colBg
+    $pLogs.Visible = $false
+    $hdlg.Controls.Add($pLogs)
+
+    $lblLogPath = New-Object System.Windows.Forms.Label
+    $lblLogPath.UseMnemonic = $false; $lblLogPath.AutoEllipsis = $true
+    $lblLogPath.Text = "Latest log file: (scanning...)"
+    $lblLogPath.Font = $fontSmall; $lblLogPath.ForeColor = $colMuted
+    $lblLogPath.Location = New-Object System.Drawing.Point(0, 4); $lblLogPath.Size = New-Object System.Drawing.Size(590, 20)
+    $pLogs.Controls.Add($lblLogPath)
+
+    $chkAutoTail = New-Object System.Windows.Forms.CheckBox
+    $chkAutoTail.UseMnemonic = $false; $chkAutoTail.Text = "Auto-Refresh (2s)"
+    $chkAutoTail.Font = $fontSmall; $chkAutoTail.ForeColor = $colText
+    $chkAutoTail.Location = New-Object System.Drawing.Point(604, 3); $chkAutoTail.AutoSize = $true; $chkAutoTail.Checked = $true
+    $pLogs.Controls.Add($chkAutoTail)
+
+    $txtLogTail = New-Object System.Windows.Forms.TextBox
+    $txtLogTail.Location = New-Object System.Drawing.Point(0, 28); $txtLogTail.Size = New-Object System.Drawing.Size(760, 476)
+    $txtLogTail.Multiline = $true; $txtLogTail.ReadOnly = $true; $txtLogTail.WordWrap = $false
+    $txtLogTail.ScrollBars = [System.Windows.Forms.ScrollBars]::Both
+    $txtLogTail.Font = New-Object System.Drawing.Font("Consolas", 8.5)
+    $txtLogTail.BackColor = $colInputBg; $txtLogTail.ForeColor = $colText
+    $txtLogTail.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pLogs.Controls.Add($txtLogTail)
+
+    $btnLogRefresh = New-Object System.Windows.Forms.Button
+    $btnLogRefresh.Text = "Refresh Now"; $btnLogRefresh.Font = $fontSmall
+    $btnLogRefresh.Location = New-Object System.Drawing.Point(0, 512); $btnLogRefresh.Size = New-Object System.Drawing.Size(124, 32)
+    $btnLogRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnLogRefresh.FlatAppearance.BorderColor = $colBorder
+    $btnLogRefresh.BackColor = $colBtnSec; $btnLogRefresh.ForeColor = $colText
+    $pLogs.Controls.Add($btnLogRefresh)
+
+    $btnLogCopy = New-Object System.Windows.Forms.Button
+    $btnLogCopy.Text = "Copy Log Tail"; $btnLogCopy.Font = $fontSmall
+    $btnLogCopy.Location = New-Object System.Drawing.Point(134, 512); $btnLogCopy.Size = New-Object System.Drawing.Size(128, 32)
+    $btnLogCopy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnLogCopy.FlatAppearance.BorderColor = $colAccent
+    $btnLogCopy.BackColor = $colBtnBlue; $btnLogCopy.ForeColor = $colText
+    $pLogs.Controls.Add($btnLogCopy)
+
+    $loadLatestLog = {
+        $searchDirs = @($rootDir, $binDir, (Join-Path $rootDir "logs"), (Join-Path $rootDir "data\7952987A"))
+        $cands = New-Object System.Collections.Generic.List[object]
+        foreach ($sd in $searchDirs) {
+            if (Test-Path -LiteralPath $sd -PathType Container) {
+                foreach ($f in (Get-ChildItem -LiteralPath $sd -Filter "*.log" -File -ErrorAction SilentlyContinue)) { $cands.Add($f) }
+            }
+        }
+        $latest = $cands | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if (-not $latest) {
+            $lblLogPath.Text = "No .log files found yet in launcher/bin/logs directories."
+            $txtLogTail.Text = "Launch the game or run a diagnostic capture to generate runtime logs."
+            return
+        }
+        $lblLogPath.Text = "Log: $($latest.FullName)  ($([math]::Round($latest.Length / 1KB, 1)) KB)"
+        try {
+            $lines = @(Get-Content -LiteralPath $latest.FullName -Tail 140 -ErrorAction Stop)
+            $txtLogTail.Text = ($lines -join "`r`n")
+            $txtLogTail.SelectionStart = $txtLogTail.Text.Length
+            $txtLogTail.ScrollToCaret()
+        } catch {
+            $txtLogTail.Text = "Could not read log: $($_.Exception.Message)"
+        }
+    }
+
+    $logTimer = New-Object System.Windows.Forms.Timer
+    $logTimer.Interval = 2000
+    $logTimer.Add_Tick({ if ($pLogs.Visible -and $chkAutoTail.Checked) { & $loadLatestLog } })
+
+    $selectHubTab = {
+        param([string]$TabKey)
+        $pDiag.Visible = ($TabKey -eq "diag")
+        $pFix.Visible  = ($TabKey -eq "fixes")
+        $pLogs.Visible = ($TabKey -eq "logs")
+        foreach ($pair in @(
+            @{ K = "diag";  B = $btnTabDiag },
+            @{ K = "fixes"; B = $btnTabFix },
+            @{ K = "logs";  B = $btnTabLogs }
+        )) {
+            if ($pair.K -eq $TabKey) {
+                $pair.B.BackColor = $colAccent; $pair.B.ForeColor = $colAccentFg; $pair.B.FlatAppearance.BorderColor = $colAccent
+            } else {
+                $pair.B.BackColor = $colBtnSec; $pair.B.ForeColor = $colText; $pair.B.FlatAppearance.BorderColor = $colBorder
+            }
+        }
+        if ($TabKey -eq "logs") { & $loadLatestLog }
+    }
+    $btnTabDiag.Add_Click({ & $selectHubTab "diag" })
+    $btnTabFix.Add_Click({ & $selectHubTab "fixes" })
+    $btnTabLogs.Add_Click({ & $selectHubTab "logs" })
+    $btnLogRefresh.Add_Click({ & $loadLatestLog })
+    $btnLogCopy.Add_Click({ try { [System.Windows.Forms.Clipboard]::SetText($txtLogTail.Text) } catch {} })
+
+    # Persistent Footer (ALWAYS visible on Diagnostics, Common Fixes, AND Live Logs tabs!)
+    $btnReportBug = New-Object System.Windows.Forms.Button
+    $btnReportBug.UseMnemonic = $false
+    $btnReportBug.Text = "Report Bug (Zip Logs + GitHub Issues)"
+    $btnReportBug.Font = $fontBtn
+    $btnReportBug.Location = New-Object System.Drawing.Point(20, 626)
+    $btnReportBug.Size = New-Object System.Drawing.Size(316, 36)
+    $btnReportBug.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnReportBug.FlatAppearance.BorderSize = 0
+    $btnReportBug.BackColor = $colLaunch
+    $btnReportBug.ForeColor = $colAccentFg
+    $btnReportBug.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnReportBug.Add_Click({
+        $crObj = $null
+        if (Test-Path -LiteralPath $lastCrashFile -PathType Leaf) {
+            try { $crObj = Get-Content -LiteralPath $lastCrashFile -Raw | ConvertFrom-Json } catch {}
+        }
+        [void](Invoke-ReportBugHelper -OwnerForm $hdlg -CrashReport $crObj)
+    })
+    $hdlg.Controls.Add($btnReportBug)
+
+    $btnLogOpenDir = New-Object System.Windows.Forms.Button
+    $btnLogOpenDir.Text = "Open Logs Folder"
+    $btnLogOpenDir.Font = $fontBtn
+    $btnLogOpenDir.Location = New-Object System.Drawing.Point(348, 626)
+    $btnLogOpenDir.Size = New-Object System.Drawing.Size(166, 36)
+    $btnLogOpenDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnLogOpenDir.FlatAppearance.BorderColor = $colBorder
+    $btnLogOpenDir.BackColor = $colBtnSec
+    $btnLogOpenDir.ForeColor = $colText
+    $btnLogOpenDir.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnLogOpenDir.Add_Click({
+        $ld = Join-Path $rootDir "logs"
+        New-Item -ItemType Directory -Path $ld -Force | Out-Null
+        Show-InExplorer -TargetPath $ld
+    })
+    $hdlg.Controls.Add($btnLogOpenDir)
+
     $btnDClose = New-Object System.Windows.Forms.Button
     $btnDClose.Text = "Close"
     $btnDClose.Font = $fontBtn
-    $btnDClose.Location = New-Object System.Drawing.Point(568, 536)
-    $btnDClose.Size = New-Object System.Drawing.Size(100, 34)
+    $btnDClose.Location = New-Object System.Drawing.Point(670, 626)
+    $btnDClose.Size = New-Object System.Drawing.Size(110, 36)
     $btnDClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnDClose.FlatAppearance.BorderColor = $colBorder
     $btnDClose.BackColor = $colBtnSec
     $btnDClose.ForeColor = $colText
     $btnDClose.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $ddlg.Controls.Add($btnDClose)
+    $btnDClose.Add_Click({ $hdlg.Close() })
+    $hdlg.Controls.Add($btnDClose)
+    $hdlg.CancelButton = $btnDClose
 
     $refreshDiagUi = {
         $bs = Update-BuildStatus
@@ -12700,19 +13027,11 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     }
 
     $btnRunLite.Add_Click({
-        $gStatus = Update-GameFolderStatus
-        if (-not $gStatus.Valid) {
-            [System.Windows.Forms.MessageBox]::Show($ddlg, "Please select your v1.0.2.1 game files folder in Step 2 first.", "Game Folder Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
-            return
-        }
-        $dState = Update-DllStatus
-        if (-not $dState.AllRequiredOk) {
-            [System.Windows.Forms.MessageBox]::Show($ddlg, "Required runtime DLLs are missing. Use 'Download DLLs...' in Step 3 first.", "DLLs Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
-            return
-        }
+        $gStatus = & $checkDiagLaunchReady
+        if (-not $gStatus) { return }
         $lp = & $getSelLiteProfile
         if ($lp -eq "none") {
-            [System.Windows.Forms.MessageBox]::Show($ddlg, "Check at least one diagnostic box above (all 3 are recommended so one run catches everything).", "Select Diagnostics", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            [System.Windows.Forms.MessageBox]::Show($hdlg, "Check at least one diagnostic box above (all 3 are recommended so one run catches everything).", "Select Diagnostics", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
             return
         }
         if ($script:prefs) {
@@ -12721,9 +13040,11 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
             $script:prefs.liteDiagStutter = [bool]$chkLiteStutter.Checked
             $script:prefs.liteDiagGpuCrash = [bool]$chkLiteGpu.Checked
             $script:prefs.liteDiagHang = [bool]$chkLiteHang.Checked
+            $script:prefs.autoOpenBugReportAfterDiag = [bool]$chkAutoBugAfterDiag.Checked
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
         }
         $ovFlag = if ($chkLiteStutter.Checked) { $true } else { [bool]$chkOverlay.Checked }
-        $ddlg.Close()
+        $hdlg.Close()
         Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $gStatus.Path -OverlayFlag $ovFlag -DiagProfile $lp -DiagHeavyD3d12Debug:($chkLiteGpu.Checked -and $chkLiteHeavyD3d.Checked) -DiagCardTimesAll:($chkLiteStutter.Checked -and $chkLiteCardAll.Checked)
     })
 
@@ -12735,23 +13056,20 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     })
 
     $btnRunDiag.Add_Click({
-        $gStatus = Update-GameFolderStatus
-        if (-not $gStatus.Valid) {
-            [System.Windows.Forms.MessageBox]::Show($ddlg, "Please select your v1.0.2.1 game files folder in Step 2 first.", "Game Folder Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
-            return
+        $gStatus = & $checkDiagLaunchReady
+        if (-not $gStatus) { return }
+        if (-not (Confirm-DiagLaunchVersion -Owner $hdlg -ActionVerb "Launch")) { & $refreshDiagUi; return }
+        if ($script:prefs) {
+            $script:prefs.autoOpenBugReportAfterDiag = [bool]$chkAutoBugAfterDiag.Checked
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
         }
-        $dState = Update-DllStatus
-        if (-not $dState.AllRequiredOk) {
-            [System.Windows.Forms.MessageBox]::Show($ddlg, "Required runtime DLLs are missing. Use 'Download DLLs...' in Step 3 first.", "DLLs Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
-            return
-        }
-        if (-not (Confirm-DiagLaunchVersion -Owner $ddlg -ActionVerb "Launch")) { & $refreshDiagUi; return }
-        Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $gStatus.Path -PerfOverlay $true -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel "diag"
-        $ddlg.Close()
+        $hdlg.Close()
+        # Route Full Diag through Invoke-LaunchWithAutoMinimize so process exit auto-restores Launcher & opens Bug Report
+        Invoke-LaunchWithAutoMinimize -SelectedChannel "diag" -GamePath $gStatus.Path -OverlayFlag $true
     })
 
     $btnRmDiag.Add_Click({
-        $ans = [System.Windows.Forms.MessageBox]::Show($ddlg, "Remove the Diagnostic package (bin\larp-diag.exe & profiling scripts)?`r`n`r`nYour Normal build, game folder, shader cache, and SDK DLLs will remain untouched.", "Remove Diagnostic Package", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        $ans = [System.Windows.Forms.MessageBox]::Show($hdlg, "Remove the Diagnostic package (bin\larp-diag.exe & profiling scripts)?`r`n`r`nYour Normal build, game folder, shader cache, and SDK DLLs will remain untouched.", "Remove Diagnostic Package", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
         if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
             $r = Invoke-BuildJson @("-Action", "remove-diag")
             & $refreshDiagUi
@@ -12759,17 +13077,14 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
     })
 
     $btnTrace.Add_Click({
-        $gStatus = Update-GameFolderStatus
-        if (-not $gStatus.Valid) {
-            [System.Windows.Forms.MessageBox]::Show($ddlg, "Please select your v1.0.2.1 game files folder in Step 2 first.", "Game Folder Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
-            return
-        }
+        $gStatus = & $checkDiagLaunchReady
+        if (-not $gStatus) { return }
         $profPs1 = Join-Path $rootDir "scripts\profile\buttercreme-profile.ps1"
         if (-not (Test-Path -LiteralPath $profPs1 -PathType Leaf)) {
-            [System.Windows.Forms.MessageBox]::Show($ddlg, "Profiling script missing. Re-install the Diagnostic Package first.", "Missing Profiler", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            [System.Windows.Forms.MessageBox]::Show($hdlg, "Profiling script missing. Re-install the Diagnostic Package first.", "Missing Profiler", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
             return
         }
-        if (-not (Confirm-DiagLaunchVersion -Owner $ddlg -ActionVerb "Run Trace")) { & $refreshDiagUi; return }
+        if (-not (Confirm-DiagLaunchVersion -Owner $hdlg -ActionVerb "Run Trace")) { & $refreshDiagUi; return }
         $modeArg = switch ($script:selectedPreset) { "maxfps" { "maxfps" } "seriess" { "maxfps" } default { "1440p" } }
         $cmdArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$profPs1`" -Tool tester -Mode $modeArg -Label tester -GameDir `"$($gStatus.Path)`""
         try {
@@ -12792,22 +13107,28 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
         if (Test-Path -LiteralPath $gPath -PathType Leaf) { Start-Process notepad.exe -ArgumentList "`"$gPath`"" }
     })
 
-    $btnDClose.Add_Click({ $ddlg.Close() })
-
+    $hdlg.Add_FormClosed({ $logTimer.Stop(); $logTimer.Dispose() })
     & $refreshDiagUi
+    & $selectHubTab $InitialTab
     if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
-        $ddlg.Add_Shown({
+        $hdlg.Add_Shown({
             [System.Windows.Forms.Application]::DoEvents()
             Start-Sleep -Milliseconds 120
-            $bmp = New-Object System.Drawing.Bitmap($ddlg.Width, $ddlg.Height)
-            $ddlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $ddlg.Width, $ddlg.Height)))
+            $bmp = New-Object System.Drawing.Bitmap($hdlg.Width, $hdlg.Height)
+            $hdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $hdlg.Width, $hdlg.Height)))
             $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
             $bmp.Dispose()
-            $ddlg.Close()
+            $hdlg.Close()
         })
+    } else {
+        $logTimer.Start()
     }
-    [void]$ddlg.ShowDialog($form)
-    $ddlg.Dispose()
+    [void]$hdlg.ShowDialog($form)
+    $hdlg.Dispose()
+}
+
+function Show-DiagnosticsDialog([string]$CaptureTo = "") {
+    Show-DiagnosticsHubDialog -InitialTab "diag" -CaptureTo $CaptureTo
 }
 
 function Show-LauncherUpdateDialog([string]$LocalSourceOverride = "", [string]$CaptureTo = "") {
@@ -17693,7 +18014,7 @@ function Show-CrashHelperDialog($CrashReport, [string]$CaptureTo = "") {
 
     $btnCrashDiag = New-Object System.Windows.Forms.Button
     $btnCrashDiag.UseMnemonic = $false
-    $btnCrashDiag.Text = "All Common Fixes..."
+    $btnCrashDiag.Text = "Diag & Fixes..."
     $btnCrashDiag.Font = $fontBtn
     $btnCrashDiag.Location = New-Object System.Drawing.Point(488, 580)
     $btnCrashDiag.Size = New-Object System.Drawing.Size(146, 34)
@@ -17704,7 +18025,7 @@ function Show-CrashHelperDialog($CrashReport, [string]$CaptureTo = "") {
     $btnCrashDiag.Cursor = [System.Windows.Forms.Cursors]::Hand
     $btnCrashDiag.Add_Click({
         $cdlg.Close()
-        Show-FixProblemsDialog
+        Show-DiagnosticsHubDialog -InitialTab "fixes"
     })
     $cdlg.Controls.Add($btnCrashDiag)
 
@@ -18198,340 +18519,7 @@ function Show-GpuDriverCacheDialog {
 }
 
 function Show-FixProblemsDialog([string]$CaptureTo = "") {
-    $fdlg = New-Object System.Windows.Forms.Form
-    $fdlg.Text = "ButterCreme Fast Self-Diagnosis, Logs & Bug Reporter"
-    $fdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
-    $fdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $fdlg.ClientSize = New-Object System.Drawing.Size(780, 650)
-    $fdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
-    $fdlg.MaximizeBox = $false
-    $fdlg.MinimizeBox = $false
-    $fdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
-    $fdlg.BackColor = $colBg
-    $fdlg.ForeColor = $colText
-    Enable-DarkTitleBar $fdlg
-    Set-DoubleBuffered $fdlg
-
-    # Custom dark-themed tab header bar
-    $btnTabFix = New-Object System.Windows.Forms.Button
-    $btnTabFix.Text = "Fast Self-Diagnosis (Common Fixes)"
-    $btnTabFix.Font = $fontBtn
-    $btnTabFix.Location = New-Object System.Drawing.Point(20, 14)
-    $btnTabFix.Size = New-Object System.Drawing.Size(256, 32)
-    $btnTabFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnTabFix.FlatAppearance.BorderColor = $colAccent
-    $btnTabFix.BackColor = $colAccent
-    $btnTabFix.ForeColor = $colAccentFg
-    $btnTabFix.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $fdlg.Controls.Add($btnTabFix)
-
-    $btnTabLogs = New-Object System.Windows.Forms.Button
-    $btnTabLogs.Text = "Live Console / Logs"
-    $btnTabLogs.Font = $fontBtn
-    $btnTabLogs.Location = New-Object System.Drawing.Point(284, 14)
-    $btnTabLogs.Size = New-Object System.Drawing.Size(184, 32)
-    $btnTabLogs.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnTabLogs.FlatAppearance.BorderColor = $colBorder
-    $btnTabLogs.BackColor = $colBtnSec
-    $btnTabLogs.ForeColor = $colText
-    $btnTabLogs.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $fdlg.Controls.Add($btnTabLogs)
-
-    $lastCrashFile = Join-Path $rootDir "logs\last-crash.json"
-    if (Test-Path -LiteralPath $lastCrashFile -PathType Leaf) {
-        $btnViewLastCrash = New-Object System.Windows.Forms.Button
-        $btnViewLastCrash.UseMnemonic = $false
-        $btnViewLastCrash.Text = "View Last Crash Helper"
-        $btnViewLastCrash.Font = $fontSmall
-        $btnViewLastCrash.Location = New-Object System.Drawing.Point(568, 14)
-        $btnViewLastCrash.Size = New-Object System.Drawing.Size(192, 32)
-        $btnViewLastCrash.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-        $btnViewLastCrash.FlatAppearance.BorderColor = $colErrFg
-        $btnViewLastCrash.BackColor = $colErrCard
-        $btnViewLastCrash.ForeColor = $colErrFg
-        $btnViewLastCrash.Cursor = [System.Windows.Forms.Cursors]::Hand
-        $btnViewLastCrash.Add_Click({
-            try {
-                $cr = Get-Content -LiteralPath $lastCrashFile -Raw | ConvertFrom-Json
-                if ($cr) { Show-CrashHelperDialog -CrashReport $cr }
-            } catch {}
-        })
-        $fdlg.Controls.Add($btnViewLastCrash)
-    }
-
-    # Panel 1: Scrollable Fast Self-Diagnosis Symptom Cards (dynamic WordBreak heights)
-    $pFix = New-Object System.Windows.Forms.Panel
-    $pFix.Location = New-Object System.Drawing.Point(20, 56)
-    $pFix.Size = New-Object System.Drawing.Size(740, 526)
-    $pFix.AutoScroll = $true
-    $pFix.BackColor = $colBg
-    Set-DoubleBuffered $pFix
-    $fdlg.Controls.Add($pFix)
-
-    $symptoms = @(
-        @{ Title = "Crashes after loading / GPU Device Removed (-2005270523 / 0x887A0005 / 0x887A0006)"; Desc = "Apply NVIDIA Shader Heap + Isolated Unlimited DXCache (or raise Windows GPU TDR timeout to 10s). On 8-12 GB cards, also try Max FPS or Series S."; Btn = "Fix GPU Heap / TDR"; Action = "gpu_heap"; Style = "gold" },
-        @{ Title = "AMD RX 9060 / 9070 shader compiler crash (-1073741819 / 0xC0000005 / amdxc64)"; Desc = "Update to the latest ButterCreme release and clear the launcher cache\ folder so corrupt cached DXIL shaders rebuild cleanly."; Btn = "Clear Shader Cache"; Action = "clear_cache"; Style = "berry" },
-        @{ Title = "Low disk space / GPU driver cache growing huge (NVIDIA DXCache, D3DSCache, AMD DxCache)"; Desc = "Driver shader caches can grow past 10-25 GB over time. Safe to clean manually while the game is closed (skips locked files; other games rebuild once)."; Btn = "Clean Driver Cache..."; Action = "gpu_driver_cache"; Style = "berry" },
-        @{ Title = "AMD RX 9000 / 9070 XT blocky or staircase indoor shadows"; Desc = "RT-enabled launcher presets now auto-apply rt_local_shadows = low on RX 9000 (RDNA 4) GPUs (sun shadows stay clean at high). Use this button if you play in User-Defined (In-Game) mode - takes effect on next game restart."; Btn = "Set Local Shdw Low"; Action = "rx9000_local_shadows"; Style = "berry" },
-        @{ Title = "Black screen / Wrong GPU / WaterTarget: no host copy (-1073740791 / 0xC0000409)"; Desc = "Pin both larp.exe & larp-diag.exe to your dedicated High-Performance GPU (fixes laptops/iGPUs) and switch to Max FPS / Series S on 8-12 GB cards."; Btn = "Fix High-Perf GPU"; Action = "highperf_dev"; Style = "gold" },
-        @{ Title = "Out of memory / Paging file too small (Error 1455 / 0x8007000E)"; Desc = "Set Windows Pagefile on $($env:SystemDrive) to System Managed (Admin UAC + reboot) and keep 20+ GB free on your system drive."; Btn = "Fix Pagefile (Admin)"; Action = "pagefile"; Style = "gold" },
-        @{ Title = "Crash after title screen or Frame 0 assert (-2147483645 / +0x3e42541 / +0x247af2d)"; Desc = "Verify <game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf (34,411,776 bytes) exists for +0x3e42541, or reset custom resolution for +0x247af2d."; Btn = "Verify Game Folder"; Action = "verify_game"; Style = "gold" },
-        @{ Title = "Keyboard, Mouse, or Controller doesn't respond at startup"; Desc = "Wait for the top shader compilation bar to reach 100% before pressing inputs! For DualSense/controllers, close Steam, DS4Windows, and reWASD."; Btn = "Scan Conflicts"; Action = "check_conflicts"; Style = "sec" },
-        @{ Title = "Visual glitches / Broken shadows / 'no replacement shaders' error"; Desc = "Remove unrecognized foreign shaders in bin\shader-replace\ (or re-download the Normal build if shader-replace\ is missing)."; Btn = "Audit & Clean Shaders"; Action = "clean_shaders"; Style = "gold" },
-        @{ Title = "Won't start / Missing DLLs / Agility SDK mismatch (0xC0000135 / 0x887E0003)"; Desc = "Verify or re-download required SDK DLLs (D3D12 Agility 1.620+, DXC, DLSS/FSR) or install Visual C++ 2015-2022 x64 Redistributable."; Btn = "Check Runtime DLLs"; Action = "dlls"; Style = "gold" },
-        @{ Title = "Transferring saves from Darner / Victory / LARP or missing phone audio"; Desc = "Use the built-in Save Importer (copies both saves\ and storage\ safely) and update to the latest ButterCreme release for fixed phone-call voice audio."; Btn = "Import Saves..."; Action = "import_saves"; Style = "sec" }
-    )
-    $wrapFlags = [System.Windows.Forms.TextFormatFlags]::WordBreak
-    $cardW = 712
-    $txtW = 514
-    $measureW = 504
-    $btnW = 162
-    $btnH = 30
-    $sy = 4
-    foreach ($sym in $symptoms) {
-        $tSz = [System.Windows.Forms.TextRenderer]::MeasureText($sym.Title, $fontBtn, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
-        $dSz = [System.Windows.Forms.TextRenderer]::MeasureText($sym.Desc, $fontSmall, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
-        $tH = [Math]::Max(20, ($tSz.Height + 4))
-        $dH = [Math]::Max(20, ($dSz.Height + 6))
-        $cardH = [Math]::Max(68, (10 + $tH + 4 + $dH + 10))
-
-        $card = New-Object System.Windows.Forms.Panel
-        $card.Location = New-Object System.Drawing.Point(2, $sy)
-        $card.Size = New-Object System.Drawing.Size($cardW, $cardH)
-        $card.BackColor = $colCard
-        $card.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-
-        $lt = New-Object System.Windows.Forms.Label
-        $lt.UseMnemonic = $false
-        $lt.UseCompatibleTextRendering = $false
-        $lt.Text = $sym.Title
-        $lt.Font = $fontBtn
-        $lt.ForeColor = $colText
-        $lt.Location = New-Object System.Drawing.Point(12, 9)
-        $lt.Size = New-Object System.Drawing.Size($txtW, $tH)
-        $card.Controls.Add($lt)
-
-        $ld = New-Object System.Windows.Forms.Label
-        $ld.UseMnemonic = $false
-        $ld.UseCompatibleTextRendering = $false
-        $ld.Text = $sym.Desc
-        $ld.Font = $fontSmall
-        $ld.ForeColor = $colMuted
-        $ld.Location = New-Object System.Drawing.Point(12, (9 + $tH + 4))
-        $ld.Size = New-Object System.Drawing.Size($txtW, $dH)
-        $card.Controls.Add($ld)
-
-        $ba = New-Object System.Windows.Forms.Button
-        $ba.UseMnemonic = $false
-        $ba.Text = $sym.Btn
-        $ba.Font = $fontCardTag
-        $ba.Tag = $sym.Action
-        $ba.Location = New-Object System.Drawing.Point(($cardW - $btnW - 12), ([Math]::Max(12, [int][Math]::Floor(($cardH - $btnH) / 2))))
-        $ba.Size = New-Object System.Drawing.Size($btnW, $btnH)
-        $ba.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-        if ($sym.Style -eq "gold") {
-            $ba.BackColor = $colLaunch
-            $ba.ForeColor = $colAccentFg
-            $ba.FlatAppearance.BorderSize = 0
-        } elseif ($sym.Style -eq "berry") {
-            $ba.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40)
-            $ba.ForeColor = $colText
-            $ba.FlatAppearance.BorderColor = $colAccent2
-        } else {
-            $ba.BackColor = $colBtnBlue
-            $ba.ForeColor = $colText
-            $ba.FlatAppearance.BorderColor = $colAccent
-        }
-        $ba.Cursor = [System.Windows.Forms.Cursors]::Hand
-        $ba.Add_Click({
-            param($s, $e)
-            Invoke-LauncherFixAction -ActionId ([string]$s.Tag) -OwnerForm $fdlg
-        })
-        $card.Controls.Add($ba)
-        $pFix.Controls.Add($card)
-        $sy += ($cardH + 8)
-    }
-
-    # Panel 2: Live Console / Logs Viewer
-    $pLogs = New-Object System.Windows.Forms.Panel
-    $pLogs.Location = New-Object System.Drawing.Point(20, 56)
-    $pLogs.Size = New-Object System.Drawing.Size(740, 526)
-    $pLogs.BackColor = $colBg
-    $pLogs.Visible = $false
-    $fdlg.Controls.Add($pLogs)
-
-    $lblLogPath = New-Object System.Windows.Forms.Label
-    $lblLogPath.UseMnemonic = $false
-    $lblLogPath.AutoEllipsis = $true
-    $lblLogPath.Text = "Latest log file: (scanning...)"
-    $lblLogPath.Font = $fontSmall
-    $lblLogPath.ForeColor = $colMuted
-    $lblLogPath.Location = New-Object System.Drawing.Point(0, 4)
-    $lblLogPath.Size = New-Object System.Drawing.Size(570, 20)
-    $pLogs.Controls.Add($lblLogPath)
-
-    $chkAutoTail = New-Object System.Windows.Forms.CheckBox
-    $chkAutoTail.UseMnemonic = $false
-    $chkAutoTail.Text = "Auto-Refresh (2s)"
-    $chkAutoTail.Font = $fontSmall
-    $chkAutoTail.ForeColor = $colText
-    $chkAutoTail.Location = New-Object System.Drawing.Point(584, 3)
-    $chkAutoTail.AutoSize = $true
-    $chkAutoTail.Checked = $true
-    $pLogs.Controls.Add($chkAutoTail)
-
-    $txtLogTail = New-Object System.Windows.Forms.TextBox
-    $txtLogTail.Location = New-Object System.Drawing.Point(0, 28)
-    $txtLogTail.Size = New-Object System.Drawing.Size(740, 452)
-    $txtLogTail.Multiline = $true
-    $txtLogTail.ReadOnly = $true
-    $txtLogTail.WordWrap = $false
-    $txtLogTail.ScrollBars = [System.Windows.Forms.ScrollBars]::Both
-    $txtLogTail.Font = New-Object System.Drawing.Font("Consolas", 8.5)
-    $txtLogTail.BackColor = $colInputBg
-    $txtLogTail.ForeColor = $colText
-    $txtLogTail.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-    $pLogs.Controls.Add($txtLogTail)
-
-    $btnLogRefresh = New-Object System.Windows.Forms.Button
-    $btnLogRefresh.Text = "Refresh Now"
-    $btnLogRefresh.Font = $fontSmall
-    $btnLogRefresh.Location = New-Object System.Drawing.Point(0, 488)
-    $btnLogRefresh.Size = New-Object System.Drawing.Size(116, 30)
-    $btnLogRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnLogRefresh.FlatAppearance.BorderColor = $colBorder
-    $btnLogRefresh.BackColor = $colBtnSec
-    $btnLogRefresh.ForeColor = $colText
-    $pLogs.Controls.Add($btnLogRefresh)
-
-    $btnLogCopy = New-Object System.Windows.Forms.Button
-    $btnLogCopy.Text = "Copy Log Tail"
-    $btnLogCopy.Font = $fontSmall
-    $btnLogCopy.Location = New-Object System.Drawing.Point(124, 488)
-    $btnLogCopy.Size = New-Object System.Drawing.Size(120, 30)
-    $btnLogCopy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnLogCopy.FlatAppearance.BorderColor = $colAccent
-    $btnLogCopy.BackColor = $colBtnBlue
-    $btnLogCopy.ForeColor = $colText
-    $pLogs.Controls.Add($btnLogCopy)
-
-    $loadLatestLog = {
-        $searchDirs = @($rootDir, $binDir, (Join-Path $rootDir "logs"), (Join-Path $rootDir "data\7952987A"))
-        $cands = New-Object System.Collections.Generic.List[object]
-        foreach ($sd in $searchDirs) {
-            if (Test-Path -LiteralPath $sd -PathType Container) {
-                foreach ($f in (Get-ChildItem -LiteralPath $sd -Filter "*.log" -File -ErrorAction SilentlyContinue)) {
-                    $cands.Add($f)
-                }
-            }
-        }
-        $latest = $cands | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        if (-not $latest) {
-            $lblLogPath.Text = "No .log files found yet in launcher/bin/logs directories."
-            $txtLogTail.Text = "Launch the game or run a diagnostic capture to generate runtime logs."
-            return
-        }
-        $lblLogPath.Text = "Log: $($latest.FullName)  ($([math]::Round($latest.Length / 1KB, 1)) KB)"
-        try {
-            $lines = @(Get-Content -LiteralPath $latest.FullName -Tail 140 -ErrorAction Stop)
-            $txtLogTail.Text = ($lines -join "`r`n")
-            $txtLogTail.SelectionStart = $txtLogTail.Text.Length
-            $txtLogTail.ScrollToCaret()
-        } catch {
-            $txtLogTail.Text = "Could not read log: $($_.Exception.Message)"
-        }
-    }
-
-    $logTimer = New-Object System.Windows.Forms.Timer
-    $logTimer.Interval = 2000
-    $logTimer.Add_Tick({
-        if ($pLogs.Visible -and $chkAutoTail.Checked) { & $loadLatestLog }
-    })
-
-    $btnTabFix.Add_Click({
-        $pFix.Visible = $true; $pLogs.Visible = $false
-        $btnTabFix.BackColor = $colAccent; $btnTabFix.ForeColor = $colAccentFg; $btnTabFix.FlatAppearance.BorderColor = $colAccent
-        $btnTabLogs.BackColor = $colBtnSec; $btnTabLogs.ForeColor = $colText; $btnTabLogs.FlatAppearance.BorderColor = $colBorder
-    })
-    $btnTabLogs.Add_Click({
-        $pFix.Visible = $false; $pLogs.Visible = $true
-        $btnTabLogs.BackColor = $colAccent; $btnTabLogs.ForeColor = $colAccentFg; $btnTabLogs.FlatAppearance.BorderColor = $colAccent
-        $btnTabFix.BackColor = $colBtnSec; $btnTabFix.ForeColor = $colText; $btnTabFix.FlatAppearance.BorderColor = $colBorder
-        & $loadLatestLog
-    })
-    $btnLogRefresh.Add_Click({ & $loadLatestLog })
-    $btnLogCopy.Add_Click({
-        try { [System.Windows.Forms.Clipboard]::SetText($txtLogTail.Text) } catch {}
-    })
-
-    # Persistent Footer: 1-Click Report Bug (Zip Logs + Open GitHub Issues) | Open Logs Folder | Close
-    $btnReportBug = New-Object System.Windows.Forms.Button
-    $btnReportBug.UseMnemonic = $false
-    $btnReportBug.Text = "Report Bug (Zip Logs + GitHub Issues)"
-    $btnReportBug.Font = $fontBtn
-    $btnReportBug.Location = New-Object System.Drawing.Point(20, 598)
-    $btnReportBug.Size = New-Object System.Drawing.Size(304, 34)
-    $btnReportBug.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnReportBug.FlatAppearance.BorderSize = 0
-    $btnReportBug.BackColor = $colLaunch
-    $btnReportBug.ForeColor = $colAccentFg
-    $btnReportBug.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $btnReportBug.Add_Click({
-        $crObj = $null
-        if (Test-Path -LiteralPath $lastCrashFile -PathType Leaf) {
-            try { $crObj = Get-Content -LiteralPath $lastCrashFile -Raw | ConvertFrom-Json } catch {}
-        }
-        [void](Invoke-ReportBugHelper -OwnerForm $fdlg -CrashReport $crObj)
-    })
-    $fdlg.Controls.Add($btnReportBug)
-
-    $btnLogOpenDir = New-Object System.Windows.Forms.Button
-    $btnLogOpenDir.Text = "Open Logs Folder"
-    $btnLogOpenDir.Font = $fontBtn
-    $btnLogOpenDir.Location = New-Object System.Drawing.Point(334, 598)
-    $btnLogOpenDir.Size = New-Object System.Drawing.Size(156, 34)
-    $btnLogOpenDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnLogOpenDir.FlatAppearance.BorderColor = $colBorder
-    $btnLogOpenDir.BackColor = $colBtnSec
-    $btnLogOpenDir.ForeColor = $colText
-    $btnLogOpenDir.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $btnLogOpenDir.Add_Click({
-        $ld = Join-Path $rootDir "logs"
-        New-Item -ItemType Directory -Path $ld -Force | Out-Null
-        Show-InExplorer -TargetPath $ld
-    })
-    $fdlg.Controls.Add($btnLogOpenDir)
-
-    $btnFixClose = New-Object System.Windows.Forms.Button
-    $btnFixClose.Text = "Close"
-    $btnFixClose.Font = $fontBtn
-    $btnFixClose.Location = New-Object System.Drawing.Point(654, 598)
-    $btnFixClose.Size = New-Object System.Drawing.Size(106, 34)
-    $btnFixClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnFixClose.FlatAppearance.BorderColor = $colBorder
-    $btnFixClose.BackColor = $colBtnSec
-    $btnFixClose.ForeColor = $colText
-    $btnFixClose.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $btnFixClose.Add_Click({ $fdlg.Close() })
-    $fdlg.Controls.Add($btnFixClose)
-    $fdlg.CancelButton = $btnFixClose
-
-    $fdlg.Add_FormClosed({ $logTimer.Stop(); $logTimer.Dispose() })
-    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
-        $fdlg.Add_Shown({
-            [System.Windows.Forms.Application]::DoEvents()
-            Start-Sleep -Milliseconds 120
-            $bmp = New-Object System.Drawing.Bitmap($fdlg.Width, $fdlg.Height)
-            $fdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $fdlg.Width, $fdlg.Height)))
-            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
-            $bmp.Dispose()
-            $fdlg.Close()
-        })
-    } else {
-        $logTimer.Start()
-    }
-    [void]$fdlg.ShowDialog($form)
-    $fdlg.Dispose()
+    Show-DiagnosticsHubDialog -InitialTab "fixes" -CaptureTo $CaptureTo
 }
 
 # Non-blocking background System Audit starter (8s timeout; synchronous in -SelfTest / -CaptureDir)
@@ -18727,6 +18715,7 @@ function Start-GameUpdateCheckAsync {
 $script:watchedGameProc = $null
 $script:userStoppedGame = $false
 $script:watchedLaunchChannel = "release"
+$script:watchedDiagProfile = "none"
 $script:gameWatchTimer = New-Object System.Windows.Forms.Timer
 $script:gameWatchTimer.Interval = 500
 $script:gameWatchTimer.Add_Tick({
@@ -18735,9 +18724,11 @@ $script:gameWatchTimer.Add_Tick({
             $exitedProc = $script:watchedGameProc
             $wasStopped = $script:userStoppedGame
             $launchChan = $script:watchedLaunchChannel
+            $launchDiagProfile = $script:watchedDiagProfile
             $script:gameWatchTimer.Stop()
             $script:watchedGameProc = $null
             $script:userStoppedGame = $false
+            $script:watchedDiagProfile = "none"
             $btnLaunch.Enabled = $true
             $btnLaunch.Text = "LAUNCH GAME"
             $btnLaunch.BackColor = $colLaunch
@@ -18753,6 +18744,7 @@ $script:gameWatchTimer.Add_Tick({
             [void](Update-DllStatus)
 
             # Automatic Crash Helper if game exited with an error (and wasn't manually force-closed)
+            $openedCrashDialog = $false
             if (-not $wasStopped) {
                 $exitCode = 0
                 try { if ($exitedProc) { $exitCode = [int]$exitedProc.ExitCode } } catch {}
@@ -18767,6 +18759,7 @@ $script:gameWatchTimer.Add_Tick({
                         $script:prefs.pendingLiteDiagProfile = "all"
                         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
                     }
+                    $openedCrashDialog = $true
                     Show-CrashHelperDialog -CrashReport $crashObj
                 } elseif ($exitCode -ne 0 -and $exitCode -ne -1073741510) {
                     $hexStr = ("0x{0:X8}" -f ($exitCode -band 0xFFFFFFFF))
@@ -18780,7 +18773,7 @@ $script:gameWatchTimer.Add_Tick({
                         title     = "Unexpected Exit ($exitCode / $hexStr)"
                         hints     = @(
                             "ButterCreme closed unexpectedly with exit code $exitCode ($hexStr).",
-                            "Check the latest log in Fix / Logs or click Report Bug below to zip your sanitized logs and open GitHub Issues."
+                            "Check the latest log in Diag & Fixes or click Report Bug below to zip your sanitized logs and open GitHub Issues."
                         )
                         fixes     = @("gpu_heap", "dlls", "clean_shaders")
                         logFile   = ""
@@ -18790,14 +18783,22 @@ $script:gameWatchTimer.Add_Tick({
                         $script:prefs.pendingLiteDiagProfile = "all"
                         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
                     }
+                    $openedCrashDialog = $true
                     Show-CrashHelperDialog -CrashReport $fallbackCrash
                 }
+            }
+
+            # Auto-open GitHub Issue / Bug Report Composer after any custom Lite or Full diagnostics run
+            $autoBugOpt = if ($script:prefs -and $script:prefs.PSObject.Properties['autoOpenBugReportAfterDiag']) { [bool]$script:prefs.autoOpenBugReportAfterDiag } else { $true }
+            if (-not $NoLaunch -and -not $SelfTest -and (Test-ShouldAutoOpenBugReportAfterRun -Channel $launchChan -DiagProfile $launchDiagProfile -AutoOpenEnabled $autoBugOpt -HadCrashDialog $openedCrashDialog)) {
+                [void](Invoke-ReportBugHelper -OwnerForm $form -CrashReport $null)
             }
         }
     } catch {
         $script:gameWatchTimer.Stop()
         $script:watchedGameProc = $null
         $script:userStoppedGame = $false
+        $script:watchedDiagProfile = "none"
         $btnLaunch.Enabled = $true
         $btnLaunch.Text = "LAUNCH GAME"
         $btnLaunch.BackColor = $colLaunch
@@ -18829,6 +18830,12 @@ function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePa
     if (-not $NoLaunch) {
         $script:userStoppedGame = $false
         $script:watchedLaunchChannel = $SelectedChannel
+        $effWatchedDiag = $DiagProfile
+        if ($SelectedChannel -eq "release" -and ($effWatchedDiag -eq "none" -or [string]::IsNullOrWhiteSpace($effWatchedDiag))) {
+            $pendWatch = if ($script:prefs -and $script:prefs.PSObject.Properties['pendingLiteDiagProfile']) { [string]$script:prefs.pendingLiteDiagProfile } else { "" }
+            if ($pendWatch -and $pendWatch -ne "none") { $effWatchedDiag = $pendWatch }
+        }
+        $script:watchedDiagProfile = if ($effWatchedDiag) { $effWatchedDiag } else { "none" }
         $proc = Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $GamePath -PerfOverlay $OverlayFlag -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel $SelectedChannel -DiagProfile $DiagProfile -DiagHeavyD3d12Debug:$DiagHeavyD3d12Debug -DiagCardTimesAll:$DiagCardTimesAll -PassThru -DisableMods:$DisableMods
         if ($proc) {
             $script:watchedGameProc = $proc
@@ -21016,7 +21023,10 @@ $btnLaunchDiag.Add_Click({
 
 $btnSysCheck.Add_Click({ Show-SystemCheckDialog })
 $btnSaves.Add_Click({ Show-SaveManagerDialog })
-$btnFixLogs.Add_Click({ Show-FixProblemsDialog })
+$btnFixLogs.Add_Click({ Show-DiagnosticsHubDialog -InitialTab "diag" })
+if ($script:advToolTip) {
+    $script:advToolTip.SetToolTip($btnFixLogs, "Open unified Diagnostics, Lite/Full Traces, Common Fixes, Live Logs & GitHub Bug Reporter.")
+}
 $btnLauncherUpd.Add_Click({ Show-LauncherUpdateDialog })
 if ($script:advToolTip) {
     $script:advToolTip.SetToolTip($btnSupportUs, "Support ButterCreme development on Ko-fi ($($script:kofiSupportUrl))")

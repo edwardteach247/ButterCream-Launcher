@@ -1649,6 +1649,28 @@ size = 14702080
     Assert-True (($fMods -join ", ") -notmatch 'SecretUser') "No username/path leaked from folder DLL scan"
     Assert-Equal (@(Get-FolderThirdPartyModules -SearchDirs @($modBinDir, $modGameDir) -MaxModules 2).Count) 2 "Respects MaxModules cap"
 
+    Write-Host "`n[24] Unified Diagnostics & Fixes Hub + Auto-Open Bug Report After Diag Runs" -ForegroundColor Cyan
+    $diagHubSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Test-ShouldAutoOpenBugReportAfterRun")
+    . ([scriptblock]::Create($diagHubSb.Block))
+
+    Assert-True (-not (Test-ShouldAutoOpenBugReportAfterRun -Channel "release" -DiagProfile "none" -AutoOpenEnabled $true -HadCrashDialog $false)) "Normal release run does not auto-open Bug Report"
+    Assert-True (-not (Test-ShouldAutoOpenBugReportAfterRun -Channel "release" -DiagProfile "" -AutoOpenEnabled $true -HadCrashDialog $false)) "Empty DiagProfile release run does not auto-open Bug Report"
+    Assert-True (Test-ShouldAutoOpenBugReportAfterRun -Channel "release" -DiagProfile "all" -AutoOpenEnabled $true -HadCrashDialog $false) "Lite Diag 'all' clean/manual exit auto-opens Bug Report"
+    Assert-True (Test-ShouldAutoOpenBugReportAfterRun -Channel "release" -DiagProfile "stutter+hang" -AutoOpenEnabled $true -HadCrashDialog $false) "Combined Lite Diag profile auto-opens Bug Report"
+    Assert-True (Test-ShouldAutoOpenBugReportAfterRun -Channel "diag" -DiagProfile "none" -AutoOpenEnabled $true -HadCrashDialog $false) "Full Diag build run auto-opens Bug Report"
+    Assert-True (-not (Test-ShouldAutoOpenBugReportAfterRun -Channel "diag" -DiagProfile "none" -AutoOpenEnabled $false -HadCrashDialog $false)) "Opt-out autoOpenBugReportAfterDiag=false suppresses auto-open"
+    Assert-True (-not (Test-ShouldAutoOpenBugReportAfterRun -Channel "release" -DiagProfile "all" -AutoOpenEnabled $true -HadCrashDialog $true)) "Crash Helper handles crashed runs before Bug Report composer"
+
+    $hubSrc = [System.IO.File]::ReadAllText($launcherPath)
+    Assert-Match $hubSrc 'autoOpenBugReportAfterDiag\s*=\s*\$true' "Load-Prefs defaults autoOpenBugReportAfterDiag to true"
+    Assert-Match $hubSrc 'function Show-DiagnosticsHubDialog' "Unified Show-DiagnosticsHubDialog exists"
+    Assert-Match $hubSrc 'function Show-DiagnosticsDialog[^\r\n]*\{\r?\n\s*Show-DiagnosticsHubDialog -InitialTab "diag"' "Show-DiagnosticsDialog delegates to unified hub (diag tab)"
+    Assert-Match $hubSrc 'function Show-FixProblemsDialog[^\r\n]*\{\r?\n\s*Show-DiagnosticsHubDialog -InitialTab "fixes"' "Show-FixProblemsDialog delegates to unified hub (fixes tab)"
+    Assert-Match $hubSrc '\$btnFixLogs\.Text = "Diag & Fixes"' "Top header button renamed to Diag & Fixes"
+    Assert-Match $hubSrc '\$btnRunDiag\.Add_Click\([\s\S]{0,600}Invoke-LaunchWithAutoMinimize -SelectedChannel "diag"' "Full Diag Launch routes through Invoke-LaunchWithAutoMinimize for exit tracking"
+    Assert-Match $hubSrc 'Test-ShouldAutoOpenBugReportAfterRun -Channel \$launchChan -DiagProfile \$launchDiagProfile' "Game watcher invokes Test-ShouldAutoOpenBugReportAfterRun on exit"
+    Assert-Match $hubSrc '\$script:watchedDiagProfile = if \(\$effWatchedDiag\)' "Invoke-LaunchWithAutoMinimize tracks watchedDiagProfile (incl. pendingLiteDiagProfile)"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
