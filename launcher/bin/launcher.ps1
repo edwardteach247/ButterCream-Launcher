@@ -316,7 +316,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.23.0"
+        launcherVersion     = "2.24.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -684,8 +684,10 @@ function Load-Prefs {
         bypassSetupTab       = $false
         setupSeen            = $false
         desktopShortcutAsked         = $false
+        rebarWarningShown            = $false
         vramWarningDismissed         = $false
         precompileHandledBuild       = ""
+        firstLaunchPrecompileInfoShown = $false
         skipNewBuildPrecompilePrompt = $false
         ignoredDiagMismatchPair      = ""
         autoLiteDiagAfterCrash       = $false
@@ -724,8 +726,10 @@ function Load-Prefs {
             if ($null -ne $parsed.bypassSetupTab) { $defaults.bypassSetupTab = [bool]$parsed.bypassSetupTab }
             if ($null -ne $parsed.setupSeen) { $defaults.setupSeen = [bool]$parsed.setupSeen }
             if ($null -ne $parsed.desktopShortcutAsked) { $defaults.desktopShortcutAsked = [bool]$parsed.desktopShortcutAsked }
+            if ($null -ne $parsed.rebarWarningShown) { $defaults.rebarWarningShown = [bool]$parsed.rebarWarningShown }
             if ($null -ne $parsed.vramWarningDismissed) { $defaults.vramWarningDismissed = [bool]$parsed.vramWarningDismissed }
             if ($null -ne $parsed.precompileHandledBuild) { $defaults.precompileHandledBuild = [string]$parsed.precompileHandledBuild }
+            if ($null -ne $parsed.firstLaunchPrecompileInfoShown) { $defaults.firstLaunchPrecompileInfoShown = [bool]$parsed.firstLaunchPrecompileInfoShown }
             if ($null -ne $parsed.skipNewBuildPrecompilePrompt) { $defaults.skipNewBuildPrecompilePrompt = [bool]$parsed.skipNewBuildPrecompilePrompt }
             if ($null -ne $parsed.ignoredDiagMismatchPair) { $defaults.ignoredDiagMismatchPair = [string]$parsed.ignoredDiagMismatchPair }
             if ($null -ne $parsed.autoLiteDiagAfterCrash) { $defaults.autoLiteDiagAfterCrash = [bool]$parsed.autoLiteDiagAfterCrash }
@@ -747,8 +751,10 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curBypass = if ($p.PSObject.Properties['bypassSetupTab']) { [bool]$p.bypassSetupTab } else { $false }
         $curSeen = if ($p.PSObject.Properties['setupSeen']) { [bool]$p.setupSeen } else { $false }
         $curDeskAsked = if ($p.PSObject.Properties['desktopShortcutAsked']) { [bool]$p.desktopShortcutAsked } else { $false }
+        $curRebarShown = if ($p.PSObject.Properties['rebarWarningShown']) { [bool]$p.rebarWarningShown } else { $false }
         $curVramWarnDismissed = if ($p.PSObject.Properties['vramWarningDismissed']) { [bool]$p.vramWarningDismissed } else { $false }
         $curPcHandled = if ($p.PSObject.Properties['precompileHandledBuild']) { [string]$p.precompileHandledBuild } else { "" }
+        $curFirstPcInfo = if ($p.PSObject.Properties['firstLaunchPrecompileInfoShown']) { [bool]$p.firstLaunchPrecompileInfoShown } else { $false }
         $curSkipPcPrompt = if ($p.PSObject.Properties['skipNewBuildPrecompilePrompt']) { [bool]$p.skipNewBuildPrecompilePrompt } else { $false }
         $curIgnDiagPair = if ($p.PSObject.Properties['ignoredDiagMismatchPair']) { [string]$p.ignoredDiagMismatchPair } else { "" }
         $curAutoLite = if ($p.PSObject.Properties['autoLiteDiagAfterCrash']) { [bool]$p.autoLiteDiagAfterCrash } else { $false }
@@ -787,8 +793,10 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             bypassSetupTab       = $curBypass
             setupSeen            = $curSeen
             desktopShortcutAsked         = $curDeskAsked
+            rebarWarningShown            = $curRebarShown
             vramWarningDismissed         = $curVramWarnDismissed
             precompileHandledBuild       = $curPcHandled
+            firstLaunchPrecompileInfoShown = $curFirstPcInfo
             skipNewBuildPrecompilePrompt = $curSkipPcPrompt
             ignoredDiagMismatchPair      = $curIgnDiagPair
             autoLiteDiagAfterCrash       = $curAutoLite
@@ -3512,8 +3520,9 @@ function Test-PipelineRebuildNeeded([string]$SelectedGameDir, [string]$BuildLabe
 }
 
 function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [string]$CaptureTo = "") {
+    $isNoCatalog = ($CheckResult -and $CheckResult.Reason -eq "no_catalog")
     $dlg = New-Object System.Windows.Forms.Form
-    $dlg.Text = "New Build - Precompile Shaders?"
+    $dlg.Text = if ($isNoCatalog) { "First Launch - Shader Precompilation" } else { "New Build - Precompile Shaders?" }
     $dlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $dlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $dlg.ClientSize = New-Object System.Drawing.Size(556, 268)
@@ -3523,19 +3532,31 @@ function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [strin
     $dlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
     $dlg.BackColor = $colBg
     $dlg.ForeColor = $colText
+    try { if ($form.Icon) { $dlg.Icon = $form.Icon } } catch {}
     Enable-DarkTitleBar $dlg
     Set-DoubleBuffered $dlg
 
+    $dlg.Add_Paint({
+        param($s, $ev)
+        $barRect = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $barBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            $barRect, $colAccent, $colAccent2, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal
+        )
+        try { $ev.Graphics.FillRectangle($barBrush, $barRect) } finally { $barBrush.Dispose() }
+    })
+
     $hdr = New-Object System.Windows.Forms.Label
     $hdr.UseMnemonic = $false
-    $hdr.Text = "New ButterCreme Build Detected - Precompile Shaders?"
+    $hdr.Text = if ($isNoCatalog) { "First Launch - Shader Precompilation Info" } else { "New ButterCreme Build Detected - Precompile Shaders?" }
     $hdr.Font = $fontCardTit
     $hdr.ForeColor = $colAccent
     $hdr.Location = New-Object System.Drawing.Point(20, 16)
     $hdr.Size = New-Object System.Drawing.Size(516, 22)
     $dlg.Controls.Add($hdr)
 
-    $bodyTxt = if ($CheckResult -and $CheckResult.Exact) {
+    $bodyTxt = if ($isNoCatalog) {
+        "Build '$BuildLabel' is launching for the first time (no recorded shader pipeline catalog yet).`r`n`r`nOn a brand-new install, ButterCreme records your shader pipeline catalog automatically during your first play session (expect brief one-time stutters in-game).`r`n`r`nStarting on your next launch, ButterCreme will offer offline 'Precompile Shaders (Recommended)' with live progress so future launches stay smooth."
+    } elseif ($CheckResult -and $CheckResult.Exact) {
         "Build '$BuildLabel' is ready for its first launch.`r`n`r`nSmart cache check: {0:N0} of {1:N0} active pipelines need rebuilding ({2:N0} already cached).`r`n`r`nPrecompiling offline now shows live progress and prevents heavy stutter in-game. You can also skip and boot right away." -f $CheckResult.ToCompile, $CheckResult.Selected, $CheckResult.Cached
     } else {
         "Build '$BuildLabel' is ready for its first launch.`r`n`r`nWould you like to precompile shaders offline now instead of compiling in-game? Already-cached pipelines are skipped automatically, and you can skip this step anytime."
@@ -3558,14 +3579,15 @@ function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [strin
     $chkLaunchAfter.Location = New-Object System.Drawing.Point(20, 164)
     $chkLaunchAfter.AutoSize = $true
     $chkLaunchAfter.Checked = $true
+    $chkLaunchAfter.Visible = (-not $isNoCatalog)
     $dlg.Controls.Add($chkLaunchAfter)
 
     $chkDontAsk = New-Object System.Windows.Forms.CheckBox
     $chkDontAsk.UseMnemonic = $false
-    $chkDontAsk.Text = "Don't ask again on future builds (always boot directly)"
+    $chkDontAsk.Text = if ($isNoCatalog) { "Don't ask about offline precompiling on future builds" } else { "Don't ask again on future builds (always boot directly)" }
     $chkDontAsk.Font = $fontSmall
     $chkDontAsk.ForeColor = $colMuted
-    $chkDontAsk.Location = New-Object System.Drawing.Point(20, 187)
+    $chkDontAsk.Location = New-Object System.Drawing.Point(20, $(if ($isNoCatalog) { 180 } else { 187 }))
     $chkDontAsk.AutoSize = $true
     $chkDontAsk.Checked = $false
     $dlg.Controls.Add($chkDontAsk)
@@ -3574,7 +3596,7 @@ function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [strin
 
     $btnPcNow = New-Object System.Windows.Forms.Button
     $btnPcNow.UseMnemonic = $false
-    $btnPcNow.Text = "Precompile Now (Recommended)"
+    $btnPcNow.Text = if ($isNoCatalog) { "Launch First Session" } else { "Precompile Now (Recommended)" }
     $btnPcNow.Font = $fontBtn
     $btnPcNow.Location = New-Object System.Drawing.Point(20, 218)
     $btnPcNow.Size = New-Object System.Drawing.Size(230, 34)
@@ -3583,7 +3605,7 @@ function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [strin
     $btnPcNow.BackColor = $colLaunch
     $btnPcNow.ForeColor = $colAccentFg
     $btnPcNow.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $btnPcNow.Add_Click({ $script:pcPromptChoice = "precompile"; $dlg.Close() })
+    $btnPcNow.Add_Click({ $script:pcPromptChoice = $(if ($isNoCatalog) { "launch_first" } else { "precompile" }); $dlg.Close() })
     $dlg.Controls.Add($btnPcNow)
 
     $btnSkip = New-Object System.Windows.Forms.Button
@@ -3597,13 +3619,14 @@ function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [strin
     $btnSkip.BackColor = $colBtnBlue
     $btnSkip.ForeColor = $colText
     $btnSkip.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnSkip.Visible = (-not $isNoCatalog)
     $btnSkip.Add_Click({ $script:pcPromptChoice = "skip"; $dlg.Close() })
     $dlg.Controls.Add($btnSkip)
 
     $btnCancel = New-Object System.Windows.Forms.Button
     $btnCancel.Text = "Cancel"
     $btnCancel.Font = $fontBtn
-    $btnCancel.Location = New-Object System.Drawing.Point(432, 218)
+    $btnCancel.Location = New-Object System.Drawing.Point($(if ($isNoCatalog) { 260 } else { 432 }), 218)
     $btnCancel.Size = New-Object System.Drawing.Size(104, 34)
     $btnCancel.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnCancel.FlatAppearance.BorderColor = $colBorder
@@ -4077,7 +4100,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             "Enabled in BIOS! Upgrade to Win11 24H2+ to unlock native D3D12 GPU_UPLOAD heaps."
         }
     } elseif ($rebarState -eq "OFF") {
-        "OPTIONS16.GPUUploadHeapSupported = FALSE. Enable 'Above 4G Decoding' + 'Resizable BAR / SAM' in BIOS to cut upload hitches."
+        "CRITICAL PERFORMANCE BOOST: ReBAR is OFF (OPTIONS16.GPUUploadHeapSupported = FALSE). Enable 'Above 4G Decoding' + 'Resizable BAR / SAM' in BIOS to eliminate upload stalls."
     } else {
         "Not required, but recommended if your GPU/motherboard supports Resizable BAR / AMD SAM."
     }
@@ -4100,6 +4123,14 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     } catch {}
 
     $perfItems = @(
+        [PSCustomObject]@{
+            Name      = "Resizable BAR / AMD SAM"
+            Status    = if ($rebarState -eq "ON") { "OK" } elseif ($rebarState -eq "OFF") { "TIP" } else { "INFO" }
+            BadgeText = if ($rebarState -eq "OFF") { "[OFF!]" } else { "" }
+            Highlight = if ($rebarState -eq "OFF") { "danger" } else { "" }
+            Value     = $rebarValue
+            Note      = $rebarNote
+        },
         [PSCustomObject]@{
             Name        = "Windows Developer Mode (BG Shaders)"
             Status      = $devMode.Status
@@ -4191,12 +4222,6 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             ActionStyle = "warn"
         },
         [PSCustomObject]@{
-            Name   = "Resizable BAR / AMD SAM"
-            Status = if ($rebarState -eq "ON") { "OK" } elseif ($rebarState -eq "OFF") { "TIP" } else { "INFO" }
-            Value  = $rebarValue
-            Note   = $rebarNote
-        },
-        [PSCustomObject]@{
             Name   = "Windows 11 I/O & GPU_UPLOAD"
             Status = if ($buildNum -ge 26100) { "OK" } elseif ($buildNum -ge 22621) { "OK" } else { "TIP" }
             Value  = if ($buildNum -ge 26100) { "Win11 24H2+ (GPU_UPLOAD + IoRing v3)" } elseif ($buildNum -ge 22621) { "Win11 22H2+ (IoRing v3)" } else { "Windows 10 (Fallback I/O)" }
@@ -4252,7 +4277,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     )
     if ($pagefile.Status -eq "FAIL") { $reqBadgeParts += "[FAIL] Pagefile" } elseif ($pagefile.Status -eq "WARN") { $reqBadgeParts += "[WARN] Pagefile" }
     $perfBadgeParts = @(
-        ($(if ($rebarState -eq "ON") { "[ON]" } elseif ($rebarState -eq "OFF") { "[OFF]" } else { "[?]" }) + " ReBAR" + $(if ($rebarState -eq "ON" -and $barGb -ge 1) { " ($([int][math]::Round($barGb))GB)" } else { "" })),
+        ($(if ($rebarState -eq "ON") { "[ON]" } elseif ($rebarState -eq "OFF") { "[OFF!]" } else { "[?]" }) + " ReBAR" + $(if ($rebarState -eq "ON" -and $barGb -ge 1) { " ($([int][math]::Round($barGb))GB)" } else { "" })),
         ($(if (-not $hags.Supported) { "[N/A]" } elseif ($hags.PendingReboot) { "[REBOOT]" } elseif ($hagsOn) { "[ON]" } else { "[OFF]" }) + " HAGS"),
         ($(if ($cacheStore.IsNvme) { "[OK] NVMe" } elseif ($cacheStore.IsSsd) { "[OK] SSD" } elseif ($cacheStore.IsHdd) { "[SLOW] HDD" } else { "[?] Disk" })),
         ($(if ($buildNum -ge 26100) { "[OK] GPU_UPLOAD" } elseif ($buildNum -ge 22621) { "[OK] IoRing" } else { "[Win10]" })),
@@ -8805,16 +8830,17 @@ function Update-InlineSystemList {
         foreach ($r in $script:sysAudit.ReqItems) { $items += $r }
         foreach ($p in $script:sysAudit.PerfItems) { $items += $p }
         foreach ($it in $items) {
+            $isCrit = ($it.PSObject.Properties['Highlight'] -and [string]$it.Highlight -eq "danger")
             $row = New-Object System.Windows.Forms.Panel
             $row.Location = New-Object System.Drawing.Point(4, $y)
             $row.Size = New-Object System.Drawing.Size(440, 25)
-            $row.BackColor = if ($it.Status -eq "FAIL") { $colErrCard } elseif ($it.Status -in @("WARN", "TIP")) { $colWarnCard } else { $colCard }
+            $row.BackColor = if ($it.Status -eq "FAIL" -or $isCrit) { $colErrCard } elseif ($it.Status -in @("WARN", "TIP")) { $colWarnCard } else { $colCard }
 
             $bdg = New-Object System.Windows.Forms.Label
             $bdg.UseMnemonic = $false
-            $bdg.Text = "[" + $it.Status + "]"
+            $bdg.Text = if ($it.PSObject.Properties['BadgeText'] -and -not [string]::IsNullOrWhiteSpace([string]$it.BadgeText)) { [string]$it.BadgeText } else { "[" + $it.Status + "]" }
             $bdg.Font = $fontCardTag
-            $bdg.ForeColor = if ($it.Status -in @("PASS", "OK")) { $colOkFg } elseif ($it.Status -in @("WARN", "TIP")) { $colWarnFg } elseif ($it.Status -eq "INFO") { $colMuted } else { $colErrFg }
+            $bdg.ForeColor = if ($isCrit) { $colErrFg } elseif ($it.Status -in @("PASS", "OK")) { $colOkFg } elseif ($it.Status -in @("WARN", "TIP")) { $colWarnFg } elseif ($it.Status -eq "INFO") { $colMuted } else { $colErrFg }
             $bdg.Location = New-Object System.Drawing.Point(6, 4)
             $bdg.Size = New-Object System.Drawing.Size(56, 17)
             $row.Controls.Add($bdg)
@@ -8824,7 +8850,7 @@ function Update-InlineSystemList {
             $txt.AutoEllipsis = $true
             $txt.Text = "$($it.Name): $($it.Value)"
             $txt.Font = $fontSmall
-            $txt.ForeColor = $colText
+            $txt.ForeColor = if ($isCrit) { $colErrFg } else { $colText }
             $txt.Location = New-Object System.Drawing.Point(64, 4)
             $txt.Size = New-Object System.Drawing.Size(370, 17)
             $row.Controls.Add($txt)
@@ -8900,10 +8926,18 @@ function Update-SystemBar([switch]$Reprobe) {
     $lblSysReq.Text = $script:sysAudit.ReqSummary
     $lblSysPerf.Text = $script:sysAudit.PerfSummary
 
+    $rebarOff = ($script:sysAudit.RebarState -eq "OFF")
     if (-not $script:sysAudit.AllReqsOk) {
         $pnlSys.BackColor = $colErrCard
         $lblSysReq.ForeColor = $colErrFg
-        $lblSysPerf.ForeColor = $colWarnFg
+        $lblSysPerf.ForeColor = if ($rebarOff) { $colErrFg } else { $colWarnFg }
+        $btnSysCheck.BackColor = $colWarnBg
+        $btnSysCheck.ForeColor = $colErrFg
+        $btnSysCheck.FlatAppearance.BorderColor = $colErrFg
+    } elseif ($rebarOff) {
+        $pnlSys.BackColor = $colErrCard
+        $lblSysReq.ForeColor = $colOkFg
+        $lblSysPerf.ForeColor = $colErrFg
         $btnSysCheck.BackColor = $colWarnBg
         $btnSysCheck.ForeColor = $colErrFg
         $btnSysCheck.FlatAppearance.BorderColor = $colErrFg
@@ -8928,9 +8962,11 @@ function Update-SystemBar([switch]$Reprobe) {
     Update-SetupReadinessState
 }
 
-function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "") {
-    $script:gpuInfo = Get-GpuSummary
-    $script:sysAudit = Get-SystemAudit $script:gpuInfo $txtGameDir.Text
+function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [switch]$SkipInitialReprobe) {
+    if (-not $SkipInitialReprobe -or $null -eq $script:sysAudit) {
+        $script:gpuInfo = Get-GpuSummary
+        $script:sysAudit = Get-SystemAudit $script:gpuInfo $txtGameDir.Text
+    }
     Update-SystemBar
 
     $sdlg = New-Object System.Windows.Forms.Form
@@ -9172,10 +9208,13 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "") {
         $cardH = 8 + $nmH + 4 + $ntH + 8
         if ($hasAct) { $cardH = [Math]::Max(58, $cardH) }
 
+        $isCrit = ($Item.PSObject.Properties['Highlight'] -and [string]$Item.Highlight -eq "danger")
         $pCard = New-Object System.Windows.Forms.Panel
         $pCard.Location = New-Object System.Drawing.Point(2, $YPos)
         $pCard.Size = New-Object System.Drawing.Size($cardW, $cardH)
-        if ($IsPerf) {
+        if ($isCrit) {
+            $pCard.BackColor = $colErrCard
+        } elseif ($IsPerf) {
             $pCard.BackColor = if ($Item.Status -eq "TIP") { $colWarnCard } else { $colCard }
         } else {
             $pCard.BackColor = if ($Item.Status -eq "FAIL") { $colErrCard } elseif ($Item.Status -eq "WARN") { $colWarnCard } else { $colCard }
@@ -9184,9 +9223,9 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "") {
 
         $badge = New-Object System.Windows.Forms.Label
         $badge.UseMnemonic = $false
-        $badge.Text = "[" + $Item.Status + "]"
+        $badge.Text = if ($Item.PSObject.Properties['BadgeText'] -and -not [string]::IsNullOrWhiteSpace([string]$Item.BadgeText)) { [string]$Item.BadgeText } else { "[" + $Item.Status + "]" }
         $badge.Font = $fontCardTag
-        $badge.ForeColor = if ($Item.Status -in @("PASS", "OK")) { $colOkFg } elseif ($Item.Status -in @("WARN", "TIP")) { $colWarnFg } elseif ($Item.Status -eq "INFO") { $colMuted } else { $colErrFg }
+        $badge.ForeColor = if ($isCrit) { $colErrFg } elseif ($Item.Status -in @("PASS", "OK")) { $colOkFg } elseif ($Item.Status -in @("WARN", "TIP")) { $colWarnFg } elseif ($Item.Status -eq "INFO") { $colMuted } else { $colErrFg }
         $badge.Location = New-Object System.Drawing.Point(10, 9)
         $badge.Size = New-Object System.Drawing.Size(62, 20)
         $pCard.Controls.Add($badge)
@@ -9196,7 +9235,7 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "") {
         $nm.UseCompatibleTextRendering = $false
         $nm.Text = $nmTxt
         $nm.Font = $fontBtn
-        $nm.ForeColor = $colText
+        $nm.ForeColor = if ($isCrit) { $colErrFg } else { $colText }
         $nm.Location = New-Object System.Drawing.Point($txtX, 8)
         $nm.Size = New-Object System.Drawing.Size($txtW, $nmH)
         $pCard.Controls.Add($nm)
@@ -9206,7 +9245,7 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "") {
         $nt.UseCompatibleTextRendering = $false
         $nt.Text = $ntTxt
         $nt.Font = $fontSmall
-        $nt.ForeColor = if ($IsPerf -and $Item.Status -eq "TIP") { $colWarnFg } else { $colMuted }
+        $nt.ForeColor = if ($isCrit) { $colText } elseif ($IsPerf -and $Item.Status -eq "TIP") { $colWarnFg } else { $colMuted }
         $nt.Location = New-Object System.Drawing.Point($txtX, (8 + $nmH + 4))
         $nt.Size = New-Object System.Drawing.Size($txtW, $ntH)
         $pCard.Controls.Add($nt)
@@ -11054,6 +11093,9 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
                         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
                     }
                     [System.Windows.Forms.MessageBox]::Show($bdlg, "Normal build ($t) installed and SHA-256 verified!", "Install Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                }
+                if (Get-Command Show-RebarWarningIfNeeded -ErrorAction SilentlyContinue) {
+                    [void](Show-RebarWarningIfNeeded -OwnerForm $bdlg -Context "install")
                 }
             }
         } finally {
@@ -15892,6 +15934,190 @@ function Show-UnsupportedGtxWarningDialog {
     return ($dr -eq [System.Windows.Forms.DialogResult]::OK)
 }
 
+function Show-RebarWarningDialog {
+    param(
+        $OwnerForm = $form,
+        [ValidateSet("install", "launch")][string]$Context = "launch",
+        [string]$CaptureTo = ""
+    )
+    $rdlg = New-Object System.Windows.Forms.Form
+    $rdlg.Text = "ButterCreme - Resizable BAR / AMD SAM Disabled"
+    $rdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $rdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $rdlg.ClientSize = New-Object System.Drawing.Size(590, 372)
+    $rdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $rdlg.MaximizeBox = $false
+    $rdlg.MinimizeBox = $false
+    $rdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $rdlg.BackColor = $colBg
+    $rdlg.ForeColor = $colText
+    try { if ($form.Icon) { $rdlg.Icon = $form.Icon } } catch {}
+    Enable-DarkTitleBar $rdlg
+    Set-DoubleBuffered $rdlg
+
+    $rdlg.Add_Paint({
+        param($s, $ev)
+        $barRect = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $barBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            $barRect, $colAccent, $colAccent2, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal
+        )
+        try { $ev.Graphics.FillRectangle($barBrush, $barRect) } finally { $barBrush.Dispose() }
+    })
+
+    $rHdr = New-Object System.Windows.Forms.Panel
+    $rHdr.Location = New-Object System.Drawing.Point(20, 16)
+    $rHdr.Size = New-Object System.Drawing.Size(550, 62)
+    $rHdr.BackColor = $colErrCard
+    $rHdr.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $rdlg.Controls.Add($rHdr)
+
+    $rTitle = New-Object System.Windows.Forms.Label
+    $rTitle.UseMnemonic = $false
+    $rTitle.Text = "Important: Resizable BAR / AMD SAM Is Disabled"
+    $rTitle.Font = $fontCardTit
+    $rTitle.ForeColor = $colErrFg
+    $rTitle.Location = New-Object System.Drawing.Point(14, 9)
+    $rTitle.Size = New-Object System.Drawing.Size(522, 22)
+    $rHdr.Controls.Add($rTitle)
+
+    $rSub = New-Object System.Windows.Forms.Label
+    $rSub.UseMnemonic = $false
+    $rSub.AutoEllipsis = $true
+    $rSub.Text = "Detected state: ReBAR OFF (OPTIONS16.GPUUploadHeapSupported = FALSE)"
+    $rSub.Font = $fontSmall
+    $rSub.ForeColor = $colText
+    $rSub.Location = New-Object System.Drawing.Point(14, 34)
+    $rSub.Size = New-Object System.Drawing.Size(522, 18)
+    $rHdr.Controls.Add($rSub)
+
+    $rBodyCard = New-Object System.Windows.Forms.Panel
+    $rBodyCard.Location = New-Object System.Drawing.Point(20, 88)
+    $rBodyCard.Size = New-Object System.Drawing.Size(550, 214)
+    $rBodyCard.BackColor = $colCard
+    $rBodyCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $rdlg.Controls.Add($rBodyCard)
+
+    $rSecHdr = New-Object System.Windows.Forms.Label
+    $rSecHdr.UseMnemonic = $false
+    $rSecHdr.Text = "WHY THIS MATTERS SO MUCH"
+    $rSecHdr.Font = $fontSecTitle
+    $rSecHdr.ForeColor = $colErrFg
+    $rSecHdr.Location = New-Object System.Drawing.Point(14, 10)
+    $rSecHdr.AutoSize = $true
+    $rBodyCard.Controls.Add($rSecHdr)
+
+    $rBody = New-Object System.Windows.Forms.Label
+    $rBody.UseMnemonic = $false
+    $rBody.UseCompatibleTextRendering = $false
+    $rBody.Text = (
+        "Enabling Resizable BAR (or AMD Smart Access Memory) is one of the biggest stability and smoothness boosts available for ButterCreme. Without it, the GPU must copy uploads through a tiny 256 MB window, increasing stutter and upload stalls.`r`n`r`n" +
+        "How to enable (takes ~1 minute in motherboard BIOS):`r`n" +
+        "  1. Reboot into BIOS/UEFI -> Advanced / PCI Subsystem Settings`r`n" +
+        "  2. Turn ON 'Above 4G Decoding' and 'Resizable BAR' (or 'AMD SAM')`r`n" +
+        "  3. Save & Exit (note: CSM / Legacy Boot must be OFF)`r`n`r`n" +
+        "You can still play with it off. This notice is shown only once."
+    )
+    $rBody.Font = $fontBody
+    $rBody.ForeColor = $colText
+    $rBody.Location = New-Object System.Drawing.Point(14, 34)
+    $rBody.Size = New-Object System.Drawing.Size(522, 170)
+    $rBodyCard.Controls.Add($rBody)
+
+    $script:rebarDlgChoice = "cancel"
+
+    $btnRebarOk = New-Object System.Windows.Forms.Button
+    $btnRebarOk.UseMnemonic = $false
+    $btnRebarOk.Text = if ($Context -eq "install") { "Got It" } else { "Continue Launch" }
+    $btnRebarOk.Font = $fontBtn
+    $btnRebarOk.Location = New-Object System.Drawing.Point(20, 318)
+    $btnRebarOk.Size = New-Object System.Drawing.Size(184, 36)
+    $btnRebarOk.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRebarOk.FlatAppearance.BorderSize = 0
+    $btnRebarOk.BackColor = $colLaunch
+    $btnRebarOk.ForeColor = $colAccentFg
+    $btnRebarOk.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnRebarOk.Add_Click({ $script:rebarDlgChoice = "continue"; $rdlg.Close() })
+    $rdlg.Controls.Add($btnRebarOk)
+
+    $btnRebarSys = New-Object System.Windows.Forms.Button
+    $btnRebarSys.UseMnemonic = $false
+    $btnRebarSys.Text = "Open System Check"
+    $btnRebarSys.Font = $fontBtn
+    $btnRebarSys.Location = New-Object System.Drawing.Point(214, 318)
+    $btnRebarSys.Size = New-Object System.Drawing.Size(176, 36)
+    $btnRebarSys.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRebarSys.FlatAppearance.BorderColor = $colErrFg
+    $btnRebarSys.BackColor = $colBtnSec
+    $btnRebarSys.ForeColor = $colErrFg
+    $btnRebarSys.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnRebarSys.Add_Click({ $script:rebarDlgChoice = "syscheck"; $rdlg.Close() })
+    $rdlg.Controls.Add($btnRebarSys)
+
+    if ($Context -eq "launch") {
+        $btnRebarCancel = New-Object System.Windows.Forms.Button
+        $btnRebarCancel.UseMnemonic = $false
+        $btnRebarCancel.Text = "Cancel"
+        $btnRebarCancel.Font = $fontBtn
+        $btnRebarCancel.Location = New-Object System.Drawing.Point(466, 318)
+        $btnRebarCancel.Size = New-Object System.Drawing.Size(104, 36)
+        $btnRebarCancel.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnRebarCancel.FlatAppearance.BorderColor = $colBorder
+        $btnRebarCancel.BackColor = $colBtnSec
+        $btnRebarCancel.ForeColor = $colText
+        $btnRebarCancel.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnRebarCancel.Add_Click({ $script:rebarDlgChoice = "cancel"; $rdlg.Close() })
+        $rdlg.Controls.Add($btnRebarCancel)
+        $rdlg.CancelButton = $btnRebarCancel
+    } else {
+        $rdlg.CancelButton = $btnRebarOk
+    }
+    $rdlg.AcceptButton = $btnRebarOk
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $rdlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($rdlg.Width, $rdlg.Height)
+            $rdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $rdlg.Width, $rdlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $rdlg.Close()
+        })
+    }
+    [void]$rdlg.ShowDialog($OwnerForm)
+    $rdlg.Dispose()
+    return $script:rebarDlgChoice
+}
+
+function Test-ShouldShowRebarWarning {
+    param(
+        [string]$RebarState = "",
+        [bool]$AlreadyShown = $false
+    )
+    return (-not $AlreadyShown -and $RebarState -eq "OFF")
+}
+
+function Show-RebarWarningIfNeeded {
+    param(
+        $OwnerForm = $form,
+        [ValidateSet("install", "launch")][string]$Context = "launch"
+    )
+    if ($NoLaunch -or $SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { return $true }
+    $rbState = if ($script:sysAudit) { [string]$script:sysAudit.RebarState } else { "" }
+    $shown = if ($script:prefs -and $script:prefs.PSObject.Properties['rebarWarningShown']) { [bool]$script:prefs.rebarWarningShown } else { $false }
+    if (-not (Test-ShouldShowRebarWarning -RebarState $rbState -AlreadyShown $shown)) { return $true }
+
+    $choice = Show-RebarWarningDialog -OwnerForm $OwnerForm -Context $Context
+    $script:prefs.rebarWarningShown = $true
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    if ($choice -eq "syscheck") {
+        Show-SystemCheckDialog
+        return ($Context -eq "install")
+    }
+    if ($choice -eq "cancel" -and $Context -eq "launch") { return $false }
+    return $true
+}
+
 function Confirm-PreLaunchGpuWarning($OwnerForm, $GpuInfo) {
     if ($NoLaunch -or $SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { return $true }
     if ($GpuInfo -and $GpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and $GpuInfo.IsUnsupportedGtx) {
@@ -19218,6 +19444,7 @@ $btnLaunchDiag.Add_Click({
     $gNow = Update-GameFolderStatus
     if (-not $gNow.Valid) { Select-LauncherTab "setup"; [void]$btnBrowse.Focus(); return }
     if (-not (Confirm-PreLaunchGpuWarning -OwnerForm $form -GpuInfo $script:gpuInfo)) { return }
+    if (-not (Show-RebarWarningIfNeeded -OwnerForm $form -Context "launch")) { return }
     if (-not (Confirm-PreLaunchGameChecks -OwnerForm $form -GamePath $gNow.Path)) { return }
     $dNow = Update-DllStatus
     if (-not $dNow.AllRequiredOk) { Select-LauncherTab "setup"; [void](Show-RuntimeDllsDialog -TriggeredByLaunch); return }
@@ -19498,6 +19725,7 @@ $btnLaunch.Add_Click({
     }
 
     if (-not (Confirm-PreLaunchGpuWarning -OwnerForm $form -GpuInfo $script:gpuInfo)) { return }
+    if (-not (Show-RebarWarningIfNeeded -OwnerForm $form -Context "launch")) { return }
 
     $status = Update-GameFolderStatus
     if (-not $status.Valid) {
@@ -19639,10 +19867,11 @@ $btnLaunch.Add_Click({
     if (-not $NoLaunch -and -not $SelfTest -and -not $script:prefs.desktopShortcutAsked) {
         if (Test-ButterCremeDesktopShortcutExists) {
             $script:prefs.desktopShortcutAsked = $true
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
         } else {
             $deskAns = [System.Windows.Forms.MessageBox]::Show(
                 $form,
-                "Would you like to create a ButterCreme Launcher shortcut on your Desktop (with the ButterCreme icon) for easy launching next time?`r`n`r`n  Yes = Create Desktop shortcut & launch`r`n  No  = Skip (won't ask again) & launch`r`n  Cancel = Go back",
+                "Would you like to create a ButterCreme Launcher shortcut on your Desktop (with the ButterCreme icon) for easy launching next time?`r`n`r`n  Yes = Create Desktop shortcut & continue`r`n  No  = Skip (won't ask again) & continue`r`n  Cancel = Go back",
                 "Create Desktop Shortcut?",
                 [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
                 [System.Windows.Forms.MessageBoxIcon]::Question
@@ -19652,10 +19881,12 @@ $btnLaunch.Add_Click({
             if ($deskAns -eq [System.Windows.Forms.DialogResult]::Yes) {
                 try { [void](New-ButterCremeDesktopShortcut -Mode "launcher") } catch {}
             }
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
         }
     }
 
-    # Pre-launch Guard 5: Smart new-build pipeline rebuild check (only asks when a new build actually needs precompiling)
+    # Pre-launch Guard 5: Smart new-build pipeline rebuild check (shows first-launch info when no catalog exists yet,
+    # or offers offline Precompile Shaders whenever a recorded catalog needs rebuilding)
     if (-not $NoLaunch -and -not $SelfTest -and -not $script:prefs.skipNewBuildPrecompilePrompt) {
         $curBuildKey = Get-InstalledNormalBuildKey
         if (-not [string]::IsNullOrWhiteSpace($curBuildKey) -and $curBuildKey -ne [string]$script:prefs.precompileHandledBuild) {
@@ -19676,7 +19907,14 @@ $btnLaunch.Add_Click({
                 $lblFooterStatus.Text = $prevStatusTxt
                 $lblFooterStatus.ForeColor = $prevStatusCol
             }
-            if ($pcCheck -and $pcCheck.NeedsRebuild) {
+            if ($pcCheck -and $pcCheck.Reason -eq "no_catalog" -and -not $script:prefs.firstLaunchPrecompileInfoShown) {
+                $pcChoice = Show-NewBuildPrecompileDialog -BuildLabel $bStateNow.NormalLabel -CheckResult $pcCheck
+                if ($pcChoice.Action -eq "cancel") { return }
+                $script:prefs.firstLaunchPrecompileInfoShown = $true
+                if ($pcChoice.DontAskAgain) { $script:prefs.skipNewBuildPrecompilePrompt = $true }
+                # Keep precompileHandledBuild empty so launch #2 still offers offline precompile once the catalog is recorded
+                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+            } elseif ($pcCheck -and $pcCheck.NeedsRebuild) {
                 $pcChoice = Show-NewBuildPrecompileDialog -BuildLabel $bStateNow.NormalLabel -CheckResult $pcCheck
                 if ($pcChoice.Action -eq "cancel") { return }
                 if ($pcChoice.DontAskAgain) { $script:prefs.skipNewBuildPrecompilePrompt = $true }
@@ -19911,6 +20149,55 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         Show-GpuDriverCacheDialog -OwnerForm $form -TargetsOverride $mockCacheTargets -CaptureTo (Join-Path $CaptureDir "20-gpu-driver-cache.png")
         $mockGtx = Test-UnsupportedNvidiaGtxGpu -Name "NVIDIA GeForce GTX 1660 SUPER"
         [void](Show-UnsupportedGtxWarningDialog -OwnerForm $form -GtxInfo $mockGtx -CaptureTo (Join-Path $CaptureDir "18-unsupported-gtx-warning.png"))
+        [void](Show-RebarWarningDialog -OwnerForm $form -Context "launch" -CaptureTo (Join-Path $CaptureDir "21-rebar-warning.png"))
+        $savedAuditCap = $script:sysAudit
+        try {
+            $mockPerfOff = @($savedAuditCap.PerfItems | ForEach-Object {
+                if ($_.Name -eq "Resizable BAR / AMD SAM") {
+                    [PSCustomObject]@{
+                        Name      = $_.Name
+                        Status    = "TIP"
+                        BadgeText = "[OFF!]"
+                        Highlight = "danger"
+                        Value     = "Disabled (256 MiB BAR1)"
+                        Note      = "CRITICAL PERFORMANCE BOOST: ReBAR is OFF (OPTIONS16.GPUUploadHeapSupported = FALSE). Enable 'Above 4G Decoding' + 'Resizable BAR / SAM' in BIOS to eliminate upload stalls."
+                    }
+                } else { $_ }
+            })
+            $script:sysAudit = [PSCustomObject]@{
+                ReqItems      = $savedAuditCap.ReqItems
+                PerfItems     = $mockPerfOff
+                ReqFailed     = $savedAuditCap.ReqFailed
+                PerfTips      = @($mockPerfOff | Where-Object { $_.Status -eq "TIP" })
+                AllReqsOk     = $savedAuditCap.AllReqsOk
+                ReqSummary    = $savedAuditCap.ReqSummary
+                PerfSummary   = ($savedAuditCap.PerfSummary -replace '\[ON\] ReBAR(?:\s*\([^)]+\))?|\[OFF!?\] ReBAR|\[\?\] ReBAR', '[OFF!] ReBAR')
+                RebarState    = "OFF"
+                CpuIsaOk      = $savedAuditCap.CpuIsaOk
+                MissingIsa    = $savedAuditCap.MissingIsa
+                Pagefile      = $savedAuditCap.Pagefile
+                Tdr           = $savedAuditCap.Tdr
+                Conflicts     = $savedAuditCap.Conflicts
+                ShaderAudit   = $savedAuditCap.ShaderAudit
+                ForeignIni    = $savedAuditCap.ForeignIni
+                LargePages    = $savedAuditCap.LargePages
+                OptiScaler    = $savedAuditCap.OptiScaler
+                D3D12Adapters = $savedAuditCap.D3D12Adapters
+                DevMode       = $savedAuditCap.DevMode
+            }
+            Select-LauncherTab "setup"
+            Update-SystemBar
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $rbBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($rbBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $rbBmp.Save((Join-Path $CaptureDir "01b-tab-setup-rebar-off.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+            $rbBmp.Dispose()
+            Show-SystemCheckDialog -CaptureTo (Join-Path $CaptureDir "06b-system-check-rebar-off.png") -SkipInitialReprobe
+        } finally {
+            $script:sysAudit = $savedAuditCap
+            Update-SystemBar
+        }
         if (Get-Command Show-ControlsEditorDialog -ErrorAction SilentlyContinue) {
             Show-ControlsEditorDialog -OwnerForm $form -RootDir $rootDir -CaptureTo (Join-Path $CaptureDir "10-controls-editor.png")
         }
@@ -19919,6 +20206,8 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         }
         $mockPcCheck = [PSCustomObject]@{ HasCatalog = $true; Exact = $true; NeedsRebuild = $true; Listed = 93868; Selected = 6985; Cached = 6643; ToCompile = 342; Unresolved = 0; Reason = "exact_rebuild" }
         [void](Show-NewBuildPrecompileDialog -BuildLabel "2.5.0 (772276c)" -CheckResult $mockPcCheck -CaptureTo (Join-Path $CaptureDir "12-precompile-prompt.png"))
+        $mockNoCat = [PSCustomObject]@{ HasCatalog = $false; Exact = $false; NeedsRebuild = $false; Listed = 0; Selected = 0; Cached = 0; ToCompile = 0; Unresolved = 0; Reason = "no_catalog" }
+        [void](Show-NewBuildPrecompileDialog -BuildLabel "2.5.0 (772276c)" -CheckResult $mockNoCat -CaptureTo (Join-Path $CaptureDir "12b-precompile-first-launch-nocatalog.png"))
         $mockBsOldDiag = [PSCustomObject]@{
             HasNormal = $true; HasDiag = $true; HasProfiler = $true
             NormalMeta = [PSCustomObject]@{ tag = "3.6.0"; commit = "ff129b2" }

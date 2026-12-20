@@ -1171,6 +1171,22 @@ size = 14702080
         if ($null -ne $lockStream) { $lockStream.Dispose() }
     }
 
+    Write-Host "`n[17] ReBAR OFF Highlight, One-Time Popup Gate & First-Launch Precompile Prefs" -ForegroundColor Cyan
+    $rbHelperSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Test-ShouldShowRebarWarning")
+    . ([scriptblock]::Create($rbHelperSb.Block))
+    Assert-True (Test-ShouldShowRebarWarning -RebarState "OFF" -AlreadyShown $false) "ReBAR OFF shows one-time popup when not yet shown"
+    Assert-True (-not (Test-ShouldShowRebarWarning -RebarState "OFF" -AlreadyShown $true)) "ReBAR OFF does not repeat after shown once"
+    Assert-True (-not (Test-ShouldShowRebarWarning -RebarState "ON" -AlreadyShown $false)) "ReBAR ON never triggers warning popup"
+    Assert-True (-not (Test-ShouldShowRebarWarning -RebarState "UNKNOWN" -AlreadyShown $false)) "ReBAR UNKNOWN never triggers warning popup"
+
+    $launcherSrc = [System.IO.File]::ReadAllText($launcherPath)
+    Assert-Match $launcherSrc 'rebarWarningShown\s*=\s*\$false' "Load-Prefs defines rebarWarningShown default"
+    Assert-Match $launcherSrc 'firstLaunchPrecompileInfoShown\s*=\s*\$false' "Load-Prefs defines firstLaunchPrecompileInfoShown default"
+    Assert-Match $launcherSrc 'BadgeText\s*=\s*if \(\$rebarState -eq "OFF"\) \{ "\[OFF!\]" \}' "ReBAR OFF sets [OFF!] badge text"
+    Assert-Match $launcherSrc 'Highlight\s*=\s*if \(\$rebarState -eq "OFF"\) \{ "danger" \}' "ReBAR OFF sets Highlight=danger (Cherry Glaze)"
+    Assert-Match $launcherSrc 'Reason -eq "no_catalog" -and -not \$script:prefs\.firstLaunchPrecompileInfoShown' "First launch without catalog shows follow-up precompile info dialog"
+    Assert-Match $launcherSrc 'Show-RebarWarningIfNeeded -OwnerForm \$bdlg -Context "install"' "Normal build install triggers one-time ReBAR warning"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
