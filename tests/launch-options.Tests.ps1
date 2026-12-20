@@ -1696,6 +1696,29 @@ size = 14702080
     Assert-True ([bool]$lfSess.crashed) "last-session.json marks launch failure as crashed=true"
     Assert-Match (Get-Content -LiteralPath $lfSess.logFile -Raw) '\[ERROR\] Failed to launch larp\.exe' "Session log file records exact launch failure line"
 
+    # Smart App Control / Application Control policy block formatting + diagnosis
+    $sacSb = Get-FunctionsScriptBlock -ScriptPath $runGamePath -FunctionNames @("Format-LaunchExceptionMessage", "Test-IsAppControlBlockMessage", "Get-PrimaryUnhandledException", "Get-HardwareFeatureRefusal", "Get-CrashDiagnosis", "Get-LoadedModsFromLines", "Test-IsSystemOrOwnModule", "Format-ThirdPartyModuleLeaf", "Get-ThirdPartyModulesFromLines", "Get-ThirdPartyModulesFromMinidump")
+    . ([scriptblock]::Create($sacSb.Block))
+    $rawSacMsg = "Program 'larp.exe' failed to run: An Application Control policy has blocked this fileAt C:\Games\BC\bin\run-game.ps1:1514 char:17`r`n+ & `$larpExe @runArgs"
+    $cleanSacMsg = Format-LaunchExceptionMessage $rawSacMsg
+    Assert-Equal $cleanSacMsg "Program 'larp.exe' failed to run: An Application Control policy has blocked this file - At C:\Games\BC\bin\run-game.ps1:1514 char:17" "Format-LaunchExceptionMessage inserts separator before glued At path and drops noisy caret lines"
+    Assert-True (Test-IsAppControlBlockMessage $cleanSacMsg) "Test-IsAppControlBlockMessage detects Application Control policy message"
+    Assert-True (Test-IsAppControlBlockMessage "HRESULT 0x800711C7") "Test-IsAppControlBlockMessage detects 0x800711C7"
+    Assert-True (-not (Test-IsAppControlBlockMessage "The specified executable is not a valid application for this OS platform.")) "Test-IsAppControlBlockMessage ignores corrupt-exe errors"
+
+    $sacLines = @(
+        "  Build  : tag=5.0.2 commit=c7d552b (larp.exe)",
+        "[ERROR] Failed to launch larp.exe (C:\Games\BC\bin\larp.exe): $cleanSacMsg"
+    )
+    $sacDiag = Get-CrashDiagnosis -Code 1 -SessionLogPath "" -ChannelName "release" -PresetName "seriess" -BuildMeta "tag=5.0.2" -ExeFileName "larp.exe" -RawLogLines $sacLines
+    Assert-Equal ([string]$sacDiag.title) "Blocked by Windows Smart App Control (larp.exe)" "SAC block gets specific title"
+    Assert-Match (($sacDiag.hints -join " ")) 'Event ID 3077' "SAC diagnosis tells user how to confirm (Event ID 3077)"
+    Assert-Match (($sacDiag.hints -join " ")) 'Smart App Control' "SAC diagnosis directs user to Smart App Control settings"
+    Assert-Match (($sacDiag.hints -join " ")) 'NOT broken' "SAC diagnosis reassures user game files/launcher are not broken"
+    Assert-True ($sacDiag.fixes -contains "update_build") "SAC diagnosis includes update_build fix"
+    Assert-True ($sacDiag.fixes -contains "system_check") "SAC diagnosis includes system_check fix"
+    Assert-True (-not ($sacDiag.fixes -contains "dlls")) "SAC diagnosis omits irrelevant dlls fix"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

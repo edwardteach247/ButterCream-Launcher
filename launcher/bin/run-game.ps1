@@ -1474,6 +1474,20 @@ try {
 } catch {}
 
 $sessionStartUtc = [DateTime]::UtcNow
+function Format-LaunchExceptionMessage([string]$RawMessage) {
+    if ([string]::IsNullOrWhiteSpace($RawMessage)) { return "" }
+    $m = $RawMessage.Trim()
+    # Fix PowerShell 5.1 glued 'fileAt C:\...' wording & keep the primary error line clean
+    $m = $m -replace '\r?\n[\s\S]*$', ''
+    $m = $m -replace '(?<=[A-Za-z0-9.!?])At\s+(?=[A-Za-z]:\\)', ' - At '
+    return $m.Trim()
+}
+
+function Test-IsAppControlBlockMessage([string]$Message) {
+    if ([string]::IsNullOrWhiteSpace($Message)) { return $false }
+    return ($Message -match '(?i)(application control policy|smart app control|device guard|app\s*locker|0x800711c7|\b4551\b)')
+}
+
 $exitCode = 0
 try {
     $runArgs = @("run", $gameExe, "--execute")
@@ -1525,9 +1539,14 @@ try {
                     $exitCode = [int]$LASTEXITCODE
                 }
             } catch {
-                $launchErrMsg = $_.Exception.Message
+                $launchErrMsg = Format-LaunchExceptionMessage $_.Exception.Message
                 Write-Both ("[ERROR] Failed to launch $exeName ($larpExe): $launchErrMsg") Red
-                Write-Both "        Possible cause: Windows Defender/antivirus quarantined or blocked it, Smart App Control refused it, or the file is missing/corrupted." Yellow
+                if (Test-IsAppControlBlockMessage $launchErrMsg) {
+                    Write-Both "        Cause: Windows Smart App Control (or WDAC/AppLocker) blocked this unsigned build." Yellow
+                    Write-Both "        Fix  : Check Windows Security -> App & browser control -> Smart App Control (no per-folder exclusions; turning it Off is system-wide and may require a Windows reset to re-enable)." Yellow
+                } else {
+                    Write-Both "        Possible cause: Windows Defender/antivirus quarantined or blocked it, Smart App Control refused it, or the file is missing/corrupted." Yellow
+                }
                 $exitCode = if ($null -ne $LASTEXITCODE -and [int]$LASTEXITCODE -ne 0) { [int]$LASTEXITCODE } else { 1 }
             }
             if ($exitCode -eq 82) {
@@ -2276,11 +2295,19 @@ function Get-CrashDiagnosis(
     if (-not $title -and $effectiveCode -eq 1) {
         $launchErrLine = $tailLines | Where-Object { $_ -match '^\s*\[ERROR\]\s+Failed to launch\s+' } | Select-Object -Last 1
         if ($launchErrLine) {
-            $title = "Failed to Launch $effExeName"
-            $hints.Add($launchErrLine.Trim())
-            $hints.Add("Check Windows Security > Protection history in case Defender/Smart App Control quarantined or blocked bin\$effExeName.")
-            $hints.Add("If bin\$effExeName is missing or corrupted, open Versions & Download... to reinstall the build.")
-            $fixes.Add("update_build"); $fixes.Add("dlls"); $fixes.Add("system_check")
+            if (Test-IsAppControlBlockMessage $launchErrLine) {
+                $title = "Blocked by Windows Smart App Control ($effExeName)"
+                $hints.Add("Windows blocked bin\$effExeName (unsigned or new build). Your game files and launcher update are NOT broken.")
+                $hints.Add("Confirm: Event Viewer -> Microsoft -> Windows -> CodeIntegrity -> Operational (Event ID 3077).")
+                $hints.Add("Fix: Windows Security -> App & browser control -> Smart App Control (no folder exclusions; turning Off may require a Windows reset to re-enable). Managed PCs (WDAC/AppLocker): allow-list the folder/hash, or try a previously allowed build.")
+                $fixes.Add("update_build"); $fixes.Add("system_check")
+            } else {
+                $title = "Failed to Launch $effExeName"
+                $hints.Add($launchErrLine.Trim())
+                $hints.Add("Check Windows Security > Protection history in case Defender/Smart App Control quarantined or blocked bin\$effExeName.")
+                $hints.Add("If bin\$effExeName is missing or corrupted, open Versions & Download... to reinstall the build.")
+                $fixes.Add("update_build"); $fixes.Add("dlls"); $fixes.Add("system_check")
+            }
         } else {
             $errLine = $tailLines | Where-Object { $_ -match '^\s*Error:\s*' } | Select-Object -Last 1
             if ($errLine) {
