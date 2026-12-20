@@ -1768,6 +1768,64 @@ size = 14702080
     Assert-Match $cpuLive '\S+.*\(.*\d+\.\d{2} GHz base.*\d+ threads\)' "Live registry probe returns CPU model, base GHz, and thread count"
     Assert-Match $lpSplashSrc '\*\*CPU:\*\* \$cpuLabel' "Get-BugReportInputs emits CPU line into System & Launcher Info"
 
+    Write-Host "`n[28] Issue #29 GPU Check Strip Badges (VRAM vs Arch) & Bug Report Build Header Drift" -ForegroundColor Cyan
+    $i29Sb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Format-GpuReqBadgeParts", "Format-BugReportBuildHeader")
+    . ([scriptblock]::Create($i29Sb.Block))
+
+    $bGtx1080 = (@(Format-GpuReqBadgeParts -VramGb 8 -IsUnsupportedGtx $true) -join "  ")
+    Assert-Equal $bGtx1080 "[OK] 8GB VRAM  [FAIL] GTX GPU" "GTX 1080 8 GB shows [OK] 8GB VRAM + [FAIL] GTX GPU (never [FAIL] 8GB VRAM)"
+    Assert-True ($bGtx1080 -notmatch '\[FAIL\]\s+8GB VRAM') "GTX 1080 8 GB never mislabels 8GB VRAM as FAIL"
+
+    $bGtx1050 = (@(Format-GpuReqBadgeParts -VramGb 4 -IsUnsupportedGtx $true) -join "  ")
+    Assert-Equal $bGtx1050 "[FAIL] 4GB VRAM  [FAIL] GTX GPU" "GTX 1050 4 GB flags both VRAM capacity and unsupported GTX arch"
+
+    $bGtxNoVram = (@(Format-GpuReqBadgeParts -VramGb 0 -IsUnsupportedGtx $true) -join "  ")
+    Assert-Equal $bGtxNoVram "[FAIL] GTX GPU" "GTX with unknown VRAM omits [OK] GPU and shows [FAIL] GTX GPU"
+
+    $bRtx5060 = (@(Format-GpuReqBadgeParts -VramGb 8 -IsUnsupportedGtx $false) -join "  ")
+    Assert-Equal $bRtx5060 "[OK] 8GB VRAM" "RTX 5060 8 GB shows [OK] 8GB VRAM with no arch failure"
+
+    $bRx6700xt = (@(Format-GpuReqBadgeParts -VramGb 12 -IsUnsupportedGtx $false) -join "  ")
+    Assert-Equal $bRx6700xt "[OK] 12GB VRAM" "RX 6700 XT 12 GB shows [OK] 12GB VRAM with no arch failure"
+
+    $bRtx3080ti = (@(Format-GpuReqBadgeParts -VramGb 12 -IsUnsupportedGtx $false) -join "  ")
+    Assert-Equal $bRtx3080ti "[OK] 12GB VRAM" "RTX 3080 Ti 12 GB shows [OK] 12GB VRAM with no arch failure"
+
+    $bLowVram = (@(Format-GpuReqBadgeParts -VramGb 4 -IsUnsupportedGtx $false) -join "  ")
+    Assert-Equal $bLowVram "[FAIL] 4GB VRAM" "4 GB GPU shows [FAIL] 4GB VRAM"
+
+    $bTightVram = (@(Format-GpuReqBadgeParts -VramGb 6 -IsUnsupportedGtx $false) -join "  ")
+    Assert-Equal $bTightVram "[TIGHT] 6GB VRAM" "6 GB GPU shows [TIGHT] 6GB VRAM"
+
+    $bNonDx12u = (@(Format-GpuReqBadgeParts -VramGb 8 -IsUnsupportedGtx $false -D3dFeatFailed $true) -join "  ")
+    Assert-Equal $bNonDx12u "[OK] 8GB VRAM  [FAIL] No DX12U" "Non-GTX 8 GB GPU failing D3D12U shows [OK] 8GB VRAM + [FAIL] No DX12U"
+
+    $bPlaceholder = (@(Format-GpuReqBadgeParts -VramGb 0 -IsUnsupportedGtx $false -IsPlaceholderGpu $true) -join "  ")
+    Assert-Equal $bPlaceholder "[FAIL] GPU" "Microsoft Basic Display Adapter shows [FAIL] GPU"
+
+    $bHdrDrift = Format-BugReportBuildHeader -InstalledBuild "5.0.2 (c7d552b)" -ReportedBuild "tag=5.0.1 commit=5f3dbc1"
+    Assert-Equal $bHdrDrift "5.0.1 (5f3dbc1) (installed: 5.0.2 (c7d552b))" "Bug Report build header prefers session Reported Build and notes newer installed build"
+
+    $driftUrl = Build-GitHubIssueUrl -RepoSlug "edwardteach247/ButterCream" -SummaryMarkdown "- **ButterCreme Build:** $bHdrDrift"
+    $driftTitle = [Uri]::UnescapeDataString(([regex]::Match($driftUrl, 'title=([^&]+)')).Groups[1].Value)
+    Assert-Match $driftTitle '5\.0\.1' "GitHub issue fallback title picks session build 5.0.1, not installed 5.0.2"
+    Assert-True ($driftTitle -notmatch '5\.0\.2') "GitHub issue fallback title does not mislabel 5.0.1 log as 5.0.2"
+
+    $bHdrSame = Format-BugReportBuildHeader -InstalledBuild "5.0.2 (c7d552b)" -ReportedBuild "tag=5.0.2 commit=c7d552b"
+    Assert-Equal $bHdrSame "5.0.2 (c7d552b)" "Bug Report build header does not duplicate build when Reported matches installed"
+
+    $bHdrNoRep = Format-BugReportBuildHeader -InstalledBuild "5.0.2 (c7d552b)" -ReportedBuild ""
+    Assert-Equal $bHdrNoRep "5.0.2 (c7d552b)" "Bug Report build header falls back to installed build when Reported is empty"
+
+    $bHdrUnknown = Format-BugReportBuildHeader -InstalledBuild "5.0.2 (c7d552b)" -ReportedBuild "tag=unknown commit=unknown"
+    Assert-Equal $bHdrUnknown "5.0.2 (c7d552b)" "Bug Report build header ignores unknown reported build"
+
+    $bHdrNotInst = Format-BugReportBuildHeader -InstalledBuild "not installed / local" -ReportedBuild "tag=5.0.1 commit=5f3dbc1"
+    Assert-Equal $bHdrNotInst "5.0.1 (5f3dbc1)" "Bug Report build header omits installed note when local build is absent"
+
+    Assert-Match $lpSplashSrc 'Format-GpuReqBadgeParts -VramGb' "Get-SystemAudit calls Format-GpuReqBadgeParts"
+    Assert-Match $lpSplashSrc 'Format-BugReportBuildHeader -InstalledBuild' "Get-BugReportInputs calls Format-BugReportBuildHeader"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

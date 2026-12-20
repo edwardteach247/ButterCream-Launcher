@@ -316,7 +316,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.28.1"
+        launcherVersion     = "2.28.2"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -4676,6 +4676,30 @@ Read-Host 'Press Enter to close'
     return $true
 }
 
+function Format-GpuReqBadgeParts {
+    param(
+        [double]$VramGb = 0.0,
+        [bool]$IsUnsupportedGtx = $false,
+        [bool]$IsPlaceholderGpu = $false,
+        [bool]$D3dFeatFailed = $false
+    )
+    $parts = New-Object System.Collections.Generic.List[string]
+    if ($VramGb -gt 0) {
+        $vramTag = if ($VramGb -lt 6.0) { "[FAIL]" } elseif ($VramGb -lt 8.0) { "[TIGHT]" } else { "[OK]" }
+        $parts.Add("$vramTag ${VramGb}GB VRAM")
+    } elseif (-not $IsUnsupportedGtx -and -not $D3dFeatFailed) {
+        $parts.Add($(if ($IsPlaceholderGpu) { "[FAIL] GPU" } else { "[OK] GPU" }))
+    }
+    if ($IsUnsupportedGtx) {
+        $parts.Add("[FAIL] GTX GPU")
+    } elseif ($D3dFeatFailed) {
+        $parts.Add("[FAIL] No DX12U")
+    } elseif ($VramGb -gt 0 -and $IsPlaceholderGpu) {
+        $parts.Add("[FAIL] GPU")
+    }
+    return @($parts)
+}
+
 function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     Ensure-NativeProbe
     $hasNative = ($null -ne ("BcNativeProbe" -as [type]))
@@ -4734,8 +4758,11 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
 
     # 4. GPU, Multi-GPU D3D12 Features (`37-legend a33bccb`) & Resizable BAR (`51-larp-battlemage ee57513` OPTIONS16 + cfgmgr32 fallback)
     $isUnsupportedGtx = ($GpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and [bool]$GpuInfo.IsUnsupportedGtx)
-    $gpuOk = (-not $isUnsupportedGtx -and $GpuInfo.Name -notmatch 'Microsoft Basic|Detecting' -and ($GpuInfo.VramGb -eq 0 -or $GpuInfo.VramGb -ge 6.0))
-    $gpuState = if (-not $gpuOk) { "FAIL" } elseif ($GpuInfo.VramGb -gt 0 -and $GpuInfo.VramGb -lt 8.0) { "WARN" } else { "PASS" }
+    $isPlaceholderGpu = ($GpuInfo.Name -match 'Microsoft Basic|Detecting')
+    $vramOk = ($GpuInfo.VramGb -eq 0 -or $GpuInfo.VramGb -ge 6.0)
+    $vramState = if ($GpuInfo.VramGb -gt 0 -and $GpuInfo.VramGb -lt 6.0) { "FAIL" } elseif ($GpuInfo.VramGb -gt 0 -and $GpuInfo.VramGb -lt 8.0) { "WARN" } else { "PASS" }
+    $gpuOk = (-not $isUnsupportedGtx -and -not $isPlaceholderGpu -and $vramOk)
+    $gpuState = if (-not $gpuOk) { "FAIL" } elseif ($vramState -eq "WARN") { "WARN" } else { "PASS" }
 
     $d3dAdapters = @()
     if ($GpuInfo.PSObject.Properties['D3D12Adapters'] -and $GpuInfo.D3D12Adapters) {
@@ -5122,9 +5149,9 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     $reqBadgeParts = @(
         ($(if ($osOk) { "[OK]" } else { "[FAIL]" }) + " $osShort x64"),
         ($(if ($cpuIsaOk) { "[OK]" } else { "[FAIL]" }) + " AVX2+SSE4.2"),
-        ($(if ($ramState -eq "PASS") { "[OK]" } elseif ($ramState -eq "WARN") { "[TIGHT]" } else { "[LOW]" }) + " $([int][math]::Round($ramGb))GB RAM"),
-        ($(if ($gpuState -eq "PASS") { "[OK]" } elseif ($gpuState -eq "WARN") { "[TIGHT]" } else { "[FAIL]" }) + $(if ($GpuInfo.VramGb -gt 0) { " $($GpuInfo.VramGb)GB VRAM" } else { " GPU" }))
+        ($(if ($ramState -eq "PASS") { "[OK]" } elseif ($ramState -eq "WARN") { "[TIGHT]" } else { "[LOW]" }) + " $([int][math]::Round($ramGb))GB RAM")
     )
+    $reqBadgeParts += @(Format-GpuReqBadgeParts -VramGb ([double]$GpuInfo.VramGb) -IsUnsupportedGtx $isUnsupportedGtx -IsPlaceholderGpu $isPlaceholderGpu -D3dFeatFailed ($d3dFeatStatus -eq "FAIL"))
     if ($pagefile.Status -eq "FAIL") { $reqBadgeParts += "[FAIL] Pagefile" } elseif ($pagefile.Status -eq "WARN") { $reqBadgeParts += "[WARN] Pagefile" }
     $perfBadgeParts = @(
         ($(if ($rebarState -eq "ON") { "[ON]" } elseif ($rebarState -eq "OFF") { "[OFF!]" } else { "[?]" }) + " ReBAR" + $(if ($rebarState -eq "ON" -and $barGb -ge 1) { " ($([int][math]::Round($barGb))GB)" } else { "" })),
@@ -15978,6 +16005,42 @@ function Get-CpuSummaryText {
     return $name
 }
 
+function Format-BugReportBuildHeader {
+    param(
+        [string]$InstalledBuild = "",
+        [string]$ReportedBuild = ""
+    )
+    $inst = ([string]$InstalledBuild).Trim()
+    if ([string]::IsNullOrWhiteSpace($inst)) { $inst = "not installed / local" }
+    $repRaw = ([string]$ReportedBuild).Trim()
+    if ([string]::IsNullOrWhiteSpace($repRaw)) { return $inst }
+
+    $repFmt = $repRaw
+    $repTag = ""
+    $repCommit = ""
+    if ($repRaw -match '(?i)\btag=([^\s]+)') { $repTag = $Matches[1].Trim() }
+    if ($repRaw -match '(?i)\bcommit=([^\s)]+)') { $repCommit = $Matches[1].Trim() }
+    if ($repTag -and $repTag -notmatch '^(?i)(unknown|none|n/a)$') {
+        $repFmt = if ($repCommit -and $repCommit -notmatch '^(?i)(unknown|none|n/a)$') { "$repTag ($repCommit)" } else { $repTag }
+    } elseif ($repTag -match '^(?i)(unknown|none|n/a)$' -and (-not $repCommit -or $repCommit -match '^(?i)(unknown|none|n/a)$')) {
+        return $inst
+    } elseif ($repRaw -match '^(?i)(unknown|none|n/a)$') {
+        return $inst
+    } elseif ($repCommit -and $repCommit -notmatch '^(?i)(unknown|none|n/a)$') {
+        $repFmt = $repCommit
+    }
+
+    $instNorm = ($inst -replace '\s+', ' ').Trim()
+    $repNorm  = ($repFmt -replace '\s+', ' ').Trim()
+    if ($instNorm.Equals($repNorm, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $repFmt
+    }
+    if ($instNorm -match '^(?i)not installed / local$') {
+        return $repFmt
+    }
+    return "$repFmt (installed: $inst)"
+}
+
 function Get-BugReportInputs($CrashReport = $null) {
     $logsRoot = Join-Path $rootDir "logs"
     New-Item -ItemType Directory -Path $logsRoot -Force | Out-Null
@@ -15999,8 +16062,25 @@ function Get-BugReportInputs($CrashReport = $null) {
     }
 
     $summaryLines = New-Object System.Collections.Generic.List[string]
+    $crHasCode = $false
+    if ($CrashReport) {
+        $crExc = if ($CrashReport.PSObject.Properties['exceptionHex'] -and $CrashReport.exceptionHex) { ([string]$CrashReport.exceptionHex).Trim() } else { "" }
+        $crHex = if ($CrashReport.PSObject.Properties['exitHex'] -and $CrashReport.exitHex) { ([string]$CrashReport.exitHex).Trim() } else { "" }
+        $crExitNonZero = ($CrashReport.PSObject.Properties['exitCode'] -and $null -ne $CrashReport.exitCode -and ([string]$CrashReport.exitCode) -ne "" -and ([string]$CrashReport.exitCode) -ne "0")
+        $crHasCode = (($crExc -and $crExc -notmatch '^0x0+$') -or ($crHex -and $crHex -notmatch '^0x0+$') -or $crExitNonZero)
+    }
+    $reportedBuildRaw = if ($CrashReport -and $crHasCode -and $CrashReport.PSObject.Properties['build'] -and -not [string]::IsNullOrWhiteSpace([string]$CrashReport.build)) {
+        [string]$CrashReport.build
+    } elseif ($sess.Build) {
+        [string]$sess.Build
+    } elseif ($CrashReport -and $CrashReport.PSObject.Properties['build'] -and -not [string]::IsNullOrWhiteSpace([string]$CrashReport.build)) {
+        [string]$CrashReport.build
+    } else {
+        ""
+    }
     $bs = if ($script:buildState) { $script:buildState } else { $null }
-    $bMeta = if ($bs -and $bs.HasNormal) { $bs.NormalLabel } else { "not installed / local" }
+    $installedMeta = if ($bs -and $bs.HasNormal) { $bs.NormalLabel } else { "not installed / local" }
+    $bMeta = Format-BugReportBuildHeader -InstalledBuild $installedMeta -ReportedBuild $reportedBuildRaw
     $gpuLabel = if ($script:gpuInfo) {
         if ($script:gpuInfo.VramGb -gt 0) { "$($script:gpuInfo.Name) ($($script:gpuInfo.VramGb) GB VRAM)" } else { $script:gpuInfo.Name }
     } else { "Unknown" }
@@ -16130,13 +16210,6 @@ function Get-BugReportInputs($CrashReport = $null) {
             $summaryLines.Add("- **Engine Switch Warnings:** " + (@($esBug.Warnings) -join " | "))
         }
     } catch {}
-    $crHasCode = $false
-    if ($CrashReport) {
-        $crExc = if ($CrashReport.PSObject.Properties['exceptionHex'] -and $CrashReport.exceptionHex) { ([string]$CrashReport.exceptionHex).Trim() } else { "" }
-        $crHex = if ($CrashReport.PSObject.Properties['exitHex'] -and $CrashReport.exitHex) { ([string]$CrashReport.exitHex).Trim() } else { "" }
-        $crExitNonZero = ($CrashReport.PSObject.Properties['exitCode'] -and $null -ne $CrashReport.exitCode -and ([string]$CrashReport.exitCode) -ne "" -and ([string]$CrashReport.exitCode) -ne "0")
-        $crHasCode = (($crExc -and $crExc -notmatch '^0x0+$') -or ($crHex -and $crHex -notmatch '^0x0+$') -or $crExitNonZero)
-    }
     if ($CrashReport -and $crHasCode) {
         $summaryLines.Add("")
         $summaryLines.Add("### Crash Summary")
