@@ -316,7 +316,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.24.0"
+        launcherVersion     = "2.25.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -6295,8 +6295,8 @@ $form = New-Object System.Windows.Forms.Form
 $form.Text = "ButterCreme Launcher"
 $form.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
 $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-$form.ClientSize = New-Object System.Drawing.Size(1040, 742)
-$form.MinimumSize = New-Object System.Drawing.Size(1040, 742)
+$form.ClientSize = New-Object System.Drawing.Size(1240, 860)
+$form.MinimumSize = New-Object System.Drawing.Size(1240, 860)
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
 $form.MaximizeBox = $false
 $form.ShowIcon = $true
@@ -6569,7 +6569,7 @@ function Ensure-FormDecorBitmap([int]$W, [int]$H) {
             [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal
         )
         try { $g.FillRectangle($barBrush, $barRect) } finally { $barBrush.Dispose() }
-        Draw-ButterCremeCupcake $g 20 10 38
+        Draw-ButterCremeCupcake $g 24 14 48
     } finally {
         $g.Dispose()
     }
@@ -6619,13 +6619,13 @@ $form.Add_FormClosed({
     }
 })
 
-# Header (shifted right beside the 38x38 GDI+ Cupcake badge at X=20, Y=10)
+# Header (shifted right beside the 48x48 GDI+ Cupcake badge at X=24, Y=14)
 $lblTitle = New-Object System.Windows.Forms.Label
 $lblTitle.UseMnemonic = $false
 $lblTitle.Text = "ButterCreme"
 $lblTitle.Font = $fontHeader
 $lblTitle.ForeColor = $colAccent
-$lblTitle.Location = New-Object System.Drawing.Point(68, 6)
+$lblTitle.Location = New-Object System.Drawing.Point(82, 12)
 $lblTitle.AutoSize = $true
 $form.Controls.Add($lblTitle)
 
@@ -6634,8 +6634,8 @@ $btnSupportUs = New-Object System.Windows.Forms.Button
 $btnSupportUs.UseMnemonic = $false
 $btnSupportUs.Text = "Support Us (Ko-fi)"
 $btnSupportUs.Font = $fontSmall
-$btnSupportUs.Location = New-Object System.Drawing.Point(214, 12)
-$btnSupportUs.Size = New-Object System.Drawing.Size(124, 24)
+$btnSupportUs.Location = New-Object System.Drawing.Point(232, 16)
+$btnSupportUs.Size = New-Object System.Drawing.Size(142, 28)
 $btnSupportUs.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSupportUs.FlatAppearance.BorderSize = 1
 $btnSupportUs.FlatAppearance.BorderColor = $colAccent2
@@ -6653,15 +6653,15 @@ $lblSub.AutoEllipsis = $true
 $lblSub.Text = "Launcher v$($script:launcherCfg.launcherVersion)  |  GPU: $gpuText"
 $lblSub.Font = $fontSubHdr
 $lblSub.ForeColor = $colMuted
-$lblSub.Location = New-Object System.Drawing.Point(68, 38)
-$lblSub.Size = New-Object System.Drawing.Size(402, 20)
+$lblSub.Location = New-Object System.Drawing.Point(82, 45)
+$lblSub.Size = New-Object System.Drawing.Size(458, 20)
 $form.Controls.Add($lblSub)
 
 $btnImportTop = New-Object System.Windows.Forms.Button
 $btnImportTop.Text = "Import Saves"
 $btnImportTop.Font = $fontSmall
-$btnImportTop.Location = New-Object System.Drawing.Point(476, 16)
-$btnImportTop.Size = New-Object System.Drawing.Size(92, 30)
+$btnImportTop.Location = New-Object System.Drawing.Point(556, 20)
+$btnImportTop.Size = New-Object System.Drawing.Size(126, 36)
 $btnImportTop.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnImportTop.FlatAppearance.BorderColor = $colBorder
 $btnImportTop.BackColor = $colBtnSec
@@ -6672,8 +6672,8 @@ $form.Controls.Add($btnImportTop)
 $btnSaves = New-Object System.Windows.Forms.Button
 $btnSaves.Text = "Saves"
 $btnSaves.Font = $fontSmall
-$btnSaves.Location = New-Object System.Drawing.Point(573, 16)
-$btnSaves.Size = New-Object System.Drawing.Size(58, 30)
+$btnSaves.Location = New-Object System.Drawing.Point(692, 20)
+$btnSaves.Size = New-Object System.Drawing.Size(78, 36)
 $btnSaves.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSaves.FlatAppearance.BorderColor = $colBorder
 $btnSaves.BackColor = $colBtnSec
@@ -6684,8 +6684,8 @@ $form.Controls.Add($btnSaves)
 $btnFixLogs = New-Object System.Windows.Forms.Button
 $btnFixLogs.Text = "Fix / Logs"
 $btnFixLogs.Font = $fontSmall
-$btnFixLogs.Location = New-Object System.Drawing.Point(636, 16)
-$btnFixLogs.Size = New-Object System.Drawing.Size(76, 30)
+$btnFixLogs.Location = New-Object System.Drawing.Point(780, 20)
+$btnFixLogs.Size = New-Object System.Drawing.Size(96, 36)
 $btnFixLogs.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnFixLogs.FlatAppearance.BorderColor = $colBorder
 $btnFixLogs.BackColor = $colBtnSec
@@ -6697,8 +6697,8 @@ $btnGameUpd = New-Object System.Windows.Forms.Button
 $btnGameUpd.UseMnemonic = $false
 $btnGameUpd.Text = "Game Build..."
 $btnGameUpd.Font = $fontSmall
-$btnGameUpd.Location = New-Object System.Drawing.Point(717, 16)
-$btnGameUpd.Size = New-Object System.Drawing.Size(152, 30)
+$btnGameUpd.Location = New-Object System.Drawing.Point(886, 20)
+$btnGameUpd.Size = New-Object System.Drawing.Size(160, 36)
 $btnGameUpd.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnGameUpd.FlatAppearance.BorderColor = $colBorder
 $btnGameUpd.BackColor = $colBtnSec
@@ -6710,8 +6710,8 @@ $btnLauncherUpd = New-Object System.Windows.Forms.Button
 $btnLauncherUpd.UseMnemonic = $false
 $btnLauncherUpd.Text = "Launcher Update..."
 $btnLauncherUpd.Font = $fontSmall
-$btnLauncherUpd.Location = New-Object System.Drawing.Point(874, 16)
-$btnLauncherUpd.Size = New-Object System.Drawing.Size(146, 30)
+$btnLauncherUpd.Location = New-Object System.Drawing.Point(1056, 20)
+$btnLauncherUpd.Size = New-Object System.Drawing.Size(160, 36)
 $btnLauncherUpd.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnLauncherUpd.FlatAppearance.BorderColor = $colBorder
 $btnLauncherUpd.BackColor = $colBtnSec
@@ -6720,11 +6720,11 @@ $btnLauncherUpd.Cursor = [System.Windows.Forms.Cursors]::Hand
 $form.Controls.Add($btnLauncherUpd)
 
 # ==============================================================================
-# Widescreen 3-Tab Navigation Strip (Setup | Play & Settings | Advanced & F10)
+# Widescreen 4-Tab Navigation Strip (Setup | Play | Advanced | Mods)
 # ==============================================================================
 $pnlTabBar = New-Object System.Windows.Forms.Panel
-$pnlTabBar.Location = New-Object System.Drawing.Point(20, 66)
-$pnlTabBar.Size = New-Object System.Drawing.Size(1000, 36)
+$pnlTabBar.Location = New-Object System.Drawing.Point(24, 80)
+$pnlTabBar.Size = New-Object System.Drawing.Size(1192, 42)
 $pnlTabBar.BackColor = $colBg
 Set-DoubleBuffered $pnlTabBar
 $form.Controls.Add($pnlTabBar)
@@ -6734,7 +6734,7 @@ $btnTabSetup.UseMnemonic = $false
 $btnTabSetup.Text = "1. Setup & Req"
 $btnTabSetup.Font = $fontBtn
 $btnTabSetup.Location = New-Object System.Drawing.Point(0, 0)
-$btnTabSetup.Size = New-Object System.Drawing.Size(224, 34)
+$btnTabSetup.Size = New-Object System.Drawing.Size(210, 38)
 $btnTabSetup.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnTabSetup.FlatAppearance.BorderSize = 1
 $btnTabSetup.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -6744,8 +6744,8 @@ $btnTabPlay = New-Object System.Windows.Forms.Button
 $btnTabPlay.UseMnemonic = $false
 $btnTabPlay.Text = "2. Play & Settings"
 $btnTabPlay.Font = $fontBtn
-$btnTabPlay.Location = New-Object System.Drawing.Point(230, 0)
-$btnTabPlay.Size = New-Object System.Drawing.Size(166, 34)
+$btnTabPlay.Location = New-Object System.Drawing.Point(222, 0)
+$btnTabPlay.Size = New-Object System.Drawing.Size(206, 38)
 $btnTabPlay.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnTabPlay.FlatAppearance.BorderSize = 1
 $btnTabPlay.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -6755,8 +6755,8 @@ $btnTabAdv = New-Object System.Windows.Forms.Button
 $btnTabAdv.UseMnemonic = $false
 $btnTabAdv.Text = "3. Advanced & In-Game"
 $btnTabAdv.Font = $fontBtn
-$btnTabAdv.Location = New-Object System.Drawing.Point(402, 0)
-$btnTabAdv.Size = New-Object System.Drawing.Size(228, 34)
+$btnTabAdv.Location = New-Object System.Drawing.Point(440, 0)
+$btnTabAdv.Size = New-Object System.Drawing.Size(236, 38)
 $btnTabAdv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnTabAdv.FlatAppearance.BorderSize = 1
 $btnTabAdv.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -6766,8 +6766,8 @@ $btnTabMods = New-Object System.Windows.Forms.Button
 $btnTabMods.UseMnemonic = $false
 $btnTabMods.Text = "4. Mods"
 $btnTabMods.Font = $fontBtn
-$btnTabMods.Location = New-Object System.Drawing.Point(636, 0)
-$btnTabMods.Size = New-Object System.Drawing.Size(148, 34)
+$btnTabMods.Location = New-Object System.Drawing.Point(688, 0)
+$btnTabMods.Size = New-Object System.Drawing.Size(186, 38)
 $btnTabMods.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnTabMods.FlatAppearance.BorderSize = 1
 $btnTabMods.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -6777,45 +6777,45 @@ $lblReadyPill = New-Object System.Windows.Forms.Label
 $lblReadyPill.UseMnemonic = $false
 $lblReadyPill.AutoEllipsis = $true
 $lblReadyPill.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-$lblReadyPill.Location = New-Object System.Drawing.Point(790, 6)
-$lblReadyPill.Size = New-Object System.Drawing.Size(210, 22)
+$lblReadyPill.Location = New-Object System.Drawing.Point(886, 9)
+$lblReadyPill.Size = New-Object System.Drawing.Size(306, 22)
 $lblReadyPill.Font = $fontCardTag
 $lblReadyPill.ForeColor = $colMuted
 $pnlTabBar.Controls.Add($lblReadyPill)
 
 $pnlTabLine = New-Object System.Windows.Forms.Panel
-$pnlTabLine.Location = New-Object System.Drawing.Point(0, 34)
-$pnlTabLine.Size = New-Object System.Drawing.Size(1000, 2)
+$pnlTabLine.Location = New-Object System.Drawing.Point(0, 40)
+$pnlTabLine.Size = New-Object System.Drawing.Size(1192, 2)
 $pnlTabLine.BackColor = $colBorder
 $pnlTabBar.Controls.Add($pnlTabLine)
 
 # 4 Main Tab Content Containers
 $tabSetup = New-Object System.Windows.Forms.Panel
-$tabSetup.Location = New-Object System.Drawing.Point(20, 108)
-$tabSetup.Size = New-Object System.Drawing.Size(1000, 492)
+$tabSetup.Location = New-Object System.Drawing.Point(24, 132)
+$tabSetup.Size = New-Object System.Drawing.Size(1192, 558)
 $tabSetup.BackColor = $colBg
 Set-DoubleBuffered $tabSetup
 $form.Controls.Add($tabSetup)
 
 $tabPlay = New-Object System.Windows.Forms.Panel
-$tabPlay.Location = New-Object System.Drawing.Point(20, 108)
-$tabPlay.Size = New-Object System.Drawing.Size(1000, 492)
+$tabPlay.Location = New-Object System.Drawing.Point(24, 132)
+$tabPlay.Size = New-Object System.Drawing.Size(1192, 558)
 $tabPlay.BackColor = $colBg
 $tabPlay.Visible = $false
 Set-DoubleBuffered $tabPlay
 $form.Controls.Add($tabPlay)
 
 $tabAdv = New-Object System.Windows.Forms.Panel
-$tabAdv.Location = New-Object System.Drawing.Point(20, 108)
-$tabAdv.Size = New-Object System.Drawing.Size(1000, 492)
+$tabAdv.Location = New-Object System.Drawing.Point(24, 132)
+$tabAdv.Size = New-Object System.Drawing.Size(1192, 558)
 $tabAdv.BackColor = $colBg
 $tabAdv.Visible = $false
 Set-DoubleBuffered $tabAdv
 $form.Controls.Add($tabAdv)
 
 $tabMods = New-Object System.Windows.Forms.Panel
-$tabMods.Location = New-Object System.Drawing.Point(20, 108)
-$tabMods.Size = New-Object System.Drawing.Size(1000, 492)
+$tabMods.Location = New-Object System.Drawing.Point(24, 132)
+$tabMods.Size = New-Object System.Drawing.Size(1192, 558)
 $tabMods.BackColor = $colBg
 $tabMods.Visible = $false
 Set-DoubleBuffered $tabMods
@@ -6829,8 +6829,8 @@ $script:activeTab = "setup"
 
 # STEP 1: Game Build & Release Version (Left Col Top)
 $pnlBuild = New-Object System.Windows.Forms.Panel
-$pnlBuild.Location = New-Object System.Drawing.Point(0, 4)
-$pnlBuild.Size = New-Object System.Drawing.Size(492, 132)
+$pnlBuild.Location = New-Object System.Drawing.Point(0, 8)
+$pnlBuild.Size = New-Object System.Drawing.Size(584, 152)
 $pnlBuild.BackColor = $colCard
 $pnlBuild.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $tabSetup.Controls.Add($pnlBuild)
@@ -6840,23 +6840,23 @@ $lblBuildHeader.UseMnemonic = $false
 $lblBuildHeader.Text = "STEP 1: GAME BUILD & RELEASE VERSION"
 $lblBuildHeader.Font = $fontSecTitle
 $lblBuildHeader.ForeColor = $colAccent
-$lblBuildHeader.Location = New-Object System.Drawing.Point(14, 8)
+$lblBuildHeader.Location = New-Object System.Drawing.Point(20, 14)
 $lblBuildHeader.AutoSize = $true
 $pnlBuild.Controls.Add($lblBuildHeader)
 
 $lblBuildNormal = New-Object System.Windows.Forms.Label
 $lblBuildNormal.UseMnemonic = $false
 $lblBuildNormal.AutoEllipsis = $true
-$lblBuildNormal.Location = New-Object System.Drawing.Point(14, 31)
-$lblBuildNormal.Size = New-Object System.Drawing.Size(464, 20)
+$lblBuildNormal.Location = New-Object System.Drawing.Point(20, 40)
+$lblBuildNormal.Size = New-Object System.Drawing.Size(544, 22)
 $lblBuildNormal.Font = $fontBtn
 $pnlBuild.Controls.Add($lblBuildNormal)
 
 $lblBuildDiag = New-Object System.Windows.Forms.Label
 $lblBuildDiag.UseMnemonic = $false
 $lblBuildDiag.AutoEllipsis = $true
-$lblBuildDiag.Location = New-Object System.Drawing.Point(14, 54)
-$lblBuildDiag.Size = New-Object System.Drawing.Size(464, 24)
+$lblBuildDiag.Location = New-Object System.Drawing.Point(20, 64)
+$lblBuildDiag.Size = New-Object System.Drawing.Size(544, 24)
 $lblBuildDiag.Font = $fontSmall
 $pnlBuild.Controls.Add($lblBuildDiag)
 
@@ -6864,8 +6864,8 @@ $btnVersions = New-Object System.Windows.Forms.Button
 $btnVersions.UseMnemonic = $false
 $btnVersions.Text = "Versions & Download..."
 $btnVersions.Font = $fontBtn
-$btnVersions.Location = New-Object System.Drawing.Point(14, 88)
-$btnVersions.Size = New-Object System.Drawing.Size(188, 32)
+$btnVersions.Location = New-Object System.Drawing.Point(20, 98)
+$btnVersions.Size = New-Object System.Drawing.Size(196, 36)
 $btnVersions.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnVersions.FlatAppearance.BorderColor = $colAccent
 $btnVersions.BackColor = $colBtnBlue
@@ -6876,8 +6876,8 @@ $pnlBuild.Controls.Add($btnVersions)
 $btnDiag = New-Object System.Windows.Forms.Button
 $btnDiag.Text = "Diagnostics..."
 $btnDiag.Font = $fontBtn
-$btnDiag.Location = New-Object System.Drawing.Point(210, 88)
-$btnDiag.Size = New-Object System.Drawing.Size(124, 32)
+$btnDiag.Location = New-Object System.Drawing.Point(228, 98)
+$btnDiag.Size = New-Object System.Drawing.Size(156, 36)
 $btnDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnDiag.FlatAppearance.BorderColor = $colBorder
 $btnDiag.BackColor = $colBtnSec
@@ -6888,8 +6888,8 @@ $pnlBuild.Controls.Add($btnDiag)
 $btnSetupCarry = New-Object System.Windows.Forms.Button
 $btnSetupCarry.Text = "Carry Over..."
 $btnSetupCarry.Font = $fontSmall
-$btnSetupCarry.Location = New-Object System.Drawing.Point(342, 88)
-$btnSetupCarry.Size = New-Object System.Drawing.Size(136, 32)
+$btnSetupCarry.Location = New-Object System.Drawing.Point(396, 98)
+$btnSetupCarry.Size = New-Object System.Drawing.Size(168, 36)
 $btnSetupCarry.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSetupCarry.FlatAppearance.BorderColor = $colBorder
 $btnSetupCarry.BackColor = $colBtnSec
@@ -6899,8 +6899,8 @@ $pnlBuild.Controls.Add($btnSetupCarry)
 
 # STEP 2: Game Files Folder (Left Col Middle)
 $pnlGame = New-Object System.Windows.Forms.Panel
-$pnlGame.Location = New-Object System.Drawing.Point(0, 144)
-$pnlGame.Size = New-Object System.Drawing.Size(492, 134)
+$pnlGame.Location = New-Object System.Drawing.Point(0, 174)
+$pnlGame.Size = New-Object System.Drawing.Size(584, 152)
 $pnlGame.BackColor = $colCard
 $pnlGame.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $tabSetup.Controls.Add($pnlGame)
@@ -6910,7 +6910,7 @@ $lblGameHeader.UseMnemonic = $false
 $lblGameHeader.Text = "STEP 2: v1.0.2.1 game files (REQUIRED)"
 $lblGameHeader.Font = $fontSecTitle
 $lblGameHeader.ForeColor = $colAccent
-$lblGameHeader.Location = New-Object System.Drawing.Point(14, 8)
+$lblGameHeader.Location = New-Object System.Drawing.Point(20, 14)
 $lblGameHeader.AutoSize = $true
 $pnlGame.Controls.Add($lblGameHeader)
 
@@ -6919,13 +6919,13 @@ $lblGameHint.UseMnemonic = $false
 $lblGameHint.Text = "Select your unpacked the v1.0.2.1 game folder containing game_scarlett_master.exe & data\ttdb\graphics\ttdb_graphics.ttpf."
 $lblGameHint.Font = $fontSmall
 $lblGameHint.ForeColor = $colMuted
-$lblGameHint.Location = New-Object System.Drawing.Point(14, 27)
-$lblGameHint.Size = New-Object System.Drawing.Size(464, 32)
+$lblGameHint.Location = New-Object System.Drawing.Point(20, 36)
+$lblGameHint.Size = New-Object System.Drawing.Size(544, 34)
 $pnlGame.Controls.Add($lblGameHint)
 
 $txtGameDir = New-Object System.Windows.Forms.TextBox
-$txtGameDir.Location = New-Object System.Drawing.Point(14, 62)
-$txtGameDir.Size = New-Object System.Drawing.Size(338, 25)
+$txtGameDir.Location = New-Object System.Drawing.Point(20, 76)
+$txtGameDir.Size = New-Object System.Drawing.Size(396, 26)
 $txtGameDir.Font = $fontBody
 $txtGameDir.BackColor = $colInputBg
 $txtGameDir.ForeColor = $colText
@@ -6936,8 +6936,8 @@ $pnlGame.Controls.Add($txtGameDir)
 $btnBrowse = New-Object System.Windows.Forms.Button
 $btnBrowse.Text = "Browse Folder..."
 $btnBrowse.Font = $fontBtn
-$btnBrowse.Location = New-Object System.Drawing.Point(360, 60)
-$btnBrowse.Size = New-Object System.Drawing.Size(118, 28)
+$btnBrowse.Location = New-Object System.Drawing.Point(428, 74)
+$btnBrowse.Size = New-Object System.Drawing.Size(136, 30)
 $btnBrowse.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnBrowse.FlatAppearance.BorderColor = $colAccent
 $btnBrowse.BackColor = $colBtnBlue
@@ -6947,15 +6947,15 @@ $pnlGame.Controls.Add($btnBrowse)
 
 $lblGameStatus = New-Object System.Windows.Forms.Label
 $lblGameStatus.UseMnemonic = $false
-$lblGameStatus.Location = New-Object System.Drawing.Point(14, 94)
-$lblGameStatus.Size = New-Object System.Drawing.Size(464, 34)
+$lblGameStatus.Location = New-Object System.Drawing.Point(20, 112)
+$lblGameStatus.Size = New-Object System.Drawing.Size(544, 32)
 $lblGameStatus.Font = $fontSmall
 $pnlGame.Controls.Add($lblGameStatus)
 
 # STEP 3: Runtime DLLs Card (Left Col Bottom)
 $pnlDlls = New-Object System.Windows.Forms.Panel
-$pnlDlls.Location = New-Object System.Drawing.Point(0, 286)
-$pnlDlls.Size = New-Object System.Drawing.Size(492, 148)
+$pnlDlls.Location = New-Object System.Drawing.Point(0, 340)
+$pnlDlls.Size = New-Object System.Drawing.Size(584, 158)
 $pnlDlls.BackColor = $colCard
 $pnlDlls.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $tabSetup.Controls.Add($pnlDlls)
@@ -6965,22 +6965,22 @@ $lblDllHeader.UseMnemonic = $false
 $lblDllHeader.Text = "STEP 3: RUNTIME DLLs (AGILITY SDK, DXC, DLSS / FSR)"
 $lblDllHeader.Font = $fontSecTitle
 $lblDllHeader.ForeColor = $colAccent
-$lblDllHeader.Location = New-Object System.Drawing.Point(14, 8)
+$lblDllHeader.Location = New-Object System.Drawing.Point(20, 14)
 $lblDllHeader.AutoSize = $true
 $pnlDlls.Controls.Add($lblDllHeader)
 
 $lblDllSummary = New-Object System.Windows.Forms.Label
 $lblDllSummary.UseMnemonic = $false
-$lblDllSummary.Location = New-Object System.Drawing.Point(14, 30)
-$lblDllSummary.Size = New-Object System.Drawing.Size(464, 62)
+$lblDllSummary.Location = New-Object System.Drawing.Point(20, 36)
+$lblDllSummary.Size = New-Object System.Drawing.Size(544, 60)
 $lblDllSummary.Font = $fontSmall
 $pnlDlls.Controls.Add($lblDllSummary)
 
 $btnCheckDlls = New-Object System.Windows.Forms.Button
 $btnCheckDlls.Text = "Check Again"
 $btnCheckDlls.Font = $fontBtn
-$btnCheckDlls.Location = New-Object System.Drawing.Point(14, 102)
-$btnCheckDlls.Size = New-Object System.Drawing.Size(116, 32)
+$btnCheckDlls.Location = New-Object System.Drawing.Point(20, 104)
+$btnCheckDlls.Size = New-Object System.Drawing.Size(146, 36)
 $btnCheckDlls.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnCheckDlls.FlatAppearance.BorderColor = $colBorder
 $btnCheckDlls.BackColor = $colBtnSec
@@ -6991,8 +6991,8 @@ $pnlDlls.Controls.Add($btnCheckDlls)
 $btnGetDlls = New-Object System.Windows.Forms.Button
 $btnGetDlls.Text = "Download / Manage DLLs..."
 $btnGetDlls.Font = $fontBtn
-$btnGetDlls.Location = New-Object System.Drawing.Point(138, 102)
-$btnGetDlls.Size = New-Object System.Drawing.Size(192, 32)
+$btnGetDlls.Location = New-Object System.Drawing.Point(178, 104)
+$btnGetDlls.Size = New-Object System.Drawing.Size(220, 36)
 $btnGetDlls.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnGetDlls.FlatAppearance.BorderColor = $colAccent
 $btnGetDlls.BackColor = $colBtnBlue
@@ -7003,8 +7003,8 @@ $pnlDlls.Controls.Add($btnGetDlls)
 $btnOpenBinMain = New-Object System.Windows.Forms.Button
 $btnOpenBinMain.Text = "Open bin\ Folder"
 $btnOpenBinMain.Font = $fontSmall
-$btnOpenBinMain.Location = New-Object System.Drawing.Point(338, 102)
-$btnOpenBinMain.Size = New-Object System.Drawing.Size(140, 32)
+$btnOpenBinMain.Location = New-Object System.Drawing.Point(410, 104)
+$btnOpenBinMain.Size = New-Object System.Drawing.Size(154, 36)
 $btnOpenBinMain.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnOpenBinMain.FlatAppearance.BorderColor = $colBorder
 $btnOpenBinMain.BackColor = $colBtnSec
@@ -7014,8 +7014,8 @@ $pnlDlls.Controls.Add($btnOpenBinMain)
 
 # SYSTEM READINESS & PERFORMANCE BOOSTS (Right Col Top)
 $pnlSys = New-Object System.Windows.Forms.Panel
-$pnlSys.Location = New-Object System.Drawing.Point(508, 4)
-$pnlSys.Size = New-Object System.Drawing.Size(492, 302)
+$pnlSys.Location = New-Object System.Drawing.Point(608, 8)
+$pnlSys.Size = New-Object System.Drawing.Size(584, 326)
 $pnlSys.BackColor = $colCard
 $pnlSys.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $tabSetup.Controls.Add($pnlSys)
@@ -7025,29 +7025,29 @@ $lblSysHdr.UseMnemonic = $false
 $lblSysHdr.Text = "SYSTEM REQUIREMENTS & PERFORMANCE CHECKS"
 $lblSysHdr.Font = $fontSecTitle
 $lblSysHdr.ForeColor = $colAccent
-$lblSysHdr.Location = New-Object System.Drawing.Point(14, 8)
+$lblSysHdr.Location = New-Object System.Drawing.Point(20, 14)
 $lblSysHdr.AutoSize = $true
 $pnlSys.Controls.Add($lblSysHdr)
 
 $lblSysReq = New-Object System.Windows.Forms.Label
 $lblSysReq.UseMnemonic = $false
 $lblSysReq.AutoEllipsis = $true
-$lblSysReq.Location = New-Object System.Drawing.Point(14, 28)
-$lblSysReq.Size = New-Object System.Drawing.Size(464, 18)
+$lblSysReq.Location = New-Object System.Drawing.Point(20, 36)
+$lblSysReq.Size = New-Object System.Drawing.Size(544, 18)
 $lblSysReq.Font = $fontCardTag
 $pnlSys.Controls.Add($lblSysReq)
 
 $lblSysPerf = New-Object System.Windows.Forms.Label
 $lblSysPerf.UseMnemonic = $false
 $lblSysPerf.AutoEllipsis = $true
-$lblSysPerf.Location = New-Object System.Drawing.Point(14, 48)
-$lblSysPerf.Size = New-Object System.Drawing.Size(464, 18)
+$lblSysPerf.Location = New-Object System.Drawing.Point(20, 56)
+$lblSysPerf.Size = New-Object System.Drawing.Size(544, 18)
 $lblSysPerf.Font = $fontSmall
 $pnlSys.Controls.Add($lblSysPerf)
 
 $pnlSysList = New-Object System.Windows.Forms.Panel
-$pnlSysList.Location = New-Object System.Drawing.Point(12, 70)
-$pnlSysList.Size = New-Object System.Drawing.Size(468, 184)
+$pnlSysList.Location = New-Object System.Drawing.Point(16, 78)
+$pnlSysList.Size = New-Object System.Drawing.Size(552, 192)
 $pnlSysList.BackColor = $colInputBg
 $pnlSysList.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $pnlSysList.AutoScroll = $true
@@ -7060,8 +7060,8 @@ $btnSysCheck = New-Object System.Windows.Forms.Button
 $btnSysCheck.UseMnemonic = $false
 $btnSysCheck.Text = "System Check & 1-Click Fixes..."
 $btnSysCheck.Font = $fontBtn
-$btnSysCheck.Location = New-Object System.Drawing.Point(14, 262)
-$btnSysCheck.Size = New-Object System.Drawing.Size(218, 30)
+$btnSysCheck.Location = New-Object System.Drawing.Point(20, 280)
+$btnSysCheck.Size = New-Object System.Drawing.Size(238, 34)
 $btnSysCheck.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSysCheck.FlatAppearance.BorderColor = $colBorder
 $btnSysCheck.BackColor = $colBtnSec
@@ -7072,8 +7072,8 @@ $pnlSys.Controls.Add($btnSysCheck)
 $btnSysNvQuick = New-Object System.Windows.Forms.Button
 $btnSysNvQuick.Text = "Fix NVIDIA Heap"
 $btnSysNvQuick.Font = $fontSmall
-$btnSysNvQuick.Location = New-Object System.Drawing.Point(240, 262)
-$btnSysNvQuick.Size = New-Object System.Drawing.Size(134, 30)
+$btnSysNvQuick.Location = New-Object System.Drawing.Point(270, 280)
+$btnSysNvQuick.Size = New-Object System.Drawing.Size(170, 34)
 $btnSysNvQuick.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSysNvQuick.FlatAppearance.BorderColor = $colBorder
 $btnSysNvQuick.BackColor = $colBtnSec
@@ -7084,8 +7084,8 @@ $pnlSys.Controls.Add($btnSysNvQuick)
 $btnSysRefreshInline = New-Object System.Windows.Forms.Button
 $btnSysRefreshInline.Text = "Refresh"
 $btnSysRefreshInline.Font = $fontSmall
-$btnSysRefreshInline.Location = New-Object System.Drawing.Point(382, 262)
-$btnSysRefreshInline.Size = New-Object System.Drawing.Size(96, 30)
+$btnSysRefreshInline.Location = New-Object System.Drawing.Point(452, 280)
+$btnSysRefreshInline.Size = New-Object System.Drawing.Size(112, 34)
 $btnSysRefreshInline.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSysRefreshInline.FlatAppearance.BorderColor = $colBorder
 $btnSysRefreshInline.BackColor = $colBtnSec
@@ -7095,8 +7095,8 @@ $pnlSys.Controls.Add($btnSysRefreshInline)
 
 # CROSS-REPO SAVE MIGRATION CARD (Right Col Bottom)
 $pnlMig = New-Object System.Windows.Forms.Panel
-$pnlMig.Location = New-Object System.Drawing.Point(508, 314)
-$pnlMig.Size = New-Object System.Drawing.Size(492, 120)
+$pnlMig.Location = New-Object System.Drawing.Point(608, 348)
+$pnlMig.Size = New-Object System.Drawing.Size(584, 150)
 $pnlMig.BackColor = $colCard
 $pnlMig.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $tabSetup.Controls.Add($pnlMig)
@@ -7106,7 +7106,7 @@ $lblMigHdr.UseMnemonic = $false
 $lblMigHdr.Text = "PORTING SAVES FROM ANOTHER LAUNCHER OR REPO?"
 $lblMigHdr.Font = $fontSecTitle
 $lblMigHdr.ForeColor = $colAccent
-$lblMigHdr.Location = New-Object System.Drawing.Point(14, 8)
+$lblMigHdr.Location = New-Object System.Drawing.Point(20, 14)
 $lblMigHdr.AutoSize = $true
 $pnlMig.Controls.Add($lblMigHdr)
 
@@ -7115,8 +7115,8 @@ $lblMigDesc.UseMnemonic = $false
 $lblMigDesc.Text = "Auto-checks ButterCreme, LARP, Victory, ReVictory, Darner, VictoryX, Leonida, Whiskey & subfolders for existing game saves."
 $lblMigDesc.Font = $fontSmall
 $lblMigDesc.ForeColor = $colMuted
-$lblMigDesc.Location = New-Object System.Drawing.Point(14, 28)
-$lblMigDesc.Size = New-Object System.Drawing.Size(464, 32)
+$lblMigDesc.Location = New-Object System.Drawing.Point(20, 36)
+$lblMigDesc.Size = New-Object System.Drawing.Size(544, 34)
 $pnlMig.Controls.Add($lblMigDesc)
 
 $lblMigStatus = New-Object System.Windows.Forms.Label
@@ -7125,15 +7125,15 @@ $lblMigStatus.AutoEllipsis = $true
 $lblMigStatus.Text = "Saves live in .\data\7952987A\saves\ (auto-backed up on launch)."
 $lblMigStatus.Font = $fontSmall
 $lblMigStatus.ForeColor = $colText
-$lblMigStatus.Location = New-Object System.Drawing.Point(14, 62)
-$lblMigStatus.Size = New-Object System.Drawing.Size(464, 18)
+$lblMigStatus.Location = New-Object System.Drawing.Point(20, 72)
+$lblMigStatus.Size = New-Object System.Drawing.Size(544, 18)
 $pnlMig.Controls.Add($lblMigStatus)
 
 $btnMigImport = New-Object System.Windows.Forms.Button
 $btnMigImport.Text = "Import Saves / Carry Over..."
 $btnMigImport.Font = $fontBtn
-$btnMigImport.Location = New-Object System.Drawing.Point(14, 84)
-$btnMigImport.Size = New-Object System.Drawing.Size(222, 28)
+$btnMigImport.Location = New-Object System.Drawing.Point(20, 100)
+$btnMigImport.Size = New-Object System.Drawing.Size(264, 34)
 $btnMigImport.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnMigImport.FlatAppearance.BorderColor = $colAccent
 $btnMigImport.BackColor = $colBtnBlue
@@ -7144,8 +7144,8 @@ $pnlMig.Controls.Add($btnMigImport)
 $btnMigSaves = New-Object System.Windows.Forms.Button
 $btnMigSaves.Text = "Open Save Manager..."
 $btnMigSaves.Font = $fontSmall
-$btnMigSaves.Location = New-Object System.Drawing.Point(244, 84)
-$btnMigSaves.Size = New-Object System.Drawing.Size(172, 28)
+$btnMigSaves.Location = New-Object System.Drawing.Point(296, 100)
+$btnMigSaves.Size = New-Object System.Drawing.Size(268, 34)
 $btnMigSaves.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnMigSaves.FlatAppearance.BorderColor = $colBorder
 $btnMigSaves.BackColor = $colBtnSec
@@ -7155,8 +7155,8 @@ $pnlMig.Controls.Add($btnMigSaves)
 
 # BOTTOM SETUP ROUTING STRIP (Bypass Checkbox + Continue to Play CTA)
 $pnlSetupFoot = New-Object System.Windows.Forms.Panel
-$pnlSetupFoot.Location = New-Object System.Drawing.Point(0, 444)
-$pnlSetupFoot.Size = New-Object System.Drawing.Size(1000, 44)
+$pnlSetupFoot.Location = New-Object System.Drawing.Point(0, 512)
+$pnlSetupFoot.Size = New-Object System.Drawing.Size(1192, 42)
 $pnlSetupFoot.BackColor = $colCard
 $pnlSetupFoot.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $tabSetup.Controls.Add($pnlSetupFoot)
@@ -7166,7 +7166,7 @@ $chkBypassSetup.UseMnemonic = $false
 $chkBypassSetup.Text = "Always open directly to Play & Settings (bypass Setup check on startup)"
 $chkBypassSetup.Font = $fontBody
 $chkBypassSetup.ForeColor = $colText
-$chkBypassSetup.Location = New-Object System.Drawing.Point(14, 12)
+$chkBypassSetup.Location = New-Object System.Drawing.Point(18, 11)
 $chkBypassSetup.AutoSize = $true
 $chkBypassSetup.Checked = [bool]$prefs.bypassSetupTab
 $pnlSetupFoot.Controls.Add($chkBypassSetup)
@@ -7175,8 +7175,8 @@ $lblSetupReadyMsg = New-Object System.Windows.Forms.Label
 $lblSetupReadyMsg.UseMnemonic = $false
 $lblSetupReadyMsg.AutoEllipsis = $true
 $lblSetupReadyMsg.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-$lblSetupReadyMsg.Location = New-Object System.Drawing.Point(476, 12)
-$lblSetupReadyMsg.Size = New-Object System.Drawing.Size(306, 20)
+$lblSetupReadyMsg.Location = New-Object System.Drawing.Point(590, 11)
+$lblSetupReadyMsg.Size = New-Object System.Drawing.Size(346, 20)
 $lblSetupReadyMsg.Font = $fontSmall
 $lblSetupReadyMsg.ForeColor = $colMuted
 $pnlSetupFoot.Controls.Add($lblSetupReadyMsg)
@@ -7185,8 +7185,8 @@ $btnGoPlay = New-Object System.Windows.Forms.Button
 $btnGoPlay.UseMnemonic = $false
 $btnGoPlay.Text = "Continue to Play & Settings ->"
 $btnGoPlay.Font = $fontBtn
-$btnGoPlay.Location = New-Object System.Drawing.Point(790, 7)
-$btnGoPlay.Size = New-Object System.Drawing.Size(198, 29)
+$btnGoPlay.Location = New-Object System.Drawing.Point(948, 6)
+$btnGoPlay.Size = New-Object System.Drawing.Size(228, 30)
 $btnGoPlay.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnGoPlay.FlatAppearance.BorderColor = $colAccent
 $btnGoPlay.BackColor = $colBtnBlue
@@ -7202,7 +7202,7 @@ $lblPresetHeader.UseMnemonic = $false
 $lblPresetHeader.Text = "GRAPHICS & PERFORMANCE PRESET"
 $lblPresetHeader.Font = $fontSecTitle
 $lblPresetHeader.ForeColor = $colAccent
-$lblPresetHeader.Location = New-Object System.Drawing.Point(0, 4)
+$lblPresetHeader.Location = New-Object System.Drawing.Point(0, 6)
 $lblPresetHeader.AutoSize = $true
 $tabPlay.Controls.Add($lblPresetHeader)
 
@@ -7212,16 +7212,16 @@ $lblPresetScrollHint.Text = "Scroll: User-Defined first, lowest -> highest VRAM 
 $lblPresetScrollHint.Font = $fontSmall
 $lblPresetScrollHint.ForeColor = $colMuted
 $lblPresetScrollHint.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-$lblPresetScrollHint.Location = New-Object System.Drawing.Point(242, 5)
-$lblPresetScrollHint.Size = New-Object System.Drawing.Size(512, 16)
+$lblPresetScrollHint.Location = New-Object System.Drawing.Point(270, 7)
+$lblPresetScrollHint.Size = New-Object System.Drawing.Size(646, 16)
 $tabPlay.Controls.Add($lblPresetScrollHint)
 
 $btnCopyProfile = New-Object System.Windows.Forms.Button
 $btnCopyProfile.UseMnemonic = $false
 $btnCopyProfile.Text = "Copy Profile"
 $btnCopyProfile.Font = $fontCardTag
-$btnCopyProfile.Location = New-Object System.Drawing.Point(764, 1)
-$btnCopyProfile.Size = New-Object System.Drawing.Size(112, 21)
+$btnCopyProfile.Location = New-Object System.Drawing.Point(928, 2)
+$btnCopyProfile.Size = New-Object System.Drawing.Size(122, 24)
 $btnCopyProfile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnCopyProfile.FlatAppearance.BorderColor = $colBorder
 $btnCopyProfile.BackColor = $colBtnSec
@@ -7233,8 +7233,8 @@ $btnImportProfile = New-Object System.Windows.Forms.Button
 $btnImportProfile.UseMnemonic = $false
 $btnImportProfile.Text = "Import Profile"
 $btnImportProfile.Font = $fontCardTag
-$btnImportProfile.Location = New-Object System.Drawing.Point(882, 1)
-$btnImportProfile.Size = New-Object System.Drawing.Size(118, 21)
+$btnImportProfile.Location = New-Object System.Drawing.Point(1060, 2)
+$btnImportProfile.Size = New-Object System.Drawing.Size(132, 24)
 $btnImportProfile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnImportProfile.FlatAppearance.BorderColor = $colAccent
 $btnImportProfile.BackColor = $colBtnBlue
@@ -7302,8 +7302,8 @@ $presetDefs = @(
 )
 
 $pnlPresets = New-Object System.Windows.Forms.Panel
-$pnlPresets.Location = New-Object System.Drawing.Point(0, 24)
-$pnlPresets.Size = New-Object System.Drawing.Size(1000, 271)
+$pnlPresets.Location = New-Object System.Drawing.Point(0, 32)
+$pnlPresets.Size = New-Object System.Drawing.Size(1192, 314)
 $pnlPresets.BackColor = $colBg
 $pnlPresets.BorderStyle = [System.Windows.Forms.BorderStyle]::None
 $pnlPresets.AutoScroll = $true
@@ -7318,7 +7318,7 @@ $onPresetsWheel = {
     param($s, $e)
     try {
         if ($e -is [System.Windows.Forms.HandledMouseEventArgs]) { $e.Handled = $true }
-        $step = -([int]($e.Delta / 120) * 69)
+        $step = -([int]($e.Delta / 120) * 74)
         $maxV = [Math]::Max(0, $pnlPresets.VerticalScroll.Maximum - $pnlPresets.VerticalScroll.LargeChange + 1)
         $nextV = [Math]::Max(0, [Math]::Min($maxV, $pnlPresets.VerticalScroll.Value + $step))
         $pnlPresets.AutoScrollPosition = New-Object System.Drawing.Point(0, $nextV)
@@ -7331,9 +7331,9 @@ $script:selectedPipelineMode = if (-not [string]::IsNullOrWhiteSpace($PipelineMo
 $script:cardMap = @{}
 
 $sbW = [System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth
-$presetCardW = [Math]::Max(600, (1000 - $sbW - 9))
-$presetCardH = 64
-$presetRowPitch = 69
+$presetCardW = [Math]::Max(600, (1192 - $sbW - 9))
+$presetCardH = 68
+$presetRowPitch = 74
 
 for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $pDef = $presetDefs[$pi]
@@ -7350,7 +7350,7 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $card.Add_MouseWheel($onPresetsWheel)
 
     $rb = New-Object System.Windows.Forms.RadioButton
-    $rb.Location = New-Object System.Drawing.Point(14, 22)
+    $rb.Location = New-Object System.Drawing.Point(16, 24)
     $rb.Size = New-Object System.Drawing.Size(20, 20)
     $rb.Text = ""
     $rb.TabStop = $true
@@ -7358,15 +7358,15 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $rb.Add_MouseWheel($onPresetsWheel)
     $card.Controls.Add($rb)
 
-    $vramW = 158
+    $vramW = 164
     $tLbl = New-Object System.Windows.Forms.Label
     $tLbl.UseMnemonic = $false
     $tLbl.AutoEllipsis = $true
     $tLbl.Text = $pDef.Title
     $tLbl.Font = $fontCardTit
     $tLbl.ForeColor = $colText
-    $tLbl.Location = New-Object System.Drawing.Point(40, 5)
-    $tLbl.Size = New-Object System.Drawing.Size(($presetCardW - 40 - $vramW - 22), 20)
+    $tLbl.Location = New-Object System.Drawing.Point(44, 7)
+    $tLbl.Size = New-Object System.Drawing.Size(($presetCardW - 44 - $vramW - 22), 20)
     $tLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $tLbl.Tag = $pDef.Id
     $tLbl.Add_MouseWheel($onPresetsWheel)
@@ -7378,7 +7378,7 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $vramLbl.Font = $fontCardTag
     $vramLbl.ForeColor = $colMuted
     $vramLbl.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-    $vramLbl.Location = New-Object System.Drawing.Point(($presetCardW - $vramW - 14), 7)
+    $vramLbl.Location = New-Object System.Drawing.Point(($presetCardW - $vramW - 16), 9)
     $vramLbl.Size = New-Object System.Drawing.Size($vramW, 18)
     $vramLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $vramLbl.Tag = $pDef.Id
@@ -7391,8 +7391,8 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $tagLbl.Text = $pDef.Tag
     $tagLbl.Font = $fontCardTag
     $tagLbl.ForeColor = $colAccent
-    $tagLbl.Location = New-Object System.Drawing.Point(40, 26)
-    $tagLbl.Size = New-Object System.Drawing.Size(($presetCardW - 54), 16)
+    $tagLbl.Location = New-Object System.Drawing.Point(44, 28)
+    $tagLbl.Size = New-Object System.Drawing.Size(($presetCardW - 60), 16)
     $tagLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $tagLbl.Tag = $pDef.Id
     $tagLbl.Add_MouseWheel($onPresetsWheel)
@@ -7404,8 +7404,8 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
     $dLbl.Text = $pDef.Desc
     $dLbl.Font = $fontSmall
     $dLbl.ForeColor = $colMuted
-    $dLbl.Location = New-Object System.Drawing.Point(40, 43)
-    $dLbl.Size = New-Object System.Drawing.Size(($presetCardW - 54), 16)
+    $dLbl.Location = New-Object System.Drawing.Point(44, 46)
+    $dLbl.Size = New-Object System.Drawing.Size(($presetCardW - 60), 16)
     $dLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
     $dLbl.Tag = $pDef.Id
     $dLbl.Add_MouseWheel($onPresetsWheel)
@@ -7417,8 +7417,8 @@ for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
 
 # SHADER PIPELINE COMPILATION CARD
 $pnlPipe = New-Object System.Windows.Forms.Panel
-$pnlPipe.Location = New-Object System.Drawing.Point(0, 302)
-$pnlPipe.Size = New-Object System.Drawing.Size(1000, 102)
+$pnlPipe.Location = New-Object System.Drawing.Point(0, 358)
+$pnlPipe.Size = New-Object System.Drawing.Size(1192, 108)
 $pnlPipe.BackColor = $colCard
 $pnlPipe.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $tabPlay.Controls.Add($pnlPipe)
@@ -7428,15 +7428,15 @@ $lblPipeHeader.UseMnemonic = $false
 $lblPipeHeader.Text = "SHADER PIPELINE COMPILATION"
 $lblPipeHeader.Font = $fontSecTitle
 $lblPipeHeader.ForeColor = $colAccent
-$lblPipeHeader.Location = New-Object System.Drawing.Point(14, 8)
+$lblPipeHeader.Location = New-Object System.Drawing.Point(20, 10)
 $lblPipeHeader.AutoSize = $true
 $pnlPipe.Controls.Add($lblPipeHeader)
 
 $btnPrecompile = New-Object System.Windows.Forms.Button
 $btnPrecompile.Text = "Precompile Shaders..."
 $btnPrecompile.Font = $fontSmall
-$btnPrecompile.Location = New-Object System.Drawing.Point(796, 5)
-$btnPrecompile.Size = New-Object System.Drawing.Size(190, 24)
+$btnPrecompile.Location = New-Object System.Drawing.Point(974, 7)
+$btnPrecompile.Size = New-Object System.Drawing.Size(200, 28)
 $btnPrecompile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnPrecompile.FlatAppearance.BorderColor = $colAccent
 $btnPrecompile.BackColor = $colBtnBlue
@@ -7447,13 +7447,13 @@ $pnlPipe.Controls.Add($btnPrecompile)
 $pipeDefs = @(
     [PSCustomObject]@{
         Id    = "precompile"
-        X     = 14
+        X     = 20
         Title = "Pre-compile at boot (Recommended)"
         Desc  = "Compiles shaders up front before play for smooth, stutter-free gameplay."
     },
     [PSCustomObject]@{
         Id    = "fast"
-        X     = 508
+        X     = 604
         Title = "Fast Mode"
         Desc  = "Boots much faster, but will stutter as shaders are compiled in-game."
     }
@@ -7461,15 +7461,15 @@ $pipeDefs = @(
 $script:pipeMap = @{}
 foreach ($pm in $pipeDefs) {
     $sub = New-Object System.Windows.Forms.Panel
-    $sub.Location = New-Object System.Drawing.Point($pm.X, 32)
-    $sub.Size = New-Object System.Drawing.Size(478, 60)
+    $sub.Location = New-Object System.Drawing.Point($pm.X, 40)
+    $sub.Size = New-Object System.Drawing.Size(568, 56)
     $sub.BackColor = $colInputBg
     $sub.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $sub.Cursor = [System.Windows.Forms.Cursors]::Hand
     $sub.Tag = $pm.Id
 
     $prb = New-Object System.Windows.Forms.RadioButton
-    $prb.Location = New-Object System.Drawing.Point(12, 9)
+    $prb.Location = New-Object System.Drawing.Point(14, 18)
     $prb.Size = New-Object System.Drawing.Size(18, 18)
     $prb.Text = ""
     $prb.TabStop = $true
@@ -7481,8 +7481,8 @@ foreach ($pm in $pipeDefs) {
     $pt.Text = $pm.Title
     $pt.Font = $fontBtn
     $pt.ForeColor = $colText
-    $pt.Location = New-Object System.Drawing.Point(34, 6)
-    $pt.Size = New-Object System.Drawing.Size(434, 19)
+    $pt.Location = New-Object System.Drawing.Point(40, 8)
+    $pt.Size = New-Object System.Drawing.Size(514, 19)
     $pt.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pt.Tag = $pm.Id
     $sub.Controls.Add($pt)
@@ -7492,8 +7492,8 @@ foreach ($pm in $pipeDefs) {
     $pd.Text = $pm.Desc
     $pd.Font = $fontSmall
     $pd.ForeColor = $colMuted
-    $pd.Location = New-Object System.Drawing.Point(34, 26)
-    $pd.Size = New-Object System.Drawing.Size(434, 30)
+    $pd.Location = New-Object System.Drawing.Point(40, 29)
+    $pd.Size = New-Object System.Drawing.Size(514, 22)
     $pd.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pd.Tag = $pm.Id
     $sub.Controls.Add($pd)
@@ -7504,8 +7504,8 @@ foreach ($pm in $pipeDefs) {
 
 # QUICK LAUNCH OPTIONS ROW (Tab 2 Bottom)
 $pnlOpts = New-Object System.Windows.Forms.Panel
-$pnlOpts.Location = New-Object System.Drawing.Point(0, 412)
-$pnlOpts.Size = New-Object System.Drawing.Size(1000, 76)
+$pnlOpts.Location = New-Object System.Drawing.Point(0, 478)
+$pnlOpts.Size = New-Object System.Drawing.Size(1192, 76)
 $pnlOpts.BackColor = $colCard
 $pnlOpts.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $tabPlay.Controls.Add($pnlOpts)
@@ -7515,7 +7515,7 @@ $chkOverlay.UseMnemonic = $false
 $chkOverlay.Text = "Show Performance Overlay (F9)"
 $chkOverlay.Font = $fontBody
 $chkOverlay.ForeColor = $colText
-$chkOverlay.Location = New-Object System.Drawing.Point(14, 10)
+$chkOverlay.Location = New-Object System.Drawing.Point(20, 10)
 $chkOverlay.AutoSize = $true
 $chkOverlay.Checked = $prefs.perfOverlay
 $pnlOpts.Controls.Add($chkOverlay)
@@ -7525,7 +7525,7 @@ $chkHighPerf.UseMnemonic = $false
 $chkHighPerf.Text = "Auto-force High-Performance GPU (laptops)"
 $chkHighPerf.Font = $fontBody
 $chkHighPerf.ForeColor = $colText
-$chkHighPerf.Location = New-Object System.Drawing.Point(276, 10)
+$chkHighPerf.Location = New-Object System.Drawing.Point(330, 10)
 $chkHighPerf.AutoSize = $true
 $chkHighPerf.Checked = $prefs.setHighPerfGpu
 $pnlOpts.Controls.Add($chkHighPerf)
@@ -7535,7 +7535,7 @@ $chkAutoMinPlay.UseMnemonic = $false
 $chkAutoMinPlay.Text = "Auto-minimize launcher while game runs"
 $chkAutoMinPlay.Font = $fontBody
 $chkAutoMinPlay.ForeColor = $colText
-$chkAutoMinPlay.Location = New-Object System.Drawing.Point(626, 10)
+$chkAutoMinPlay.Location = New-Object System.Drawing.Point(730, 10)
 $chkAutoMinPlay.AutoSize = $true
 $chkAutoMinPlay.Checked = [bool]$prefs.autoMinimize
 $pnlOpts.Controls.Add($chkAutoMinPlay)
@@ -7543,16 +7543,16 @@ $pnlOpts.Controls.Add($chkAutoMinPlay)
 $lblNvStatus = New-Object System.Windows.Forms.Label
 $lblNvStatus.UseMnemonic = $false
 $lblNvStatus.AutoEllipsis = $true
-$lblNvStatus.Location = New-Object System.Drawing.Point(14, 44)
-$lblNvStatus.Size = New-Object System.Drawing.Size(212, 20)
+$lblNvStatus.Location = New-Object System.Drawing.Point(20, 44)
+$lblNvStatus.Size = New-Object System.Drawing.Size(320, 20)
 $lblNvStatus.Font = $fontSmall
 $pnlOpts.Controls.Add($lblNvStatus)
 
 $btnNvFix = New-Object System.Windows.Forms.Button
 $btnNvFix.Text = "Fix NVIDIA Heap"
 $btnNvFix.Font = $fontSmall
-$btnNvFix.Location = New-Object System.Drawing.Point(232, 40)
-$btnNvFix.Size = New-Object System.Drawing.Size(120, 26)
+$btnNvFix.Location = New-Object System.Drawing.Point(352, 38)
+$btnNvFix.Size = New-Object System.Drawing.Size(150, 30)
 $btnNvFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnNvFix.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlOpts.Controls.Add($btnNvFix)
@@ -7561,8 +7561,8 @@ $btnPerfBoostsPlay = New-Object System.Windows.Forms.Button
 $btnPerfBoostsPlay.UseMnemonic = $false
 $btnPerfBoostsPlay.Text = "Performance Boosts..."
 $btnPerfBoostsPlay.Font = $fontSmall
-$btnPerfBoostsPlay.Location = New-Object System.Drawing.Point(358, 40)
-$btnPerfBoostsPlay.Size = New-Object System.Drawing.Size(170, 26)
+$btnPerfBoostsPlay.Location = New-Object System.Drawing.Point(514, 38)
+$btnPerfBoostsPlay.Size = New-Object System.Drawing.Size(178, 30)
 $btnPerfBoostsPlay.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnPerfBoostsPlay.FlatAppearance.BorderColor = $colBorder
 $btnPerfBoostsPlay.BackColor = $colBtnSec
@@ -7574,8 +7574,8 @@ $btnAdvanced = New-Object System.Windows.Forms.Button
 $btnAdvanced.UseMnemonic = $false
 $btnAdvanced.Text = "Edit In-Game Settings ->"
 $btnAdvanced.Font = $fontSmall
-$btnAdvanced.Location = New-Object System.Drawing.Point(534, 40)
-$btnAdvanced.Size = New-Object System.Drawing.Size(176, 26)
+$btnAdvanced.Location = New-Object System.Drawing.Point(704, 38)
+$btnAdvanced.Size = New-Object System.Drawing.Size(186, 30)
 $btnAdvanced.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvanced.FlatAppearance.BorderColor = $colAccent
 $btnAdvanced.BackColor = $colBtnBlue
@@ -7586,8 +7586,8 @@ $pnlOpts.Controls.Add($btnAdvanced)
 $btnDesktop = New-Object System.Windows.Forms.Button
 $btnDesktop.Text = "Desktop Shortcut"
 $btnDesktop.Font = $fontSmall
-$btnDesktop.Location = New-Object System.Drawing.Point(716, 40)
-$btnDesktop.Size = New-Object System.Drawing.Size(136, 26)
+$btnDesktop.Location = New-Object System.Drawing.Point(902, 38)
+$btnDesktop.Size = New-Object System.Drawing.Size(146, 30)
 $btnDesktop.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnDesktop.FlatAppearance.BorderColor = $colBorder
 $btnDesktop.BackColor = $colBtnSec
@@ -7598,8 +7598,8 @@ $pnlOpts.Controls.Add($btnDesktop)
 $btnOpenRoot = New-Object System.Windows.Forms.Button
 $btnOpenRoot.Text = "Open Folder"
 $btnOpenRoot.Font = $fontSmall
-$btnOpenRoot.Location = New-Object System.Drawing.Point(858, 40)
-$btnOpenRoot.Size = New-Object System.Drawing.Size(128, 26)
+$btnOpenRoot.Location = New-Object System.Drawing.Point(1060, 38)
+$btnOpenRoot.Size = New-Object System.Drawing.Size(116, 30)
 $btnOpenRoot.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnOpenRoot.FlatAppearance.BorderColor = $colBorder
 $btnOpenRoot.BackColor = $colBtnSec
@@ -7611,8 +7611,8 @@ $pnlOpts.Controls.Add($btnOpenRoot)
 # TAB 3: ADVANCED & PRE-BOOT IN-GAME MENU SETTINGS (settings.ini + Overrides)
 # ==============================================================================
 $pnlInGame = New-Object System.Windows.Forms.Panel
-$pnlInGame.Location = New-Object System.Drawing.Point(0, 4)
-$pnlInGame.Size = New-Object System.Drawing.Size(556, 484)
+$pnlInGame.Location = New-Object System.Drawing.Point(0, 8)
+$pnlInGame.Size = New-Object System.Drawing.Size(624, 546)
 $pnlInGame.BackColor = $colCard
 $pnlInGame.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 Set-DoubleBuffered $pnlInGame
@@ -7623,15 +7623,15 @@ $lblInGameHdr.UseMnemonic = $false
 $lblInGameHdr.Text = "IN-GAME MENU SETTINGS (PRE-BOOT F10 / settings.ini)"
 $lblInGameHdr.Font = $fontSecTitle
 $lblInGameHdr.ForeColor = $colAccent
-$lblInGameHdr.Location = New-Object System.Drawing.Point(14, 8)
+$lblInGameHdr.Location = New-Object System.Drawing.Point(16, 10)
 $lblInGameHdr.AutoSize = $true
 $pnlInGame.Controls.Add($lblInGameHdr)
 
 $lblIniStatus = New-Object System.Windows.Forms.Label
 $lblIniStatus.UseMnemonic = $false
 $lblIniStatus.AutoEllipsis = $true
-$lblIniStatus.Location = New-Object System.Drawing.Point(14, 27)
-$lblIniStatus.Size = New-Object System.Drawing.Size(436, 16)
+$lblIniStatus.Location = New-Object System.Drawing.Point(16, 30)
+$lblIniStatus.Size = New-Object System.Drawing.Size(492, 16)
 $lblIniStatus.Font = $fontSmall
 $lblIniStatus.ForeColor = $colMuted
 $pnlInGame.Controls.Add($lblIniStatus)
@@ -7639,8 +7639,8 @@ $pnlInGame.Controls.Add($lblIniStatus)
 $btnIniReload = New-Object System.Windows.Forms.Button
 $btnIniReload.Text = "Reload"
 $btnIniReload.Font = $fontSmall
-$btnIniReload.Location = New-Object System.Drawing.Point(460, 8)
-$btnIniReload.Size = New-Object System.Drawing.Size(84, 26)
+$btnIniReload.Location = New-Object System.Drawing.Point(514, 10)
+$btnIniReload.Size = New-Object System.Drawing.Size(94, 28)
 $btnIniReload.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnIniReload.FlatAppearance.BorderColor = $colBorder
 $btnIniReload.BackColor = $colBtnSec
@@ -7649,8 +7649,8 @@ $btnIniReload.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlInGame.Controls.Add($btnIniReload)
 
 $pnlInGameScroll = New-Object System.Windows.Forms.Panel
-$pnlInGameScroll.Location = New-Object System.Drawing.Point(10, 48)
-$pnlInGameScroll.Size = New-Object System.Drawing.Size(536, 386)
+$pnlInGameScroll.Location = New-Object System.Drawing.Point(12, 52)
+$pnlInGameScroll.Size = New-Object System.Drawing.Size(600, 434)
 $pnlInGameScroll.BackColor = $colBg
 $pnlInGameScroll.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $pnlInGameScroll.AutoScroll = $true
@@ -7760,7 +7760,7 @@ foreach ($sec in $inGameSections) {
     for ($ii = 0; $ii -lt $sec.Items.Count; $ii++) {
         $it = $sec.Items[$ii]
         $cIdx = $ii % 2
-        $rx = if ($cIdx -eq 0) { 10 } else { 264 }
+        $rx = if ($cIdx -eq 0) { 14 } else { 300 }
 
         $lb = New-Object System.Windows.Forms.Label
         $lb.UseMnemonic = $false
@@ -7769,15 +7769,15 @@ foreach ($sec in $inGameSections) {
         $lb.Font = $fontSmall
         $lb.ForeColor = $colText
         $lb.Location = New-Object System.Drawing.Point($rx, ($igY + 3))
-        $lb.Size = New-Object System.Drawing.Size(112, 18)
+        $lb.Size = New-Object System.Drawing.Size(120, 18)
         $lb.Add_MouseWheel($onInGameWheel)
         $pnlInGameScroll.Controls.Add($lb)
 
         $cb = New-Object System.Windows.Forms.ComboBox
         $cb.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
         $cb.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-        $cb.Location = New-Object System.Drawing.Point(($rx + 114), $igY)
-        $cb.Size = New-Object System.Drawing.Size(130, 22)
+        $cb.Location = New-Object System.Drawing.Point(($rx + 122), $igY)
+        $cb.Size = New-Object System.Drawing.Size(148, 22)
         $cb.Font = $fontSmall
         $cb.BackColor = $colInputBg
         $cb.ForeColor = $colText
@@ -7840,18 +7840,18 @@ foreach ($sec in $inGameSections) {
         })
 
         if ($cIdx -eq 1 -or $ii -eq ($sec.Items.Count - 1)) {
-            $igY += 28
+            $igY += 31
         }
     }
-    $igY += 8
+    $igY += 10
 }
 
 $btnSaveInGame = New-Object System.Windows.Forms.Button
 $btnSaveInGame.UseMnemonic = $false
 $btnSaveInGame.Text = "Save In-Game Settings"
 $btnSaveInGame.Font = $fontBtn
-$btnSaveInGame.Location = New-Object System.Drawing.Point(10, 442)
-$btnSaveInGame.Size = New-Object System.Drawing.Size(178, 32)
+$btnSaveInGame.Location = New-Object System.Drawing.Point(12, 498)
+$btnSaveInGame.Size = New-Object System.Drawing.Size(200, 36)
 $btnSaveInGame.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSaveInGame.FlatAppearance.BorderSize = 0
 $btnSaveInGame.BackColor = $colLaunch
@@ -7863,8 +7863,8 @@ $btnSaveUseInGame = New-Object System.Windows.Forms.Button
 $btnSaveUseInGame.UseMnemonic = $false
 $btnSaveUseInGame.Text = "Save & Use In-Game Preset"
 $btnSaveUseInGame.Font = $fontBtn
-$btnSaveUseInGame.Location = New-Object System.Drawing.Point(196, 442)
-$btnSaveUseInGame.Size = New-Object System.Drawing.Size(222, 32)
+$btnSaveUseInGame.Location = New-Object System.Drawing.Point(224, 498)
+$btnSaveUseInGame.Size = New-Object System.Drawing.Size(242, 36)
 $btnSaveUseInGame.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSaveUseInGame.FlatAppearance.BorderColor = $colAccent
 $btnSaveUseInGame.BackColor = $colBtnBlue
@@ -7875,8 +7875,8 @@ $pnlInGame.Controls.Add($btnSaveUseInGame)
 $btnResetInGame = New-Object System.Windows.Forms.Button
 $btnResetInGame.Text = "Reset F10"
 $btnResetInGame.Font = $fontSmall
-$btnResetInGame.Location = New-Object System.Drawing.Point(426, 442)
-$btnResetInGame.Size = New-Object System.Drawing.Size(120, 32)
+$btnResetInGame.Location = New-Object System.Drawing.Point(478, 498)
+$btnResetInGame.Size = New-Object System.Drawing.Size(134, 36)
 $btnResetInGame.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnResetInGame.FlatAppearance.BorderColor = $colBorder
 $btnResetInGame.BackColor = $colBtnSec
@@ -7886,8 +7886,8 @@ $pnlInGame.Controls.Add($btnResetInGame)
 
 # Right Column Card A: Launcher Preset Overrides (applies to non-ingame presets)
 $pnlAdvOv = New-Object System.Windows.Forms.Panel
-$pnlAdvOv.Location = New-Object System.Drawing.Point(570, 4)
-$pnlAdvOv.Size = New-Object System.Drawing.Size(430, 198)
+$pnlAdvOv.Location = New-Object System.Drawing.Point(648, 8)
+$pnlAdvOv.Size = New-Object System.Drawing.Size(544, 198)
 $pnlAdvOv.BackColor = $colCard
 $pnlAdvOv.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 Set-DoubleBuffered $pnlAdvOv
@@ -7898,19 +7898,19 @@ $lblAdvOvHdr.UseMnemonic = $false
 $lblAdvOvHdr.Text = "PRESET OVERRIDES (NON-INGAME PRESETS)"
 $lblAdvOvHdr.Font = $fontSecTitle
 $lblAdvOvHdr.ForeColor = $colAccent
-$lblAdvOvHdr.Location = New-Object System.Drawing.Point(14, 6)
+$lblAdvOvHdr.Location = New-Object System.Drawing.Point(20, 8)
 $lblAdvOvHdr.AutoSize = $true
 $pnlAdvOv.Controls.Add($lblAdvOvHdr)
 
 $lblAdvRes = New-Object System.Windows.Forms.Label
 $lblAdvRes.Text = "Resolution (16:9 / 16:10):"; $lblAdvRes.Font = $fontSmall; $lblAdvRes.ForeColor = $colText
-$lblAdvRes.Location = New-Object System.Drawing.Point(14, 29); $lblAdvRes.Size = New-Object System.Drawing.Size(156, 20)
+$lblAdvRes.Location = New-Object System.Drawing.Point(20, 32); $lblAdvRes.Size = New-Object System.Drawing.Size(164, 20)
 $pnlAdvOv.Controls.Add($lblAdvRes)
 
 $cmbAdvRes = New-Object System.Windows.Forms.ComboBox
 $cmbAdvRes.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
 $cmbAdvRes.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$cmbAdvRes.Location = New-Object System.Drawing.Point(174, 26); $cmbAdvRes.Size = New-Object System.Drawing.Size(240, 22)
+$cmbAdvRes.Location = New-Object System.Drawing.Point(188, 29); $cmbAdvRes.Size = New-Object System.Drawing.Size(336, 22)
 $cmbAdvRes.Font = $fontSmall; $cmbAdvRes.BackColor = $colInputBg; $cmbAdvRes.ForeColor = $colText
 $script:advResItems = @("default", "1280x720", "1664x936", "1920x1080", "2560x1440", "3840x2160", "3440x1440", "1280x800", "1680x1050", "1920x1200", "2560x1600", "2880x1800", "3840x2400")
 foreach ($ri in $script:advResItems) { [void]$cmbAdvRes.Items.Add($ri) }
@@ -7918,13 +7918,13 @@ $pnlAdvOv.Controls.Add($cmbAdvRes)
 
 $lblAdvMips = New-Object System.Windows.Forms.Label
 $lblAdvMips.Text = "Kept Mips (MB):"; $lblAdvMips.Font = $fontSmall; $lblAdvMips.ForeColor = $colText
-$lblAdvMips.Location = New-Object System.Drawing.Point(14, 55); $lblAdvMips.Size = New-Object System.Drawing.Size(102, 20)
+$lblAdvMips.Location = New-Object System.Drawing.Point(20, 58); $lblAdvMips.Size = New-Object System.Drawing.Size(108, 20)
 $pnlAdvOv.Controls.Add($lblAdvMips)
 
 $cmbAdvMips = New-Object System.Windows.Forms.ComboBox
 $cmbAdvMips.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
 $cmbAdvMips.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$cmbAdvMips.Location = New-Object System.Drawing.Point(118, 52); $cmbAdvMips.Size = New-Object System.Drawing.Size(92, 22)
+$cmbAdvMips.Location = New-Object System.Drawing.Point(130, 55); $cmbAdvMips.Size = New-Object System.Drawing.Size(112, 22)
 $cmbAdvMips.Font = $fontSmall; $cmbAdvMips.BackColor = $colInputBg; $cmbAdvMips.ForeColor = $colText
 $script:advMipsItems = @("auto", "256", "512", "1024", "2048", "4096", "-1")
 foreach ($mi in $script:advMipsItems) { [void]$cmbAdvMips.Items.Add($mi) }
@@ -7932,24 +7932,24 @@ $pnlAdvOv.Controls.Add($cmbAdvMips)
 
 $lblAdvStream = New-Object System.Windows.Forms.Label
 $lblAdvStream.Text = "Stream MB (0=Auto):"; $lblAdvStream.Font = $fontSmall; $lblAdvStream.ForeColor = $colText
-$lblAdvStream.Location = New-Object System.Drawing.Point(220, 55); $lblAdvStream.Size = New-Object System.Drawing.Size(118, 20)
+$lblAdvStream.Location = New-Object System.Drawing.Point(262, 58); $lblAdvStream.Size = New-Object System.Drawing.Size(134, 20)
 $pnlAdvOv.Controls.Add($lblAdvStream)
 
 $numAdvStream = New-Object System.Windows.Forms.NumericUpDown
-$numAdvStream.Location = New-Object System.Drawing.Point(342, 52); $numAdvStream.Size = New-Object System.Drawing.Size(72, 22)
+$numAdvStream.Location = New-Object System.Drawing.Point(398, 55); $numAdvStream.Size = New-Object System.Drawing.Size(126, 22)
 $numAdvStream.Minimum = 0; $numAdvStream.Maximum = 16384; $numAdvStream.Increment = 256
 $numAdvStream.BackColor = $colInputBg; $numAdvStream.ForeColor = $colText
 $pnlAdvOv.Controls.Add($numAdvStream)
 
 $lblAdvTheme = New-Object System.Windows.Forms.Label
 $lblAdvTheme.Text = "Overlay Theme:"; $lblAdvTheme.Font = $fontSmall; $lblAdvTheme.ForeColor = $colText
-$lblAdvTheme.Location = New-Object System.Drawing.Point(14, 81); $lblAdvTheme.Size = New-Object System.Drawing.Size(102, 20)
+$lblAdvTheme.Location = New-Object System.Drawing.Point(20, 84); $lblAdvTheme.Size = New-Object System.Drawing.Size(108, 20)
 $pnlAdvOv.Controls.Add($lblAdvTheme)
 
 $cmbAdvTheme = New-Object System.Windows.Forms.ComboBox
 $cmbAdvTheme.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
 $cmbAdvTheme.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$cmbAdvTheme.Location = New-Object System.Drawing.Point(118, 78); $cmbAdvTheme.Size = New-Object System.Drawing.Size(296, 22)
+$cmbAdvTheme.Location = New-Object System.Drawing.Point(130, 81); $cmbAdvTheme.Size = New-Object System.Drawing.Size(394, 22)
 $cmbAdvTheme.Font = $fontSmall; $cmbAdvTheme.BackColor = $colInputBg; $cmbAdvTheme.ForeColor = $colText
 $script:advThemeKeys = @("buttercreme", "velvet", "midnight", "obsidian", "frosting", "ingame")
 $script:advThemeLabels = @(
@@ -7965,33 +7965,33 @@ $pnlAdvOv.Controls.Add($cmbAdvTheme)
 
 $lblAdvDraw = New-Object System.Windows.Forms.Label
 $lblAdvDraw.Text = "Draw %:"; $lblAdvDraw.Font = $fontSmall; $lblAdvDraw.ForeColor = $colText
-$lblAdvDraw.Location = New-Object System.Drawing.Point(14, 107); $lblAdvDraw.Size = New-Object System.Drawing.Size(54, 20)
+$lblAdvDraw.Location = New-Object System.Drawing.Point(20, 110); $lblAdvDraw.Size = New-Object System.Drawing.Size(58, 20)
 $pnlAdvOv.Controls.Add($lblAdvDraw)
 
 $numAdvDraw = New-Object System.Windows.Forms.NumericUpDown
-$numAdvDraw.Location = New-Object System.Drawing.Point(70, 104); $numAdvDraw.Size = New-Object System.Drawing.Size(60, 22)
+$numAdvDraw.Location = New-Object System.Drawing.Point(80, 107); $numAdvDraw.Size = New-Object System.Drawing.Size(80, 22)
 $numAdvDraw.Minimum = 50; $numAdvDraw.Maximum = 200; $numAdvDraw.Increment = 5
 $numAdvDraw.BackColor = $colInputBg; $numAdvDraw.ForeColor = $colText
 $pnlAdvOv.Controls.Add($numAdvDraw)
 
 $lblAdvCrowd = New-Object System.Windows.Forms.Label
 $lblAdvCrowd.Text = "Crowd %:"; $lblAdvCrowd.Font = $fontSmall; $lblAdvCrowd.ForeColor = $colText
-$lblAdvCrowd.Location = New-Object System.Drawing.Point(142, 107); $lblAdvCrowd.Size = New-Object System.Drawing.Size(60, 20)
+$lblAdvCrowd.Location = New-Object System.Drawing.Point(188, 110); $lblAdvCrowd.Size = New-Object System.Drawing.Size(64, 20)
 $pnlAdvOv.Controls.Add($lblAdvCrowd)
 
 $numAdvCrowd = New-Object System.Windows.Forms.NumericUpDown
-$numAdvCrowd.Location = New-Object System.Drawing.Point(204, 104); $numAdvCrowd.Size = New-Object System.Drawing.Size(60, 22)
+$numAdvCrowd.Location = New-Object System.Drawing.Point(254, 107); $numAdvCrowd.Size = New-Object System.Drawing.Size(80, 22)
 $numAdvCrowd.Minimum = 0; $numAdvCrowd.Maximum = 150; $numAdvCrowd.Increment = 10
 $numAdvCrowd.BackColor = $colInputBg; $numAdvCrowd.ForeColor = $colText
 $pnlAdvOv.Controls.Add($numAdvCrowd)
 
 $lblAdvTraffic = New-Object System.Windows.Forms.Label
 $lblAdvTraffic.Text = "Traffic %:"; $lblAdvTraffic.Font = $fontSmall; $lblAdvTraffic.ForeColor = $colText
-$lblAdvTraffic.Location = New-Object System.Drawing.Point(274, 107); $lblAdvTraffic.Size = New-Object System.Drawing.Size(62, 20)
+$lblAdvTraffic.Location = New-Object System.Drawing.Point(362, 110); $lblAdvTraffic.Size = New-Object System.Drawing.Size(64, 20)
 $pnlAdvOv.Controls.Add($lblAdvTraffic)
 
 $numAdvTraffic = New-Object System.Windows.Forms.NumericUpDown
-$numAdvTraffic.Location = New-Object System.Drawing.Point(340, 104); $numAdvTraffic.Size = New-Object System.Drawing.Size(60, 22)
+$numAdvTraffic.Location = New-Object System.Drawing.Point(428, 107); $numAdvTraffic.Size = New-Object System.Drawing.Size(80, 22)
 $numAdvTraffic.Minimum = 0; $numAdvTraffic.Maximum = 150; $numAdvTraffic.Increment = 10
 $numAdvTraffic.BackColor = $colInputBg; $numAdvTraffic.ForeColor = $colText
 $pnlAdvOv.Controls.Add($numAdvTraffic)
@@ -8000,13 +8000,13 @@ $lblAdvOvTip = New-Object System.Windows.Forms.Label
 $lblAdvOvTip.UseMnemonic = $false
 $lblAdvOvTip.Text = "Applies to Max FPS, Balanced, Series S/X & Max Settings presets."
 $lblAdvOvTip.Font = $fontSmall; $lblAdvOvTip.ForeColor = $colMuted
-$lblAdvOvTip.Location = New-Object System.Drawing.Point(14, 132); $lblAdvOvTip.Size = New-Object System.Drawing.Size(402, 18)
+$lblAdvOvTip.Location = New-Object System.Drawing.Point(20, 134); $lblAdvOvTip.Size = New-Object System.Drawing.Size(504, 18)
 $pnlAdvOv.Controls.Add($lblAdvOvTip)
 
 $btnApplyAdvOv = New-Object System.Windows.Forms.Button
 $btnApplyAdvOv.Text = "Save Overrides"
 $btnApplyAdvOv.Font = $fontBtn
-$btnApplyAdvOv.Location = New-Object System.Drawing.Point(14, 156); $btnApplyAdvOv.Size = New-Object System.Drawing.Size(136, 30)
+$btnApplyAdvOv.Location = New-Object System.Drawing.Point(20, 157); $btnApplyAdvOv.Size = New-Object System.Drawing.Size(164, 30)
 $btnApplyAdvOv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnApplyAdvOv.FlatAppearance.BorderSize = 0
 $btnApplyAdvOv.BackColor = $colLaunch; $btnApplyAdvOv.ForeColor = $colAccentFg
@@ -8016,7 +8016,7 @@ $pnlAdvOv.Controls.Add($btnApplyAdvOv)
 $btnResetAdvOv = New-Object System.Windows.Forms.Button
 $btnResetAdvOv.Text = "Reset"
 $btnResetAdvOv.Font = $fontSmall
-$btnResetAdvOv.Location = New-Object System.Drawing.Point(158, 156); $btnResetAdvOv.Size = New-Object System.Drawing.Size(80, 30)
+$btnResetAdvOv.Location = New-Object System.Drawing.Point(196, 157); $btnResetAdvOv.Size = New-Object System.Drawing.Size(92, 30)
 $btnResetAdvOv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnResetAdvOv.FlatAppearance.BorderColor = $colBorder
 $btnResetAdvOv.BackColor = $colBtnSec; $btnResetAdvOv.ForeColor = $colText
@@ -8025,14 +8025,14 @@ $pnlAdvOv.Controls.Add($btnResetAdvOv)
 
 $lblAdvSaved = New-Object System.Windows.Forms.Label
 $lblAdvSaved.UseMnemonic = $false
-$lblAdvSaved.Location = New-Object System.Drawing.Point(248, 162); $lblAdvSaved.Size = New-Object System.Drawing.Size(168, 18)
+$lblAdvSaved.Location = New-Object System.Drawing.Point(300, 163); $lblAdvSaved.Size = New-Object System.Drawing.Size(224, 18)
 $lblAdvSaved.Font = $fontSmall; $lblAdvSaved.ForeColor = $colOkFg
 $pnlAdvOv.Controls.Add($lblAdvSaved)
 
 # Right Column Card B: Entitlements & Behavior
 $pnlAdvBeh = New-Object System.Windows.Forms.Panel
-$pnlAdvBeh.Location = New-Object System.Drawing.Point(570, 206)
-$pnlAdvBeh.Size = New-Object System.Drawing.Size(430, 148)
+$pnlAdvBeh.Location = New-Object System.Drawing.Point(648, 218)
+$pnlAdvBeh.Size = New-Object System.Drawing.Size(544, 158)
 $pnlAdvBeh.BackColor = $colCard
 $pnlAdvBeh.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 Set-DoubleBuffered $pnlAdvBeh
@@ -8043,7 +8043,7 @@ $lblAdvBehHdr.UseMnemonic = $false
 $lblAdvBehHdr.Text = "ENTITLEMENTS & LAUNCHER BEHAVIOR"
 $lblAdvBehHdr.Font = $fontSecTitle
 $lblAdvBehHdr.ForeColor = $colAccent
-$lblAdvBehHdr.Location = New-Object System.Drawing.Point(14, 6)
+$lblAdvBehHdr.Location = New-Object System.Drawing.Point(20, 8)
 $lblAdvBehHdr.AutoSize = $true
 $pnlAdvBeh.Controls.Add($lblAdvBehHdr)
 
@@ -8051,7 +8051,7 @@ $chkAdvUltimate = New-Object System.Windows.Forms.CheckBox
 $chkAdvUltimate.UseMnemonic = $false
 $chkAdvUltimate.Text = "Ultimate Edition (9PN4LLBR8RCH)"
 $chkAdvUltimate.Font = $fontSmall; $chkAdvUltimate.ForeColor = $colText
-$chkAdvUltimate.Location = New-Object System.Drawing.Point(14, 24); $chkAdvUltimate.AutoSize = $true
+$chkAdvUltimate.Location = New-Object System.Drawing.Point(20, 29); $chkAdvUltimate.AutoSize = $true
 $chkAdvUltimate.Checked = [bool]$prefs.ultimateEdition
 $pnlAdvBeh.Controls.Add($chkAdvUltimate)
 
@@ -8059,7 +8059,7 @@ $chkAdvViceCity = New-Object System.Windows.Forms.CheckBox
 $chkAdvViceCity.UseMnemonic = $false
 $chkAdvViceCity.Text = "Vice City Pack (9PLVSSH8849X)"
 $chkAdvViceCity.Font = $fontSmall; $chkAdvViceCity.ForeColor = $colText
-$chkAdvViceCity.Location = New-Object System.Drawing.Point(14, 44); $chkAdvViceCity.AutoSize = $true
+$chkAdvViceCity.Location = New-Object System.Drawing.Point(20, 50); $chkAdvViceCity.AutoSize = $true
 $chkAdvViceCity.Checked = [bool]$prefs.viceCityPack
 $pnlAdvBeh.Controls.Add($chkAdvViceCity)
 
@@ -8067,7 +8067,7 @@ $chkAdvWideHud = New-Object System.Windows.Forms.CheckBox
 $chkAdvWideHud.UseMnemonic = $false
 $chkAdvWideHud.Text = "Ultrawide HUD: Screen edges (>16:9, Series X)"
 $chkAdvWideHud.Font = $fontSmall; $chkAdvWideHud.ForeColor = $colText
-$chkAdvWideHud.Location = New-Object System.Drawing.Point(14, 64); $chkAdvWideHud.AutoSize = $true
+$chkAdvWideHud.Location = New-Object System.Drawing.Point(20, 71); $chkAdvWideHud.AutoSize = $true
 $chkAdvWideHud.Checked = [bool]$prefs.ultrawideEdgeHud
 $pnlAdvBeh.Controls.Add($chkAdvWideHud)
 
@@ -8075,7 +8075,7 @@ $chkAdvMfg = New-Object System.Windows.Forms.CheckBox
 $chkAdvMfg.UseMnemonic = $false
 $chkAdvMfg.Text = "Enable opt-in MFG-Unlocker (bin\mfg\MFGUnlocker.dll)"
 $chkAdvMfg.Font = $fontSmall; $chkAdvMfg.ForeColor = $colText
-$chkAdvMfg.Location = New-Object System.Drawing.Point(14, 84); $chkAdvMfg.AutoSize = $true
+$chkAdvMfg.Location = New-Object System.Drawing.Point(20, 92); $chkAdvMfg.AutoSize = $true
 $chkAdvMfg.Checked = [bool]$prefs.enableMfgUnlocker
 $pnlAdvBeh.Controls.Add($chkAdvMfg)
 
@@ -8083,7 +8083,7 @@ $chkAdvAutoMin = New-Object System.Windows.Forms.CheckBox
 $chkAdvAutoMin.UseMnemonic = $false
 $chkAdvAutoMin.Text = "Auto-minimize launcher while game runs"
 $chkAdvAutoMin.Font = $fontSmall; $chkAdvAutoMin.ForeColor = $colText
-$chkAdvAutoMin.Location = New-Object System.Drawing.Point(14, 104); $chkAdvAutoMin.AutoSize = $true
+$chkAdvAutoMin.Location = New-Object System.Drawing.Point(20, 113); $chkAdvAutoMin.AutoSize = $true
 $chkAdvAutoMin.Checked = [bool]$prefs.autoMinimize
 $pnlAdvBeh.Controls.Add($chkAdvAutoMin)
 
@@ -8091,14 +8091,14 @@ $chkAdvBypassSetup = New-Object System.Windows.Forms.CheckBox
 $chkAdvBypassSetup.UseMnemonic = $false
 $chkAdvBypassSetup.Text = "Always open to Play & Settings (skip Setup tab)"
 $chkAdvBypassSetup.Font = $fontSmall; $chkAdvBypassSetup.ForeColor = $colText
-$chkAdvBypassSetup.Location = New-Object System.Drawing.Point(14, 124); $chkAdvBypassSetup.AutoSize = $true
+$chkAdvBypassSetup.Location = New-Object System.Drawing.Point(20, 134); $chkAdvBypassSetup.AutoSize = $true
 $chkAdvBypassSetup.Checked = [bool]$prefs.bypassSetupTab
 $pnlAdvBeh.Controls.Add($chkAdvBypassSetup)
 
 # Right Column Card C: Power Tools, Controls, HDR & Cache
 $pnlAdvTools = New-Object System.Windows.Forms.Panel
-$pnlAdvTools.Location = New-Object System.Drawing.Point(570, 358)
-$pnlAdvTools.Size = New-Object System.Drawing.Size(430, 132)
+$pnlAdvTools.Location = New-Object System.Drawing.Point(648, 388)
+$pnlAdvTools.Size = New-Object System.Drawing.Size(544, 166)
 $pnlAdvTools.BackColor = $colCard
 $pnlAdvTools.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 Set-DoubleBuffered $pnlAdvTools
@@ -8109,7 +8109,7 @@ $lblAdvToolsHdr.UseMnemonic = $false
 $lblAdvToolsHdr.Text = "POWER TOOLS, CONTROLS, HDR & CACHE"
 $lblAdvToolsHdr.Font = $fontSecTitle
 $lblAdvToolsHdr.ForeColor = $colAccent
-$lblAdvToolsHdr.Location = New-Object System.Drawing.Point(12, 6)
+$lblAdvToolsHdr.Location = New-Object System.Drawing.Point(20, 10)
 $lblAdvToolsHdr.AutoSize = $true
 $pnlAdvTools.Controls.Add($lblAdvToolsHdr)
 
@@ -8117,7 +8117,7 @@ $btnAdvControls = New-Object System.Windows.Forms.Button
 $btnAdvControls.UseMnemonic = $false
 $btnAdvControls.Text = "Controls Editor..."
 $btnAdvControls.Font = $fontSmall
-$btnAdvControls.Location = New-Object System.Drawing.Point(12, 25); $btnAdvControls.Size = New-Object System.Drawing.Size(132, 25)
+$btnAdvControls.Location = New-Object System.Drawing.Point(20, 34); $btnAdvControls.Size = New-Object System.Drawing.Size(160, 28)
 $btnAdvControls.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvControls.FlatAppearance.BorderColor = $colAccent
 $btnAdvControls.BackColor = $colBtnBlue; $btnAdvControls.ForeColor = $colText
@@ -8128,7 +8128,7 @@ $btnAdvHdr = New-Object System.Windows.Forms.Button
 $btnAdvHdr.UseMnemonic = $false
 $btnAdvHdr.Text = "HDR Calibrator..."
 $btnAdvHdr.Font = $fontSmall
-$btnAdvHdr.Location = New-Object System.Drawing.Point(150, 25); $btnAdvHdr.Size = New-Object System.Drawing.Size(132, 25)
+$btnAdvHdr.Location = New-Object System.Drawing.Point(192, 34); $btnAdvHdr.Size = New-Object System.Drawing.Size(160, 28)
 $btnAdvHdr.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvHdr.FlatAppearance.BorderColor = $colAccent2
 $btnAdvHdr.BackColor = $colBtnBlue; $btnAdvHdr.ForeColor = $colText
@@ -8139,7 +8139,7 @@ $btnAdvCarry = New-Object System.Windows.Forms.Button
 $btnAdvCarry.UseMnemonic = $false
 $btnAdvCarry.Text = "Import Saves..."
 $btnAdvCarry.Font = $fontSmall
-$btnAdvCarry.Location = New-Object System.Drawing.Point(288, 25); $btnAdvCarry.Size = New-Object System.Drawing.Size(130, 25)
+$btnAdvCarry.Location = New-Object System.Drawing.Point(364, 34); $btnAdvCarry.Size = New-Object System.Drawing.Size(160, 28)
 $btnAdvCarry.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvCarry.FlatAppearance.BorderColor = $colAccent
 $btnAdvCarry.BackColor = $colBtnBlue; $btnAdvCarry.ForeColor = $colText
@@ -8150,7 +8150,7 @@ $btnAdvCachePick = New-Object System.Windows.Forms.Button
 $btnAdvCachePick.UseMnemonic = $false
 $btnAdvCachePick.Text = "Cache Folder..."
 $btnAdvCachePick.Font = $fontSmall
-$btnAdvCachePick.Location = New-Object System.Drawing.Point(12, 55); $btnAdvCachePick.Size = New-Object System.Drawing.Size(132, 25)
+$btnAdvCachePick.Location = New-Object System.Drawing.Point(20, 68); $btnAdvCachePick.Size = New-Object System.Drawing.Size(160, 28)
 $btnAdvCachePick.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvCachePick.FlatAppearance.BorderColor = $colBorder
 $btnAdvCachePick.BackColor = $colBtnSec; $btnAdvCachePick.ForeColor = $colText
@@ -8161,7 +8161,7 @@ $btnAdvClearCache = New-Object System.Windows.Forms.Button
 $btnAdvClearCache.UseMnemonic = $false
 $btnAdvClearCache.Text = "Clear Shaders"
 $btnAdvClearCache.Font = $fontSmall
-$btnAdvClearCache.Location = New-Object System.Drawing.Point(150, 55); $btnAdvClearCache.Size = New-Object System.Drawing.Size(132, 25)
+$btnAdvClearCache.Location = New-Object System.Drawing.Point(192, 68); $btnAdvClearCache.Size = New-Object System.Drawing.Size(160, 28)
 $btnAdvClearCache.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvClearCache.FlatAppearance.BorderColor = $colAccent2
 $btnAdvClearCache.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40); $btnAdvClearCache.ForeColor = $colText
@@ -8172,7 +8172,7 @@ $btnAdvNvDx = New-Object System.Windows.Forms.Button
 $btnAdvNvDx.UseMnemonic = $false
 $btnAdvNvDx.Text = "NVIDIA Heap + DX"
 $btnAdvNvDx.Font = $fontSmall
-$btnAdvNvDx.Location = New-Object System.Drawing.Point(288, 55); $btnAdvNvDx.Size = New-Object System.Drawing.Size(130, 25)
+$btnAdvNvDx.Location = New-Object System.Drawing.Point(364, 68); $btnAdvNvDx.Size = New-Object System.Drawing.Size(160, 28)
 $btnAdvNvDx.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvNvDx.FlatAppearance.BorderColor = $colBorder
 $btnAdvNvDx.BackColor = $colBtnSec; $btnAdvNvDx.ForeColor = $colText
@@ -8184,7 +8184,7 @@ $btnAdvEditEnv = New-Object System.Windows.Forms.Button
 $btnAdvEditEnv.UseMnemonic = $false
 $btnAdvEditEnv.Text = "Edit user.env"
 $btnAdvEditEnv.Font = $fontSmall
-$btnAdvEditEnv.Location = New-Object System.Drawing.Point(12, 85); $btnAdvEditEnv.Size = New-Object System.Drawing.Size(132, 23)
+$btnAdvEditEnv.Location = New-Object System.Drawing.Point(20, 102); $btnAdvEditEnv.Size = New-Object System.Drawing.Size(160, 28)
 $btnAdvEditEnv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvEditEnv.FlatAppearance.BorderColor = $colBorder
 $btnAdvEditEnv.BackColor = $colBtnSec; $btnAdvEditEnv.ForeColor = $colText
@@ -8195,7 +8195,7 @@ $btnAdvEngineSwitches = New-Object System.Windows.Forms.Button
 $btnAdvEngineSwitches.UseMnemonic = $false
 $btnAdvEngineSwitches.Text = "engine-switches.txt"
 $btnAdvEngineSwitches.Font = $fontSmall
-$btnAdvEngineSwitches.Location = New-Object System.Drawing.Point(150, 85); $btnAdvEngineSwitches.Size = New-Object System.Drawing.Size(132, 23)
+$btnAdvEngineSwitches.Location = New-Object System.Drawing.Point(192, 102); $btnAdvEngineSwitches.Size = New-Object System.Drawing.Size(160, 28)
 $btnAdvEngineSwitches.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvEngineSwitches.FlatAppearance.BorderColor = $colBorderHi
 $btnAdvEngineSwitches.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(52, 41, 34)
@@ -8212,7 +8212,7 @@ $btnAdvOpenIni = New-Object System.Windows.Forms.Button
 $btnAdvOpenIni.UseMnemonic = $false
 $btnAdvOpenIni.Text = "Open settings.ini"
 $btnAdvOpenIni.Font = $fontSmall
-$btnAdvOpenIni.Location = New-Object System.Drawing.Point(288, 85); $btnAdvOpenIni.Size = New-Object System.Drawing.Size(130, 23)
+$btnAdvOpenIni.Location = New-Object System.Drawing.Point(364, 102); $btnAdvOpenIni.Size = New-Object System.Drawing.Size(160, 28)
 $btnAdvOpenIni.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvOpenIni.FlatAppearance.BorderColor = $colBorder
 $btnAdvOpenIni.BackColor = $colBtnSec; $btnAdvOpenIni.ForeColor = $colText
@@ -8225,14 +8225,14 @@ $lblAdvCacheInfo.AutoEllipsis = $true
 $lblAdvCacheInfo.Text = if ($prefs.PSObject.Properties['cacheDir'] -and -not [string]::IsNullOrWhiteSpace($prefs.cacheDir)) { "Cache: $($prefs.cacheDir)" } else { "Cache: .\cache\ (default)" }
 $lblAdvCacheInfo.Font = $fontSmall
 $lblAdvCacheInfo.ForeColor = $colMuted
-$lblAdvCacheInfo.Location = New-Object System.Drawing.Point(12, 111); $lblAdvCacheInfo.Size = New-Object System.Drawing.Size(270, 17)
+$lblAdvCacheInfo.Location = New-Object System.Drawing.Point(20, 140); $lblAdvCacheInfo.Size = New-Object System.Drawing.Size(330, 18)
 $pnlAdvTools.Controls.Add($lblAdvCacheInfo)
 
 $btnAdvDriverCache = New-Object System.Windows.Forms.Button
 $btnAdvDriverCache.UseMnemonic = $false
 $btnAdvDriverCache.Text = "Driver Cache..."
 $btnAdvDriverCache.Font = $fontCardTag
-$btnAdvDriverCache.Location = New-Object System.Drawing.Point(288, 109); $btnAdvDriverCache.Size = New-Object System.Drawing.Size(130, 20)
+$btnAdvDriverCache.Location = New-Object System.Drawing.Point(364, 136); $btnAdvDriverCache.Size = New-Object System.Drawing.Size(160, 24)
 $btnAdvDriverCache.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnAdvDriverCache.FlatAppearance.BorderColor = $colAccent2
 $btnAdvDriverCache.BackColor = $colBtnSec; $btnAdvDriverCache.ForeColor = $colAccent
@@ -8251,8 +8251,8 @@ $script:viperStorePageLimit = 40
 $script:viperStoreFilter = "all"
 
 $pnlModsTop = New-Object System.Windows.Forms.Panel
-$pnlModsTop.Location = New-Object System.Drawing.Point(0, 4)
-$pnlModsTop.Size = New-Object System.Drawing.Size(1000, 124)
+$pnlModsTop.Location = New-Object System.Drawing.Point(0, 8)
+$pnlModsTop.Size = New-Object System.Drawing.Size(1192, 130)
 $pnlModsTop.BackColor = $colCard
 $pnlModsTop.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $tabMods.Controls.Add($pnlModsTop)
@@ -8262,7 +8262,7 @@ $lblModsTopHead.UseMnemonic = $false
 $lblModsTopHead.Text = "VIPER MOD LOADER (PORTABLE IN LAUNCHER FOLDER - BASE GAME FILES UNTOUCHED)"
 $lblModsTopHead.Font = $fontSecTitle
 $lblModsTopHead.ForeColor = $colAccent
-$lblModsTopHead.Location = New-Object System.Drawing.Point(14, 8)
+$lblModsTopHead.Location = New-Object System.Drawing.Point(20, 10)
 $lblModsTopHead.AutoSize = $true
 $pnlModsTop.Controls.Add($lblModsTopHead)
 
@@ -8272,8 +8272,8 @@ $lblViperVerBadge.AutoEllipsis = $true
 $lblViperVerBadge.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
 $lblViperVerBadge.Font = $fontCardTag
 $lblViperVerBadge.ForeColor = $colMuted
-$lblViperVerBadge.Location = New-Object System.Drawing.Point(710, 8)
-$lblViperVerBadge.Size = New-Object System.Drawing.Size(276, 18)
+$lblViperVerBadge.Location = New-Object System.Drawing.Point(880, 10)
+$lblViperVerBadge.Size = New-Object System.Drawing.Size(292, 18)
 $pnlModsTop.Controls.Add($lblViperVerBadge)
 
 $lblViperStatus = New-Object System.Windows.Forms.Label
@@ -8281,16 +8281,16 @@ $lblViperStatus.UseMnemonic = $false
 $lblViperStatus.AutoEllipsis = $true
 $lblViperStatus.Font = $fontSmall
 $lblViperStatus.ForeColor = $colText
-$lblViperStatus.Location = New-Object System.Drawing.Point(14, 29)
-$lblViperStatus.Size = New-Object System.Drawing.Size(972, 20)
+$lblViperStatus.Location = New-Object System.Drawing.Point(20, 32)
+$lblViperStatus.Size = New-Object System.Drawing.Size(1152, 20)
 $pnlModsTop.Controls.Add($lblViperStatus)
 
 $btnViperInstall = New-Object System.Windows.Forms.Button
 $btnViperInstall.UseMnemonic = $false
 $btnViperInstall.Text = "Install VIper + F4 Trainer"
 $btnViperInstall.Font = $fontBtn
-$btnViperInstall.Location = New-Object System.Drawing.Point(14, 54)
-$btnViperInstall.Size = New-Object System.Drawing.Size(196, 30)
+$btnViperInstall.Location = New-Object System.Drawing.Point(20, 56)
+$btnViperInstall.Size = New-Object System.Drawing.Size(228, 34)
 $btnViperInstall.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnViperInstall.FlatAppearance.BorderColor = $colLaunch
 $btnViperInstall.BackColor = $colLaunch
@@ -8302,8 +8302,8 @@ $btnViperToggle = New-Object System.Windows.Forms.Button
 $btnViperToggle.UseMnemonic = $false
 $btnViperToggle.Text = "VIper: OFF"
 $btnViperToggle.Font = $fontBtn
-$btnViperToggle.Location = New-Object System.Drawing.Point(218, 54)
-$btnViperToggle.Size = New-Object System.Drawing.Size(112, 30)
+$btnViperToggle.Location = New-Object System.Drawing.Point(260, 56)
+$btnViperToggle.Size = New-Object System.Drawing.Size(132, 34)
 $btnViperToggle.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnViperToggle.FlatAppearance.BorderColor = $colBorder
 $btnViperToggle.BackColor = $colBtnSec
@@ -8315,8 +8315,8 @@ $btnViperPrivacy = New-Object System.Windows.Forms.Button
 $btnViperPrivacy.UseMnemonic = $false
 $btnViperPrivacy.Text = "Privacy: OFFLINE (Safe)"
 $btnViperPrivacy.Font = $fontSmall
-$btnViperPrivacy.Location = New-Object System.Drawing.Point(338, 54)
-$btnViperPrivacy.Size = New-Object System.Drawing.Size(208, 30)
+$btnViperPrivacy.Location = New-Object System.Drawing.Point(404, 56)
+$btnViperPrivacy.Size = New-Object System.Drawing.Size(230, 34)
 $btnViperPrivacy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnViperPrivacy.FlatAppearance.BorderColor = $colOkFg
 $btnViperPrivacy.BackColor = $colOkBg
@@ -8328,8 +8328,8 @@ $btnModAddFile = New-Object System.Windows.Forms.Button
 $btnModAddFile.UseMnemonic = $false
 $btnModAddFile.Text = "+ Add Mod / ZIP..."
 $btnModAddFile.Font = $fontSmall
-$btnModAddFile.Location = New-Object System.Drawing.Point(554, 54)
-$btnModAddFile.Size = New-Object System.Drawing.Size(134, 30)
+$btnModAddFile.Location = New-Object System.Drawing.Point(646, 56)
+$btnModAddFile.Size = New-Object System.Drawing.Size(164, 34)
 $btnModAddFile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModAddFile.FlatAppearance.BorderColor = $colAccent2
 $btnModAddFile.BackColor = $colBtnSec
@@ -8341,8 +8341,8 @@ $btnModEditToml = New-Object System.Windows.Forms.Button
 $btnModEditToml.UseMnemonic = $false
 $btnModEditToml.Text = "Edit Keys (viper.toml)"
 $btnModEditToml.Font = $fontSmall
-$btnModEditToml.Location = New-Object System.Drawing.Point(696, 54)
-$btnModEditToml.Size = New-Object System.Drawing.Size(146, 30)
+$btnModEditToml.Location = New-Object System.Drawing.Point(822, 56)
+$btnModEditToml.Size = New-Object System.Drawing.Size(184, 34)
 $btnModEditToml.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModEditToml.FlatAppearance.BorderColor = $colBorder
 $btnModEditToml.BackColor = $colBtnSec
@@ -8354,8 +8354,8 @@ $btnModOpenDir = New-Object System.Windows.Forms.Button
 $btnModOpenDir.UseMnemonic = $false
 $btnModOpenDir.Text = "Open Mods Folder"
 $btnModOpenDir.Font = $fontSmall
-$btnModOpenDir.Location = New-Object System.Drawing.Point(850, 54)
-$btnModOpenDir.Size = New-Object System.Drawing.Size(136, 30)
+$btnModOpenDir.Location = New-Object System.Drawing.Point(1018, 56)
+$btnModOpenDir.Size = New-Object System.Drawing.Size(154, 34)
 $btnModOpenDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModOpenDir.FlatAppearance.BorderColor = $colBorder
 $btnModOpenDir.BackColor = $colBtnSec
@@ -8368,16 +8368,16 @@ $lblViperBanner.UseMnemonic = $false
 $lblViperBanner.AutoEllipsis = $true
 $lblViperBanner.Font = $fontSmall
 $lblViperBanner.ForeColor = $colMuted
-$lblViperBanner.Location = New-Object System.Drawing.Point(14, 94)
-$lblViperBanner.Size = New-Object System.Drawing.Size(770, 20)
+$lblViperBanner.Location = New-Object System.Drawing.Point(20, 99)
+$lblViperBanner.Size = New-Object System.Drawing.Size(940, 20)
 $pnlModsTop.Controls.Add($lblViperBanner)
 
 $btnViperBannerAct = New-Object System.Windows.Forms.Button
 $btnViperBannerAct.UseMnemonic = $false
 $btnViperBannerAct.Text = "Enable VIper Now"
 $btnViperBannerAct.Font = $fontSmall
-$btnViperBannerAct.Location = New-Object System.Drawing.Point(792, 91)
-$btnViperBannerAct.Size = New-Object System.Drawing.Size(194, 25)
+$btnViperBannerAct.Location = New-Object System.Drawing.Point(972, 95)
+$btnViperBannerAct.Size = New-Object System.Drawing.Size(200, 27)
 $btnViperBannerAct.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnViperBannerAct.FlatAppearance.BorderColor = $colAccent
 $btnViperBannerAct.BackColor = $colAccent
@@ -8391,8 +8391,8 @@ $btnModsSubInstalled = New-Object System.Windows.Forms.Button
 $btnModsSubInstalled.UseMnemonic = $false
 $btnModsSubInstalled.Text = "Installed Mods"
 $btnModsSubInstalled.Font = $fontBtn
-$btnModsSubInstalled.Location = New-Object System.Drawing.Point(0, 133)
-$btnModsSubInstalled.Size = New-Object System.Drawing.Size(136, 28)
+$btnModsSubInstalled.Location = New-Object System.Drawing.Point(0, 150)
+$btnModsSubInstalled.Size = New-Object System.Drawing.Size(184, 34)
 $btnModsSubInstalled.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModsSubInstalled.FlatAppearance.BorderColor = $colAccent
 $btnModsSubInstalled.BackColor = $colAccent
@@ -8404,8 +8404,8 @@ $btnModsSubStore = New-Object System.Windows.Forms.Button
 $btnModsSubStore.UseMnemonic = $false
 $btnModsSubStore.Text = "Browse Verified Store (140+)"
 $btnModsSubStore.Font = $fontBtn
-$btnModsSubStore.Location = New-Object System.Drawing.Point(142, 133)
-$btnModsSubStore.Size = New-Object System.Drawing.Size(212, 28)
+$btnModsSubStore.Location = New-Object System.Drawing.Point(196, 150)
+$btnModsSubStore.Size = New-Object System.Drawing.Size(260, 34)
 $btnModsSubStore.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModsSubStore.FlatAppearance.BorderColor = $colBorder
 $btnModsSubStore.BackColor = $colBtnSec
@@ -8417,8 +8417,8 @@ $btnViperSite = New-Object System.Windows.Forms.Button
 $btnViperSite.UseMnemonic = $false
 $btnViperSite.Text = "Mod loader by viper-mods.com"
 $btnViperSite.Font = $fontSmall
-$btnViperSite.Location = New-Object System.Drawing.Point(360, 133)
-$btnViperSite.Size = New-Object System.Drawing.Size(218, 28)
+$btnViperSite.Location = New-Object System.Drawing.Point(468, 150)
+$btnViperSite.Size = New-Object System.Drawing.Size(248, 34)
 $btnViperSite.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnViperSite.FlatAppearance.BorderColor = $colAccent2
 $btnViperSite.BackColor = $colBtnSec
@@ -8433,16 +8433,16 @@ $lblViseMiniBadge.Text = "Ed25519 verified catalog"
 $lblViseMiniBadge.Font = $fontSmall
 $lblViseMiniBadge.ForeColor = $colMuted
 $lblViseMiniBadge.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-$lblViseMiniBadge.Location = New-Object System.Drawing.Point(584, 137)
-$lblViseMiniBadge.Size = New-Object System.Drawing.Size(164, 20)
+$lblViseMiniBadge.Location = New-Object System.Drawing.Point(728, 157)
+$lblViseMiniBadge.Size = New-Object System.Drawing.Size(190, 20)
 $tabMods.Controls.Add($lblViseMiniBadge)
 
 $btnViperManagerDlg = New-Object System.Windows.Forms.Button
 $btnViperManagerDlg.UseMnemonic = $false
 $btnViperManagerDlg.Text = "VIper Mod Manager (Opt-In)..."
 $btnViperManagerDlg.Font = $fontSmall
-$btnViperManagerDlg.Location = New-Object System.Drawing.Point(754, 133)
-$btnViperManagerDlg.Size = New-Object System.Drawing.Size(246, 28)
+$btnViperManagerDlg.Location = New-Object System.Drawing.Point(930, 150)
+$btnViperManagerDlg.Size = New-Object System.Drawing.Size(262, 34)
 $btnViperManagerDlg.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnViperManagerDlg.FlatAppearance.BorderColor = $colBorder
 $btnViperManagerDlg.BackColor = $colBtnSec
@@ -8452,8 +8452,8 @@ $tabMods.Controls.Add($btnViperManagerDlg)
 
 # Left Card: VIper & VISE Mods (.\viper\mods\ & .\viper\vise\)
 $pnlViperModsCard = New-Object System.Windows.Forms.Panel
-$pnlViperModsCard.Location = New-Object System.Drawing.Point(0, 165)
-$pnlViperModsCard.Size = New-Object System.Drawing.Size(548, 322)
+$pnlViperModsCard.Location = New-Object System.Drawing.Point(0, 196)
+$pnlViperModsCard.Size = New-Object System.Drawing.Size(656, 358)
 $pnlViperModsCard.BackColor = $colCard
 $pnlViperModsCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $pnlViperModsCard.AllowDrop = $true
@@ -8464,7 +8464,7 @@ $lblViperModsHead.UseMnemonic = $false
 $lblViperModsHead.Text = "VIPER & VISE MODS (.\viper\)"
 $lblViperModsHead.Font = $fontSecTitle
 $lblViperModsHead.ForeColor = $colAccent
-$lblViperModsHead.Location = New-Object System.Drawing.Point(14, 8)
+$lblViperModsHead.Location = New-Object System.Drawing.Point(20, 10)
 $lblViperModsHead.AutoSize = $true
 $pnlViperModsCard.Controls.Add($lblViperModsHead)
 
@@ -8473,13 +8473,13 @@ $lblViperModsSub.UseMnemonic = $false
 $lblViperModsSub.Text = "Drag & drop VIper .dll / .zip or .luau scripts here. Press F4 or M in-game for Trainer."
 $lblViperModsSub.Font = $fontSmall
 $lblViperModsSub.ForeColor = $colMuted
-$lblViperModsSub.Location = New-Object System.Drawing.Point(14, 27)
-$lblViperModsSub.Size = New-Object System.Drawing.Size(520, 18)
+$lblViperModsSub.Location = New-Object System.Drawing.Point(20, 30)
+$lblViperModsSub.Size = New-Object System.Drawing.Size(620, 18)
 $pnlViperModsCard.Controls.Add($lblViperModsSub)
 
 $pnlViperModsList = New-Object System.Windows.Forms.Panel
-$pnlViperModsList.Location = New-Object System.Drawing.Point(12, 47)
-$pnlViperModsList.Size = New-Object System.Drawing.Size(524, 263)
+$pnlViperModsList.Location = New-Object System.Drawing.Point(16, 52)
+$pnlViperModsList.Size = New-Object System.Drawing.Size(624, 290)
 $pnlViperModsList.BackColor = $colBg
 $pnlViperModsList.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $pnlViperModsList.AutoScroll = $true
@@ -8489,8 +8489,8 @@ $pnlViperModsCard.Controls.Add($pnlViperModsList)
 
 # Right Card: Native ButterCreme Mods (.\mods\ & MFG-Unlocker)
 $pnlNativeModsCard = New-Object System.Windows.Forms.Panel
-$pnlNativeModsCard.Location = New-Object System.Drawing.Point(558, 165)
-$pnlNativeModsCard.Size = New-Object System.Drawing.Size(442, 322)
+$pnlNativeModsCard.Location = New-Object System.Drawing.Point(680, 196)
+$pnlNativeModsCard.Size = New-Object System.Drawing.Size(512, 358)
 $pnlNativeModsCard.BackColor = $colCard
 $pnlNativeModsCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $pnlNativeModsCard.AllowDrop = $true
@@ -8501,7 +8501,7 @@ $lblNativeModsHead.UseMnemonic = $false
 $lblNativeModsHead.Text = "NATIVE MODS (.\mods\ & MFG-UNLOCKER)"
 $lblNativeModsHead.Font = $fontSecTitle
 $lblNativeModsHead.ForeColor = $colAccent2
-$lblNativeModsHead.Location = New-Object System.Drawing.Point(14, 8)
+$lblNativeModsHead.Location = New-Object System.Drawing.Point(20, 10)
 $lblNativeModsHead.AutoSize = $true
 $pnlNativeModsCard.Controls.Add($lblNativeModsHead)
 
@@ -8510,13 +8510,13 @@ $lblNativeModsSub.UseMnemonic = $false
 $lblNativeModsSub.Text = "Loaded before game start via load-order.txt. Drag & drop .dll / .asi here."
 $lblNativeModsSub.Font = $fontSmall
 $lblNativeModsSub.ForeColor = $colMuted
-$lblNativeModsSub.Location = New-Object System.Drawing.Point(14, 27)
-$lblNativeModsSub.Size = New-Object System.Drawing.Size(414, 18)
+$lblNativeModsSub.Location = New-Object System.Drawing.Point(20, 30)
+$lblNativeModsSub.Size = New-Object System.Drawing.Size(476, 18)
 $pnlNativeModsCard.Controls.Add($lblNativeModsSub)
 
 $pnlNativeModsList = New-Object System.Windows.Forms.Panel
-$pnlNativeModsList.Location = New-Object System.Drawing.Point(12, 47)
-$pnlNativeModsList.Size = New-Object System.Drawing.Size(418, 242)
+$pnlNativeModsList.Location = New-Object System.Drawing.Point(16, 52)
+$pnlNativeModsList.Size = New-Object System.Drawing.Size(480, 270)
 $pnlNativeModsList.BackColor = $colBg
 $pnlNativeModsList.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $pnlNativeModsList.AutoScroll = $true
@@ -8529,14 +8529,14 @@ $lblNativeModsFoot.UseMnemonic = $false
 $lblNativeModsFoot.Text = "Tip: Disable mods (or use Retry Without Mods) before reporting engine crashes."
 $lblNativeModsFoot.Font = $fontSmall
 $lblNativeModsFoot.ForeColor = $colMuted
-$lblNativeModsFoot.Location = New-Object System.Drawing.Point(12, 296)
-$lblNativeModsFoot.Size = New-Object System.Drawing.Size(418, 18)
+$lblNativeModsFoot.Location = New-Object System.Drawing.Point(16, 330)
+$lblNativeModsFoot.Size = New-Object System.Drawing.Size(480, 18)
 $pnlNativeModsCard.Controls.Add($lblNativeModsFoot)
 
 # Sub-View 2: Ed25519-Verified VIper & VISE Store Browser
 $pnlModsStoreView = New-Object System.Windows.Forms.Panel
-$pnlModsStoreView.Location = New-Object System.Drawing.Point(0, 165)
-$pnlModsStoreView.Size = New-Object System.Drawing.Size(1000, 322)
+$pnlModsStoreView.Location = New-Object System.Drawing.Point(0, 196)
+$pnlModsStoreView.Size = New-Object System.Drawing.Size(1192, 358)
 $pnlModsStoreView.BackColor = $colCard
 $pnlModsStoreView.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $pnlModsStoreView.Visible = $false
@@ -8548,7 +8548,7 @@ $lblStoreSearch.UseMnemonic = $false
 $lblStoreSearch.Text = "Search:"
 $lblStoreSearch.Font = $fontSmall
 $lblStoreSearch.ForeColor = $colMuted
-$lblStoreSearch.Location = New-Object System.Drawing.Point(12, 13)
+$lblStoreSearch.Location = New-Object System.Drawing.Point(16, 15)
 $lblStoreSearch.Size = New-Object System.Drawing.Size(50, 18)
 $pnlModsStoreView.Controls.Add($lblStoreSearch)
 
@@ -8557,34 +8557,34 @@ $txtStoreSearch.Font = $fontSmall
 $txtStoreSearch.BackColor = $colBg
 $txtStoreSearch.ForeColor = $colText
 $txtStoreSearch.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-$txtStoreSearch.Location = New-Object System.Drawing.Point(64, 10)
-$txtStoreSearch.Size = New-Object System.Drawing.Size(184, 22)
+$txtStoreSearch.Location = New-Object System.Drawing.Point(68, 12)
+$txtStoreSearch.Size = New-Object System.Drawing.Size(268, 22)
 $pnlModsStoreView.Controls.Add($txtStoreSearch)
 
 $btnStoreFltAll = New-Object System.Windows.Forms.Button
 $btnStoreFltAll.UseMnemonic = $false; $btnStoreFltAll.Text = "All"; $btnStoreFltAll.Font = $fontSmall; $btnStoreFltAll.Tag = "all"
-$btnStoreFltAll.Location = New-Object System.Drawing.Point(256, 9); $btnStoreFltAll.Size = New-Object System.Drawing.Size(42, 25)
+$btnStoreFltAll.Location = New-Object System.Drawing.Point(348, 10); $btnStoreFltAll.Size = New-Object System.Drawing.Size(48, 26)
 $btnStoreFltAll.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnStoreFltAll.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnStoreFltAll.BackColor = $colAccent; $btnStoreFltAll.ForeColor = $colAccentFg; $btnStoreFltAll.FlatAppearance.BorderColor = $colAccent
 $pnlModsStoreView.Controls.Add($btnStoreFltAll)
 
 $btnStoreFltViper = New-Object System.Windows.Forms.Button
 $btnStoreFltViper.UseMnemonic = $false; $btnStoreFltViper.Text = "VIper"; $btnStoreFltViper.Font = $fontSmall; $btnStoreFltViper.Tag = "viper"
-$btnStoreFltViper.Location = New-Object System.Drawing.Point(302, 9); $btnStoreFltViper.Size = New-Object System.Drawing.Size(54, 25)
+$btnStoreFltViper.Location = New-Object System.Drawing.Point(404, 10); $btnStoreFltViper.Size = New-Object System.Drawing.Size(60, 26)
 $btnStoreFltViper.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnStoreFltViper.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnStoreFltViper.BackColor = $colBtnSec; $btnStoreFltViper.ForeColor = $colText; $btnStoreFltViper.FlatAppearance.BorderColor = $colBorder
 $pnlModsStoreView.Controls.Add($btnStoreFltViper)
 
 $btnStoreFltVise = New-Object System.Windows.Forms.Button
 $btnStoreFltVise.UseMnemonic = $false; $btnStoreFltVise.Text = "VISE"; $btnStoreFltVise.Font = $fontSmall; $btnStoreFltVise.Tag = "vise"
-$btnStoreFltVise.Location = New-Object System.Drawing.Point(360, 9); $btnStoreFltVise.Size = New-Object System.Drawing.Size(52, 25)
+$btnStoreFltVise.Location = New-Object System.Drawing.Point(472, 10); $btnStoreFltVise.Size = New-Object System.Drawing.Size(58, 26)
 $btnStoreFltVise.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnStoreFltVise.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnStoreFltVise.BackColor = $colBtnSec; $btnStoreFltVise.ForeColor = $colText; $btnStoreFltVise.FlatAppearance.BorderColor = $colBorder
 $pnlModsStoreView.Controls.Add($btnStoreFltVise)
 
 $btnStoreFltInst = New-Object System.Windows.Forms.Button
 $btnStoreFltInst.UseMnemonic = $false; $btnStoreFltInst.Text = "Installed"; $btnStoreFltInst.Font = $fontSmall; $btnStoreFltInst.Tag = "installed"
-$btnStoreFltInst.Location = New-Object System.Drawing.Point(416, 9); $btnStoreFltInst.Size = New-Object System.Drawing.Size(70, 25)
+$btnStoreFltInst.Location = New-Object System.Drawing.Point(538, 10); $btnStoreFltInst.Size = New-Object System.Drawing.Size(78, 26)
 $btnStoreFltInst.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnStoreFltInst.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnStoreFltInst.BackColor = $colBtnSec; $btnStoreFltInst.ForeColor = $colText; $btnStoreFltInst.FlatAppearance.BorderColor = $colBorder
 $pnlModsStoreView.Controls.Add($btnStoreFltInst)
@@ -8593,8 +8593,8 @@ $btnStoreRefresh = New-Object System.Windows.Forms.Button
 $btnStoreRefresh.UseMnemonic = $false
 $btnStoreRefresh.Text = "Refresh"
 $btnStoreRefresh.Font = $fontSmall
-$btnStoreRefresh.Location = New-Object System.Drawing.Point(494, 9)
-$btnStoreRefresh.Size = New-Object System.Drawing.Size(74, 25)
+$btnStoreRefresh.Location = New-Object System.Drawing.Point(626, 10)
+$btnStoreRefresh.Size = New-Object System.Drawing.Size(82, 26)
 $btnStoreRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnStoreRefresh.FlatAppearance.BorderColor = $colBorder
 $btnStoreRefresh.BackColor = $colBtnSec
@@ -8609,13 +8609,13 @@ $lblStoreSigStatus.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
 $lblStoreSigStatus.Text = "Click Refresh to load the Ed25519-signed VIper & VISE Store index."
 $lblStoreSigStatus.Font = $fontCardTag
 $lblStoreSigStatus.ForeColor = $colMuted
-$lblStoreSigStatus.Location = New-Object System.Drawing.Point(574, 12)
-$lblStoreSigStatus.Size = New-Object System.Drawing.Size(414, 19)
+$lblStoreSigStatus.Location = New-Object System.Drawing.Point(718, 14)
+$lblStoreSigStatus.Size = New-Object System.Drawing.Size(458, 19)
 $pnlModsStoreView.Controls.Add($lblStoreSigStatus)
 
 $pnlStoreList = New-Object System.Windows.Forms.Panel
-$pnlStoreList.Location = New-Object System.Drawing.Point(12, 42)
-$pnlStoreList.Size = New-Object System.Drawing.Size(976, 248)
+$pnlStoreList.Location = New-Object System.Drawing.Point(16, 46)
+$pnlStoreList.Size = New-Object System.Drawing.Size(1160, 278)
 $pnlStoreList.BackColor = $colBg
 $pnlStoreList.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $pnlStoreList.AutoScroll = $true
@@ -8628,8 +8628,8 @@ $lblStoreStatus.AutoEllipsis = $true
 $lblStoreStatus.Text = "All store downloads are SHA-256 verified against the pinned Ed25519 VIper catalog; VISE runtime is downloaded on demand."
 $lblStoreStatus.Font = $fontSmall
 $lblStoreStatus.ForeColor = $colMuted
-$lblStoreStatus.Location = New-Object System.Drawing.Point(12, 296)
-$lblStoreStatus.Size = New-Object System.Drawing.Size(976, 18)
+$lblStoreStatus.Location = New-Object System.Drawing.Point(16, 332)
+$lblStoreStatus.Size = New-Object System.Drawing.Size(1160, 18)
 $pnlModsStoreView.Controls.Add($lblStoreStatus)
 
 if ($script:advToolTip) {
@@ -8645,8 +8645,8 @@ if ($script:advToolTip) {
 $script:lastVramEst = $null
 
 $pnlVramBar = New-Object System.Windows.Forms.Panel
-$pnlVramBar.Location = New-Object System.Drawing.Point(20, 608)
-$pnlVramBar.Size = New-Object System.Drawing.Size(1000, 54)
+$pnlVramBar.Location = New-Object System.Drawing.Point(24, 704)
+$pnlVramBar.Size = New-Object System.Drawing.Size(1192, 62)
 $pnlVramBar.BackColor = $colCard
 $pnlVramBar.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 Set-DoubleBuffered $pnlVramBar
@@ -8657,7 +8657,7 @@ $lblVramTitle.UseMnemonic = $false
 $lblVramTitle.Text = "ESTIMATED VRAM"
 $lblVramTitle.Font = $fontCardTag
 $lblVramTitle.ForeColor = $colAccent
-$lblVramTitle.Location = New-Object System.Drawing.Point(12, 5)
+$lblVramTitle.Location = New-Object System.Drawing.Point(16, 7)
 $lblVramTitle.AutoSize = $true
 $pnlVramBar.Controls.Add($lblVramTitle)
 
@@ -8669,7 +8669,7 @@ $lblVramLastRun.Font = $fontCardTag
 $lblVramLastRun.ForeColor = $colAccent
 $lblVramLastRun.BackColor = $colBtnSec
 $lblVramLastRun.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-$lblVramLastRun.Location = New-Object System.Drawing.Point(126, 4)
+$lblVramLastRun.Location = New-Object System.Drawing.Point(130, 5)
 $lblVramLastRun.Size = New-Object System.Drawing.Size(128, 19)
 $lblVramLastRun.Cursor = [System.Windows.Forms.Cursors]::Hand
 $lblVramLastRun.Visible = $false
@@ -8681,8 +8681,8 @@ $lblVramMeta.AutoEllipsis = $true
 $lblVramMeta.Text = "Calculating VRAM estimate..."
 $lblVramMeta.Font = $fontSmall
 $lblVramMeta.ForeColor = $colMuted
-$lblVramMeta.Location = New-Object System.Drawing.Point(126, 5)
-$lblVramMeta.Size = New-Object System.Drawing.Size(418, 17)
+$lblVramMeta.Location = New-Object System.Drawing.Point(130, 7)
+$lblVramMeta.Size = New-Object System.Drawing.Size(590, 17)
 $pnlVramBar.Controls.Add($lblVramMeta)
 
 $lblVramStatus = New-Object System.Windows.Forms.Label
@@ -8692,13 +8692,13 @@ $lblVramStatus.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
 $lblVramStatus.Text = ""
 $lblVramStatus.Font = $fontCardTag
 $lblVramStatus.ForeColor = $colOkFg
-$lblVramStatus.Location = New-Object System.Drawing.Point(548, 5)
-$lblVramStatus.Size = New-Object System.Drawing.Size(438, 17)
+$lblVramStatus.Location = New-Object System.Drawing.Point(728, 7)
+$lblVramStatus.Size = New-Object System.Drawing.Size(448, 17)
 $pnlVramBar.Controls.Add($lblVramStatus)
 
 $picVramMeter = New-Object System.Windows.Forms.Panel
-$picVramMeter.Location = New-Object System.Drawing.Point(12, 27)
-$picVramMeter.Size = New-Object System.Drawing.Size(690, 19)
+$picVramMeter.Location = New-Object System.Drawing.Point(16, 31)
+$picVramMeter.Size = New-Object System.Drawing.Size(858, 20)
 $picVramMeter.BackColor = $colBtnSec
 $picVramMeter.Cursor = [System.Windows.Forms.Cursors]::Hand
 Set-DoubleBuffered $picVramMeter
@@ -8710,8 +8710,8 @@ $btnVramTrim = New-Object System.Windows.Forms.Button
 $btnVramTrim.UseMnemonic = $false
 $btnVramTrim.Text = "Trim to Fit"
 $btnVramTrim.Font = $fontSmall
-$btnVramTrim.Location = New-Object System.Drawing.Point(710, 24)
-$btnVramTrim.Size = New-Object System.Drawing.Size(128, 24)
+$btnVramTrim.Location = New-Object System.Drawing.Point(884, 28)
+$btnVramTrim.Size = New-Object System.Drawing.Size(132, 26)
 $btnVramTrim.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnVramTrim.FlatAppearance.BorderSize = 0
 $btnVramTrim.BackColor = $colLaunch
@@ -8724,8 +8724,8 @@ $btnVramAction = New-Object System.Windows.Forms.Button
 $btnVramAction.UseMnemonic = $false
 $btnVramAction.Text = "VRAM Breakdown..."
 $btnVramAction.Font = $fontSmall
-$btnVramAction.Location = New-Object System.Drawing.Point(844, 24)
-$btnVramAction.Size = New-Object System.Drawing.Size(142, 24)
+$btnVramAction.Location = New-Object System.Drawing.Point(1026, 28)
+$btnVramAction.Size = New-Object System.Drawing.Size(150, 26)
 $btnVramAction.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnVramAction.FlatAppearance.BorderColor = $colBorder
 $btnVramAction.BackColor = $colBtnSec
@@ -8858,16 +8858,16 @@ $picVramMeter.Add_Paint({
 # Persistent Bottom Action Footer (Live Readiness + Keys + Launch CTA)
 # ==============================================================================
 $pnlFootLine = New-Object System.Windows.Forms.Panel
-$pnlFootLine.Location = New-Object System.Drawing.Point(20, 670)
-$pnlFootLine.Size = New-Object System.Drawing.Size(1000, 1)
+$pnlFootLine.Location = New-Object System.Drawing.Point(24, 778)
+$pnlFootLine.Size = New-Object System.Drawing.Size(1192, 1)
 $pnlFootLine.BackColor = $colBorder
 $form.Controls.Add($pnlFootLine)
 
 $lblFooterStatus = New-Object System.Windows.Forms.Label
 $lblFooterStatus.UseMnemonic = $false
 $lblFooterStatus.AutoEllipsis = $true
-$lblFooterStatus.Location = New-Object System.Drawing.Point(20, 678)
-$lblFooterStatus.Size = New-Object System.Drawing.Size(620, 20)
+$lblFooterStatus.Location = New-Object System.Drawing.Point(24, 788)
+$lblFooterStatus.Size = New-Object System.Drawing.Size(760, 22)
 $lblFooterStatus.Font = $fontBtn
 $lblFooterStatus.ForeColor = $colAccent
 $form.Controls.Add($lblFooterStatus)
@@ -8877,15 +8877,15 @@ $lblKeys.UseMnemonic = $false
 $lblKeys.Text = "In-Game Keys:  F9 = Perf Overlay   |   F10 = Settings Menu   |   F7 = First Person`r`nPre-compile: Wait for the top shader bar to hit 100% before pressing inputs."
 $lblKeys.Font = $fontSmall
 $lblKeys.ForeColor = $colMuted
-$lblKeys.Location = New-Object System.Drawing.Point(20, 700)
-$lblKeys.Size = New-Object System.Drawing.Size(620, 34)
+$lblKeys.Location = New-Object System.Drawing.Point(24, 814)
+$lblKeys.Size = New-Object System.Drawing.Size(760, 36)
 $form.Controls.Add($lblKeys)
 
 $btnLaunchDiag = New-Object System.Windows.Forms.Button
 $btnLaunchDiag.Text = "LAUNCH DIAG"
 $btnLaunchDiag.Font = $fontBtn
-$btnLaunchDiag.Location = New-Object System.Drawing.Point(650, 680)
-$btnLaunchDiag.Size = New-Object System.Drawing.Size(124, 48)
+$btnLaunchDiag.Location = New-Object System.Drawing.Point(806, 788)
+$btnLaunchDiag.Size = New-Object System.Drawing.Size(150, 54)
 $btnLaunchDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnLaunchDiag.FlatAppearance.BorderColor = $colWarnFg
 $btnLaunchDiag.BackColor = $colWarnBg
@@ -8897,8 +8897,8 @@ $form.Controls.Add($btnLaunchDiag)
 $btnLaunch = New-Object System.Windows.Forms.Button
 $btnLaunch.Text = "LAUNCH GAME"
 $btnLaunch.Font = $fontLaunch
-$btnLaunch.Location = New-Object System.Drawing.Point(784, 680)
-$btnLaunch.Size = New-Object System.Drawing.Size(236, 48)
+$btnLaunch.Location = New-Object System.Drawing.Point(968, 788)
+$btnLaunch.Size = New-Object System.Drawing.Size(248, 54)
 $btnLaunch.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnLaunch.FlatAppearance.BorderSize = 0
 $btnLaunch.BackColor = $colLaunch
@@ -9092,17 +9092,17 @@ function Update-VramBudgetUi {
             $lblVramLastRun.BackColor = $colBtnSec
             $badgeSz = [System.Windows.Forms.TextRenderer]::MeasureText($obsVram.BadgeText, $fontCardTag)
             $badgeW = [Math]::Max(104, [Math]::Min(164, ($badgeSz.Width + 14)))
-            $lblVramLastRun.Location = New-Object System.Drawing.Point(124, 4)
+            $lblVramLastRun.Location = New-Object System.Drawing.Point(130, 5)
             $lblVramLastRun.Size = New-Object System.Drawing.Size($badgeW, 19)
             $lblVramLastRun.Visible = $true
-            $metaX = 124 + $badgeW + 8
-            $lblVramMeta.Location = New-Object System.Drawing.Point($metaX, 5)
-            $lblVramMeta.Size = New-Object System.Drawing.Size(([Math]::Max(120, (544 - $metaX))), 17)
+            $metaX = 130 + $badgeW + 10
+            $lblVramMeta.Location = New-Object System.Drawing.Point($metaX, 7)
+            $lblVramMeta.Size = New-Object System.Drawing.Size(([Math]::Max(120, (720 - $metaX))), 17)
             if ($script:advToolTip) { $script:advToolTip.SetToolTip($lblVramLastRun, $obsVram.DetailLine) }
         } else {
             $lblVramLastRun.Visible = $false
-            $lblVramMeta.Location = New-Object System.Drawing.Point(126, 5)
-            $lblVramMeta.Size = New-Object System.Drawing.Size(418, 17)
+            $lblVramMeta.Location = New-Object System.Drawing.Point(130, 7)
+            $lblVramMeta.Size = New-Object System.Drawing.Size(590, 17)
         }
     }
     $btnVramAction.Text = "VRAM Breakdown..."
@@ -9149,7 +9149,7 @@ function Update-VramBudgetUi {
             $btnVramTrim.ForeColor = $colText
             $btnVramTrim.FlatAppearance.BorderSize = 1
             $btnVramTrim.FlatAppearance.BorderColor = $colAccent2
-            $picVramMeter.Size = New-Object System.Drawing.Size(690, 19)
+            $picVramMeter.Size = New-Object System.Drawing.Size(858, 20)
         } elseif ($est.Severity -eq "over" -and $est.GpuVramGb -gt 0) {
             $btnVramTrim.Visible = $true
             $btnVramTrim.Enabled = $true
@@ -9157,10 +9157,10 @@ function Update-VramBudgetUi {
             $btnVramTrim.BackColor = $colLaunch
             $btnVramTrim.ForeColor = $colAccentFg
             $btnVramTrim.FlatAppearance.BorderSize = 0
-            $picVramMeter.Size = New-Object System.Drawing.Size(690, 19)
+            $picVramMeter.Size = New-Object System.Drawing.Size(858, 20)
         } else {
             $btnVramTrim.Visible = $false
-            $picVramMeter.Size = New-Object System.Drawing.Size(824, 19)
+            $picVramMeter.Size = New-Object System.Drawing.Size(1000, 20)
         }
     }
     $lblVramTitle.BackColor = $pnlVramBar.BackColor
@@ -9538,8 +9538,8 @@ function Update-InlineSystemList {
         foreach ($it in $items) {
             $isCrit = ($it.PSObject.Properties['Highlight'] -and [string]$it.Highlight -eq "danger")
             $row = New-Object System.Windows.Forms.Panel
-            $row.Location = New-Object System.Drawing.Point(4, $y)
-            $row.Size = New-Object System.Drawing.Size(440, 25)
+            $row.Location = New-Object System.Drawing.Point(6, $y)
+            $row.Size = New-Object System.Drawing.Size(522, 26)
             $row.BackColor = if ($it.Status -eq "FAIL" -or $isCrit) { $colErrCard } elseif ($it.Status -in @("WARN", "TIP")) { $colWarnCard } else { $colCard }
 
             $bdg = New-Object System.Windows.Forms.Label
@@ -9547,7 +9547,7 @@ function Update-InlineSystemList {
             $bdg.Text = if ($it.PSObject.Properties['BadgeText'] -and -not [string]::IsNullOrWhiteSpace([string]$it.BadgeText)) { [string]$it.BadgeText } else { "[" + $it.Status + "]" }
             $bdg.Font = $fontCardTag
             $bdg.ForeColor = if ($isCrit) { $colErrFg } elseif ($it.Status -in @("PASS", "OK")) { $colOkFg } elseif ($it.Status -in @("WARN", "TIP")) { $colWarnFg } elseif ($it.Status -eq "INFO") { $colMuted } else { $colErrFg }
-            $bdg.Location = New-Object System.Drawing.Point(6, 4)
+            $bdg.Location = New-Object System.Drawing.Point(8, 4)
             $bdg.Size = New-Object System.Drawing.Size(64, 17)
             $row.Controls.Add($bdg)
 
@@ -9557,12 +9557,12 @@ function Update-InlineSystemList {
             $txt.Text = "$($it.Name): $($it.Value)"
             $txt.Font = $fontSmall
             $txt.ForeColor = if ($isCrit) { $colErrFg } else { $colText }
-            $txt.Location = New-Object System.Drawing.Point(72, 4)
-            $txt.Size = New-Object System.Drawing.Size(362, 17)
+            $txt.Location = New-Object System.Drawing.Point(74, 4)
+            $txt.Size = New-Object System.Drawing.Size(440, 17)
             $row.Controls.Add($txt)
 
             $pnlSysList.Controls.Add($row)
-            $y += 27
+            $y += 29
         }
     }
 }
@@ -19055,15 +19055,15 @@ function Refresh-ModsTabUi {
             $lblEmptyV.Text = "No VIper or VISE mods installed yet.`r`n`r`nClick 'Install VIper + F4 Trainer' above, open 'Browse Verified Store (140+)' to install verified mods, or drag & drop any .dll / .zip / .luau file here."
             $lblEmptyV.Font = $fontSmall
             $lblEmptyV.ForeColor = $colMuted
-            $lblEmptyV.Location = New-Object System.Drawing.Point(16, 18)
-            $lblEmptyV.Size = New-Object System.Drawing.Size(480, 76)
+            $lblEmptyV.Location = New-Object System.Drawing.Point(18, 20)
+            $lblEmptyV.Size = New-Object System.Drawing.Size(576, 76)
             $pnlViperModsList.Controls.Add($lblEmptyV)
         } else {
             $vy = 6
             foreach ($vm in $vMods) {
                 $row = New-Object System.Windows.Forms.Panel
-                $row.Location = New-Object System.Drawing.Point(6, $vy)
-                $row.Size = New-Object System.Drawing.Size(492, 42)
+                $row.Location = New-Object System.Drawing.Point(8, $vy)
+                $row.Size = New-Object System.Drawing.Size(588, 44)
                 $row.BackColor = $colCard
                 $row.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
                 $pnlViperModsList.Controls.Add($row)
@@ -19093,7 +19093,7 @@ function Refresh-ModsTabUi {
                 $lblVn.Font = $fontBtn
                 $lblVn.ForeColor = if ($vm.Enabled) { $colText } else { $colMuted }
                 $lblVn.Location = New-Object System.Drawing.Point(34, 4)
-                $lblVn.Size = New-Object System.Drawing.Size(316, 18)
+                $lblVn.Size = New-Object System.Drawing.Size(408, 18)
                 $row.Controls.Add($lblVn)
 
                 $szMb = if ($vm.SizeBytes -ge 1MB) { "$([math]::Round($vm.SizeBytes / 1MB, 2)) MB" } else { "$([math]::Round($vm.SizeBytes / 1KB, 0)) KB" }
@@ -19103,14 +19103,14 @@ function Refresh-ModsTabUi {
                 $lblVs.Text = "[$($vm.Role)] $($vm.FileName)  ($szMb)$uiNote"
                 $lblVs.Font = $fontSmall
                 $lblVs.ForeColor = if ($vm.Role -eq "Trainer") { $colAccent } elseif ($vm.HasUiHtml) { $colWarnFg } else { $colMuted }
-                $lblVs.Location = New-Object System.Drawing.Point(34, 22)
-                $lblVs.Size = New-Object System.Drawing.Size(316, 16)
+                $lblVs.Location = New-Object System.Drawing.Point(34, 23)
+                $lblVs.Size = New-Object System.Drawing.Size(408, 16)
                 $row.Controls.Add($lblVs)
 
                 if (-not [string]::IsNullOrWhiteSpace($vm.ConfigPath)) {
                     $btnCfg = New-Object System.Windows.Forms.Button
                     $btnCfg.UseMnemonic = $false; $btnCfg.Text = "Config"; $btnCfg.Font = $fontSmall
-                    $btnCfg.Location = New-Object System.Drawing.Point(356, 8); $btnCfg.Size = New-Object System.Drawing.Size(58, 25)
+                    $btnCfg.Location = New-Object System.Drawing.Point(448, 9); $btnCfg.Size = New-Object System.Drawing.Size(60, 26)
                     $btnCfg.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnCfg.FlatAppearance.BorderColor = $colBorder
                     $btnCfg.BackColor = $colBtnSec; $btnCfg.ForeColor = $colText; $btnCfg.Cursor = [System.Windows.Forms.Cursors]::Hand
                     $btnCfg.Tag = $vm.ConfigPath
@@ -19119,7 +19119,7 @@ function Refresh-ModsTabUi {
                 } elseif ($vm.HasUiHtml) {
                     $btnUi = New-Object System.Windows.Forms.Button
                     $btnUi.UseMnemonic = $false; $btnUi.Text = "Mod UI"; $btnUi.Font = $fontSmall
-                    $btnUi.Location = New-Object System.Drawing.Point(356, 8); $btnUi.Size = New-Object System.Drawing.Size(58, 25)
+                    $btnUi.Location = New-Object System.Drawing.Point(448, 9); $btnUi.Size = New-Object System.Drawing.Size(60, 26)
                     $btnUi.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnUi.FlatAppearance.BorderColor = $colWarnFg
                     $btnUi.BackColor = $colWarnBg; $btnUi.ForeColor = $colWarnFg; $btnUi.Cursor = [System.Windows.Forms.Cursors]::Hand
                     $btnUi.Add_Click({ Show-ViperManagerDialog -OwnerForm $form })
@@ -19129,7 +19129,7 @@ function Refresh-ModsTabUi {
                 if (-not $vm.IsFramework) {
                     $btnDel = New-Object System.Windows.Forms.Button
                     $btnDel.UseMnemonic = $false; $btnDel.Text = "Remove"; $btnDel.Font = $fontSmall
-                    $btnDel.Location = New-Object System.Drawing.Point(420, 8); $btnDel.Size = New-Object System.Drawing.Size(64, 25)
+                    $btnDel.Location = New-Object System.Drawing.Point(514, 9); $btnDel.Size = New-Object System.Drawing.Size(66, 26)
                     $btnDel.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnDel.FlatAppearance.BorderColor = $colErrFg
                     $btnDel.BackColor = [System.Drawing.Color]::FromArgb(54, 24, 28); $btnDel.ForeColor = $colErrFg; $btnDel.Cursor = [System.Windows.Forms.Cursors]::Hand
                     $btnDel.Tag = $vm.FileName
@@ -19148,13 +19148,13 @@ function Refresh-ModsTabUi {
                     })
                     $row.Controls.Add($btnDel)
                 }
-                $vy += 47
+                $vy += 49
             }
 
             foreach ($im in $viseMods) {
                 $rowI = New-Object System.Windows.Forms.Panel
-                $rowI.Location = New-Object System.Drawing.Point(6, $vy)
-                $rowI.Size = New-Object System.Drawing.Size(492, 42)
+                $rowI.Location = New-Object System.Drawing.Point(8, $vy)
+                $rowI.Size = New-Object System.Drawing.Size(588, 44)
                 $rowI.BackColor = $colCard
                 $rowI.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
                 $pnlViperModsList.Controls.Add($rowI)
@@ -19179,7 +19179,7 @@ function Refresh-ModsTabUi {
                 $iVer = if ($im.Version) { " v$($im.Version)" } else { "" }
                 $lblIn.Text = "$($im.DisplayName)$iVer"
                 $lblIn.Font = $fontBtn; $lblIn.ForeColor = if ($im.Enabled) { $colText } else { $colMuted }
-                $lblIn.Location = New-Object System.Drawing.Point(34, 4); $lblIn.Size = New-Object System.Drawing.Size(376, 18)
+                $lblIn.Location = New-Object System.Drawing.Point(34, 4); $lblIn.Size = New-Object System.Drawing.Size(470, 18)
                 $rowI.Controls.Add($lblIn)
 
                 $kindLabel = switch ($im.Kind) {
@@ -19192,12 +19192,12 @@ function Refresh-ModsTabUi {
                 $lblIs.UseMnemonic = $false; $lblIs.AutoEllipsis = $true
                 $lblIs.Text = "[$kindLabel] $($im.FileName)  (.\viper\vise\)"
                 $lblIs.Font = $fontSmall; $lblIs.ForeColor = $colAccent2
-                $lblIs.Location = New-Object System.Drawing.Point(34, 22); $lblIs.Size = New-Object System.Drawing.Size(376, 16)
+                $lblIs.Location = New-Object System.Drawing.Point(34, 23); $lblIs.Size = New-Object System.Drawing.Size(470, 16)
                 $rowI.Controls.Add($lblIs)
 
                 $btnDelI = New-Object System.Windows.Forms.Button
                 $btnDelI.UseMnemonic = $false; $btnDelI.Text = "Remove"; $btnDelI.Font = $fontSmall
-                $btnDelI.Location = New-Object System.Drawing.Point(420, 8); $btnDelI.Size = New-Object System.Drawing.Size(64, 25)
+                $btnDelI.Location = New-Object System.Drawing.Point(514, 9); $btnDelI.Size = New-Object System.Drawing.Size(66, 26)
                 $btnDelI.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnDelI.FlatAppearance.BorderColor = $colErrFg
                 $btnDelI.BackColor = [System.Drawing.Color]::FromArgb(54, 24, 28); $btnDelI.ForeColor = $colErrFg; $btnDelI.Cursor = [System.Windows.Forms.Cursors]::Hand
                 $btnDelI.Tag = $im.Id
@@ -19215,7 +19215,7 @@ function Refresh-ModsTabUi {
                     }
                 })
                 $rowI.Controls.Add($btnDelI)
-                $vy += 47
+                $vy += 49
             }
         }
     }
@@ -19227,8 +19227,8 @@ function Refresh-ModsTabUi {
 
         # Synced MFG-Unlocker row (mirrors Tab 3 checkbox)
         $mfgRow = New-Object System.Windows.Forms.Panel
-        $mfgRow.Location = New-Object System.Drawing.Point(6, $ny)
-        $mfgRow.Size = New-Object System.Drawing.Size(386, 42)
+        $mfgRow.Location = New-Object System.Drawing.Point(8, $ny)
+        $mfgRow.Size = New-Object System.Drawing.Size(444, 44)
         $mfgRow.BackColor = $colCard
         $mfgRow.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
         $pnlNativeModsList.Controls.Add($mfgRow)
@@ -19251,16 +19251,16 @@ function Refresh-ModsTabUi {
         $lblMfgT = New-Object System.Windows.Forms.Label
         $lblMfgT.UseMnemonic = $false; $lblMfgT.Text = "MFG-Unlocker (RTX 30/40 Frame Gen)"
         $lblMfgT.Font = $fontBtn; $lblMfgT.ForeColor = if ($mfgOn) { $colText } else { $colMuted }
-        $lblMfgT.Location = New-Object System.Drawing.Point(34, 4); $lblMfgT.Size = New-Object System.Drawing.Size(262, 18)
+        $lblMfgT.Location = New-Object System.Drawing.Point(34, 4); $lblMfgT.Size = New-Object System.Drawing.Size(398, 18)
         $mfgRow.Controls.Add($lblMfgT)
 
         $lblMfgS = New-Object System.Windows.Forms.Label
         $lblMfgS.UseMnemonic = $false
         $lblMfgS.Text = if ($hasMfgDll) { "[Opt-In] bin\mfg\MFGUnlocker.dll (synced with Tab 3)" } else { "Not downloaded - use Tab 1 -> Download DLLs..." }
         $lblMfgS.Font = $fontSmall; $lblMfgS.ForeColor = $colMuted
-        $lblMfgS.Location = New-Object System.Drawing.Point(34, 22); $lblMfgS.Size = New-Object System.Drawing.Size(344, 16)
+        $lblMfgS.Location = New-Object System.Drawing.Point(34, 23); $lblMfgS.Size = New-Object System.Drawing.Size(398, 16)
         $mfgRow.Controls.Add($lblMfgS)
-        $ny += 47
+        $ny += 49
 
         $nMods = @(Get-InstalledNativeMods -RootDir $rootDir -BinDir $binDir)
         if ($nMods.Count -eq 0) {
@@ -19268,13 +19268,13 @@ function Refresh-ModsTabUi {
             $lblEmptyN.UseMnemonic = $false
             $lblEmptyN.Text = "No native .dll / .asi mods in .\mods\ yet.`r`nDrag & drop native ButterCreme mods here."
             $lblEmptyN.Font = $fontSmall; $lblEmptyN.ForeColor = $colMuted
-            $lblEmptyN.Location = New-Object System.Drawing.Point(12, ($ny + 8)); $lblEmptyN.Size = New-Object System.Drawing.Size(374, 42)
+            $lblEmptyN.Location = New-Object System.Drawing.Point(14, ($ny + 10)); $lblEmptyN.Size = New-Object System.Drawing.Size(430, 42)
             $pnlNativeModsList.Controls.Add($lblEmptyN)
         } else {
             foreach ($nm in $nMods) {
                 $rowN = New-Object System.Windows.Forms.Panel
-                $rowN.Location = New-Object System.Drawing.Point(6, $ny)
-                $rowN.Size = New-Object System.Drawing.Size(386, 42)
+                $rowN.Location = New-Object System.Drawing.Point(8, $ny)
+                $rowN.Size = New-Object System.Drawing.Size(444, 44)
                 $rowN.BackColor = $colCard
                 $rowN.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
                 $pnlNativeModsList.Controls.Add($rowN)
@@ -19297,19 +19297,19 @@ function Refresh-ModsTabUi {
                 $lblNn.UseMnemonic = $false; $lblNn.AutoEllipsis = $true
                 $lblNn.Text = $nm.FileName
                 $lblNn.Font = $fontBtn; $lblNn.ForeColor = if ($nm.Enabled) { $colText } else { $colMuted }
-                $lblNn.Location = New-Object System.Drawing.Point(34, 4); $lblNn.Size = New-Object System.Drawing.Size(222, 18)
+                $lblNn.Location = New-Object System.Drawing.Point(34, 4); $lblNn.Size = New-Object System.Drawing.Size(270, 18)
                 $rowN.Controls.Add($lblNn)
 
                 $nKb = [math]::Round($nm.SizeBytes / 1KB, 0)
                 $lblNs = New-Object System.Windows.Forms.Label
                 $lblNs.UseMnemonic = $false; $lblNs.Text = "[$($nm.Kind)] $nKb KB"
                 $lblNs.Font = $fontSmall; $lblNs.ForeColor = $colMuted
-                $lblNs.Location = New-Object System.Drawing.Point(34, 22); $lblNs.Size = New-Object System.Drawing.Size(222, 16)
+                $lblNs.Location = New-Object System.Drawing.Point(34, 23); $lblNs.Size = New-Object System.Drawing.Size(270, 16)
                 $rowN.Controls.Add($lblNs)
 
                 $btnUp = New-Object System.Windows.Forms.Button
                 $btnUp.UseMnemonic = $false; $btnUp.Text = "Up"; $btnUp.Font = $fontSmall; $btnUp.Enabled = [bool]$nm.Enabled
-                $btnUp.Location = New-Object System.Drawing.Point(260, 8); $btnUp.Size = New-Object System.Drawing.Size(34, 25)
+                $btnUp.Location = New-Object System.Drawing.Point(312, 9); $btnUp.Size = New-Object System.Drawing.Size(36, 26)
                 $btnUp.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnUp.FlatAppearance.BorderColor = $colBorder
                 $btnUp.BackColor = $colBtnSec; $btnUp.ForeColor = $colText; $btnUp.Tag = $nm.FileName
                 $btnUp.Add_Click({ param($s, $e) Move-NativeModOrder -RootDir $rootDir -BinDir $binDir -FileName ([string]$s.Tag) -Delta -1; Refresh-ModsTabUi })
@@ -19317,7 +19317,7 @@ function Refresh-ModsTabUi {
 
                 $btnDn = New-Object System.Windows.Forms.Button
                 $btnDn.UseMnemonic = $false; $btnDn.Text = "Dn"; $btnDn.Font = $fontSmall; $btnDn.Enabled = [bool]$nm.Enabled
-                $btnDn.Location = New-Object System.Drawing.Point(298, 8); $btnDn.Size = New-Object System.Drawing.Size(34, 25)
+                $btnDn.Location = New-Object System.Drawing.Point(354, 9); $btnDn.Size = New-Object System.Drawing.Size(36, 26)
                 $btnDn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnDn.FlatAppearance.BorderColor = $colBorder
                 $btnDn.BackColor = $colBtnSec; $btnDn.ForeColor = $colText; $btnDn.Tag = $nm.FileName
                 $btnDn.Add_Click({ param($s, $e) Move-NativeModOrder -RootDir $rootDir -BinDir $binDir -FileName ([string]$s.Tag) -Delta 1; Refresh-ModsTabUi })
@@ -19325,7 +19325,7 @@ function Refresh-ModsTabUi {
 
                 $btnDelN = New-Object System.Windows.Forms.Button
                 $btnDelN.UseMnemonic = $false; $btnDelN.Text = "Del"; $btnDelN.Font = $fontSmall
-                $btnDelN.Location = New-Object System.Drawing.Point(336, 8); $btnDelN.Size = New-Object System.Drawing.Size(42, 25)
+                $btnDelN.Location = New-Object System.Drawing.Point(396, 9); $btnDelN.Size = New-Object System.Drawing.Size(42, 26)
                 $btnDelN.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnDelN.FlatAppearance.BorderColor = $colErrFg
                 $btnDelN.BackColor = [System.Drawing.Color]::FromArgb(54, 24, 28); $btnDelN.ForeColor = $colErrFg; $btnDelN.Tag = $nm.FileName
                 $btnDelN.Add_Click({
@@ -19342,7 +19342,7 @@ function Refresh-ModsTabUi {
                     }
                 })
                 $rowN.Controls.Add($btnDelN)
-                $ny += 47
+                $ny += 49
             }
         }
     }
@@ -19810,8 +19810,8 @@ function Render-ViperStoreList {
             $me = $rowItem.Entry
 
             $card = New-Object System.Windows.Forms.Panel
-            $card.Location = New-Object System.Drawing.Point(6, $sy)
-            $card.Size = New-Object System.Drawing.Size(942, 64)
+            $card.Location = New-Object System.Drawing.Point(8, $sy)
+            $card.Size = New-Object System.Drawing.Size(1122, 66)
             $card.BackColor = $colCard
             $card.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
             $pnlStoreList.Controls.Add($card)
@@ -19823,15 +19823,15 @@ function Render-ViperStoreList {
             $pill.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
             $pill.BackColor = if ($rowItem.IsVise) { $colAccent2 } else { $colAccent }
             $pill.ForeColor = $colAccentFg
-            $pill.Location = New-Object System.Drawing.Point(10, 7)
-            $pill.Size = New-Object System.Drawing.Size(48, 17)
+            $pill.Location = New-Object System.Drawing.Point(12, 8)
+            $pill.Size = New-Object System.Drawing.Size(50, 17)
             $card.Controls.Add($pill)
 
             $lblN = New-Object System.Windows.Forms.Label
             $lblN.UseMnemonic = $false; $lblN.AutoEllipsis = $true
             $lblN.Text = "$($me.name)  v$($me.version)"
             $lblN.Font = $fontBtn; $lblN.ForeColor = $colText
-            $lblN.Location = New-Object System.Drawing.Point(66, 6); $lblN.Size = New-Object System.Drawing.Size(420, 19)
+            $lblN.Location = New-Object System.Drawing.Point(70, 6); $lblN.Size = New-Object System.Drawing.Size(540, 19)
             $card.Controls.Add($lblN)
 
             $szTxt = if ($me.size -ge 1MB) { "$([math]::Round($me.size / 1MB, 1)) MB" } elseif ($me.size -gt 0) { "$([math]::Round($me.size / 1KB, 0)) KB" } else { "" }
@@ -19844,19 +19844,19 @@ function Render-ViperStoreList {
             $lblMeta.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
             $lblMeta.Text = ($metaParts -join "  |  ")
             $lblMeta.Font = $fontSmall; $lblMeta.ForeColor = $colMuted
-            $lblMeta.Location = New-Object System.Drawing.Point(490, 7); $lblMeta.Size = New-Object System.Drawing.Size(244, 17)
+            $lblMeta.Location = New-Object System.Drawing.Point(616, 8); $lblMeta.Size = New-Object System.Drawing.Size(288, 17)
             $card.Controls.Add($lblMeta)
 
             $lblDesc = New-Object System.Windows.Forms.Label
             $lblDesc.UseMnemonic = $false; $lblDesc.AutoEllipsis = $true
             $lblDesc.Text = if ($me.description) { $me.description } else { $me.file }
             $lblDesc.Font = $fontSmall; $lblDesc.ForeColor = $colMuted
-            $lblDesc.Location = New-Object System.Drawing.Point(10, 28); $lblDesc.Size = New-Object System.Drawing.Size(724, 30)
+            $lblDesc.Location = New-Object System.Drawing.Point(12, 30); $lblDesc.Size = New-Object System.Drawing.Size(892, 28)
             $card.Controls.Add($lblDesc)
 
             $btnAct = New-Object System.Windows.Forms.Button
             $btnAct.UseMnemonic = $false; $btnAct.Font = $fontSmall
-            $btnAct.Location = New-Object System.Drawing.Point(746, 17); $btnAct.Size = New-Object System.Drawing.Size(112, 29)
+            $btnAct.Location = New-Object System.Drawing.Point(918, 18); $btnAct.Size = New-Object System.Drawing.Size(118, 30)
             $btnAct.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnAct.Cursor = [System.Windows.Forms.Cursors]::Hand
             $btnAct.Tag = $rowItem
             if ($rowItem.HasUpdate) {
@@ -19893,14 +19893,14 @@ function Render-ViperStoreList {
             if ($me.source -and $me.source.StartsWith("https://", [System.StringComparison]::OrdinalIgnoreCase)) {
                 $btnSrc = New-Object System.Windows.Forms.Button
                 $btnSrc.UseMnemonic = $false; $btnSrc.Text = "Source"; $btnSrc.Font = $fontSmall
-                $btnSrc.Location = New-Object System.Drawing.Point(864, 17); $btnSrc.Size = New-Object System.Drawing.Size(66, 29)
+                $btnSrc.Location = New-Object System.Drawing.Point(1044, 18); $btnSrc.Size = New-Object System.Drawing.Size(68, 30)
                 $btnSrc.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnSrc.FlatAppearance.BorderColor = $colBorder
                 $btnSrc.BackColor = $colBtnSec; $btnSrc.ForeColor = $colText; $btnSrc.Cursor = [System.Windows.Forms.Cursors]::Hand
                 $btnSrc.Tag = $me.source
                 $btnSrc.Add_Click({ param($s, $e) try { Start-Process ([string]$s.Tag) } catch {} })
                 $card.Controls.Add($btnSrc)
             }
-            $sy += 69
+            $sy += 72
         }
 
         if ($filtered.Count -gt $showN) {
@@ -19908,8 +19908,8 @@ function Render-ViperStoreList {
             $btnMore.UseMnemonic = $false
             $btnMore.Text = "Show More Mods (showing $showN of $($filtered.Count))..."
             $btnMore.Font = $fontBtn
-            $btnMore.Location = New-Object System.Drawing.Point(6, $sy)
-            $btnMore.Size = New-Object System.Drawing.Size(942, 32)
+            $btnMore.Location = New-Object System.Drawing.Point(8, $sy)
+            $btnMore.Size = New-Object System.Drawing.Size(1122, 34)
             $btnMore.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnMore.FlatAppearance.BorderColor = $colAccent
             $btnMore.BackColor = $colBtnSec; $btnMore.ForeColor = $colAccent; $btnMore.Cursor = [System.Windows.Forms.Cursors]::Hand
             $btnMore.Add_Click({
