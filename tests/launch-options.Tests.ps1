@@ -1671,6 +1671,31 @@ size = 14702080
     Assert-Match $hubSrc 'Test-ShouldAutoOpenBugReportAfterRun -Channel \$launchChan -DiagProfile \$launchDiagProfile' "Game watcher invokes Test-ShouldAutoOpenBugReportAfterRun on exit"
     Assert-Match $hubSrc '\$script:watchedDiagProfile = if \(\$effWatchedDiag\)' "Invoke-LaunchWithAutoMinimize tracks watchedDiagProfile (incl. pendingLiteDiagProfile)"
 
+    Write-Host "`n[25] Launch Failure Capture & Crash Diagnosis (No Silent Vanish on Bad larp.exe)" -ForegroundColor Cyan
+    $lfRoot = Join-Path $tmpRoot "launch-fail-case"
+    $lfBin = Join-Path $lfRoot "bin"
+    $lfGame = Join-Path $lfRoot "game"
+    New-Item -ItemType Directory -Path (Join-Path $lfBin "D3D12"), $lfGame -Force | Out-Null
+    Copy-Item -LiteralPath $runGamePath -Destination $lfBin -Force
+    [System.IO.File]::WriteAllBytes((Join-Path $lfBin "larp.exe"), [byte[]]@())
+    [System.IO.File]::WriteAllBytes((Join-Path $lfBin "D3D12\D3D12Core.dll"), [byte[]](0x4D, 0x5A, 0x90, 0x00))
+    [System.IO.File]::WriteAllBytes((Join-Path $lfGame "game_scarlett_master.exe"), [byte[]](0x4D, 0x5A, 0x90, 0x00))
+    $lfOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $lfBin "run-game.ps1") -Channel release -Preset maxfps -GameDir $lfGame -LauncherManaged -NoPauseOnError 2>&1
+    $lfRc = $LASTEXITCODE
+    Assert-Equal $lfRc 1 "Corrupt/0-byte larp.exe exits 1 instead of silently exiting 0"
+    $lfCrashPath = Join-Path $lfRoot "logs\last-crash.json"
+    $lfSessPath = Join-Path $lfRoot "logs\last-session.json"
+    Assert-True (Test-Path -LiteralPath $lfCrashPath -PathType Leaf) "Corrupt/0-byte larp.exe writes logs\last-crash.json so Crash Helper opens"
+    $lfCrash = Get-Content -LiteralPath $lfCrashPath -Raw | ConvertFrom-Json
+    Assert-Equal ([int]$lfCrash.exitCode) 1 "last-crash.json records exitCode=1"
+    Assert-Equal ([string]$lfCrash.title) "Failed to Launch larp.exe" "last-crash.json classifies invocation failure as Failed to Launch larp.exe"
+    Assert-Match (($lfCrash.hints -join " ")) '\[ERROR\] Failed to launch larp\.exe' "last-crash.json hints include exact launch failure line"
+    Assert-True ($lfCrash.fixes -contains "update_build") "last-crash.json offers update_build fix"
+    Assert-True (Test-Path -LiteralPath $lfSessPath -PathType Leaf) "Corrupt/0-byte larp.exe writes logs\last-session.json"
+    $lfSess = Get-Content -LiteralPath $lfSessPath -Raw | ConvertFrom-Json
+    Assert-True ([bool]$lfSess.crashed) "last-session.json marks launch failure as crashed=true"
+    Assert-Match (Get-Content -LiteralPath $lfSess.logFile -Raw) '\[ERROR\] Failed to launch larp\.exe' "Session log file records exact launch failure line"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

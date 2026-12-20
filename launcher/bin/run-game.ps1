@@ -1498,14 +1498,38 @@ try {
     } else {
         # Ensure native stderr (INFO/WARN tracing from larp.exe) never triggers a
         # terminating NativeCommandError under 2>&1 redirection (GH #16).
+        # Also catch PowerShell invocation errors (missing/quarantined/corrupt/blocked exe)
+        # so run-game.ps1 never exits silently with code 0 and hides the error.
         $ErrorActionPreference = "Continue"
         do {
-            & $larpExe @runArgs 2>&1 | ForEach-Object {
-                $line = if ($null -eq $_) { "" } else { $_.ToString() }
-                [Console]::Out.WriteLine($line)
-                $writer.WriteLine($line)
+            if (-not (Test-Path -LiteralPath $larpExe -PathType Leaf)) {
+                Write-Both ("[ERROR] Failed to launch $exeName ($larpExe): file disappeared before launch.") Red
+                Write-Both "        Possible cause: Windows Defender/antivirus quarantined it, or an update removed it. Reinstall in Versions & Download..." Yellow
+                $exitCode = 1
+                break
             }
-            $exitCode = $LASTEXITCODE
+            $global:LASTEXITCODE = $null
+            $launchErrMsg = ""
+            try {
+                & $larpExe @runArgs 2>&1 | ForEach-Object {
+                    $line = if ($null -eq $_) { "" } else { $_.ToString() }
+                    [Console]::Out.WriteLine($line)
+                    $writer.WriteLine($line)
+                }
+                if ($null -eq $LASTEXITCODE) {
+                    $launchErrMsg = "Process did not start ($exeName returned no exit code)."
+                    Write-Both ("[ERROR] Failed to launch $exeName ($larpExe): $launchErrMsg") Red
+                    Write-Both "        Possible cause: Windows Defender/antivirus quarantined or blocked it, Smart App Control refused it, or the file is missing/corrupted." Yellow
+                    $exitCode = 1
+                } else {
+                    $exitCode = [int]$LASTEXITCODE
+                }
+            } catch {
+                $launchErrMsg = $_.Exception.Message
+                Write-Both ("[ERROR] Failed to launch $exeName ($larpExe): $launchErrMsg") Red
+                Write-Both "        Possible cause: Windows Defender/antivirus quarantined or blocked it, Smart App Control refused it, or the file is missing/corrupted." Yellow
+                $exitCode = if ($null -ne $LASTEXITCODE -and [int]$LASTEXITCODE -ne 0) { [int]$LASTEXITCODE } else { 1 }
+            }
             if ($exitCode -eq 82) {
                 Write-Both "" Gray
                 Write-Both "  [Restart] Seamless restart requested by F10 menu (exit 82) - relaunching..." Yellow
@@ -2248,14 +2272,23 @@ function Get-CrashDiagnosis(
         }
     }
 
-    # Priority 6: CLI Error block on exit code 1
+    # Priority 6: Launch failure or CLI Error block on exit code 1
     if (-not $title -and $effectiveCode -eq 1) {
-        $errLine = $tailLines | Where-Object { $_ -match '^\s*Error:\s*' } | Select-Object -Last 1
-        if ($errLine) {
-            $title = "Startup / Configuration Error"
-            $hints.Add($errLine.Trim())
-            $hints.Add("Verify your Game Folder and Runtime DLLs in Setup, or click 'Report Bug' if the error persists.")
-            $fixes.Add("dlls"); $fixes.Add("verify_game")
+        $launchErrLine = $tailLines | Where-Object { $_ -match '^\s*\[ERROR\]\s+Failed to launch\s+' } | Select-Object -Last 1
+        if ($launchErrLine) {
+            $title = "Failed to Launch $effExeName"
+            $hints.Add($launchErrLine.Trim())
+            $hints.Add("Check Windows Security > Protection history in case Defender/Smart App Control quarantined or blocked bin\$effExeName.")
+            $hints.Add("If bin\$effExeName is missing or corrupted, open Versions & Download... to reinstall the build.")
+            $fixes.Add("update_build"); $fixes.Add("dlls"); $fixes.Add("system_check")
+        } else {
+            $errLine = $tailLines | Where-Object { $_ -match '^\s*Error:\s*' } | Select-Object -Last 1
+            if ($errLine) {
+                $title = "Startup / Configuration Error"
+                $hints.Add($errLine.Trim())
+                $hints.Add("Verify your Game Folder and Runtime DLLs in Setup, or click 'Report Bug' if the error persists.")
+                $fixes.Add("dlls"); $fixes.Add("verify_game")
+            }
         }
     }
 
