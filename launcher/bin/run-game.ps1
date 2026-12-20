@@ -47,6 +47,10 @@ param(
     [switch]$ViceCityPack,
     [switch]$UltrawideEdgeHud,
     [switch]$EnableMfgUnlocker,
+    [ValidateSet("", "fast", "exact")]
+    [string]$LegacyBaryMode = "",
+    [switch]$LegacySkipFarShadows,
+    [switch]$LegacyNanScrub,
     [switch]$LauncherManaged,
     [switch]$NoLaunch,
 
@@ -629,7 +633,10 @@ foreach ($varName in @(
     "LARP_PERF_OVERLAY",
     "LARP_EXPERIMENTAL_VIRTUAL_HUD",
     "LARP_HUD_PLACEMENT",
-    "LARP_HUD_SCALE"
+    "LARP_HUD_SCALE",
+    "LARP_LEGACY_BARY",
+    "LARP_SKIP_SHADOW_MESH",
+    "LARP_NAN_SCRUB"
 )) {
     [Environment]::SetEnvironmentVariable($varName, $null, "Process")
 }
@@ -1153,6 +1160,20 @@ if ($EnableMfgUnlocker) {
         $env:LARP_MFG_UNLOCKER_DLL = $mfgDll
         $tuningNotes.Add("MFGUnlocker=ON")
     }
+}
+# Optional Legacy / NoMesh GPU compatibility overrides (only emitted when user explicitly opts out of fastest defaults;
+# zero env vars set on modern GPUs or default Fast mode; user engine-switches.txt / user.env still take precedence).
+if ($LegacyBaryMode -eq "exact") {
+    $env:LARP_LEGACY_BARY = "exact"
+    $tuningNotes.Add("LegacyBary=exact")
+}
+if ($LegacySkipFarShadows) {
+    $env:LARP_SKIP_SHADOW_MESH = "far"
+    $tuningNotes.Add("SkipFarShadows=ON")
+}
+if ($LegacyNanScrub) {
+    $env:LARP_NAN_SCRUB = "1"
+    $tuningNotes.Add("NaNScrub=ON")
 }
 
 $ts = Get-Date -Format "yyyyMMdd-HHmmss"

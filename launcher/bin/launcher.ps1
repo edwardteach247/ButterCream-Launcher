@@ -12,7 +12,8 @@ param(
     [switch]$SelfTest,
     [string]$CaptureDir = "",
     [double]$MockVramGb = 0.0,
-    [string]$MockGameUpdateTag = ""
+    [string]$MockGameUpdateTag = "",
+    [switch]$MockLegacyGpu
 )
 
 $ErrorActionPreference = "Stop"
@@ -345,7 +346,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.29.0"
+        launcherVersion     = "2.29.1"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -743,6 +744,9 @@ function Load-Prefs {
         liteDiagGpuCrash             = $true
         liteDiagHang                 = $true
         autoOpenBugReportAfterDiag   = $true
+        legacyBaryMode               = "fast"
+        legacySkipFarShadows         = $false
+        legacyNanScrub               = $false
     }
     $activeProf = Get-ActiveProfilePaths
     $activePrefsPath = $activeProf.PrefsFile
@@ -788,6 +792,9 @@ function Load-Prefs {
             if ($null -ne $parsed.liteDiagGpuCrash) { $defaults.liteDiagGpuCrash = [bool]$parsed.liteDiagGpuCrash }
             if ($null -ne $parsed.liteDiagHang) { $defaults.liteDiagHang = [bool]$parsed.liteDiagHang }
             if ($null -ne $parsed.autoOpenBugReportAfterDiag) { $defaults.autoOpenBugReportAfterDiag = [bool]$parsed.autoOpenBugReportAfterDiag }
+            if ($parsed.legacyBaryMode -in @("fast", "exact")) { $defaults.legacyBaryMode = [string]$parsed.legacyBaryMode }
+            if ($null -ne $parsed.legacySkipFarShadows) { $defaults.legacySkipFarShadows = [bool]$parsed.legacySkipFarShadows }
+            if ($null -ne $parsed.legacyNanScrub) { $defaults.legacyNanScrub = [bool]$parsed.legacyNanScrub }
         } catch {}
     }
     # Inherit launcher-wide setup/prompt flags from root launcher-prefs.json when on a non-default profile
@@ -835,6 +842,9 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curCacheDir = if ($p.PSObject.Properties['cacheDir']) { [string]$p.cacheDir } else { "" }
         $curViceCity = if ($p.PSObject.Properties['viceCityPack']) { [bool]$p.viceCityPack } else { $false }
         $curWideHud = if ($p.PSObject.Properties['ultrawideEdgeHud']) { [bool]$p.ultrawideEdgeHud } else { $false }
+        $curLegacyBary = if ($p.PSObject.Properties['legacyBaryMode'] -and ($p.legacyBaryMode -in @("fast", "exact"))) { [string]$p.legacyBaryMode } else { "fast" }
+        $curLegacyFarShd = if ($p.PSObject.Properties['legacySkipFarShadows']) { [bool]$p.legacySkipFarShadows } else { $false }
+        $curLegacyNan = if ($p.PSObject.Properties['legacyNanScrub']) { [bool]$p.legacyNanScrub } else { $false }
         $obj = [PSCustomObject]@{
             preset               = $SelectedPreset
             pipelineMode         = $SelectedPipelineMode
@@ -875,6 +885,9 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             liteDiagGpuCrash             = $curLdGpu
             liteDiagHang                 = $curLdHang
             autoOpenBugReportAfterDiag   = $curAutoBugDiag
+            legacyBaryMode               = $curLegacyBary
+            legacySkipFarShadows         = $curLegacyFarShd
+            legacyNanScrub               = $curLegacyNan
         }
         $json = $obj | ConvertTo-Json -Depth 3
         $activeProf = Get-ActiveProfilePaths
@@ -3134,6 +3147,156 @@ function Test-UnsupportedNvidiaGtxGpu([string]$Name = "", [int]$VendorId = 0, [i
     }
 }
 
+function Get-LegacyGpuCompatInfo {
+    param(
+        [string]$Name = "",
+        [int]$VendorId = 0,
+        [int]$DeviceId = 0,
+        [string]$PnpDeviceId = "",
+        [object[]]$D3D12Adapters = @(),
+        [switch]$ForceMockLegacy
+    )
+    # Auto-gated legacy / pre-DX12U compatibility detector (Track V7-L / NoMesh prep).
+    # Returns Applies=$false on ALL modern DX12 Ultimate GPUs (RTX 20+, RX 6000+, Intel Arc)
+    # so current users see zero UI changes and zero extra env vars.
+    $cleanName = if ($Name) { ($Name -replace '\0.*$', '' -replace '\s+', ' ').Trim() } else { "Unknown GPU" }
+    $pretendEnv = if ($env:LARP_PRETEND_GPU) { $env:LARP_PRETEND_GPU.Trim() } else { "" }
+    $isPretend = ($pretendEnv -match '(?i)^(pascal|nomesh|legacy|polaris|rdna1)$')
+    $nvCls = Get-NvidiaGpuClassification -Name $cleanName -VendorId $VendorId -DeviceId $DeviceId -PnpDeviceId $PnpDeviceId
+
+    if ($ForceMockLegacy -or $isPretend) {
+        $simName = if ($ForceMockLegacy) { "NVIDIA GeForce GTX 1080 [Mock Legacy]" } else { "$cleanName [LARP_PRETEND_GPU=$pretendEnv]" }
+        $simNonRtxNv = ($ForceMockLegacy -or $nvCls.IsUnsupportedGtx)
+        return [PSCustomObject]@{
+            Applies           = $true
+            IsSimulated       = $true
+            GpuName           = $simName
+            TierLabel         = "Pre-DX12U Legacy GPU (Simulated Pascal / NoMesh)"
+            IsNonRtxNvidia    = $simNonRtxNv
+            NeedsNoMesh       = $true
+            NeedsBaryFallback = $true
+            NeedsNoRt         = $true
+            MeshShaderTier    = 0
+            Barycentrics      = $false
+            RaytracingTier    = 0
+            ShaderModelLabel  = "6.6"
+            MissingSummary    = "Mesh Shaders, SV_Barycentrics, DXR 1.1"
+            CapSummary        = "SM 6.6 | Mesh: None | SV_Barycentrics: No | DXR: None  (Simulated)"
+        }
+    }
+
+    $bestD3D = $null
+    if ($D3D12Adapters -and $D3D12Adapters.Count -gt 0) {
+        $bestD3D = $D3D12Adapters | Sort-Object @{ Expression = { if ($_.FullyCapable) { 1 } else { 0 } }; Descending = $true }, @{ Expression = { $_.DedicatedVramBytes }; Descending = $true } | Select-Object -First 1
+    }
+
+    if ($bestD3D -and $bestD3D.DeviceOk) {
+        $smMajor = ([int]$bestD3D.ShaderModel -shr 4) -band 0xF
+        $smMinor = ([int]$bestD3D.ShaderModel) -band 0xF
+        $smLabel = if ($bestD3D.ShaderModel -gt 0) { "$smMajor.$smMinor" } else { "Unknown" }
+        $meshTier = [int]$bestD3D.MeshShaderTier
+        $baryOk = [bool]$bestD3D.Barycentrics
+        $rtTier = [int]$bestD3D.RaytracingTier
+        $needsMesh = ($meshTier -lt 10)
+        $needsBary = (-not $baryOk)
+        $needsRt = ($rtTier -lt 10)
+
+        # Modern DX12 Ultimate GPU (Mesh Tier 1 + SV_Barycentrics + DXR 1.0/1.1): completely untouched.
+        if (-not $needsMesh -and -not $needsBary -and -not $needsRt) {
+            return [PSCustomObject]@{
+                Applies           = $false
+                IsSimulated       = $false
+                GpuName           = $cleanName
+                TierLabel         = "DX12 Ultimate Capable"
+                IsNonRtxNvidia    = $false
+                NeedsNoMesh       = $false
+                NeedsBaryFallback = $false
+                NeedsNoRt         = $false
+                MeshShaderTier    = $meshTier
+                Barycentrics      = $true
+                RaytracingTier    = $rtTier
+                ShaderModelLabel  = $smLabel
+                MissingSummary    = ""
+                CapSummary        = "SM $smLabel | Mesh: Tier 1 | SV_Barycentrics: Yes | DXR: Supported"
+            }
+        }
+
+        $missing = New-Object System.Collections.Generic.List[string]
+        if ($needsMesh) { $missing.Add("Mesh Shaders") }
+        if ($needsBary) { $missing.Add("SV_Barycentrics") }
+        if ($needsRt) { $missing.Add("DXR 1.1") }
+        if ($bestD3D.ShaderModel -gt 0 -and $bestD3D.ShaderModel -lt 0x66) { $missing.Add("SM 6.6 ($smLabel)") }
+
+        $meshStr = if ($meshTier -ge 10) { "Tier 1" } else { "None" }
+        $baryStr = if ($baryOk) { "Yes" } else { "No" }
+        $rtStr = if ($rtTier -ge 11) { "1.1" } elseif ($rtTier -ge 10) { "1.0" } else { "None" }
+        $tierLbl = if ($needsMesh -and $needsBary -and $needsRt) {
+            "Pre-DX12U Legacy GPU (No Mesh / No Bary / No RT)"
+        } elseif ((-not $needsMesh) -and $needsRt) {
+            "Pre-DXR GPU (Mesh OK, No Hardware RT)"
+        } else {
+            "Partial DX12U GPU (NoMesh / Fallback Needed)"
+        }
+
+        return [PSCustomObject]@{
+            Applies           = $true
+            IsSimulated       = $false
+            GpuName           = $cleanName
+            TierLabel         = $tierLbl
+            IsNonRtxNvidia    = [bool]$nvCls.IsUnsupportedGtx
+            NeedsNoMesh       = $needsMesh
+            NeedsBaryFallback = $needsBary
+            NeedsNoRt         = $needsRt
+            MeshShaderTier    = $meshTier
+            Barycentrics      = $baryOk
+            RaytracingTier    = $rtTier
+            ShaderModelLabel  = $smLabel
+            MissingSummary    = ($missing -join ", ")
+            CapSummary        = "SM $smLabel | Mesh: $meshStr | SV_Barycentrics: $baryStr | DXR: $rtStr"
+        }
+    }
+
+    # Fallback heuristic when D3D12 probe did not enumerate an adapter
+    $upper = $cleanName.ToUpperInvariant()
+    $isLegacyAmd = ($upper -match '\bRADEON\b' -and $upper -match '\b(RX\s*[45]\d0|RX\s*5\d{3}|VEGA|RADEON\s+VII)\b')
+    if ($nvCls.IsUnsupportedGtx -or $isLegacyAmd) {
+        $isGtx16 = ($nvCls.Arch -eq "turing-gtx")
+        return [PSCustomObject]@{
+            Applies           = $true
+            IsSimulated       = $false
+            GpuName           = $cleanName
+            TierLabel         = if ($isGtx16) { "Pre-DXR GPU (GTX 16-series)" } else { "Pre-DX12U Legacy GPU" }
+            IsNonRtxNvidia    = [bool]$nvCls.IsUnsupportedGtx
+            NeedsNoMesh       = (-not $isGtx16)
+            NeedsBaryFallback = (-not $isGtx16)
+            NeedsNoRt         = $true
+            MeshShaderTier    = if ($isGtx16) { 10 } else { 0 }
+            Barycentrics      = $isGtx16
+            RaytracingTier    = 0
+            ShaderModelLabel  = "6.6"
+            MissingSummary    = if ($isGtx16) { "DXR 1.1" } else { "Mesh Shaders, SV_Barycentrics, DXR 1.1" }
+            CapSummary        = if ($isGtx16) { "Mesh: Tier 1 | SV_Barycentrics: Yes | DXR: None" } else { "Mesh: None | SV_Barycentrics: No | DXR: None" }
+        }
+    }
+
+    return [PSCustomObject]@{
+        Applies           = $false
+        IsSimulated       = $false
+        GpuName           = $cleanName
+        TierLabel         = "Modern GPU"
+        IsNonRtxNvidia    = $false
+        NeedsNoMesh       = $false
+        NeedsBaryFallback = $false
+        NeedsNoRt         = $false
+        MeshShaderTier    = 10
+        Barycentrics      = $true
+        RaytracingTier    = 11
+        ShaderModelLabel  = "6.6+"
+        MissingSummary    = ""
+        CapSummary        = "DirectX 12 Ultimate Capable"
+    }
+}
+
 function Test-AmdRx9000Gpu([string]$Name = "", [int]$VendorId = 0, [int]$DeviceId = 0, [string]$PnpDeviceId = "") {
     # Detects AMD Radeon RX 9000 / R9000 (RDNA 4) GPUs (e.g. RX 9070 XT, RX 9060 XT, Radeon AI PRO R9700).
     $vid = $VendorId
@@ -5384,8 +5547,18 @@ function Get-GpuSummary {
     }
 
     # Classify NVIDIA via PCI VEN_10DE/DEV_xxxx fallback + Workstation RTX A / Ada / PRO Blackwell + GTX rules
+    if ($MockLegacyGpu) {
+        $gpuName = "NVIDIA GeForce GTX 1080 [Mock Legacy]"
+        $isNvidia = $true
+        $vendorId = 0x10DE
+        $deviceId = 0x1B80
+        $pnpId = "PCI\VEN_10DE&DEV_1B80"
+        $vramGb = 8.0
+        $isUma = $false
+    }
     $nvClass = Get-NvidiaGpuClassification -Name $gpuName -VendorId $vendorId -DeviceId $deviceId -PnpDeviceId $pnpId
     $gtxInfo = Test-UnsupportedNvidiaGtxGpu -Name $gpuName -VendorId $vendorId -DeviceId $deviceId -PnpDeviceId $pnpId
+    $legacyCompat = Get-LegacyGpuCompatInfo -Name $gpuName -VendorId $nvClass.VendorId -DeviceId $nvClass.DeviceId -PnpDeviceId $pnpId -D3D12Adapters $d3dAdapters -ForceMockLegacy:$MockLegacyGpu
     if ($nvClass.IsNvidia) { $isNvidia = $true }
     if ($nvClass.DetectedByPciFallback -and $nvClass.DisplayTag) {
         $gpuName = "$gpuName [$($nvClass.DisplayTag)]"
@@ -5439,6 +5612,8 @@ function Get-GpuSummary {
         IsNvidia         = $isNvidia
         IsUnsupportedGtx = [bool]$gtxInfo.IsUnsupportedGtx
         GtxInfo          = $gtxInfo
+        LegacyCompat     = $legacyCompat
+        IsNonRtxNvidia   = [bool]$legacyCompat.IsNonRtxNvidia
         IsAmd            = $isAmd
         IsAmdRx9000      = $isAmdRx9000
         AmdDriverVersion = $amdDriverVer
@@ -6031,7 +6206,8 @@ function Get-PresetVramEstimate {
     }
 }
 
-function Test-RuntimeDlls([bool]$IsNvidia) {
+function Test-RuntimeDlls([bool]$IsNvidia, [bool]$IsNonRtxNvidia = $false) {
+    $isRtxNvidia = ($IsNvidia -and (-not $IsNonRtxNvidia))
     $d3dCorePath = Join-Path $binDir "D3D12\D3D12Core.dll"
     $d3dMinor = Get-AgilitySdkMinor $d3dCorePath
     $d3dExists = (Test-Path -LiteralPath $d3dCorePath -PathType Leaf)
@@ -6093,11 +6269,11 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
             Source       = "Official NVIDIA/DLSS GitHub"
             SizeHint     = "~115 MB"
             GpuLock      = "NVIDIA RTX GPU ONLY (Locked)"
-            VendorLocked = (-not $IsNvidia)
+            VendorLocked = (-not $isRtxNvidia)
             Present      = ($hasDlss -and $hasDlssRr)
             Stale        = ($hasDlss -and -not $hasDlssRr)
             StaleMessage = if ($hasDlss -and -not $hasDlssRr) { "Missing nvngx_dlssd.dll (Ray Reconstruction)" } else { "" }
-            Required     = $IsNvidia
+            Required     = $isRtxNvidia
         },
         [PSCustomObject]@{
             Id           = "skodar"
@@ -6106,7 +6282,7 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
             Source       = "Official NVIDIA-RTX/Streamline GitHub"
             SizeHint     = "~263 MB"
             GpuLock      = "NVIDIA RTX GPU ONLY (Locked)"
-            VendorLocked = (-not $IsNvidia)
+            VendorLocked = (-not $isRtxNvidia)
             Present      = $hasSkodar
             Stale        = $false
             StaleMessage = ""
@@ -6123,7 +6299,7 @@ function Test-RuntimeDlls([bool]$IsNvidia) {
             Present      = ($hasFsr -and $hasFsrRr)
             Stale        = ($hasFsr -and -not $hasFsrRr)
             StaleMessage = if ($hasFsr -and -not $hasFsrRr) { "Missing amd_fidelityfx_denoiser_dx12.dll (FSR-RR)" } else { "" }
-            Required     = (-not $IsNvidia)
+            Required     = (-not $isRtxNvidia)
         },
         [PSCustomObject]@{
             Id           = "xess"
@@ -6418,9 +6594,14 @@ function Start-SelectedGame(
     $themeChoice = if ($p.PSObject.Properties['overlayTheme'] -and $p.overlayTheme) { [string]$p.overlayTheme } else { "buttercreme" }
     $wantViceCity = ($p.PSObject.Properties['viceCityPack'] -and [bool]$p.viceCityPack)
     $wantWideHud = ($p.PSObject.Properties['ultrawideEdgeHud'] -and [bool]$p.ultrawideEdgeHud)
+    $legacyApplies = ($script:gpuInfo -and $script:gpuInfo.PSObject.Properties['LegacyCompat'] -and $script:gpuInfo.LegacyCompat.Applies) -or ($env:LARP_PRETEND_GPU -match '(?i)^(pascal|nomesh|legacy|polaris|rdna1)$')
+    $wantLegacyBary = if ($legacyApplies -and $p.PSObject.Properties['legacyBaryMode'] -and $p.legacyBaryMode -eq "exact") { "exact" } else { "" }
+    $wantLegacyFarShd = ($legacyApplies -and $p.PSObject.Properties['legacySkipFarShadows'] -and [bool]$p.legacySkipFarShadows)
+    $wantLegacyNan = ($legacyApplies -and $p.PSObject.Properties['legacyNanScrub'] -and [bool]$p.legacyNanScrub)
     if ($NoLaunch) {
         $effHighPerfGpu = $SetHighPerfGpu -and -not (Test-EngineSwitchDisablesDedicatedGpu)
-        Write-Host "NO-LAUNCH DRY RUN: Channel=$SelectedChannel | DiagProfile=$effDiagProfile | Preset=$SelectedPreset | PipelineMode=$SelectedPipelineMode | GameDir=$SelectedGameDir | PerfOverlay=$PerfOverlay | HighPerfGpu=$effHighPerfGpu | Theme=$themeChoice | Res=$($p.resolution) | KeptMips=$($p.keptMipsMb) | Draw=$($p.drawScale) | Crowd=$($p.crowdDensity) | Traffic=$($p.trafficDensity) | FOV=$($p.fov) | Ultimate=$($p.ultimateEdition) | ViceCity=$wantViceCity | WideHud=$wantWideHud | DisableMods=$DisableMods"
+        $legacySuffix = if ($legacyApplies) { " | LegacyBary=$(if ($wantLegacyBary) { $wantLegacyBary } else { 'fast' }) | LegacyFarShd=$wantLegacyFarShd | LegacyNan=$wantLegacyNan" } else { "" }
+        Write-Host "NO-LAUNCH DRY RUN: Channel=$SelectedChannel | DiagProfile=$effDiagProfile | Preset=$SelectedPreset | PipelineMode=$SelectedPipelineMode | GameDir=$SelectedGameDir | PerfOverlay=$PerfOverlay | HighPerfGpu=$effHighPerfGpu | Theme=$themeChoice | Res=$($p.resolution) | KeptMips=$($p.keptMipsMb) | Draw=$($p.drawScale) | Crowd=$($p.crowdDensity) | Traffic=$($p.trafficDensity) | FOV=$($p.fov) | Ultimate=$($p.ultimateEdition) | ViceCity=$wantViceCity | WideHud=$wantWideHud | DisableMods=$DisableMods$legacySuffix"
         return $null
     }
     $argList = @(
@@ -6462,6 +6643,9 @@ function Start-SelectedGame(
     if ($wantViceCity) { $argList += "-ViceCityPack" }
     if ($wantWideHud) { $argList += "-UltrawideEdgeHud" }
     if ($p.enableMfgUnlocker) { $argList += "-EnableMfgUnlocker" }
+    if ($wantLegacyBary -eq "exact") { $argList += @("-LegacyBaryMode", "exact") }
+    if ($wantLegacyFarShd) { $argList += "-LegacySkipFarShadows" }
+    if ($wantLegacyNan) { $argList += "-LegacyNanScrub" }
     $apLaunch = Get-ActiveProfilePaths
     if (-not [string]::IsNullOrWhiteSpace($apLaunch.DataDir)) {
         $argList += @("-DataDir", "`"$($apLaunch.DataDir)`"")
@@ -6493,7 +6677,8 @@ if (-not [string]::IsNullOrWhiteSpace($Preset)) {
         Write-Host ("  " + $gpu.GtxInfo.Detail) -ForegroundColor Yellow
         Write-Host "======================================================================" -ForegroundColor Red
     }
-    $dlls = Test-RuntimeDlls $gpu.IsNvidia
+    $isNonRtxNvCli = [bool]($gpu.PSObject.Properties['IsNonRtxNvidia'] -and $gpu.IsNonRtxNvidia)
+    $dlls = Test-RuntimeDlls $gpu.IsNvidia $isNonRtxNvCli
     if (-not $dlls.AllRequiredOk) {
         Write-Host "======================================================================" -ForegroundColor Yellow
         Write-Host "  Required Runtime DLLs are missing from bin\:" -ForegroundColor Yellow
@@ -6506,7 +6691,7 @@ if (-not [string]::IsNullOrWhiteSpace($Preset)) {
             if ([string]::IsNullOrWhiteSpace($ans) -or $ans -eq "Y") {
                 $ids = @($dlls.MissingRequired | ForEach-Object { $_.Id })
                 & $getDllsScript -Packs $ids -NoPause
-                $dlls = Test-RuntimeDlls $gpu.IsNvidia
+                $dlls = Test-RuntimeDlls $gpu.IsNvidia $isNonRtxNvCli
                 if (-not $dlls.AllRequiredOk) {
                     Write-Host "[ERROR] Required DLLs are still missing." -ForegroundColor Red
                     exit 3
@@ -6548,6 +6733,12 @@ if (-not [string]::IsNullOrWhiteSpace($Preset)) {
         OverlayTheme   = $prefs.overlayTheme
     }
     if ($gpu.PSObject.Properties['IsAmdRx9000'] -and $gpu.IsAmdRx9000) { $cliRunArgs["AmdRx9000"] = $true }
+    $cliLegacyApplies = ($gpu.PSObject.Properties['LegacyCompat'] -and $gpu.LegacyCompat.Applies) -or ($env:LARP_PRETEND_GPU -match '(?i)^(pascal|nomesh|legacy|polaris|rdna1)$')
+    if ($cliLegacyApplies) {
+        if ($prefs.PSObject.Properties['legacyBaryMode'] -and $prefs.legacyBaryMode -eq "exact") { $cliRunArgs["LegacyBaryMode"] = "exact" }
+        if ($prefs.PSObject.Properties['legacySkipFarShadows'] -and [bool]$prefs.legacySkipFarShadows) { $cliRunArgs["LegacySkipFarShadows"] = $true }
+        if ($prefs.PSObject.Properties['legacyNanScrub'] -and [bool]$prefs.legacyNanScrub) { $cliRunArgs["LegacyNanScrub"] = $true }
+    }
     & $runGameScript @cliRunArgs
     exit $LASTEXITCODE
 }
@@ -6562,7 +6753,7 @@ if ($Text) {
         $chk = Test-GameFolder $currentDir
         $gpu = Get-GpuSummary
         $sys = Get-SystemAudit $gpu $currentDir
-        $dlls = Test-RuntimeDlls $gpu.IsNvidia
+        $dlls = Test-RuntimeDlls $gpu.IsNvidia ([bool]($gpu.PSObject.Properties['IsNonRtxNvidia'] -and $gpu.IsNonRtxNvidia))
         $pipeDesc = if ($textPipe -eq "fast") { "Fast Mode (boots faster, stutters while shaders compile)" } else { "Pre-compile at boot (Recommended)" }
         Write-Host "======================================================================" -ForegroundColor Yellow
         Write-Host "  ButterCreme Launcher ($buildCommit)" -ForegroundColor Yellow
@@ -8832,14 +9023,28 @@ $btnAdvOpenIni.BackColor = $colBtnSec; $btnAdvOpenIni.ForeColor = $colText
 $btnAdvOpenIni.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlAdvTools.Controls.Add($btnAdvOpenIni)
 
+$showLegacyBtn = [bool]($script:gpuInfo -and $script:gpuInfo.PSObject.Properties['LegacyCompat'] -and $script:gpuInfo.LegacyCompat.Applies)
 $lblAdvCacheInfo = New-Object System.Windows.Forms.Label
 $lblAdvCacheInfo.UseMnemonic = $false
 $lblAdvCacheInfo.AutoEllipsis = $true
 $lblAdvCacheInfo.Text = if ($prefs.PSObject.Properties['cacheDir'] -and -not [string]::IsNullOrWhiteSpace($prefs.cacheDir)) { "Cache: $($prefs.cacheDir)" } else { "Cache: .\cache\ (default)" }
 $lblAdvCacheInfo.Font = $fontSmall
 $lblAdvCacheInfo.ForeColor = $colMuted
-$lblAdvCacheInfo.Location = New-Object System.Drawing.Point(20, 140); $lblAdvCacheInfo.Size = New-Object System.Drawing.Size(330, 18)
+$lblAdvCacheInfo.Location = New-Object System.Drawing.Point(20, 140); $lblAdvCacheInfo.Size = New-Object System.Drawing.Size($(if ($showLegacyBtn) { 164 } else { 330 }), 18)
 $pnlAdvTools.Controls.Add($lblAdvCacheInfo)
+
+$btnAdvLegacyGpu = New-Object System.Windows.Forms.Button
+$btnAdvLegacyGpu.UseMnemonic = $false
+$btnAdvLegacyGpu.Text = "Legacy GPU Options..."
+$btnAdvLegacyGpu.Font = $fontCardTag
+$btnAdvLegacyGpu.Location = New-Object System.Drawing.Point(192, 136); $btnAdvLegacyGpu.Size = New-Object System.Drawing.Size(160, 24)
+$btnAdvLegacyGpu.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnAdvLegacyGpu.FlatAppearance.BorderColor = $colAccent2
+$btnAdvLegacyGpu.BackColor = $colBtnSec; $btnAdvLegacyGpu.ForeColor = $colAccent
+$btnAdvLegacyGpu.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnAdvLegacyGpu.Visible = $showLegacyBtn
+$pnlAdvTools.Controls.Add($btnAdvLegacyGpu)
+$script:advToolTip.SetToolTip($btnAdvLegacyGpu, "Optional Legacy / NoMesh GPU compatibility settings (shown only on GPUs missing Mesh Shaders, SV_Barycentrics, or DXR 1.1). Choose Fast (Zero-GS) default vs Accurate barycentrics, optional shadow/NaN switches, or 720p starter profile.")
 
 $btnAdvDriverCache = New-Object System.Windows.Forms.Button
 $btnAdvDriverCache.UseMnemonic = $false
@@ -10975,10 +11180,10 @@ function Update-NvidiaBadge {
 }
 
 function Update-DllStatus {
-    $script:dllState = Test-RuntimeDlls $script:gpuInfo.IsNvidia
+    $script:dllState = Test-RuntimeDlls $script:gpuInfo.IsNvidia ([bool]($script:gpuInfo.PSObject.Properties['IsNonRtxNvidia'] -and $script:gpuInfo.IsNonRtxNvidia))
     $tags = @()
     foreach ($p in $script:dllState.Packs) {
-        $mark = if ($p.Present) { "[OK]" } elseif ($p.Stale) { "[STALE]" } elseif ($p.Required) { "[MISSING]" } elseif ($p.VendorLocked) { "[NV ONLY]" } else { "[OPT]" }
+        $mark = if ($p.Present) { "[OK]" } elseif ($p.Stale) { "[STALE]" } elseif ($p.Required) { "[MISSING]" } elseif ($p.VendorLocked) { "[RTX ONLY]" } else { "[OPT]" }
         $short = switch ($p.Id) {
             "d3d12"   { "D3D12" }
             "dxc"     { "DXC" }
@@ -11086,7 +11291,7 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $chkMap = @{}
     $lblMap = @{}
     $rowY = 2
-    $curState = Test-RuntimeDlls $script:gpuInfo.IsNvidia
+    $curState = Test-RuntimeDlls $script:gpuInfo.IsNvidia ([bool]($script:gpuInfo.PSObject.Properties['IsNonRtxNvidia'] -and $script:gpuInfo.IsNonRtxNvidia))
 
     foreach ($p in $curState.Packs) {
         $row = New-Object System.Windows.Forms.Panel
@@ -17796,6 +18001,318 @@ function Get-FixActionButtonMeta([string]$ActionId) {
     }
 }
 
+function Show-LegacyGpuCompatDialog {
+    param(
+        $OwnerForm = $form,
+        $LegacyInfo = $null,
+        [string]$CaptureTo = ""
+    )
+    if (-not $LegacyInfo) {
+        if ($script:gpuInfo -and $script:gpuInfo.PSObject.Properties['LegacyCompat'] -and $script:gpuInfo.LegacyCompat) {
+            $LegacyInfo = $script:gpuInfo.LegacyCompat
+        } else {
+            $LegacyInfo = Get-LegacyGpuCompatInfo -Name $(if ($script:gpuInfo) { $script:gpuInfo.Name } else { "Legacy GPU" }) -ForceMockLegacy
+        }
+    }
+    $curP = if ($script:prefs) { $script:prefs } else { Load-Prefs }
+    $initBary = if ($curP.PSObject.Properties['legacyBaryMode'] -and $curP.legacyBaryMode -eq "exact") { "exact" } else { "fast" }
+    $initFarShd = [bool]($curP.PSObject.Properties['legacySkipFarShadows'] -and $curP.legacySkipFarShadows)
+    $initNan = [bool]($curP.PSObject.Properties['legacyNanScrub'] -and $curP.legacyNanScrub)
+
+    $ldlg = New-Object System.Windows.Forms.Form
+    $ldlg.Text = "ButterCreme - Legacy / NoMesh GPU Options"
+    $ldlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $ldlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $ldlg.ClientSize = New-Object System.Drawing.Size(616, 498)
+    $ldlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $ldlg.MaximizeBox = $false
+    $ldlg.MinimizeBox = $false
+    $ldlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $ldlg.BackColor = $colBg
+    $ldlg.ForeColor = $colText
+    try { if ($form.Icon) { $ldlg.Icon = $form.Icon } } catch {}
+    Enable-DarkTitleBar $ldlg
+    Set-DoubleBuffered $ldlg
+
+    $ldlg.Add_Paint({
+        param($s, $ev)
+        $barRect = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $barBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            $barRect, $colAccent, $colAccent2, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal
+        )
+        try { $ev.Graphics.FillRectangle($barBrush, $barRect) } finally { $barBrush.Dispose() }
+    })
+
+    # Header Card
+    $lHdr = New-Object System.Windows.Forms.Panel
+    $lHdr.Location = New-Object System.Drawing.Point(20, 16)
+    $lHdr.Size = New-Object System.Drawing.Size(576, 72)
+    $lHdr.BackColor = $colCard
+    $lHdr.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $ldlg.Controls.Add($lHdr)
+
+    $lTitle = New-Object System.Windows.Forms.Label
+    $lTitle.UseMnemonic = $false
+    $lTitle.Text = "Legacy / NoMesh GPU Compatibility Options"
+    $lTitle.Font = $fontCardTit
+    $lTitle.ForeColor = $colAccent
+    $lTitle.Location = New-Object System.Drawing.Point(14, 8)
+    $lTitle.Size = New-Object System.Drawing.Size(548, 22)
+    $lHdr.Controls.Add($lTitle)
+
+    $lGpu = New-Object System.Windows.Forms.Label
+    $lGpu.UseMnemonic = $false
+    $lGpu.AutoEllipsis = $true
+    $lGpu.Text = "Detected GPU: $($LegacyInfo.GpuName)"
+    $lGpu.Font = $fontSmall
+    $lGpu.ForeColor = $colText
+    $lGpu.Location = New-Object System.Drawing.Point(14, 31)
+    $lGpu.Size = New-Object System.Drawing.Size(548, 18)
+    $lHdr.Controls.Add($lGpu)
+
+    $lCaps = New-Object System.Windows.Forms.Label
+    $lCaps.UseMnemonic = $false
+    $lCaps.AutoEllipsis = $true
+    $lCaps.Text = "$($LegacyInfo.CapSummary)  |  Auto-gated"
+    $lCaps.Font = $fontCardTag
+    $lCaps.ForeColor = $colMuted
+    $lCaps.Location = New-Object System.Drawing.Point(14, 49)
+    $lCaps.Size = New-Object System.Drawing.Size(548, 16)
+    $lHdr.Controls.Add($lCaps)
+
+    # Card 1: Barycentrics Mode (Fast default vs Accurate opt-in)
+    $lBaryCard = New-Object System.Windows.Forms.Panel
+    $lBaryCard.Location = New-Object System.Drawing.Point(20, 98)
+    $lBaryCard.Size = New-Object System.Drawing.Size(576, 134)
+    $lBaryCard.BackColor = $colCard
+    $lBaryCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $ldlg.Controls.Add($lBaryCard)
+
+    $lBarySec = New-Object System.Windows.Forms.Label
+    $lBarySec.UseMnemonic = $false
+    $lBarySec.Text = "SHADING PRECISION MODE (FOR GPUS WITHOUT SV_BARYCENTRICS)"
+    $lBarySec.Font = $fontSecTitle
+    $lBarySec.ForeColor = $colAccent
+    $lBarySec.Location = New-Object System.Drawing.Point(14, 10)
+    $lBarySec.AutoSize = $true
+    $lBaryCard.Controls.Add($lBarySec)
+
+    $lblBaryPick = New-Object System.Windows.Forms.Label
+    $lblBaryPick.UseMnemonic = $false
+    $lblBaryPick.Text = "Barycentrics Mode:"
+    $lblBaryPick.Font = $fontBody
+    $lblBaryPick.ForeColor = $colText
+    $lblBaryPick.Location = New-Object System.Drawing.Point(14, 38)
+    $lblBaryPick.Size = New-Object System.Drawing.Size(138, 22)
+    $lBaryCard.Controls.Add($lblBaryPick)
+
+    $cmbLegacyBary = New-Object System.Windows.Forms.ComboBox
+    $cmbLegacyBary.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+    $cmbLegacyBary.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $cmbLegacyBary.Font = $fontBody
+    $cmbLegacyBary.BackColor = $colBtnSec
+    $cmbLegacyBary.ForeColor = $colText
+    $cmbLegacyBary.Location = New-Object System.Drawing.Point(156, 35)
+    $cmbLegacyBary.Size = New-Object System.Drawing.Size(404, 24)
+    [void]$cmbLegacyBary.Items.Add("Fast (Zero-GS) - Recommended Default (Highest FPS)")
+    [void]$cmbLegacyBary.Items.Add("Accurate (Exact Barycentrics) - Higher fidelity, lower FPS")
+    $cmbLegacyBary.SelectedIndex = if ($initBary -eq "exact") { 1 } else { 0 }
+    $lBaryCard.Controls.Add($cmbLegacyBary)
+
+    $lblBaryNote = New-Object System.Windows.Forms.Label
+    $lblBaryNote.UseMnemonic = $false
+    $lblBaryNote.UseCompatibleTextRendering = $false
+    $lblBaryNote.Font = $fontSmall
+    $lblBaryNote.ForeColor = $colMuted
+    $lblBaryNote.Location = New-Object System.Drawing.Point(14, 68)
+    $lblBaryNote.Size = New-Object System.Drawing.Size(548, 56)
+    $lBaryCard.Controls.Add($lblBaryNote)
+
+    $updateBaryNote = {
+        if ($cmbLegacyBary.SelectedIndex -eq 1) {
+            $lblBaryNote.ForeColor = $colWarnFg
+            $lblBaryNote.Text = "Accurate mode sets LARP_LEGACY_BARY=exact on NoMesh-enabled builds. Uses a Geometry Shader pass for exact per-triangle barycentrics and multi-material blending (higher GPU cost on older cards)."
+        } else {
+            $lblBaryNote.ForeColor = $colMuted
+            $lblBaryNote.Text = "Fast mode (engine default, no extra env var) skips Geometry Shader amplification and uses zero-GS vertex interpolation for maximum frame rate on GTX 10-series, Polaris, and RDNA 1 GPUs."
+        }
+    }
+    & $updateBaryNote
+    $cmbLegacyBary.Add_SelectedIndexChanged($updateBaryNote)
+
+    # Card 2: Optional Switches
+    $lSwCard = New-Object System.Windows.Forms.Panel
+    $lSwCard.Location = New-Object System.Drawing.Point(20, 242)
+    $lSwCard.Size = New-Object System.Drawing.Size(576, 96)
+    $lSwCard.BackColor = $colCard
+    $lSwCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $ldlg.Controls.Add($lSwCard)
+
+    $lSwSec = New-Object System.Windows.Forms.Label
+    $lSwSec.UseMnemonic = $false
+    $lSwSec.Text = "OPTIONAL LEGACY TUNING SWITCHES (NO-OP ON MODERN GPUS)"
+    $lSwSec.Font = $fontSecTitle
+    $lSwSec.ForeColor = $colAccent
+    $lSwSec.Location = New-Object System.Drawing.Point(14, 10)
+    $lSwSec.AutoSize = $true
+    $lSwCard.Controls.Add($lSwSec)
+
+    $chkLegacyFarShd = New-Object System.Windows.Forms.CheckBox
+    $chkLegacyFarShd.UseMnemonic = $false
+    $chkLegacyFarShd.Text = "Skip far shadow-cascade mesh draws (LARP_SKIP_SHADOW_MESH=far) - saves GPU time"
+    $chkLegacyFarShd.Font = $fontSmall
+    $chkLegacyFarShd.ForeColor = $colText
+    $chkLegacyFarShd.Location = New-Object System.Drawing.Point(14, 34)
+    $chkLegacyFarShd.Size = New-Object System.Drawing.Size(548, 22)
+    $chkLegacyFarShd.Checked = $initFarShd
+    $lSwCard.Controls.Add($chkLegacyFarShd)
+
+    $chkLegacyNan = New-Object System.Windows.Forms.CheckBox
+    $chkLegacyNan.UseMnemonic = $false
+    $chkLegacyNan.Text = "Enable NaN / Inf pixel scrub pass (LARP_NAN_SCRUB=1) - fixes firefly / black-box glitches"
+    $chkLegacyNan.Font = $fontSmall
+    $chkLegacyNan.ForeColor = $colText
+    $chkLegacyNan.Location = New-Object System.Drawing.Point(14, 62)
+    $chkLegacyNan.Size = New-Object System.Drawing.Size(548, 22)
+    $chkLegacyNan.Checked = $initNan
+    $lSwCard.Controls.Add($chkLegacyNan)
+
+    # Card 3: Optional 1-Click Starter Profile
+    $lProfCard = New-Object System.Windows.Forms.Panel
+    $lProfCard.Location = New-Object System.Drawing.Point(20, 348)
+    $lProfCard.Size = New-Object System.Drawing.Size(576, 86)
+    $lProfCard.BackColor = $colWarnCard
+    $lProfCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $ldlg.Controls.Add($lProfCard)
+
+    $lProfSec = New-Object System.Windows.Forms.Label
+    $lProfSec.UseMnemonic = $false
+    $lProfSec.Text = "OPTIONAL 720P STARTER GRAPHICS PROFILE (NEVER FORCED)"
+    $lProfSec.Font = $fontSecTitle
+    $lProfSec.ForeColor = $colWarnFg
+    $lProfSec.Location = New-Object System.Drawing.Point(14, 9)
+    $lProfSec.AutoSize = $true
+    $lProfCard.Controls.Add($lProfSec)
+
+    $lblProfDesc = New-Object System.Windows.Forms.Label
+    $lblProfDesc.UseMnemonic = $false
+    $lblProfDesc.UseCompatibleTextRendering = $false
+    $lblProfDesc.Text = "Optionally configure User-Defined (In-Game) to Series S, 1280x720, RT Off, FSR Quality, and MVFG 2x. Your choices stay unlocked in Settings & Launch."
+    $lblProfDesc.Font = $fontSmall
+    $lblProfDesc.ForeColor = $colText
+    $lblProfDesc.Location = New-Object System.Drawing.Point(14, 30)
+    $lblProfDesc.Size = New-Object System.Drawing.Size(372, 48)
+    $lProfCard.Controls.Add($lblProfDesc)
+
+    $btnApplyLegacyStarter = New-Object System.Windows.Forms.Button
+    $btnApplyLegacyStarter.UseMnemonic = $false
+    $btnApplyLegacyStarter.Text = "Apply 720p Starter"
+    $btnApplyLegacyStarter.Font = $fontBtn
+    $btnApplyLegacyStarter.Location = New-Object System.Drawing.Point(398, 26)
+    $btnApplyLegacyStarter.Size = New-Object System.Drawing.Size(164, 36)
+    $btnApplyLegacyStarter.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnApplyLegacyStarter.FlatAppearance.BorderColor = $colAccent2
+    $btnApplyLegacyStarter.BackColor = $colBtnSec
+    $btnApplyLegacyStarter.ForeColor = $colAccent
+    $btnApplyLegacyStarter.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $lProfCard.Controls.Add($btnApplyLegacyStarter)
+
+    $btnApplyLegacyStarter.Add_Click({
+        try {
+            Save-MenuStyleIniValues -Updates @{ console = "series-s" }
+            Save-SettingsIniSections -PictureUpdates @{
+                resolution       = "1280x720"
+                ray_tracing      = "off"
+                upscaler         = "fsr"
+                upscaler_mode    = "quality"
+                frame_generator  = "mvfg"
+                frame_generation = "2x"
+            } -UntestedUpdates @{}
+            Update-PresetCards "ingame"
+            Reload-InGameSettingsControls
+            Update-VramBudgetUi
+            $lblProfDesc.ForeColor = $colOkFg
+            $lblProfDesc.Text = "[OK] Applied 720p starter profile (Series S | 1280x720 | RT Off | FSR Quality | MVFG 2x). You can fine-tune anytime in Settings & Launch."
+        } catch {
+            [System.Windows.Forms.MessageBox]::Show($ldlg, "Could not apply starter profile: $($_.Exception.Message)", "Legacy GPU Starter Profile", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        }
+    })
+
+    # Footer Buttons (Primary CTA: Buttercreme Gold fill + Deep Espresso ink #1A110C)
+    $btnLegacySave = New-Object System.Windows.Forms.Button
+    $btnLegacySave.UseMnemonic = $false
+    $btnLegacySave.Text = "Save Settings"
+    $btnLegacySave.Font = $fontBtn
+    $btnLegacySave.Location = New-Object System.Drawing.Point(20, 448)
+    $btnLegacySave.Size = New-Object System.Drawing.Size(172, 36)
+    $btnLegacySave.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnLegacySave.FlatAppearance.BorderSize = 0
+    $btnLegacySave.BackColor = $colLaunch
+    $btnLegacySave.ForeColor = $colAccentFg
+    $btnLegacySave.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnLegacySave.Add_Click({
+        if (-not $script:prefs) { $script:prefs = Load-Prefs }
+        $script:prefs.legacyBaryMode = if ($cmbLegacyBary.SelectedIndex -eq 1) { "exact" } else { "fast" }
+        $script:prefs.legacySkipFarShadows = [bool]$chkLegacyFarShd.Checked
+        $script:prefs.legacyNanScrub = [bool]$chkLegacyNan.Checked
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        $ldlg.DialogResult = [System.Windows.Forms.DialogResult]::OK
+        $ldlg.Close()
+    })
+    $ldlg.Controls.Add($btnLegacySave)
+
+    $btnLegacyReset = New-Object System.Windows.Forms.Button
+    $btnLegacyReset.UseMnemonic = $false
+    $btnLegacyReset.Text = "Reset to Fastest Defaults"
+    $btnLegacyReset.Font = $fontBtn
+    $btnLegacyReset.Location = New-Object System.Drawing.Point(204, 448)
+    $btnLegacyReset.Size = New-Object System.Drawing.Size(196, 36)
+    $btnLegacyReset.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnLegacyReset.FlatAppearance.BorderColor = $colBorderHi
+    $btnLegacyReset.BackColor = $colBtnSec
+    $btnLegacyReset.ForeColor = $colText
+    $btnLegacyReset.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnLegacyReset.Add_Click({
+        $cmbLegacyBary.SelectedIndex = 0
+        $chkLegacyFarShd.Checked = $false
+        $chkLegacyNan.Checked = $false
+        & $updateBaryNote
+    })
+    $ldlg.Controls.Add($btnLegacyReset)
+
+    $btnLegacyClose = New-Object System.Windows.Forms.Button
+    $btnLegacyClose.UseMnemonic = $false
+    $btnLegacyClose.Text = "Close"
+    $btnLegacyClose.Font = $fontBtn
+    $btnLegacyClose.Location = New-Object System.Drawing.Point(476, 448)
+    $btnLegacyClose.Size = New-Object System.Drawing.Size(120, 36)
+    $btnLegacyClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnLegacyClose.FlatAppearance.BorderColor = $colBorder
+    $btnLegacyClose.BackColor = $colBtnSec
+    $btnLegacyClose.ForeColor = $colText
+    $btnLegacyClose.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnLegacyClose.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $ldlg.Controls.Add($btnLegacyClose)
+
+    $ldlg.AcceptButton = $btnLegacySave
+    $ldlg.CancelButton = $btnLegacyClose
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $ldlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($ldlg.Width, $ldlg.Height)
+            $ldlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $ldlg.Width, $ldlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $ldlg.Close()
+        })
+    }
+
+    [void]$ldlg.ShowDialog($OwnerForm)
+    $ldlg.Dispose()
+}
+
 function Show-UnsupportedGtxWarningDialog {
     param(
         $OwnerForm = $form,
@@ -17809,7 +18326,7 @@ function Show-UnsupportedGtxWarningDialog {
     $gdlg.Text = "ButterCreme - Unsupported NVIDIA GTX GPU Warning"
     $gdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $gdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $gdlg.ClientSize = New-Object System.Drawing.Size(590, 356)
+    $gdlg.ClientSize = New-Object System.Drawing.Size(616, 376)
     $gdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $gdlg.MaximizeBox = $false
     $gdlg.MinimizeBox = $false
@@ -17832,7 +18349,7 @@ function Show-UnsupportedGtxWarningDialog {
     # Alert Header Card (Dark Cherry + Cherry Glaze)
     $gHdr = New-Object System.Windows.Forms.Panel
     $gHdr.Location = New-Object System.Drawing.Point(20, 16)
-    $gHdr.Size = New-Object System.Drawing.Size(550, 62)
+    $gHdr.Size = New-Object System.Drawing.Size(576, 62)
     $gHdr.BackColor = $colErrCard
     $gHdr.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $gdlg.Controls.Add($gHdr)
@@ -17843,7 +18360,7 @@ function Show-UnsupportedGtxWarningDialog {
     $gTitle.Font = $fontCardTit
     $gTitle.ForeColor = $colErrFg
     $gTitle.Location = New-Object System.Drawing.Point(14, 9)
-    $gTitle.Size = New-Object System.Drawing.Size(522, 22)
+    $gTitle.Size = New-Object System.Drawing.Size(548, 22)
     $gHdr.Controls.Add($gTitle)
 
     $gGpuLbl = New-Object System.Windows.Forms.Label
@@ -17853,13 +18370,13 @@ function Show-UnsupportedGtxWarningDialog {
     $gGpuLbl.Font = $fontSmall
     $gGpuLbl.ForeColor = $colText
     $gGpuLbl.Location = New-Object System.Drawing.Point(14, 34)
-    $gGpuLbl.Size = New-Object System.Drawing.Size(522, 18)
+    $gGpuLbl.Size = New-Object System.Drawing.Size(548, 18)
     $gHdr.Controls.Add($gGpuLbl)
 
     # Explanation Card (Warm Amber + Salted Caramel + Vanilla Frosting ink)
     $gBodyCard = New-Object System.Windows.Forms.Panel
     $gBodyCard.Location = New-Object System.Drawing.Point(20, 88)
-    $gBodyCard.Size = New-Object System.Drawing.Size(550, 198)
+    $gBodyCard.Size = New-Object System.Drawing.Size(576, 218)
     $gBodyCard.BackColor = $colWarnCard
     $gBodyCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $gdlg.Controls.Add($gBodyCard)
@@ -17882,12 +18399,13 @@ function Show-UnsupportedGtxWarningDialog {
         "  - NVIDIA GeForce RTX 20 series or newer (GTX cards are not supported)`r`n" +
         "  - AMD Radeon RX 6000 series or newer (RDNA 2 / 3 / 4)`r`n" +
         "  - Intel Arc (with a current graphics driver)`r`n`r`n" +
-        "If this PC also has a supported GPU, assign bin\larp.exe to it in Windows Settings > System > Display > Graphics."
+        "If this PC also has a supported GPU, assign bin\larp.exe to it in Windows Graphics Settings.`r`n" +
+        "Tip: Click 'Legacy Options...' for optional NoMesh / Fast vs Accurate barycentric prep settings."
     )
     $gBody.Font = $fontBody
     $gBody.ForeColor = $colText
     $gBody.Location = New-Object System.Drawing.Point(14, 34)
-    $gBody.Size = New-Object System.Drawing.Size(522, 154)
+    $gBody.Size = New-Object System.Drawing.Size(548, 174)
     $gBodyCard.Controls.Add($gBody)
 
     # Primary CTA: Buttercreme Gold fill + Deep Espresso ink (NEVER white on gold!)
@@ -17895,8 +18413,8 @@ function Show-UnsupportedGtxWarningDialog {
     $btnGtxBack.UseMnemonic = $false
     $btnGtxBack.Text = "Go Back (Recommended)"
     $btnGtxBack.Font = $fontBtn
-    $btnGtxBack.Location = New-Object System.Drawing.Point(20, 302)
-    $btnGtxBack.Size = New-Object System.Drawing.Size(230, 36)
+    $btnGtxBack.Location = New-Object System.Drawing.Point(20, 322)
+    $btnGtxBack.Size = New-Object System.Drawing.Size(196, 36)
     $btnGtxBack.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnGtxBack.FlatAppearance.BorderSize = 0
     $btnGtxBack.BackColor = $colLaunch
@@ -17905,13 +18423,30 @@ function Show-UnsupportedGtxWarningDialog {
     $btnGtxBack.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
     $gdlg.Controls.Add($btnGtxBack)
 
+    # Middle optional button: Legacy / NoMesh prep options
+    $btnGtxLegacy = New-Object System.Windows.Forms.Button
+    $btnGtxLegacy.UseMnemonic = $false
+    $btnGtxLegacy.Text = "Legacy Options..."
+    $btnGtxLegacy.Font = $fontBtn
+    $btnGtxLegacy.Location = New-Object System.Drawing.Point(224, 322)
+    $btnGtxLegacy.Size = New-Object System.Drawing.Size(156, 36)
+    $btnGtxLegacy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnGtxLegacy.FlatAppearance.BorderColor = $colAccent
+    $btnGtxLegacy.BackColor = $colBtnSec
+    $btnGtxLegacy.ForeColor = $colAccent
+    $btnGtxLegacy.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnGtxLegacy.Add_Click({
+        Show-LegacyGpuCompatDialog -OwnerForm $gdlg
+    })
+    $gdlg.Controls.Add($btnGtxLegacy)
+
     # Secondary button: Cocoa Velvet + Berry Rose border
     $btnGtxAnyway = New-Object System.Windows.Forms.Button
     $btnGtxAnyway.UseMnemonic = $false
     $btnGtxAnyway.Text = "Launch Anyway (Unsupported)"
     $btnGtxAnyway.Font = $fontBtn
-    $btnGtxAnyway.Location = New-Object System.Drawing.Point(340, 302)
-    $btnGtxAnyway.Size = New-Object System.Drawing.Size(230, 36)
+    $btnGtxAnyway.Location = New-Object System.Drawing.Point(388, 322)
+    $btnGtxAnyway.Size = New-Object System.Drawing.Size(208, 36)
     $btnGtxAnyway.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnGtxAnyway.FlatAppearance.BorderColor = $colAccent2
     $btnGtxAnyway.BackColor = $colBtnSec
@@ -21891,6 +22426,7 @@ $btnAdvNvDx.Add_Click({
         Update-SystemBar -Reprobe
     }
 })
+$btnAdvLegacyGpu.Add_Click({ Show-LegacyGpuCompatDialog -OwnerForm $form })
 $btnAdvDriverCache.Add_Click({ Show-GpuDriverCacheDialog -OwnerForm $form })
 $btnAdvCarry.Add_Click({ Show-CarryOverDialog })
 $btnAdvControls.Add_Click({
@@ -22713,8 +23249,10 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
             [PSCustomObject]@{ Id = "win_d3dscache"; Name = "Windows Direct3D Cache (D3DSCache)"; Path = "C:\Users\<USER>\AppData\Local\D3DSCache"; Scope = "system"; Note = "Shared across all DirectX games and apps."; Bytes = [int64]3435973836; FileCount = 56; IsReparsePoint = $false }
         )
         Show-GpuDriverCacheDialog -OwnerForm $form -TargetsOverride $mockCacheTargets -CaptureTo (Join-Path $CaptureDir "20-gpu-driver-cache.png")
-        $mockGtx = Test-UnsupportedNvidiaGtxGpu -Name "NVIDIA GeForce GTX 1660 SUPER"
+        $mockGtx = Test-UnsupportedNvidiaGtxGpu -Name "NVIDIA GeForce GTX 1080"
         [void](Show-UnsupportedGtxWarningDialog -OwnerForm $form -GtxInfo $mockGtx -CaptureTo (Join-Path $CaptureDir "18-unsupported-gtx-warning.png"))
+        $mockLegacyInfo = Get-LegacyGpuCompatInfo -Name "NVIDIA GeForce GTX 1080" -ForceMockLegacy
+        [void](Show-LegacyGpuCompatDialog -OwnerForm $form -LegacyInfo $mockLegacyInfo -CaptureTo (Join-Path $CaptureDir "18b-legacy-gpu-options.png"))
         [void](Show-RebarWarningDialog -OwnerForm $form -Context "launch" -CaptureTo (Join-Path $CaptureDir "21-rebar-warning.png"))
         $savedAuditCap = $script:sysAudit
         try {
@@ -22842,7 +23380,8 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
     $form.Add_Shown({
         $vEstStr = if ($script:lastVramEst) { "$($script:lastVramEst.TotalGb)/$($script:lastVramEst.GpuVramGb)GB($($script:lastVramEst.Severity))" } else { "none" }
         $sfStr = if ($script:lastShaderFreshness) { $script:lastShaderFreshness.Status } else { "none" }
-        Write-Host "GUI_SELFTEST_OK: Launcher=v$($script:launcherCfg.launcherVersion) Tab=$($script:activeTab) Ready=$($script:setupAllReady) Bypass=$($script:prefs.bypassSetupTab) Normal=$($initBuild.HasNormal) Diag=$($initBuild.HasDiag) Preset=$($script:selectedPreset) PipelineMode=$($script:selectedPipelineMode) DllsReady=$($initDlls.AllRequiredOk) EstVram=$vEstStr ShaderFreshness=$sfStr Size=$($form.ClientSize.Width)x$($form.ClientSize.Height)"
+        $legAppliesStr = if ($script:gpuInfo -and $script:gpuInfo.PSObject.Properties['LegacyCompat']) { [bool]$script:gpuInfo.LegacyCompat.Applies } else { $false }
+        Write-Host "GUI_SELFTEST_OK: Launcher=v$($script:launcherCfg.launcherVersion) Tab=$($script:activeTab) Ready=$($script:setupAllReady) Bypass=$($script:prefs.bypassSetupTab) Normal=$($initBuild.HasNormal) Diag=$($initBuild.HasDiag) Preset=$($script:selectedPreset) PipelineMode=$($script:selectedPipelineMode) DllsReady=$($initDlls.AllRequiredOk) EstVram=$vEstStr ShaderFreshness=$sfStr LegacyCompat=$legAppliesStr LegacyBtnEnabled=$showLegacyBtn Size=$($form.ClientSize.Width)x$($form.ClientSize.Height)"
         $form.Close()
     })
 }
