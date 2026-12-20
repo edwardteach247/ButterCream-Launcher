@@ -1757,6 +1757,17 @@ size = 14702080
     Assert-Match $lpSplashSrc '\$form\.Add_Shown\(\{\r?\n\s*Close-BootSplash' "launcher.ps1 closes splash immediately when main window is shown"
     Assert-Match $lpSplashSrc 'splashPs1.*-LaunchLauncher' "Desktop shortcut creation & upgrade wire splash.ps1 -LaunchLauncher"
 
+    Write-Host "`n[27] GitHub Bug Report CPU Summary (make/model, base clock & threads)" -ForegroundColor Cyan
+    $cpuSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Get-CpuSummaryText")
+    . ([scriptblock]::Create($cpuSb.Block))
+    $cpuAmd = Get-CpuSummaryText -NameOverride "AMD Ryzen 7 7700X 8-Core Processor" -MhzOverride 4500 -ThreadsOverride 16
+    Assert-Equal $cpuAmd "AMD Ryzen 7 7700X 8-Core Processor (4.50 GHz base, 16 threads)" "Formats AMD CPU make/model, GHz base, and threads"
+    $cpuIntel = Get-CpuSummaryText -NameOverride "  13th Gen Intel(R)   Core(TM) i7-13700H   " -MhzOverride 2400 -ThreadsOverride 20
+    Assert-Equal $cpuIntel "13th Gen Intel(R) Core(TM) i7-13700H (2.40 GHz base, 20 threads)" "Collapses extra whitespace in Intel CPU names"
+    $cpuLive = Get-CpuSummaryText
+    Assert-Match $cpuLive '\S+.*\(.*\d+\.\d{2} GHz base.*\d+ threads\)' "Live registry probe returns CPU model, base GHz, and thread count"
+    Assert-Match $lpSplashSrc '\*\*CPU:\*\* \$cpuLabel' "Get-BugReportInputs emits CPU line into System & Launcher Info"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

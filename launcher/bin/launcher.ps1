@@ -316,7 +316,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.28.0"
+        launcherVersion     = "2.28.1"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -15942,6 +15942,42 @@ function Resolve-BugReportSessionInfo {
     return $out
 }
 
+function Get-CpuSummaryText {
+    param(
+        [string]$NameOverride = "",
+        [int]$MhzOverride = 0,
+        [int]$ThreadsOverride = 0
+    )
+    $name = $NameOverride
+    $mhz = $MhzOverride
+    $threads = if ($ThreadsOverride -gt 0) { $ThreadsOverride } else { [Environment]::ProcessorCount }
+    if ([string]::IsNullOrWhiteSpace($name) -or $mhz -le 0) {
+        try {
+            $rk = Get-ItemProperty -LiteralPath "HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0" -ErrorAction Stop
+            if ([string]::IsNullOrWhiteSpace($name) -and $rk.ProcessorNameString) {
+                $name = [string]$rk.ProcessorNameString
+            }
+            if ($mhz -le 0 -and $rk.'~MHz') {
+                $mhz = [int]$rk.'~MHz'
+            }
+        } catch {}
+    }
+    $name = ([string]$name -replace '\s+', ' ').Trim()
+    if ([string]::IsNullOrWhiteSpace($name)) { $name = "Unknown CPU" }
+    $parts = New-Object System.Collections.Generic.List[string]
+    if ($mhz -gt 0) {
+        $ghz = [Math]::Round(($mhz / 1000.0), 2).ToString("0.00", [System.Globalization.CultureInfo]::InvariantCulture)
+        $parts.Add("$ghz GHz base")
+    }
+    if ($threads -gt 0) {
+        $parts.Add("$threads threads")
+    }
+    if ($parts.Count -gt 0) {
+        return ("$name ($($parts -join ', '))")
+    }
+    return $name
+}
+
 function Get-BugReportInputs($CrashReport = $null) {
     $logsRoot = Join-Path $rootDir "logs"
     New-Item -ItemType Directory -Path $logsRoot -Force | Out-Null
@@ -16076,6 +16112,8 @@ function Get-BugReportInputs($CrashReport = $null) {
     $summaryLines.Add("- **Launcher:** v$($script:launcherCfg.launcherVersion)")
     $summaryLines.Add("- **Preset / Shaders:** $effPresetTxt / $($script:selectedPipelineMode)")
     $summaryLines.Add("- **GPU:** $gpuLabel")
+    $cpuLabel = Get-CpuSummaryText
+    if ($cpuLabel) { $summaryLines.Add("- **CPU:** $cpuLabel") }
     if ($ramGb -gt 0) { $summaryLines.Add("- **System RAM:** $ramGb GB") }
     $summaryLines.Add("- **OS:** $osLine")
     if ($script:sysAudit) {
