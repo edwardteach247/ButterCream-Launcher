@@ -121,11 +121,16 @@ try {
         "Test-ShaderReplaceAudit",
         "Export-LauncherProfileCode",
         "Import-LauncherProfileCode",
+        "Parse-ShaderAbiJson",
+        "Invoke-LarpShaderAbi",
+        "Write-ShaderAbiMarker",
+        "Get-ShaderCacheFreshness",
+        "Get-FolderThirdPartyModules",
         "Limit-Utf8Bytes",
         "Build-GitHubIssueUrl"
     )
     . $sb2.Block
-    Assert-Equal $sb2.Count 23 "Imported 23 testable functions from launcher.ps1"
+    Assert-Equal $sb2.Count 28 "Imported 28 testable functions from launcher.ps1"
 
     # Provide minimal script-scoped defaults used by launcher helpers when tested in isolation
     $script:rootDir = $tmpRoot
@@ -1237,13 +1242,16 @@ size = 14702080
     Assert-Equal $srAuditOk.ManifestEntryCount 2 "Comments skipped in manifest entry count"
 
     [System.IO.File]::WriteAllText((Join-Path $srCleanDir "sub\foreign.dxil"), "z")
+    [System.IO.File]::WriteAllText((Join-Path $srCleanDir "sub\override.hlsl"), "float4 main(){return 0;}")
     [System.IO.File]::WriteAllText((Join-Path $srCleanDir ".shader-pack-version"), "9.9")
     $srAuditDirty = Test-ShaderReplaceAudit -ShaderReplaceDir $srCleanDir
     Assert-True (-not $srAuditDirty.IsClean) "Foreign shader + marker detected"
-    Assert-Equal $srAuditDirty.ForeignCount 2 "Detects marker and foreign dxil"
+    Assert-Equal $srAuditDirty.ForeignCount 3 "Detects marker, foreign dxil, and foreign hlsl"
     Assert-True ($srAuditDirty.ForeignRelFiles -contains ".shader-pack-version") "Marker listed in ForeignRelFiles"
     Assert-True ($srAuditDirty.ForeignRelFiles -contains "sub/foreign.dxil") "Foreign relative path normalized"
+    Assert-True ($srAuditDirty.ForeignRelFiles -contains "sub/override.hlsl") "Foreign hlsl override detected"
     Assert-True (Test-Path -LiteralPath (Join-Path $srCleanDir "sub\foreign.dxil") -PathType Leaf) "Audit never silently deletes foreign shader"
+    Assert-True (Test-Path -LiteralPath (Join-Path $srCleanDir "sub\override.hlsl") -PathType Leaf) "Audit never silently deletes foreign hlsl"
     Assert-True (Test-Path -LiteralPath (Join-Path $srCleanDir ".shader-pack-version") -PathType Leaf) "Audit never silently deletes pack marker"
 
     $srEmptyDir = Join-Path $tmpRoot "sr-empty"
@@ -1523,6 +1531,102 @@ size = 14702080
     Assert-Equal $vramDiffs.Count 0 ("vram-estimates.json matches `$fallbackJson: " + ($vramDiffs -join "; "))
     Assert-Equal $vramDisk.consoleBaseMb.'series-s' 6045 "series-s base recalibrated to 4.4.x/V6 (6045 MiB)"
     Assert-Equal $vramDisk.consoleBaseMb.'series-x' 7284 "series-x base recalibrated to 4.4.x/V6 (7284 MiB)"
+
+    Write-Host "`n[22] PEG-25 Shader-Cache Freshness (shader-abi --json)" -ForegroundColor Cyan
+    $abiHexA = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+    $abiHexB = "ffffffff00000000111111112222222233333333444444445555555566666666"
+    $jsonA = "{`"schema`":1,`"build_id`":`"bc-v6`",`"translator_sources`":`"src1`",`"scoped_digest`":`"$abiHexA`",`"switches_digest`":`"$abiHexA`",`"switch_count`":42,`"switch_overrides`":0,`"shader_opt`":`"0x00001fff`",`"replace_mode`":`"none`",`"replace_digest`":`"$abiHexA`",`"abi_digest`":`"$abiHexA`"}"
+    $jsonB = "{`"schema`":1,`"build_id`":`"bc-v7`",`"abi_digest`":`"$abiHexB`"}"
+
+    $pA = Parse-ShaderAbiJson -JsonText $jsonA
+    Assert-True ($pA.Ok -and $pA.Supported) "Parses standard larp shader-abi --json output"
+    Assert-Equal $pA.AbiDigest $abiHexA "Extracts abi_digest accurately"
+    Assert-Equal $pA.BuildId "bc-v6" "Extracts build_id accurately"
+    Assert-Equal $pA.Schema 1 "Extracts schema integer"
+
+    $pAbiKey = Parse-ShaderAbiJson -JsonText ("{`"abi`":`"$abiHexA`"}")
+    Assert-True ($pAbiKey.Ok -and $pAbiKey.AbiDigest -eq $abiHexA) "Resilient fallback to 'abi' key"
+    $pDigKey = Parse-ShaderAbiJson -JsonText ("INFO startup`r`n{`"digest`":`"$abiHexB`"}")
+    Assert-True ($pDigKey.Ok -and $pDigKey.AbiDigest -eq $abiHexB) "Resilient fallback to 'digest' key with leading log line"
+    Assert-True (-not (Parse-ShaderAbiJson -JsonText "").Ok) "Empty shader-abi JSON rejected"
+    Assert-True (-not (Parse-ShaderAbiJson -JsonText "{not json").Ok) "Corrupt shader-abi JSON rejected"
+    Assert-True (-not (Parse-ShaderAbiJson -JsonText '{"abi_digest":"not-hex!!"}').Ok) "Non-hex abi_digest rejected"
+
+    $noExeAbi = Invoke-LarpShaderAbi -LarpExePath (Join-Path $tmpRoot "missing-larp.exe")
+    Assert-True (-not $noExeAbi.Ok -and -not $noExeAbi.Supported -and $noExeAbi.Reason -eq "no_exe") "Missing larp.exe returns no_exe cleanly"
+
+    $legacyBat = Join-Path $tmpRoot "legacy-larp.cmd"
+    [System.IO.File]::WriteAllText($legacyBat, "@echo error: unrecognized subcommand 'shader-abi' 1>&2`r`n@exit /b 2`r`n")
+    $legAbi = Invoke-LarpShaderAbi -LarpExePath $legacyBat -TimeoutMs 2000
+    Assert-True (-not $legAbi.Ok -and -not $legAbi.Supported -and $legAbi.Reason -eq "unsupported") "Legacy binary exiting 2 classified as unsupported"
+
+    $cacheTestDir = Join-Path $tmpRoot "peg25-cache"
+    New-Item -ItemType Directory -Path $cacheTestDir -Force | Out-Null
+
+    $fCold = Get-ShaderCacheFreshness -CacheDir $cacheTestDir -AbiJsonOverride $jsonA
+    Assert-Equal $fCold.Status "cold" "Empty cache directory classified as cold"
+    Assert-Equal $fCold.BadgeText "COLD CACHE" "Cold cache badge text exact"
+    Assert-True (-not $fCold.HasCache) "Cold cache HasCache=false"
+
+    $pipeDir = Join-Path $cacheTestDir "pipelines"
+    New-Item -ItemType Directory -Path $pipeDir -Force | Out-Null
+    [System.IO.File]::WriteAllBytes((Join-Path $pipeDir "created-pipelines.bin"), [byte[]](1, 2, 3, 4))
+
+    $fUntracked = Get-ShaderCacheFreshness -CacheDir $cacheTestDir -AbiJsonOverride $jsonA
+    Assert-Equal $fUntracked.Status "untracked" "Cache without marker classified as untracked"
+    Assert-Equal $fUntracked.BadgeText "CHECK CACHE" "Untracked badge text exact"
+    Assert-True $fUntracked.HasCache "Untracked HasCache=true"
+
+    $wOk = Write-ShaderAbiMarker -CacheDir $cacheTestDir -AbiResult $pA
+    Assert-True $wOk "Write-ShaderAbiMarker persists shader-abi.json"
+    Assert-True (Test-Path -LiteralPath (Join-Path $cacheTestDir "shader-abi.json") -PathType Leaf) "shader-abi.json created in cache root"
+
+    $fFresh = Get-ShaderCacheFreshness -CacheDir $cacheTestDir -AbiJsonOverride $jsonA
+    Assert-Equal $fFresh.Status "fresh" "Matching ABI marker classified as fresh"
+    Assert-Equal $fFresh.BadgeText "WARM & FRESH" "Fresh cache badge text exact"
+    Assert-Equal $fFresh.Tone "ok" "Fresh cache tone is ok (Mint Cream)"
+
+    $fStale = Get-ShaderCacheFreshness -CacheDir $cacheTestDir -AbiJsonOverride $jsonB
+    Assert-Equal $fStale.Status "stale" "Mismatched ABI marker classified as stale"
+    Assert-Equal $fStale.BadgeText "REBUILD NEEDED" "Stale cache badge text exact"
+    Assert-Equal $fStale.Tone "warn" "Stale cache tone is warn (Salted Caramel)"
+
+    $fLegacy = Get-ShaderCacheFreshness -CacheDir $cacheTestDir -LarpExePath $legacyBat -TimeoutMs 2000
+    Assert-Equal $fLegacy.Status "legacy" "Warm cache with legacy larp.exe classified as legacy"
+    Assert-Equal $fLegacy.BadgeText "CACHE WARM" "Legacy cache badge text exact"
+
+    # Fallback marker under cache\shaders\shader-abi.json using 'digest' alias
+    $cacheAltDir = Join-Path $tmpRoot "peg25-cache-alt"
+    $shAltDir = Join-Path $cacheAltDir "shaders"
+    New-Item -ItemType Directory -Path $shAltDir -Force | Out-Null
+    [System.IO.File]::WriteAllBytes((Join-Path $shAltDir "blob.dxil"), [byte[]](9, 8, 7))
+    [System.IO.File]::WriteAllText((Join-Path $shAltDir "shader-abi.json"), ("{`"digest`":`"$abiHexA`"}"))
+    $fAltFresh = Get-ShaderCacheFreshness -CacheDir $cacheAltDir -AbiJsonOverride $jsonA
+    Assert-Equal $fAltFresh.Status "fresh" "Fallback shaders\shader-abi.json with 'digest' key matches abi_digest"
+    Assert-Equal $fAltFresh.BadgeText "WARM & FRESH" "Fallback fresh badge text exact"
+
+    Write-Host "`n[23] Folder 3rd-Party DLL Scan (CR-10)" -ForegroundColor Cyan
+    $modUserDir = Join-Path $tmpRoot "SecretUser"
+    $modBinDir = Join-Path $modUserDir "bin"
+    $modGameDir = Join-Path $modUserDir "game"
+    $modPluginsDir = Join-Path $modGameDir "plugins"
+    New-Item -ItemType Directory -Path $modBinDir, $modPluginsDir -Force | Out-Null
+    foreach ($fn in @("vcruntime140.dll", "d3d12core.dll", "dxcompiler.dll", "sl.dlss.dll", "amd_fidelityfx_dx12.dll", "ReShade64.dll", "dxgi.dll", "nvngx_dlss.dll")) {
+        [System.IO.File]::WriteAllBytes((Join-Path $modBinDir $fn), [byte[]](0))
+    }
+    [System.IO.File]::WriteAllBytes((Join-Path $modGameDir "d3d12.dll"), [byte[]](0))
+    [System.IO.File]::WriteAllBytes((Join-Path $modPluginsDir "CoolMod.asi"), [byte[]](0))
+    [System.IO.File]::WriteAllText((Join-Path $modGameDir "readme.txt"), "ignore")
+
+    $fMods = @(Get-FolderThirdPartyModules -SearchDirs @($modBinDir, $modGameDir, (Join-Path $tmpRoot "nonexistent-dir")))
+    Assert-Equal $fMods.Count 5 "Folder scan returns 5 third-party DLLs/ASIs and skips shipped runtimes"
+    Assert-True ($fMods -contains "ReShade64.dll") "Detects ReShade64.dll"
+    Assert-True ($fMods -contains "dxgi.dll (non-system)") "Tags non-system dxgi.dll proxy"
+    Assert-True ($fMods -contains "d3d12.dll (non-system)") "Tags non-system d3d12.dll proxy"
+    Assert-True ($fMods -contains "nvngx_dlss.dll") "Detects nvngx_dlss.dll in root folder"
+    Assert-True ($fMods -contains "CoolMod.asi") "Detects CoolMod.asi in plugins subfolder"
+    Assert-True (($fMods -join ", ") -notmatch 'SecretUser') "No username/path leaked from folder DLL scan"
+    Assert-Equal (@(Get-FolderThirdPartyModules -SearchDirs @($modBinDir, $modGameDir) -MaxModules 2).Count) 2 "Respects MaxModules cap"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {

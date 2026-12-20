@@ -2170,7 +2170,7 @@ function Test-ShaderReplaceAudit([string]$ShaderReplaceDir = "") {
         }
         $srRootLen = $srDir.TrimEnd('\', '/').Length + 1
         Get-ChildItem -LiteralPath $srDir -Recurse -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Extension -in @(".dxil", ".views", ".interface") } |
+            Where-Object { $_.Extension -in @(".dxil", ".hlsl", ".views", ".interface") } |
             ForEach-Object {
                 $rel = $_.FullName.Substring($srRootLen).Replace('\', '/')
                 if (-not $shipped.Contains($rel)) {
@@ -3861,6 +3861,349 @@ function Get-InstalledNormalBuildKey {
     }
 }
 
+function Parse-ShaderAbiJson([string]$JsonText) {
+    $fail = {
+        param([string]$Reason)
+        [PSCustomObject]@{
+            Ok                = $false
+            Supported         = $false
+            Reason            = $Reason
+            Schema            = 0
+            AbiDigest         = ""
+            BuildId           = ""
+            TranslatorSources = ""
+            ScopedDigest      = ""
+            SwitchesDigest    = ""
+            ReplaceDigest     = ""
+            ReplaceMode       = ""
+            ShaderOpt         = ""
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($JsonText)) { return (& $fail "empty") }
+    $trimmed = $JsonText.Trim()
+    # Handle any stray leading/trailing non-JSON log lines by isolating the JSON object line
+    if (-not $trimmed.StartsWith("{")) {
+        $jsonLine = ($trimmed -split "`r?`n" | Where-Object { $_.Trim().StartsWith("{") -and $_.Trim().EndsWith("}") } | Select-Object -Last 1)
+        if (-not $jsonLine) { return (& $fail "parse_error") }
+        $trimmed = $jsonLine.Trim()
+    }
+    $obj = $null
+    try {
+        $obj = $trimmed | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        return (& $fail "parse_error")
+    }
+    if (-not $obj) { return (& $fail "parse_error") }
+    $getStr = {
+        param($Target, [string[]]$Keys)
+        foreach ($k in $Keys) {
+            foreach ($p in $Target.PSObject.Properties) {
+                if ($p.Name -ieq $k -and -not [string]::IsNullOrWhiteSpace([string]$p.Value)) {
+                    return ([string]$p.Value).Trim()
+                }
+            }
+        }
+        return ""
+    }
+    $digest = (& $getStr $obj @("abi_digest", "abi", "digest")).ToLowerInvariant()
+    if ([string]::IsNullOrWhiteSpace($digest) -or $digest -notmatch '^[0-9a-f]{8,128}$') {
+        return (& $fail "parse_error")
+    }
+    $schemaNum = 0
+    if ($obj.PSObject.Properties['schema'] -and $null -ne $obj.schema) {
+        [void][int]::TryParse([string]$obj.schema, [ref]$schemaNum)
+    }
+    return [PSCustomObject]@{
+        Ok                = $true
+        Supported         = $true
+        Reason            = "ok"
+        Schema            = $schemaNum
+        AbiDigest         = $digest
+        BuildId           = (& $getStr $obj @("build_id", "buildId"))
+        TranslatorSources = (& $getStr $obj @("translator_sources", "translatorSources"))
+        ScopedDigest      = (& $getStr $obj @("scoped_digest", "scopedDigest"))
+        SwitchesDigest    = (& $getStr $obj @("switches_digest", "switchesDigest"))
+        ReplaceDigest     = (& $getStr $obj @("replace_digest", "replaceDigest"))
+        ReplaceMode       = (& $getStr $obj @("replace_mode", "replaceMode"))
+        ShaderOpt         = (& $getStr $obj @("shader_opt", "shaderOpt"))
+    }
+}
+
+function Invoke-LarpShaderAbi {
+    param(
+        [string]$LarpExePath = "",
+        [string]$ShaderReplaceDir = "",
+        [int]$TimeoutMs = 2500,
+        [switch]$ApplyEngineSwitches
+    )
+    $fail = {
+        param([string]$Reason, [bool]$Supported = $false)
+        [PSCustomObject]@{
+            Ok                = $false
+            Supported         = $Supported
+            Reason            = $Reason
+            Schema            = 0
+            AbiDigest         = ""
+            BuildId           = ""
+            TranslatorSources = ""
+            ScopedDigest      = ""
+            SwitchesDigest    = ""
+            ReplaceDigest     = ""
+            ReplaceMode       = ""
+            ShaderOpt         = ""
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($LarpExePath) -or -not (Test-Path -LiteralPath $LarpExePath -PathType Leaf)) {
+        return (& $fail "no_exe")
+    }
+    $effTimeout = [Math]::Max(200, [Math]::Min(10000, $TimeoutMs))
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $LarpExePath
+    $psi.Arguments = "shader-abi --json"
+    $psi.WorkingDirectory = Split-Path -Parent $LarpExePath
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    if (-not [string]::IsNullOrWhiteSpace($ShaderReplaceDir) -and (Test-Path -LiteralPath $ShaderReplaceDir -PathType Container)) {
+        $psi.EnvironmentVariables["LARP_SHADER_REPLACE"] = $ShaderReplaceDir
+    }
+    if ($ApplyEngineSwitches -and (Get-Command Read-EngineSwitches -ErrorAction SilentlyContinue) -and (Get-Command Apply-EngineSwitchesToStartInfo -ErrorAction SilentlyContinue)) {
+        try {
+            $exeDir = Split-Path -Parent $LarpExePath
+            $sw = Read-EngineSwitches -TargetBinDir $exeDir
+            $exEnv = if (Get-Command Get-ExplicitProcessEnvNames -ErrorAction SilentlyContinue) {
+                Get-ExplicitProcessEnvNames -ExcludeNames @("LARP_SHADER_REPLACE", "LARP_LOG")
+            } else { @() }
+            [void](Apply-EngineSwitchesToStartInfo -StartInfo $psi -ParsedSwitches $sw -ExplicitEnv $exEnv)
+        } catch {}
+    }
+    $psi.EnvironmentVariables["LARP_LOG"] = "error"
+
+    $proc = $null
+    try {
+        $proc = New-Object System.Diagnostics.Process
+        $proc.StartInfo = $psi
+        if (-not $proc.Start()) { return (& $fail "error") }
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        if (-not $proc.WaitForExit($effTimeout)) {
+            try { $proc.Kill() } catch {}
+            return (& $fail "timeout" $true)
+        }
+        $proc.WaitForExit()
+        $so = if ($outTask.Wait(500)) { [string]$outTask.Result } else { "" }
+        $se = if ($errTask.Wait(500)) { [string]$errTask.Result } else { "" }
+        $rc = $proc.ExitCode
+        if ($rc -ne 0) {
+            $combined = "$so $se"
+            if ($rc -eq 2 -or $combined -match '(?i)(unrecognized subcommand|unexpected argument|unknown command|invalid subcommand).*shader-abi') {
+                return (& $fail "unsupported" $false)
+            }
+            return (& $fail "error" $false)
+        }
+        return (Parse-ShaderAbiJson -JsonText $so)
+    } catch {
+        return (& $fail "error" $false)
+    } finally {
+        if ($proc) { try { $proc.Dispose() } catch {} }
+    }
+}
+
+function Write-ShaderAbiMarker {
+    param(
+        [Parameter(Mandatory = $true)][string]$CacheDir,
+        [Parameter(Mandatory = $true)]$AbiResult
+    )
+    if ([string]::IsNullOrWhiteSpace($CacheDir) -or -not $AbiResult -or -not $AbiResult.Ok -or [string]::IsNullOrWhiteSpace([string]$AbiResult.AbiDigest)) {
+        return $false
+    }
+    try {
+        New-Item -ItemType Directory -Path $CacheDir -Force | Out-Null
+        $markerPath = Join-Path $CacheDir "shader-abi.json"
+        $payload = [ordered]@{
+            schema             = [int]$AbiResult.Schema
+            abi_digest         = [string]$AbiResult.AbiDigest
+            build_id           = [string]$AbiResult.BuildId
+            translator_sources = [string]$AbiResult.TranslatorSources
+            scoped_digest      = [string]$AbiResult.ScopedDigest
+            switches_digest    = [string]$AbiResult.SwitchesDigest
+            replace_digest     = [string]$AbiResult.ReplaceDigest
+            replace_mode       = [string]$AbiResult.ReplaceMode
+            shader_opt         = [string]$AbiResult.ShaderOpt
+            updatedAt          = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+        }
+        $json = $payload | ConvertTo-Json -Depth 3 -Compress
+        if (Get-Command Write-TextFileAtomicWithRetry -ErrorAction SilentlyContinue) {
+            [void](Write-TextFileAtomicWithRetry -FilePath $markerPath -Content $json)
+        } else {
+            $tmp = "$markerPath.tmp." + [guid]::NewGuid().ToString("N").Substring(0, 6)
+            [System.IO.File]::WriteAllText($tmp, $json, [System.Text.UTF8Encoding]::new($false))
+            Move-Item -LiteralPath $tmp -Destination $markerPath -Force
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Get-ShaderCacheFreshness {
+    param(
+        [string]$CacheDir = "",
+        [string]$LarpExePath = "",
+        [string]$ShaderReplaceDir = "",
+        [string]$AbiJsonOverride = "",
+        [string]$MarkerPath = "",
+        [int]$TimeoutMs = 2500,
+        [switch]$ApplyEngineSwitches
+    )
+    # 1. Detect whether any warmed shader/pipeline cache exists on disk
+    $hasCache = $false
+    if (-not [string]::IsNullOrWhiteSpace($CacheDir) -and (Test-Path -LiteralPath $CacheDir -PathType Container)) {
+        foreach ($candCat in @(
+            (Join-Path $CacheDir "pipelines\created-pipelines.bin"),
+            (Join-Path $CacheDir "created-pipelines.bin")
+        )) {
+            if (Test-Path -LiteralPath $candCat -PathType Leaf) {
+                try {
+                    if ((Get-Item -LiteralPath $candCat -ErrorAction Stop).Length -gt 0) { $hasCache = $true; break }
+                } catch {}
+            }
+        }
+        if (-not $hasCache) {
+            $shDir = Join-Path $CacheDir "shaders"
+            if (Test-Path -LiteralPath $shDir -PathType Container) {
+                $hit = Get-ChildItem -LiteralPath $shDir -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Length -gt 0 -and $_.Name -ine "shader-abi.json" -and $_.Extension -ine ".stamp" } |
+                    Select-Object -First 1
+                if ($hit) { $hasCache = $true }
+            }
+        }
+        if (-not $hasCache) {
+            $pDir = Join-Path $CacheDir "pipelines"
+            if (Test-Path -LiteralPath $pDir -PathType Container) {
+                $hitP = Get-ChildItem -LiteralPath $pDir -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Length -gt 0 } |
+                    Select-Object -First 1
+                if ($hitP) { $hasCache = $true }
+            }
+        }
+    }
+
+    # 2. Read persisted ABI marker (if present)
+    $storedAbi = ""
+    $storedBuildId = ""
+    $markerCands = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($MarkerPath)) {
+        $markerCands.Add($MarkerPath)
+    } elseif (-not [string]::IsNullOrWhiteSpace($CacheDir)) {
+        $markerCands.Add((Join-Path $CacheDir "shader-abi.json"))
+        $markerCands.Add((Join-Path $CacheDir "shaders\shader-abi.json"))
+    }
+    foreach ($mp in $markerCands) {
+        if (Test-Path -LiteralPath $mp -PathType Leaf) {
+            try {
+                $mRaw = [System.IO.File]::ReadAllText($mp)
+                $mParsed = Parse-ShaderAbiJson -JsonText $mRaw
+                if ($mParsed.Ok) {
+                    $storedAbi = $mParsed.AbiDigest
+                    $storedBuildId = $mParsed.BuildId
+                    break
+                }
+            } catch {}
+        }
+    }
+
+    # 3. Query current binary ABI (or injected JSON override for tests)
+    $cur = if (-not [string]::IsNullOrWhiteSpace($AbiJsonOverride)) {
+        Parse-ShaderAbiJson -JsonText $AbiJsonOverride
+    } else {
+        Invoke-LarpShaderAbi -LarpExePath $LarpExePath -ShaderReplaceDir $ShaderReplaceDir -TimeoutMs $TimeoutMs -ApplyEngineSwitches:$ApplyEngineSwitches
+    }
+
+    $shortCur = if ($cur.AbiDigest.Length -ge 12) { $cur.AbiDigest.Substring(0, 12) } else { $cur.AbiDigest }
+    $shortStored = if ($storedAbi.Length -ge 12) { $storedAbi.Substring(0, 12) } else { $storedAbi }
+
+    if (-not $hasCache) {
+        $detail = if ($cur.Ok) {
+            "No warmed shader cache found yet (current ABI $shortCur). Play once to record your pipeline catalog, then precompile offline."
+        } else {
+            "No warmed shader cache found yet. Play once to record your pipeline catalog, then precompile offline."
+        }
+        return [PSCustomObject]@{
+            Status       = "cold"
+            BadgeText    = "COLD CACHE"
+            Tone         = "muted"
+            HasCache     = $false
+            AbiSupported = [bool]$cur.Supported
+            CurrentAbi   = $cur.AbiDigest
+            StoredAbi    = $storedAbi
+            BuildId      = $cur.BuildId
+            DetailLine   = $detail
+        }
+    }
+
+    if (-not $cur.Ok) {
+        $reasonNote = switch ($cur.Reason) {
+            "no_exe"      { "No larp.exe installed yet; existing shader cache preserved." }
+            "unsupported" { "Warm shader cache found (this larp.exe build predates 'shader-abi --json')." }
+            "timeout"     { "Shader ABI check timed out; warm cache files are present." }
+            default       { "Warm shader cache found (could not read ABI digest from larp.exe)." }
+        }
+        return [PSCustomObject]@{
+            Status       = "legacy"
+            BadgeText    = "CACHE WARM"
+            Tone         = "muted"
+            HasCache     = $true
+            AbiSupported = [bool]$cur.Supported
+            CurrentAbi   = ""
+            StoredAbi    = $storedAbi
+            BuildId      = $storedBuildId
+            DetailLine   = $reasonNote
+        }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($storedAbi)) {
+        if ($storedAbi.Equals($cur.AbiDigest, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $bTxt = if ($cur.BuildId) { " | build $($cur.BuildId)" } else { "" }
+            return [PSCustomObject]@{
+                Status       = "fresh"
+                BadgeText    = "WARM & FRESH"
+                Tone         = "ok"
+                HasCache     = $true
+                AbiSupported = $true
+                CurrentAbi   = $cur.AbiDigest
+                StoredAbi    = $storedAbi
+                BuildId      = $cur.BuildId
+                DetailLine   = "Shader cache matches current larp.exe ABI ($shortCur$bTxt). Zero rebuild expected."
+            }
+        }
+        return [PSCustomObject]@{
+            Status       = "stale"
+            BadgeText    = "REBUILD NEEDED"
+            Tone         = "warn"
+            HasCache     = $true
+            AbiSupported = $true
+            CurrentAbi   = $cur.AbiDigest
+            StoredAbi    = $storedAbi
+            BuildId      = $cur.BuildId
+            DetailLine   = "Shader ABI changed (cached $shortStored -> current $shortCur). Click 'Precompile Shaders...' for stutter-free play."
+        }
+    }
+
+    return [PSCustomObject]@{
+        Status       = "untracked"
+        BadgeText    = "CHECK CACHE"
+        Tone         = "muted"
+        HasCache     = $true
+        AbiSupported = $true
+        CurrentAbi   = $cur.AbiDigest
+        StoredAbi    = ""
+        BuildId      = $cur.BuildId
+        DetailLine   = "Warm cache present without shader-abi.json marker yet (current ABI $shortCur). Precompile or launch once to stamp it."
+    }
+}
+
 function Test-PipelineRebuildNeeded([string]$SelectedGameDir, [string]$BuildLabel = "") {
     $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
     if (-not $toolExe) {
@@ -4236,6 +4579,11 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                         $script:prefs.precompileHandledBuild = $bk
                         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
                     }
+                    try {
+                        $abiNow = Invoke-LarpShaderAbi -LarpExePath $toolExe -ShaderReplaceDir $srDir -TimeoutMs 2500 -ApplyEngineSwitches
+                        if ($abiNow.Ok) { [void](Write-ShaderAbiMarker -CacheDir $cacheDir -AbiResult $abiNow) }
+                    } catch {}
+                    if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
                     if ($afterCb) {
                         & $afterCb
                     } else {
@@ -4268,6 +4616,11 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                             $script:prefs.precompileHandledBuild = $bk
                             Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
                         }
+                        try {
+                            $abiNow = Invoke-LarpShaderAbi -LarpExePath $toolExe -ShaderReplaceDir $srDir -TimeoutMs 2500 -ApplyEngineSwitches
+                            if ($abiNow.Ok) { [void](Write-ShaderAbiMarker -CacheDir $cacheDir -AbiResult $abiNow) }
+                        } catch {}
+                        if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
                         if ($afterCb) {
                             & $afterCb
                         } else {
@@ -7432,6 +7785,19 @@ $lblPipeHeader.Location = New-Object System.Drawing.Point(20, 10)
 $lblPipeHeader.AutoSize = $true
 $pnlPipe.Controls.Add($lblPipeHeader)
 
+$lblPipeFreshness = New-Object System.Windows.Forms.Label
+$lblPipeFreshness.UseMnemonic = $false
+$lblPipeFreshness.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+$lblPipeFreshness.Text = ""
+$lblPipeFreshness.Font = $fontCardTag
+$lblPipeFreshness.ForeColor = $colMuted
+$lblPipeFreshness.BackColor = $colBtnSec
+$lblPipeFreshness.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+$lblPipeFreshness.Location = New-Object System.Drawing.Point(272, 9)
+$lblPipeFreshness.Size = New-Object System.Drawing.Size(136, 20)
+$lblPipeFreshness.Visible = $false
+$pnlPipe.Controls.Add($lblPipeFreshness)
+
 $btnPrecompile = New-Object System.Windows.Forms.Button
 $btnPrecompile.Text = "Precompile Shaders..."
 $btnPrecompile.Font = $fontSmall
@@ -9593,6 +9959,37 @@ function Update-PresetCards([string]$ChosenId) {
     if (Get-Command Update-Rx9000StatusHint -ErrorAction SilentlyContinue) { Update-Rx9000StatusHint }
     if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
     if (Get-Command Update-SetupReadinessState -ErrorAction SilentlyContinue) { Update-SetupReadinessState }
+}
+
+function Update-ShaderFreshnessBadge([int]$TimeoutMs = 1500) {
+    if (-not $lblPipeFreshness) { return }
+    $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { "" }
+    $cacheDir = Get-ActiveCacheDir
+    $srDir = Join-Path $binDir "shader-replace"
+    $fresh = Get-ShaderCacheFreshness -CacheDir $cacheDir -LarpExePath $toolExe -ShaderReplaceDir $srDir -TimeoutMs $TimeoutMs -ApplyEngineSwitches
+    $script:lastShaderFreshness = $fresh
+    $lblPipeFreshness.Text = $fresh.BadgeText
+    switch ($fresh.Tone) {
+        "ok" {
+            $lblPipeFreshness.ForeColor = $colOkFg
+            $lblPipeFreshness.BackColor = $colOkBg
+        }
+        "warn" {
+            $lblPipeFreshness.ForeColor = $colWarnFg
+            $lblPipeFreshness.BackColor = $colWarnBg
+        }
+        default {
+            $lblPipeFreshness.ForeColor = $colMuted
+            $lblPipeFreshness.BackColor = $colBtnSec
+        }
+    }
+    $badgeSz = [System.Windows.Forms.TextRenderer]::MeasureText($fresh.BadgeText, $fontCardTag)
+    $badgeW = [Math]::Max(98, [Math]::Min(180, ($badgeSz.Width + 16)))
+    $hdrRight = if ($lblPipeHeader -and $lblPipeHeader.Width -gt 0) { $lblPipeHeader.Left + $lblPipeHeader.Width } else { 260 }
+    $lblPipeFreshness.Location = New-Object System.Drawing.Point(($hdrRight + 12), 9)
+    $lblPipeFreshness.Size = New-Object System.Drawing.Size($badgeW, 20)
+    $lblPipeFreshness.Visible = $true
+    if ($script:advToolTip) { $script:advToolTip.SetToolTip($lblPipeFreshness, $fresh.DetailLine) }
 }
 
 function Update-PipelineCards([string]$ChosenMode) {
@@ -14976,6 +15373,47 @@ function Get-ThirdPartyModulesFromLines([string[]]$Lines, [int]$MaxModules = 30)
     return $out.ToArray()
 }
 
+function Get-FolderThirdPartyModules {
+    param(
+        [string[]]$SearchDirs = @(),
+        [int]$MaxModules = 30,
+        [string[]]$KnownOwnDlls = @()
+    )
+    $out = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $shippedSkip = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($sd in @(
+        "vcruntime140.dll", "vcruntime140_1.dll",
+        "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
+        "concrt140.dll", "vccorlib140.dll",
+        "d3d12core.dll", "d3d12sdklayers.dll", "dxcompiler.dll", "dxil.dll", "d3dcompiler_47.dll",
+        "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll",
+        "amd_fidelityfx_dx12.dll", "amd_fidelityfx_upscaler_dx12.dll", "amd_fidelityfx_framegeneration_dx12.dll",
+        "libxess.dll", "libxess_fg.dll"
+    )) { [void]$shippedSkip.Add($sd) }
+    foreach ($kd in @($KnownOwnDlls)) {
+        if (-not [string]::IsNullOrWhiteSpace($kd)) { [void]$shippedSkip.Add(([string]$kd).Trim()) }
+    }
+    foreach ($dir in @($SearchDirs)) {
+        if ([string]::IsNullOrWhiteSpace($dir) -or -not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+        $scanTargets = @($dir)
+        foreach ($subName in @("mods", "plugins")) {
+            $subP = Join-Path $dir $subName
+            if (Test-Path -LiteralPath $subP -PathType Container) { $scanTargets += $subP }
+        }
+        foreach ($st in $scanTargets) {
+            foreach ($fi in @(Get-ChildItem -LiteralPath $st -File -ErrorAction SilentlyContinue)) {
+                if ($out.Count -ge $MaxModules) { return $out.ToArray() }
+                if ($fi.Extension -notin @(".dll", ".asi")) { continue }
+                if ($shippedSkip.Contains($fi.Name)) { continue }
+                $label = Format-ThirdPartyModuleLeaf $fi.FullName
+                if ($label -and $seen.Add($label)) { $out.Add($label) }
+            }
+        }
+    }
+    return $out.ToArray()
+}
+
 function Resolve-BugReportSessionInfo {
     param(
         [Parameter(Mandatory = $true)][string]$LogsRoot,
@@ -15242,6 +15680,16 @@ function Get-BugReportInputs($CrashReport = $null) {
         $summaryLines.Add("- **3rd-Party Modules:** $tpTxt")
     } elseif ($sess.Crashed -or $CrashReport) {
         $summaryLines.Add("- **3rd-Party Modules:** None detected")
+    }
+
+    # Present non-Windows 3rd-party DLLs / .asi mods in bin\ and game folder (leaf names only)
+    $folderScanDirs = @($binDir)
+    if ($txtGameDir -and -not [string]::IsNullOrWhiteSpace($txtGameDir.Text)) {
+        $folderScanDirs += (Normalize-FolderPath $txtGameDir.Text)
+    }
+    $folderMods = @(Get-FolderThirdPartyModules -SearchDirs $folderScanDirs -MaxModules 25)
+    if ($folderMods.Count -gt 0) {
+        $summaryLines.Add("- **3rd-Party DLLs in Folder:** " + ($folderMods -join ", "))
     }
 
     if ($bs -and $bs.HasDiag) {
@@ -16554,6 +17002,7 @@ function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
                         Remove-Item -LiteralPath $cDir -Recurse -Force -ErrorAction Stop
                     }
                     New-Item -ItemType Directory -Path $cDir -Force | Out-Null
+                    if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
                     [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Shader & pipeline cache cleared ($cDir). Shaders will rebuild cleanly on your next launch.", "Cache Cleared", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
                 } catch {
                     [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Could not fully clear cache: $($_.Exception.Message)", "Cache Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
@@ -21042,6 +21491,14 @@ $btnLaunch.Add_Click({
                 # Confirmed already warm (or stamp matched) - remember so next launches of this build are instant
                 $script:prefs.precompileHandledBuild = $curBuildKey
                 Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                if ($pcCheck.Reason -eq "exact_warm") {
+                    try {
+                        $abiTool = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { "" }
+                        $abiNow = Invoke-LarpShaderAbi -LarpExePath $abiTool -ShaderReplaceDir (Join-Path $binDir "shader-replace") -TimeoutMs 2500 -ApplyEngineSwitches
+                        if ($abiNow.Ok) { [void](Write-ShaderAbiMarker -CacheDir (Get-ActiveCacheDir) -AbiResult $abiNow) }
+                    } catch {}
+                }
+                if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
             }
         }
     }
@@ -21070,6 +21527,7 @@ Reload-InGameSettingsControls
 Sync-AdvOverridesFromPrefs
 Update-PresetCards $script:selectedPreset
 Update-PipelineCards $script:selectedPipelineMode
+Update-ShaderFreshnessBadge
 Update-NvidiaBadge
 $initBuild = Update-BuildStatus
 $initStatus = Update-GameFolderStatus
@@ -21381,7 +21839,8 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
 } elseif ($SelfTest) {
     $form.Add_Shown({
         $vEstStr = if ($script:lastVramEst) { "$($script:lastVramEst.TotalGb)/$($script:lastVramEst.GpuVramGb)GB($($script:lastVramEst.Severity))" } else { "none" }
-        Write-Host "GUI_SELFTEST_OK: Launcher=v$($script:launcherCfg.launcherVersion) Tab=$($script:activeTab) Ready=$($script:setupAllReady) Bypass=$($script:prefs.bypassSetupTab) Normal=$($initBuild.HasNormal) Diag=$($initBuild.HasDiag) Preset=$($script:selectedPreset) PipelineMode=$($script:selectedPipelineMode) DllsReady=$($initDlls.AllRequiredOk) EstVram=$vEstStr Size=$($form.ClientSize.Width)x$($form.ClientSize.Height)"
+        $sfStr = if ($script:lastShaderFreshness) { $script:lastShaderFreshness.Status } else { "none" }
+        Write-Host "GUI_SELFTEST_OK: Launcher=v$($script:launcherCfg.launcherVersion) Tab=$($script:activeTab) Ready=$($script:setupAllReady) Bypass=$($script:prefs.bypassSetupTab) Normal=$($initBuild.HasNormal) Diag=$($initBuild.HasDiag) Preset=$($script:selectedPreset) PipelineMode=$($script:selectedPipelineMode) DllsReady=$($initDlls.AllRequiredOk) EstVram=$vEstStr ShaderFreshness=$sfStr Size=$($form.ClientSize.Width)x$($form.ClientSize.Height)"
         $form.Close()
     })
 }

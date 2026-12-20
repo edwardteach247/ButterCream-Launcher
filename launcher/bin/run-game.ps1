@@ -192,7 +192,7 @@ try {
             $foreignCount = 0
             $srRootLen = $srDir.TrimEnd('\', '/').Length + 1
             Get-ChildItem -LiteralPath $srDir -Recurse -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.Extension -in @(".dxil", ".views", ".interface") } |
+                Where-Object { $_.Extension -in @(".dxil", ".hlsl", ".views", ".interface") } |
                 ForEach-Object {
                     $rel = $_.FullName.Substring($srRootLen).Replace('\', '/')
                     if (-not $shippedSet.Contains($rel)) {
