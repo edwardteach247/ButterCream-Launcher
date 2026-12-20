@@ -1826,6 +1826,92 @@ size = 14702080
     Assert-Match $lpSplashSrc 'Format-GpuReqBadgeParts -VramGb' "Get-SystemAudit calls Format-GpuReqBadgeParts"
     Assert-Match $lpSplashSrc 'Format-BugReportBuildHeader -InstalledBuild' "Get-BugReportInputs calls Format-BugReportBuildHeader"
 
+    Write-Host "`n[29] Multi-User Profiles, Base Presets, Live User Defined & Portable Settings JSON" -ForegroundColor Cyan
+    $profilesPs1 = Join-Path $launcherBinDir "profiles.ps1"
+    Assert-True (Test-Path -LiteralPath $profilesPs1 -PathType Leaf) "bin\profiles.ps1 exists"
+    . $profilesPs1
+
+    $prRoot = Join-Path $tmpRoot "profiles-sandbox"
+    New-Item -ItemType Directory -Path (Join-Path $prRoot "data\7952987A\saves") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $prRoot "data\7952987A\saves\story.sav"), "DEFAULT-STORY-SAVE")
+    [System.IO.File]::WriteAllText((Join-Path $prRoot "data\7952987A\settings.ini"), "[picture]`r`nresolution = 2560x1440`r`n")
+    [System.IO.File]::WriteAllText((Join-Path $prRoot "controls.ini"), "move_forward = W`r`n")
+    [System.IO.File]::WriteAllText((Join-Path $prRoot "launcher-prefs.json"), '{"preset":"seriesx","overlayTheme":"velvet","savesDir":"C:\\Custom\\DefaultSaves"}')
+
+    $defPaths = Get-ProfilePaths -RootDir $prRoot
+    Assert-Equal $defPaths.Id "default" "Initial active profile is default"
+    Assert-Equal $defPaths.DataDir (Join-Path $prRoot "data") "Default profile keeps existing data\ dir"
+    Assert-Equal $defPaths.ControlsIni (Join-Path $prRoot "controls.ini") "Default profile keeps existing controls.ini"
+    Assert-Equal $defPaths.PrefsFile (Join-Path $prRoot "launcher-prefs.json") "Default profile keeps existing launcher-prefs.json"
+
+    $lucia = New-LauncherProfile -RootDir $prRoot -Name "Lucia" -CopySettingsFromId "default"
+    Assert-True $lucia.Ok "Created second player profile 'Lucia'"
+    Assert-True (Test-Path -LiteralPath $lucia.Paths.SavesDir -PathType Container) "Lucia gets isolated saves dir"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $lucia.Paths.SavesDir "story.sav"))) "Story saves are NEVER copied to new profile"
+    Assert-True (Test-Path -LiteralPath $lucia.Paths.SettingsIni -PathType Leaf) "Visual settings.ini copied once when opted in"
+    Assert-True (Test-Path -LiteralPath $lucia.Paths.ControlsIni -PathType Leaf) "Keybinds controls.ini copied once when opted in"
+    $luciaPrefs = (Get-Content -LiteralPath $lucia.Paths.PrefsFile -Raw) | ConvertFrom-Json
+    Assert-Equal ([string]$luciaPrefs.savesDir) "" "Copied prefs clear custom savesDir so new profile stays isolated"
+
+    $dup = New-LauncherProfile -RootDir $prRoot -Name "lucia"
+    Assert-True (-not $dup.Ok) "Duplicate profile name rejected (case-insensitive)"
+
+    [System.IO.File]::WriteAllText((Join-Path $lucia.Paths.SavesDir "lucia.sav"), "LUCIA-SAVE")
+    $rn = Rename-LauncherProfile -RootDir $prRoot -ProfileId $lucia.Profile.id -NewName "Jason"
+    Assert-True $rn.Ok "Renamed Lucia -> Jason"
+    Assert-True (Test-Path -LiteralPath (Join-Path $lucia.Paths.SavesDir "lucia.sav")) "Renaming never moves save files"
+
+    $sw = Set-ActiveLauncherProfile -RootDir $prRoot -ProfileId $lucia.Profile.id
+    Assert-True $sw.Ok "Switched active profile to Jason"
+    Assert-Equal (Get-ProfilePaths -RootDir $prRoot).Name "Jason" "Active profile reflects renamed display name"
+
+    $delDef = Remove-LauncherProfile -RootDir $prRoot -ProfileId "default"
+    Assert-True (-not $delDef.Ok) "Default profile cannot be deleted"
+
+    $rmArch = Remove-LauncherProfile -RootDir $prRoot -ProfileId $lucia.Profile.id
+    Assert-True $rmArch.Ok "Removed Jason profile cleanly (archive mode)"
+    Assert-Equal $rmArch.NextActiveId "default" "Deleting active profile falls back to default"
+    Assert-True (@(Get-ChildItem -LiteralPath (Join-Path $prRoot "profiles\_deleted") -Directory -ErrorAction SilentlyContinue).Count -eq 1) "Archived profile folder exists under profiles\_deleted"
+
+    $bpS = Get-InGameBasePresetValues -PresetId "seriess"
+    Assert-Equal $bpS.Menu.console "series-s" "Series S base preset sets console=series-s"
+    $bpP = Get-InGameBasePresetValues -PresetId "ps5pro"
+    Assert-Equal $bpP.Picture.resolution "3840x2160" "PS5 Pro base preset sets 4K resolution"
+    $bpM = Get-InGameBasePresetValues -PresetId "maxsettings"
+    Assert-Equal $bpM.Picture.graphics "ultra" "Max Settings base preset sets ultra graphics"
+
+    $snapBundle = [PSCustomObject]@{
+        preset = "ingame"; pipelineMode = "precompile"; perfOverlay = $true
+        resolution = "2560x1440"; keptMipsMb = "1024"; drawScale = 110; crowdDensity = 80; trafficDensity = 90
+        fov = 95; streamBudgetMb = 0; overlayTheme = "velvet"
+        ultimateEdition = $true; viceCityPack = $false; ultrawideEdgeHud = $false; enableMfgUnlocker = $false; compact8GbAmd = $false
+        savesDir = "C:\SecretUser\Saves"; cacheDir = "C:\SecretUser\Cache"
+    }
+    $bundleJson = Export-UserSettingsBundle -PrefsObj $snapBundle -PictureMap @{ resolution = "2560x1440"; upscaler = "dlss"; evil = "x;rm" } -UntestedMap @{ volumetrics_quality = "high" } -MenuMap @{ console = "series-x"; overlay_theme = "velvet" }
+    Assert-True ($bundleJson -notmatch 'SecretUser|savesDir|cacheDir') "Exported JSON bundle strips all local paths"
+    Assert-True ($bundleJson -notmatch 'evil') "Exported JSON bundle drops unknown keys"
+    $impBundle = Import-UserSettingsBundle -JsonText $bundleJson
+    Assert-True $impBundle.Ok "Valid JSON settings bundle imports cleanly"
+    Assert-Equal $impBundle.Picture["upscaler"] "dlss" "Imported JSON keeps allowlisted picture settings"
+    Assert-Equal $impBundle.Untested["volumetrics_quality"] "high" "Imported JSON keeps allowlisted untested settings"
+    Assert-Equal $impBundle.Menu["overlay_theme"] "velvet" "Imported JSON keeps allowlisted menu settings"
+    Assert-True (-not (Import-UserSettingsBundle -JsonText '{"format":"wrong"}').Ok) "Wrong JSON format rejected"
+
+    $prGameDir = Join-Path $prRoot "game"
+    New-Item -ItemType Directory -Path $prGameDir -Force | Out-Null
+    [System.IO.File]::WriteAllBytes((Join-Path $prGameDir "game_scarlett_master.exe"), [byte[]](0x4D, 0x5A, 0x90, 0x00))
+    $rgProfOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runGamePath -Preset ingame -GameDir $prGameDir -DataDir $lucia.Paths.DataDir -ControlsIni $lucia.Paths.ControlsIni -NoLaunch -NoPauseOnError
+    Assert-Equal $LASTEXITCODE 0 "run-game.ps1 -DataDir -ControlsIni -NoLaunch exits 0"
+    $rgProfText = ($rgProfOut -join "`n")
+    Assert-Match $rgProfText 'LARP_DATA_DIR=.*profiles\\p-' "run-game.ps1 sets LARP_DATA_DIR to active profile"
+    Assert-Match $rgProfText 'LARP_CONTROLS_INI=.*controls\.ini' "run-game.ps1 sets LARP_CONTROLS_INI for non-default profile"
+
+    $lpFull = [System.IO.File]::ReadAllText($launcherPath)
+    Assert-True ($lpFull -notmatch '\$btnLaunchDiag\b') "Footer LAUNCH DIAG button fully removed from launcher.ps1"
+    Assert-Match $lpFull '\$cmbFooterProfile' "Footer quick profile dropdown added next to LAUNCH GAME"
+    Assert-Match $lpFull '\$btnApplyBasePreset' "Tab 3 Base Preset quick-load wired"
+    Assert-Match (Get-Content -LiteralPath (Join-Path $launcherBinDir "apply-launcher-update.ps1") -Raw) '"bin\\profiles\.ps1"' "Updater includes bin\profiles.ps1"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

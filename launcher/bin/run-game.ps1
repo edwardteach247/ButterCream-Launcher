@@ -29,6 +29,8 @@ param(
     [int]$Fov = 0,
     [string]$SavesDir = "",
     [string]$CacheDir = "",
+    [string]$DataDir = "",
+    [string]$ControlsIni = "",
     [int]$StreamBudgetMb = 0,
     [string]$OverlayTheme = "",
     [string]$AmbientLightingQuality = "",
@@ -224,7 +226,16 @@ try {
     }
 } catch {}
 
-$dataDir = Join-Path $rootDir "data"
+$dataDir = if (-not [string]::IsNullOrWhiteSpace($DataDir)) {
+    $DataDir.Trim().Trim('"').TrimEnd('\', '/')
+} else {
+    Join-Path $rootDir "data"
+}
+$cleanControlsIni = if (-not [string]::IsNullOrWhiteSpace($ControlsIni)) {
+    $ControlsIni.Trim().Trim('"')
+} else {
+    ""
+}
 $cacheDir = if (-not [string]::IsNullOrWhiteSpace($CacheDir)) {
     $CacheDir.Trim().Trim('"').TrimEnd('\', '/')
 } else {
@@ -543,6 +554,7 @@ $callerLarpOwned = [Environment]::GetEnvironmentVariable("LARP_OWNED", "Process"
 foreach ($varName in @(
     "LARP_GAME_DIR",
     "LARP_DATA_DIR",
+    "LARP_CONTROLS_INI",
     "LARP_CACHE_DIR",
     "LARP_SHADER_REPLACE",
     "LARP_RESOLUTION",
@@ -630,6 +642,10 @@ $explicitProcessEnv = Get-ExplicitProcessEnvNames
 # Core portable runtime paths (shared seamlessly between bin\larp.exe and bin\larp-diag.exe)
 $env:LARP_GAME_DIR = $cleanGameDir
 $env:LARP_DATA_DIR = $dataDir
+if (-not [string]::IsNullOrWhiteSpace($cleanControlsIni)) {
+    # Always pin LARP_CONTROLS_INI for non-default profiles so they never inherit root\controls.ini
+    $env:LARP_CONTROLS_INI = $cleanControlsIni
+}
 $env:LARP_CACHE_DIR = $cacheDir
 $env:LARP_SHADER_REPLACE = Join-Path $binDir "shader-replace"
 $env:LARP_MODS_DIR = $modsDir

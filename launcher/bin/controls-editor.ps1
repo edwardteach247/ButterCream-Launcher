@@ -306,10 +306,11 @@ function Show-ControlsEditorDialog {
     param(
         $OwnerForm = $null,
         [string]$RootDir = "",
+        [string]$ControlsIniPath = "",
         [string]$CaptureTo = ""
     )
     if ([string]::IsNullOrWhiteSpace($RootDir)) { $RootDir = Split-Path -Parent $PSScriptRoot }
-    $iniPath = Get-ControlsIniPath $RootDir
+    $iniPath = if (-not [string]::IsNullOrWhiteSpace($ControlsIniPath)) { $ControlsIniPath } else { Get-ControlsIniPath $RootDir }
     try {
         $loaded = Read-ControlsIni $iniPath
     } catch {

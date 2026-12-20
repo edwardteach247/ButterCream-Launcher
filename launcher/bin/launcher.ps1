@@ -25,6 +25,7 @@ $runGameScript = Join-Path $binDir "run-game.ps1"
 $getDllsScript = Join-Path $binDir "get-dlls.ps1"
 $getBuildScript = Join-Path $binDir "get-build.ps1"
 $savesHelperScript = Join-Path $binDir "saves.ps1"
+$profilesHelperScript = Join-Path $binDir "profiles.ps1"
 $buildViewScript = Join-Path $binDir "buildview.ps1"
 $hdrShotsScript = Join-Path $binDir "hdrshots.ps1"
 $controlsEditorScript = Join-Path $binDir "controls-editor.ps1"
@@ -39,11 +40,39 @@ $versionFile = Join-Path $binDir "version.txt"
 $engineSwitchesFile = Join-Path $binDir "engine-switches.txt"
 
 # Dot-source optional modular helpers if present
-foreach ($modScript in @($savesHelperScript, $buildViewScript, $hdrShotsScript, $controlsEditorScript, $modsHelperScript)) {
+foreach ($modScript in @($savesHelperScript, $profilesHelperScript, $buildViewScript, $hdrShotsScript, $controlsEditorScript, $modsHelperScript)) {
     if (Test-Path -LiteralPath $modScript -PathType Leaf) {
         try { . $modScript } catch {}
     }
 }
+
+function Get-ActiveProfilePaths {
+    if ($script:activeProfile) { return $script:activeProfile }
+    if (Get-Command Get-ProfilePaths -ErrorAction SilentlyContinue) {
+        $script:activeProfile = Get-ProfilePaths -RootDir $rootDir
+        return $script:activeProfile
+    }
+    $defData = Join-Path $rootDir "data"
+    $defTitle = Join-Path $defData "7952987A"
+    return [PSCustomObject]@{
+        Id           = "default"
+        Name         = "Default"
+        IsDefault    = $true
+        ProfileRoot  = $rootDir
+        DataDir      = $defData
+        TitleDataDir = $defTitle
+        SavesDir     = Join-Path $defTitle "saves"
+        StorageDir   = Join-Path $defTitle "storage"
+        SettingsIni  = Join-Path $defTitle "settings.ini"
+        MenuStyleIni = Join-Path $defTitle "menu_style.ini"
+        F10SyncFile  = Join-Path $defData "f10-sync.json"
+        ControlsIni  = Join-Path $rootDir "controls.ini"
+        PrefsFile    = $prefsFile
+    }
+}
+
+$script:activeProfile = $null
+$script:activeProfile = Get-ActiveProfilePaths
 
 function Read-TextFileWithRetry([string]$FilePath, [int]$MaxWaitMs = 2000) {
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -316,7 +345,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.28.2"
+        launcherVersion     = "2.29.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -540,7 +569,7 @@ function Test-GameRpfPackages([string]$FolderPath) {
 function Test-HdrFullscreenConflict([string]$IniPathOverride = "", [string]$WindowModeOverride = $null) {
     # Warn when settings.ini enables HDR alongside Fullscreen window mode (`47-clancy-larp ac3c445`, #1014).
     $noneObj = [PSCustomObject]@{ HasConflict = $false; HdrValue = ""; Source = ""; Message = "" }
-    $iniPath = if (-not [string]::IsNullOrWhiteSpace($IniPathOverride)) { $IniPathOverride } else { Join-Path $rootDir "data\7952987A\settings.ini" }
+    $iniPath = if (-not [string]::IsNullOrWhiteSpace($IniPathOverride)) { $IniPathOverride } else { (Get-ActiveProfilePaths).SettingsIni }
     if (-not (Test-Path -LiteralPath $iniPath -PathType Leaf)) { return $noneObj }
     $rawText = ""
     try { $rawText = Assert-SettingsIniReadableAndValid $iniPath } catch { return $noneObj }
@@ -715,9 +744,11 @@ function Load-Prefs {
         liteDiagHang                 = $true
         autoOpenBugReportAfterDiag   = $true
     }
-    if (Test-Path -LiteralPath $prefsFile -PathType Leaf) {
+    $activeProf = Get-ActiveProfilePaths
+    $activePrefsPath = $activeProf.PrefsFile
+    if (Test-Path -LiteralPath $activePrefsPath -PathType Leaf) {
         try {
-            $parsed = (Read-TextFileWithRetry -FilePath $prefsFile -MaxWaitMs 2000) | ConvertFrom-Json
+            $parsed = (Read-TextFileWithRetry -FilePath $activePrefsPath -MaxWaitMs 2000) | ConvertFrom-Json
             if ($parsed.preset -in @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")) { $defaults.preset = $parsed.preset }
             if ($parsed.pipelineMode -in @("precompile", "fast")) { $defaults.pipelineMode = $parsed.pipelineMode }
             if ($null -ne $parsed.perfOverlay) { $defaults.perfOverlay = [bool]$parsed.perfOverlay }
@@ -757,6 +788,24 @@ function Load-Prefs {
             if ($null -ne $parsed.liteDiagGpuCrash) { $defaults.liteDiagGpuCrash = [bool]$parsed.liteDiagGpuCrash }
             if ($null -ne $parsed.liteDiagHang) { $defaults.liteDiagHang = [bool]$parsed.liteDiagHang }
             if ($null -ne $parsed.autoOpenBugReportAfterDiag) { $defaults.autoOpenBugReportAfterDiag = [bool]$parsed.autoOpenBugReportAfterDiag }
+        } catch {}
+    }
+    # Inherit launcher-wide setup/prompt flags from root launcher-prefs.json when on a non-default profile
+    if (-not $activeProf.IsDefault -and (Test-Path -LiteralPath $prefsFile -PathType Leaf)) {
+        try {
+            $gp = (Read-TextFileWithRetry -FilePath $prefsFile -MaxWaitMs 2000) | ConvertFrom-Json
+            foreach ($gk in @(
+                "localReleaseSource", "showPrereleases", "bypassSetupTab", "setupSeen",
+                "desktopShortcutAsked", "rebarWarningShown", "precompileHandledBuild",
+                "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
+                "ignoredDiagMismatchPair", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
+                "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
+                "autoOpenBugReportAfterDiag", "carryOverAsk"
+            )) {
+                if ($gp.PSObject.Properties[$gk] -and $null -ne $gp.$gk) {
+                    $defaults.$gk = $gp.$gk
+                }
+            }
         } catch {}
     }
     return $defaults
@@ -828,7 +877,31 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             autoOpenBugReportAfterDiag   = $curAutoBugDiag
         }
         $json = $obj | ConvertTo-Json -Depth 3
-        [void](Write-TextFileAtomicWithRetry -FilePath $prefsFile -Content $json -MaxWaitMs 2000)
+        $activeProf = Get-ActiveProfilePaths
+        [void](Write-TextFileAtomicWithRetry -FilePath $activeProf.PrefsFile -Content $json -MaxWaitMs 2000)
+        # Keep launcher-wide setup/prompt flags mirrored to root launcher-prefs.json across profile switches
+        if (-not $activeProf.IsDefault) {
+            try {
+                $gObj = if (Test-Path -LiteralPath $prefsFile -PathType Leaf) {
+                    (Read-TextFileWithRetry -FilePath $prefsFile -MaxWaitMs 2000) | ConvertFrom-Json
+                } else {
+                    [PSCustomObject]@{}
+                }
+                foreach ($gk in @(
+                    "localReleaseSource", "showPrereleases", "bypassSetupTab", "setupSeen",
+                    "desktopShortcutAsked", "rebarWarningShown", "precompileHandledBuild",
+                    "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
+                    "ignoredDiagMismatchPair", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
+                    "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
+                    "autoOpenBugReportAfterDiag", "carryOverAsk"
+                )) {
+                    if ($obj.PSObject.Properties[$gk]) {
+                        $gObj | Add-Member -NotePropertyName $gk -NotePropertyValue $obj.$gk -Force
+                    }
+                }
+                [void](Write-TextFileAtomicWithRetry -FilePath $prefsFile -Content ($gObj | ConvertTo-Json -Depth 3) -MaxWaitMs 2000)
+            } catch {}
+        }
         if ($script:prefs) {
             $script:prefs.preset = $SelectedPreset
             $script:prefs.pipelineMode = $SelectedPipelineMode
@@ -1037,8 +1110,9 @@ function Assert-SettingsIniReadableAndValid([string]$IniPath) {
 }
 
 function Backup-SettingsIniOnce {
-    $iniDir = Join-Path $rootDir "data\7952987A"
-    $iniPath = Join-Path $iniDir "settings.ini"
+    $ap = Get-ActiveProfilePaths
+    $iniDir = $ap.TitleDataDir
+    $iniPath = $ap.SettingsIni
     $bakPath = Join-Path $iniDir "settings.before-launcher.ini"
     if ((Test-Path -LiteralPath $iniPath -PathType Leaf) -and -not (Test-Path -LiteralPath $bakPath -PathType Leaf)) {
         try { Copy-Item -LiteralPath $iniPath -Destination $bakPath -Force } catch {}
@@ -1046,7 +1120,7 @@ function Backup-SettingsIniOnce {
 }
 
 function Set-IniKeyAtomic([string]$Key, [string]$Value, [string]$IniPathOverride = "") {
-    $iniPath = if ($IniPathOverride) { $IniPathOverride } else { Join-Path $rootDir "data\7952987A\settings.ini" }
+    $iniPath = if ($IniPathOverride) { $IniPathOverride } else { (Get-ActiveProfilePaths).SettingsIni }
     $iniDir = Split-Path -Parent $iniPath
     if (-not (Test-Path -LiteralPath $iniDir -PathType Container)) {
         New-Item -ItemType Directory -Path $iniDir -Force | Out-Null
@@ -1071,7 +1145,7 @@ function Set-IniKeyAtomic([string]$Key, [string]$Value, [string]$IniPathOverride
 }
 
 function Get-SettingsIniMap([string]$IniPathOverride = "") {
-    $iniPath = if ($IniPathOverride) { $IniPathOverride } else { Join-Path $rootDir "data\7952987A\settings.ini" }
+    $iniPath = if ($IniPathOverride) { $IniPathOverride } else { (Get-ActiveProfilePaths).SettingsIni }
     $pic = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::OrdinalIgnoreCase)
     $unt = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::OrdinalIgnoreCase)
     $exists = Test-Path -LiteralPath $iniPath -PathType Leaf
@@ -1108,7 +1182,7 @@ function Get-SettingsIniMap([string]$IniPathOverride = "") {
 }
 
 function Save-SettingsIniSections([hashtable]$PictureUpdates, [hashtable]$UntestedUpdates, [string]$IniPathOverride = "") {
-    $iniPath = if ($IniPathOverride) { $IniPathOverride } else { Join-Path $rootDir "data\7952987A\settings.ini" }
+    $iniPath = if ($IniPathOverride) { $IniPathOverride } else { (Get-ActiveProfilePaths).SettingsIni }
     $iniDir = Split-Path -Parent $iniPath
     if (-not (Test-Path -LiteralPath $iniDir -PathType Container)) {
         New-Item -ItemType Directory -Path $iniDir -Force | Out-Null
@@ -1210,7 +1284,7 @@ function Save-SettingsIniSections([hashtable]$PictureUpdates, [hashtable]$Untest
 
 function Test-ForeignSettingsIniAudit([string]$IniPath = "", [double]$GpuVramGb = 0.0) {
     # Foreign / risky settings.ini detector (`37-legend 3d6253b`)
-    if ([string]::IsNullOrWhiteSpace($IniPath)) { $IniPath = Join-Path $rootDir "data\7952987A\settings.ini" }
+    if ([string]::IsNullOrWhiteSpace($IniPath)) { $IniPath = (Get-ActiveProfilePaths).SettingsIni }
     $knownKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($k in @(
         "resolution", "monitor", "hdr", "hdr_tonemap", "hdr_max_nits", "hdr_paper_white", "hdr_brightness", "hdr_black_level",
@@ -1301,7 +1375,7 @@ function Test-ForeignSettingsIniAudit([string]$IniPath = "", [double]$GpuVramGb 
 
 function Invoke-CleanForeignSettingsIniWithBackup([string]$IniPath = "", [string]$BackupBaseDir = "", [double]$GpuVramGb = 0.0) {
     # Byte-verified backup to data\backups\settings-cleanup-<UTC>\ before dropping foreign / risky overrides (`37-legend 3d6253b`)
-    if ([string]::IsNullOrWhiteSpace($IniPath)) { $IniPath = Join-Path $rootDir "data\7952987A\settings.ini" }
+    if ([string]::IsNullOrWhiteSpace($IniPath)) { $IniPath = (Get-ActiveProfilePaths).SettingsIni }
     if (-not (Test-Path -LiteralPath $IniPath -PathType Leaf)) {
         return [PSCustomObject]@{ Ok = $true; RemovedCount = 0; BackupDir = ""; Message = "settings.ini does not exist." }
     }
@@ -1367,7 +1441,7 @@ function Invoke-CleanForeignSettingsIniWithBackup([string]$IniPath = "", [string
 }
 
 function Get-MenuStyleIniMap {
-    $msPath = Join-Path $rootDir "data\7952987A\menu_style.ini"
+    $msPath = (Get-ActiveProfilePaths).MenuStyleIni
     $vals = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::OrdinalIgnoreCase)
     $exists = Test-Path -LiteralPath $msPath -PathType Leaf
     if ($exists) {
@@ -1387,8 +1461,9 @@ function Get-MenuStyleIniMap {
 }
 
 function Save-MenuStyleIniValues([hashtable]$Updates) {
-    $iniDir = Join-Path $rootDir "data\7952987A"
-    $msPath = Join-Path $iniDir "menu_style.ini"
+    $ap = Get-ActiveProfilePaths
+    $iniDir = $ap.TitleDataDir
+    $msPath = $ap.MenuStyleIni
     if (-not (Test-Path -LiteralPath $iniDir -PathType Container)) {
         New-Item -ItemType Directory -Path $iniDir -Force | Out-Null
     }
@@ -3478,7 +3553,7 @@ function Test-SafeDataDir([string]$PathToCheck) {
 }
 
 function Import-F10SyncChanges {
-    $syncFile = Join-Path $rootDir "data\f10-sync.json"
+    $syncFile = (Get-ActiveProfilePaths).F10SyncFile
     if (-not (Test-Path -LiteralPath $syncFile -PathType Leaf)) { return 0 }
     if ($script:selectedPreset -eq "ingame") {
         # In-game menu mode uses larp's own settings.ini + menu.ini directly; never trap F10 changes as Launcher locks.
@@ -6387,6 +6462,13 @@ function Start-SelectedGame(
     if ($wantViceCity) { $argList += "-ViceCityPack" }
     if ($wantWideHud) { $argList += "-UltrawideEdgeHud" }
     if ($p.enableMfgUnlocker) { $argList += "-EnableMfgUnlocker" }
+    $apLaunch = Get-ActiveProfilePaths
+    if (-not [string]::IsNullOrWhiteSpace($apLaunch.DataDir)) {
+        $argList += @("-DataDir", "`"$($apLaunch.DataDir)`"")
+    }
+    if (-not $apLaunch.IsDefault -and -not [string]::IsNullOrWhiteSpace($apLaunch.ControlsIni)) {
+        $argList += @("-ControlsIni", "`"$($apLaunch.ControlsIni)`"")
+    }
     if (-not [string]::IsNullOrWhiteSpace($p.savesDir) -and (Test-SafeDataDir $p.savesDir)) {
         $argList += @("-SavesDir", "`"$($p.savesDir)`"")
     }
@@ -8108,9 +8190,80 @@ $btnIniReload.ForeColor = $colText
 $btnIniReload.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlInGame.Controls.Add($btnIniReload)
 
+# Base Preset quick-load + Portable Settings Export/Import bar
+$lblBasePreset = New-Object System.Windows.Forms.Label
+$lblBasePreset.UseMnemonic = $false
+$lblBasePreset.Text = "Base Preset:"
+$lblBasePreset.Font = $fontSmall
+$lblBasePreset.ForeColor = $colAccent
+$lblBasePreset.Location = New-Object System.Drawing.Point(14, 57)
+$lblBasePreset.Size = New-Object System.Drawing.Size(76, 20)
+$pnlInGame.Controls.Add($lblBasePreset)
+
+$script:basePresetIds = @("maxfps", "balanced", "seriess", "seriesx", "ps5pro", "maxsettings", "uma")
+$script:basePresetLabels = @(
+    "Max FPS (Series S / 720p)",
+    "Balanced (Series X / 1440p)",
+    "Standard Series S (1080p)",
+    "Standard Series X (1440p)",
+    "PS5 Pro (4K Balanced)",
+    "Max Settings (1440p -> 4K)",
+    "UMA Auto (APU / iGPU)"
+)
+$cmbBasePreset = New-Object System.Windows.Forms.ComboBox
+$cmbBasePreset.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+$cmbBasePreset.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$cmbBasePreset.Location = New-Object System.Drawing.Point(92, 54)
+$cmbBasePreset.Size = New-Object System.Drawing.Size(218, 22)
+$cmbBasePreset.Font = $fontSmall
+$cmbBasePreset.BackColor = $colInputBg
+$cmbBasePreset.ForeColor = $colText
+foreach ($bpl in $script:basePresetLabels) { [void]$cmbBasePreset.Items.Add($bpl) }
+$cmbBasePreset.SelectedIndex = 3
+$pnlInGame.Controls.Add($cmbBasePreset)
+
+$btnApplyBasePreset = New-Object System.Windows.Forms.Button
+$btnApplyBasePreset.UseMnemonic = $false
+$btnApplyBasePreset.Text = "Apply Base"
+$btnApplyBasePreset.Font = $fontSmall
+$btnApplyBasePreset.Location = New-Object System.Drawing.Point(318, 52)
+$btnApplyBasePreset.Size = New-Object System.Drawing.Size(96, 26)
+$btnApplyBasePreset.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnApplyBasePreset.FlatAppearance.BorderColor = $colAccent
+$btnApplyBasePreset.BackColor = $colBtnBlue
+$btnApplyBasePreset.ForeColor = $colText
+$btnApplyBasePreset.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlInGame.Controls.Add($btnApplyBasePreset)
+
+$btnExportUserSettings = New-Object System.Windows.Forms.Button
+$btnExportUserSettings.UseMnemonic = $false
+$btnExportUserSettings.Text = "Export..."
+$btnExportUserSettings.Font = $fontSmall
+$btnExportUserSettings.Location = New-Object System.Drawing.Point(424, 52)
+$btnExportUserSettings.Size = New-Object System.Drawing.Size(88, 26)
+$btnExportUserSettings.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnExportUserSettings.FlatAppearance.BorderColor = $colBorder
+$btnExportUserSettings.BackColor = $colBtnSec
+$btnExportUserSettings.ForeColor = $colText
+$btnExportUserSettings.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlInGame.Controls.Add($btnExportUserSettings)
+
+$btnImportUserSettings = New-Object System.Windows.Forms.Button
+$btnImportUserSettings.UseMnemonic = $false
+$btnImportUserSettings.Text = "Import..."
+$btnImportUserSettings.Font = $fontSmall
+$btnImportUserSettings.Location = New-Object System.Drawing.Point(520, 52)
+$btnImportUserSettings.Size = New-Object System.Drawing.Size(88, 26)
+$btnImportUserSettings.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnImportUserSettings.FlatAppearance.BorderColor = $colAccent2
+$btnImportUserSettings.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40)
+$btnImportUserSettings.ForeColor = $colText
+$btnImportUserSettings.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlInGame.Controls.Add($btnImportUserSettings)
+
 $pnlInGameScroll = New-Object System.Windows.Forms.Panel
-$pnlInGameScroll.Location = New-Object System.Drawing.Point(12, 52)
-$pnlInGameScroll.Size = New-Object System.Drawing.Size(600, 434)
+$pnlInGameScroll.Location = New-Object System.Drawing.Point(12, 86)
+$pnlInGameScroll.Size = New-Object System.Drawing.Size(600, 400)
 $pnlInGameScroll.BackColor = $colBg
 $pnlInGameScroll.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
 $pnlInGameScroll.AutoScroll = $true
@@ -8355,7 +8508,7 @@ $tabAdv.Controls.Add($pnlAdvOv)
 
 $lblAdvOvHdr = New-Object System.Windows.Forms.Label
 $lblAdvOvHdr.UseMnemonic = $false
-$lblAdvOvHdr.Text = "PRESET OVERRIDES (NON-INGAME PRESETS)"
+$lblAdvOvHdr.Text = "QUICK TUNING OVERRIDES (SYNCS TO USER DEFINED)"
 $lblAdvOvHdr.Font = $fontSecTitle
 $lblAdvOvHdr.ForeColor = $colAccent
 $lblAdvOvHdr.Location = New-Object System.Drawing.Point(20, 8)
@@ -8458,7 +8611,7 @@ $pnlAdvOv.Controls.Add($numAdvTraffic)
 
 $lblAdvOvTip = New-Object System.Windows.Forms.Label
 $lblAdvOvTip.UseMnemonic = $false
-$lblAdvOvTip.Text = "Applies to Max FPS, Balanced, Series S/X & Max Settings presets."
+$lblAdvOvTip.Text = "Tweaking any control switches to User Defined, auto-saves & updates VRAM."
 $lblAdvOvTip.Font = $fontSmall; $lblAdvOvTip.ForeColor = $colMuted
 $lblAdvOvTip.Location = New-Object System.Drawing.Point(20, 134); $lblAdvOvTip.Size = New-Object System.Drawing.Size(504, 18)
 $pnlAdvOv.Controls.Add($lblAdvOvTip)
@@ -9327,7 +9480,7 @@ $lblFooterStatus = New-Object System.Windows.Forms.Label
 $lblFooterStatus.UseMnemonic = $false
 $lblFooterStatus.AutoEllipsis = $true
 $lblFooterStatus.Location = New-Object System.Drawing.Point(24, 788)
-$lblFooterStatus.Size = New-Object System.Drawing.Size(760, 22)
+$lblFooterStatus.Size = New-Object System.Drawing.Size(616, 22)
 $lblFooterStatus.Font = $fontBtn
 $lblFooterStatus.ForeColor = $colAccent
 $form.Controls.Add($lblFooterStatus)
@@ -9338,21 +9491,40 @@ $lblKeys.Text = "In-Game Keys:  F9 = Perf Overlay   |   F10 = Settings Menu   | 
 $lblKeys.Font = $fontSmall
 $lblKeys.ForeColor = $colMuted
 $lblKeys.Location = New-Object System.Drawing.Point(24, 814)
-$lblKeys.Size = New-Object System.Drawing.Size(760, 36)
+$lblKeys.Size = New-Object System.Drawing.Size(616, 36)
 $form.Controls.Add($lblKeys)
 
-$btnLaunchDiag = New-Object System.Windows.Forms.Button
-$btnLaunchDiag.Text = "LAUNCH DIAG"
-$btnLaunchDiag.Font = $fontBtn
-$btnLaunchDiag.Location = New-Object System.Drawing.Point(806, 788)
-$btnLaunchDiag.Size = New-Object System.Drawing.Size(150, 54)
-$btnLaunchDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnLaunchDiag.FlatAppearance.BorderColor = $colWarnFg
-$btnLaunchDiag.BackColor = $colWarnBg
-$btnLaunchDiag.ForeColor = $colWarnFg
-$btnLaunchDiag.Visible = $false
-$btnLaunchDiag.Cursor = [System.Windows.Forms.Cursors]::Hand
-$form.Controls.Add($btnLaunchDiag)
+$lblFooterProfile = New-Object System.Windows.Forms.Label
+$lblFooterProfile.UseMnemonic = $false
+$lblFooterProfile.Text = "PLAYER PROFILE"
+$lblFooterProfile.Font = $fontCardTag
+$lblFooterProfile.ForeColor = $colAccent
+$lblFooterProfile.Location = New-Object System.Drawing.Point(654, 788)
+$lblFooterProfile.Size = New-Object System.Drawing.Size(180, 18)
+$form.Controls.Add($lblFooterProfile)
+
+$cmbFooterProfile = New-Object System.Windows.Forms.ComboBox
+$cmbFooterProfile.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+$cmbFooterProfile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$cmbFooterProfile.Location = New-Object System.Drawing.Point(654, 811)
+$cmbFooterProfile.Size = New-Object System.Drawing.Size(202, 26)
+$cmbFooterProfile.Font = $fontSmall
+$cmbFooterProfile.BackColor = $colInputBg
+$cmbFooterProfile.ForeColor = $colText
+$form.Controls.Add($cmbFooterProfile)
+
+$btnProfiles = New-Object System.Windows.Forms.Button
+$btnProfiles.UseMnemonic = $false
+$btnProfiles.Text = "Profiles..."
+$btnProfiles.Font = $fontSmall
+$btnProfiles.Location = New-Object System.Drawing.Point(864, 808)
+$btnProfiles.Size = New-Object System.Drawing.Size(90, 28)
+$btnProfiles.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnProfiles.FlatAppearance.BorderColor = $colAccent
+$btnProfiles.BackColor = $colBtnBlue
+$btnProfiles.ForeColor = $colText
+$btnProfiles.Cursor = [System.Windows.Forms.Cursors]::Hand
+$form.Controls.Add($btnProfiles)
 
 $btnLaunch = New-Object System.Windows.Forms.Button
 $btnLaunch.Text = "LAUNCH GAME"
@@ -9839,42 +10011,6 @@ function Update-SetupReadinessState {
         $btnGoPlay.FlatAppearance.BorderColor = $colBorder
     }
 
-    if ($btnLaunchDiag) {
-        $hasD = ($null -ne $script:buildState -and $script:buildState.HasDiag)
-        $btnLaunchDiag.Visible = $hasD
-        if ($hasD) {
-            $dMm = if (Get-Command Get-BuildChannelMismatch -ErrorAction SilentlyContinue) { Get-BuildChannelMismatch $script:buildState } else { $null }
-            $dShort = if ($script:buildState.DiagMeta -and $script:buildState.DiagMeta.tag) { Format-ShortBuildTag ([string]$script:buildState.DiagMeta.tag) 10 } else { "" }
-            if ($dMm -and $dMm.IsMismatch) {
-                $subLine = if ($dShort) { "$dShort ($($dMm.Badge))" } else { "local ($($dMm.Badge))" }
-                $btnLaunchDiag.Text = "LAUNCH DIAG [!]`r`n$subLine"
-                $btnLaunchDiag.Font = $fontCardTag
-                if ($dMm.Kind -eq "diag_older") {
-                    $btnLaunchDiag.BackColor = [System.Drawing.Color]::FromArgb(62, 24, 32)
-                    $btnLaunchDiag.ForeColor = $colErrFg
-                    $btnLaunchDiag.FlatAppearance.BorderColor = $colErrFg
-                } else {
-                    $btnLaunchDiag.BackColor = $colWarnBg
-                    $btnLaunchDiag.ForeColor = $colWarnFg
-                    $btnLaunchDiag.FlatAppearance.BorderColor = $colWarnFg
-                }
-                if ($script:advToolTip) {
-                    $script:advToolTip.SetToolTip($btnLaunchDiag, "Version mismatch: $($dMm.ShortNote). Click to update Diagnostic or launch anyway.")
-                }
-            } else {
-                $btnLaunchDiag.Text = if ($dShort) { "LAUNCH DIAG`r`n$dShort" } else { "LAUNCH DIAG" }
-                $btnLaunchDiag.Font = if ($dShort) { $fontCardTag } else { $fontBtn }
-                $btnLaunchDiag.BackColor = $colWarnBg
-                $btnLaunchDiag.ForeColor = $colWarnFg
-                $btnLaunchDiag.FlatAppearance.BorderColor = $colWarnFg
-                if ($script:advToolTip) {
-                    $matchTxt = if ($script:buildState.HasNormal) { " (matches Normal build)" } else { "" }
-                    $script:advToolTip.SetToolTip($btnLaunchDiag, "Launch Diagnostic build: $($script:buildState.DiagLabel)$matchTxt")
-                }
-            }
-        }
-    }
-
     $presetFriendly = Get-FriendlyPresetName $script:selectedPreset
     $pipeFriendly = if ($script:selectedPipelineMode -eq "fast") { "Fast Mode" } else { "Pre-compile" }
     $vWarnPrefix = ""
@@ -9960,7 +10096,8 @@ function Reload-InGameSettingsControls {
     }
 }
 
-function Save-InGameSettingsFromControls([switch]$SwitchToInGamePreset) {
+function Save-InGameSettingsFromControls([switch]$SwitchToInGamePreset, [switch]$SilentError) {
+    $ap = Get-ActiveProfilePaths
     $picUpd = @{}
     $untUpd = @{}
     $menuUpd = @{}
@@ -9976,15 +10113,21 @@ function Save-InGameSettingsFromControls([switch]$SwitchToInGamePreset) {
     } catch {
         $lblIniStatus.Text = "Save blocked: $($_.Exception.Message)"
         $lblIniStatus.ForeColor = $colErrFg
-        [System.Windows.Forms.MessageBox]::Show($form, $_.Exception.Message, "settings.ini Safety Protection", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
-        return
+        if (-not $SilentError) {
+            [System.Windows.Forms.MessageBox]::Show($form, $_.Exception.Message, "settings.ini Safety Protection", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        }
+        return $false
     }
     if ($SwitchToInGamePreset) {
-        Update-PresetCards "ingame"
+        if ($script:selectedPreset -ne "ingame") { Update-PresetCards "ingame" }
         Save-Prefs "ingame" $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     }
-    $lblIniStatus.Text = "Saved to data\7952987A\settings.ini & menu_style.ini" + $(if ($SwitchToInGamePreset) { " (Preset set to In-Game Menu Selections!)" } else { "!" })
-    $lblIniStatus.ForeColor = $colOkFg
+    $igGpuNow = if ($script:gpuInfo) { [double]$script:gpuInfo.VramGb } else { 0.0 }
+    $igEstNow = Get-PresetVramEstimate -PresetId "ingame" -GpuVramGb $igGpuNow -SkipRecLookup
+    $vNote = " (est ~$($igEstNow.TotalGb)" + $(if ($igGpuNow -gt 0) { " / $igGpuNow GB)" } else { " GB)" })
+    $lblIniStatus.Text = "Saved to $($ap.Name) [User Defined]$vNote"
+    $lblIniStatus.ForeColor = if ($igEstNow.Severity -eq "over") { $colErrFg } elseif ($igEstNow.Severity -eq "warn") { $colWarnFg } else { $colOkFg }
+    return $true
 }
 
 function Update-InlineSystemList {
@@ -14724,7 +14867,7 @@ function Show-SaveManagerDialog([string]$CaptureTo = "") {
     $svdlg.ForeColor = $colText
     Enable-DarkTitleBar $svdlg
 
-    $defaultSavesDir = Join-Path $rootDir "data\7952987A\saves"
+    $defaultSavesDir = (Get-ActiveProfilePaths).SavesDir
     $saveSetsRoot = Join-Path $rootDir "save-sets"
     $backupsRoot = Join-Path $rootDir "backups"
 
@@ -16098,6 +16241,10 @@ function Get-BugReportInputs($CrashReport = $null) {
         $summaryLines.Add("- **Session:** $($sess.Timestamp) | $effChanTxt | $effPresetTxt$logLeafNote")
     }
     $summaryLines.Add("- **Diag Profile:** $effDiagTxt")
+    $apSum = Get-ActiveProfilePaths
+    if (-not $apSum.IsDefault) {
+        $summaryLines.Add("- **Player Profile:** Custom isolated profile")
+    }
 
     # Mods line: prefer exact snapshot recorded during the session; fall back to current launcher state (labeled live)
     $modLineTxt = "None"
@@ -16152,7 +16299,8 @@ function Get-BugReportInputs($CrashReport = $null) {
         if ($tmLeaf -and $tpReportSeen.Add($tmLeaf)) { $tpReportList.Add($tmLeaf) }
     }
     if ($tpReportList.Count -eq 0 -and ($sess.Crashed -or $CrashReport)) {
-        $dmpSearchDirs = @($logsRoot, $binDir, (Join-Path $rootDir "data\7952987A"))
+        $apBug = Get-ActiveProfilePaths
+        $dmpSearchDirs = @($logsRoot, $binDir, $apBug.TitleDataDir)
         $newestDmpBug = $null
         foreach ($dsd in $dmpSearchDirs) {
             if (Test-Path -LiteralPath $dsd -PathType Container) {
@@ -20730,16 +20878,31 @@ $chkAdvMfg.Add_Click({
     if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { Refresh-ModsTabUi }
 })
 
-# Wire live VRAM bar updates when user tweaks any Tab 3 In-Game setting or Preset Override
+# Helper: sync a value into a Tab 3 In-Game ComboBox by key (adding option if custom)
+function Set-InGameControlValue([string]$Key, [string]$Value) {
+    if (-not $script:inGameControls) { return }
+    foreach ($ctl in $script:inGameControls) {
+        if ($ctl.Key -ine $Key) { continue }
+        $want = if ([string]::IsNullOrWhiteSpace($Value)) { $ctl.Default } else { $Value.Trim() }
+        $idx = -1
+        for ($i = 0; $i -lt $ctl.Combo.Items.Count; $i++) {
+            if (([string]$ctl.Combo.Items[$i]).Equals($want, [System.StringComparison]::OrdinalIgnoreCase)) { $idx = $i; break }
+        }
+        if ($idx -lt 0 -and -not [string]::IsNullOrWhiteSpace($want)) {
+            [void]$ctl.Combo.Items.Add($want)
+            $idx = $ctl.Combo.Items.Count - 1
+        }
+        if ($idx -ge 0) { $ctl.Combo.SelectedIndex = $idx }
+        break
+    }
+}
+
+# Wire live User Defined switch, auto-save & VRAM bar updates when user tweaks any Tab 3 setting
 $onInGameSettingChanged = {
     if ($script:suppressVramEvents) { return }
+    $savedOk = Save-InGameSettingsFromControls -SwitchToInGamePreset -SilentError
     Update-VramBudgetUi
-    if ($script:selectedPreset -ne "ingame") {
-        $igGpu = if ($script:gpuInfo) { [double]$script:gpuInfo.VramGb } else { 0.0 }
-        $igEst = Get-PresetVramEstimate -PresetId "ingame" -GpuVramGb $igGpu -SkipRecLookup
-        $lblIniStatus.Text = "Pre-boot F10 est: ~$($igEst.TotalGb) GB" + $(if ($igGpu -gt 0) { " / $igGpu GB" } else { "" }) + " (click 'Save & Use In-Game Preset' to activate)"
-        $lblIniStatus.ForeColor = if ($igEst.Severity -eq "over") { $colErrFg } elseif ($igEst.Severity -eq "warn") { $colWarnFg } else { $colOkFg }
-    }
+    if (-not $savedOk) { return }
 }
 foreach ($igCtl in $script:inGameControls) {
     $igCtl.Combo.Add_SelectedIndexChanged($onInGameSettingChanged)
@@ -20747,16 +20910,75 @@ foreach ($igCtl in $script:inGameControls) {
 
 $onAdvOverrideChanged = {
     if ($script:suppressVramEvents) { return }
+    $resVal = [string]$cmbAdvRes.SelectedItem
+    $mipsVal = [string]$cmbAdvMips.SelectedItem
+    $tIdx = if ($cmbAdvTheme.SelectedIndex -ge 0 -and $cmbAdvTheme.SelectedIndex -lt $script:advThemeKeys.Count) { $cmbAdvTheme.SelectedIndex } else { 0 }
+    $themeVal = $script:advThemeKeys[$tIdx]
+    $drawVal = [int]$numAdvDraw.Value
+    $crowdVal = [int]$numAdvCrowd.Value
+    $trafficVal = [int]$numAdvTraffic.Value
+    $streamVal = [int]$numAdvStream.Value
+
+    $script:prefs.resolution = $resVal
+    $script:prefs.keptMipsMb = $mipsVal
+    $script:prefs.overlayTheme = $themeVal
+    $script:prefs.drawScale = $drawVal
+    $script:prefs.crowdDensity = $crowdVal
+    $script:prefs.trafficDensity = $trafficVal
+    $script:prefs.streamBudgetMb = $streamVal
+
+    # Mirror into matching Tab 3 In-Game controls so User Defined & VRAM meter stay 100% consistent
+    $mipsMapIni = switch ($mipsVal) {
+        "auto" { "default" }
+        "256"  { "256mb" }
+        "512"  { "512mb" }
+        "1024" { "1gb" }
+        "2048" { "2gb" }
+        "4096" { "4gb" }
+        "-1"   { "no cap" }
+        default { "default" }
+    }
+    $script:suppressVramEvents = $true
+    try {
+        Set-InGameControlValue -Key "resolution" -Value $resVal
+        Set-InGameControlValue -Key "texture_cache" -Value $mipsMapIni
+        Set-InGameControlValue -Key "draw_scale" -Value ("$drawVal%")
+        Set-InGameControlValue -Key "crowd_density" -Value ("$crowdVal%")
+        Set-InGameControlValue -Key "traffic_density" -Value ("$trafficVal%")
+        if ($themeVal -ne "ingame") { Set-InGameControlValue -Key "overlay_theme" -Value $themeVal }
+    } finally {
+        $script:suppressVramEvents = $false
+    }
+    [void](Save-InGameSettingsFromControls -SwitchToInGamePreset -SilentError)
     Update-VramBudgetUi
+    $lblAdvSaved.Text = "Saved (User Defined) " + (Get-Date -Format "HH:mm:ss")
 }
 $cmbAdvRes.Add_SelectedIndexChanged($onAdvOverrideChanged)
 $cmbAdvMips.Add_SelectedIndexChanged($onAdvOverrideChanged)
+$cmbAdvTheme.Add_SelectedIndexChanged($onAdvOverrideChanged)
 $numAdvDraw.Add_ValueChanged($onAdvOverrideChanged)
 $numAdvCrowd.Add_ValueChanged($onAdvOverrideChanged)
 $numAdvTraffic.Add_ValueChanged($onAdvOverrideChanged)
 $numAdvStream.Add_ValueChanged($onAdvOverrideChanged)
 
-$btnCopyProfile.Add_Click({
+function Get-CurrentInGameMapsForExport {
+    $picMap = @{}; $untMap = @{}; $menuMap = @{}
+    if ($script:inGameControls) {
+        foreach ($ctl in $script:inGameControls) {
+            $v = if ($ctl.Combo -and $null -ne $ctl.Combo.SelectedItem) { [string]$ctl.Combo.SelectedItem } else { [string]$ctl.Default }
+            if ($ctl.Store -eq "menu") { $menuMap[$ctl.Key] = $v }
+            elseif ($ctl.Store -eq "untested") { $untMap[$ctl.Key] = $v }
+            else { $picMap[$ctl.Key] = $v }
+        }
+    }
+    return [PSCustomObject]@{ Picture = $picMap; Untested = $untMap; Menu = $menuMap }
+}
+
+function Show-ExportUserSettingsDialog {
+    param(
+        $OwnerForm = $form,
+        [string]$CaptureTo = ""
+    )
     $snap = [PSCustomObject]@{
         preset            = $script:selectedPreset
         pipelineMode      = $script:selectedPipelineMode
@@ -20775,16 +20997,129 @@ $btnCopyProfile.Add_Click({
         compact8GbAmd     = [bool]$script:prefs.compact8GbAmd
         overlayTheme      = [string]$script:prefs.overlayTheme
     }
-    $code = Export-LauncherProfileCode -PrefsObj $snap
-    try { [System.Windows.Forms.Clipboard]::SetText($code) } catch {}
-    [System.Windows.Forms.MessageBox]::Show(
-        $form,
-        "Copied 1-line shareable profile code to clipboard (no file paths or personal data included):`r`n`r`n$code",
-        "Profile Code Copied",
-        [System.Windows.Forms.MessageBoxButtons]::OK,
-        [System.Windows.Forms.MessageBoxIcon]::Information
-    ) | Out-Null
-})
+    $bcCode = Export-LauncherProfileCode -PrefsObj $snap
+    $edlg = New-Object System.Windows.Forms.Form
+    $edlg.Text = "Export User Settings"
+    $edlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $edlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $edlg.ClientSize = New-Object System.Drawing.Size(560, 240)
+    $edlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $edlg.MaximizeBox = $false; $edlg.MinimizeBox = $false
+    $edlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $edlg.BackColor = $colBg; $edlg.ForeColor = $colText
+    if ($form.Icon) { $edlg.Icon = $form.Icon }
+    Enable-DarkTitleBar $edlg
+
+    $edlg.Add_Paint({
+        param($s, $ev)
+        $rect = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, $colAccent, $colAccent2, 0.0)
+        try { $ev.Graphics.FillRectangle($br, $rect) } finally { $br.Dispose() }
+    })
+
+    $lblETit = New-Object System.Windows.Forms.Label
+    $lblETit.UseMnemonic = $false
+    $lblETit.Text = "Share Your Visual & Launcher Settings"
+    $lblETit.Font = $fontCardTit; $lblETit.ForeColor = $colAccent
+    $lblETit.Location = New-Object System.Drawing.Point(20, 16); $lblETit.AutoSize = $true
+    $edlg.Controls.Add($lblETit)
+
+    $lblEHint = New-Object System.Windows.Forms.Label
+    $lblEHint.UseMnemonic = $false
+    $lblEHint.Text = "Zero paths, save folders, or player names are ever included. Save .json to share full In-Game F10 settings too."
+    $lblEHint.Font = $fontSmall; $lblEHint.ForeColor = $colMuted
+    $lblEHint.Location = New-Object System.Drawing.Point(20, 44); $lblEHint.Size = New-Object System.Drawing.Size(520, 32)
+    $edlg.Controls.Add($lblEHint)
+
+    $lblECode = New-Object System.Windows.Forms.Label
+    $lblECode.UseMnemonic = $false; $lblECode.Text = "1-Line Share Code (BC1):"
+    $lblECode.Font = $fontCardTag; $lblECode.ForeColor = $colText
+    $lblECode.Location = New-Object System.Drawing.Point(20, 82); $lblECode.AutoSize = $true
+    $edlg.Controls.Add($lblECode)
+
+    $txtECode = New-Object System.Windows.Forms.TextBox
+    $txtECode.ReadOnly = $true; $txtECode.Text = $bcCode
+    $txtECode.Font = $fontSmall; $txtECode.BackColor = $colInputBg; $txtECode.ForeColor = $colText
+    $txtECode.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $txtECode.Location = New-Object System.Drawing.Point(20, 104); $txtECode.Size = New-Object System.Drawing.Size(520, 24)
+    $edlg.Controls.Add($txtECode)
+
+    $lblEStat = New-Object System.Windows.Forms.Label
+    $lblEStat.UseMnemonic = $false; $lblEStat.Text = ""
+    $lblEStat.Font = $fontSmall; $lblEStat.ForeColor = $colOkFg
+    $lblEStat.Location = New-Object System.Drawing.Point(20, 136); $lblEStat.Size = New-Object System.Drawing.Size(520, 20)
+    $edlg.Controls.Add($lblEStat)
+
+    $btnECopy = New-Object System.Windows.Forms.Button
+    $btnECopy.UseMnemonic = $false; $btnECopy.Text = "Copy BC1 Code"
+    $btnECopy.Font = $fontBtn; $btnECopy.Location = New-Object System.Drawing.Point(20, 180); $btnECopy.Size = New-Object System.Drawing.Size(156, 36)
+    $btnECopy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnECopy.FlatAppearance.BorderSize = 0
+    $btnECopy.BackColor = $colLaunch; $btnECopy.ForeColor = $colAccentFg; $btnECopy.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnECopy.Add_Click({
+        try { [System.Windows.Forms.Clipboard]::SetText($bcCode) } catch {}
+        $lblEStat.Text = "Copied 1-line BC1 code to clipboard!"
+    })
+    $edlg.Controls.Add($btnECopy)
+
+    $btnESaveJson = New-Object System.Windows.Forms.Button
+    $btnESaveJson.UseMnemonic = $false; $btnESaveJson.Text = "Save Full .json File..."
+    $btnESaveJson.Font = $fontBtn; $btnESaveJson.Location = New-Object System.Drawing.Point(186, 180); $btnESaveJson.Size = New-Object System.Drawing.Size(210, 36)
+    $btnESaveJson.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnESaveJson.FlatAppearance.BorderColor = $colAccent2
+    $btnESaveJson.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40); $btnESaveJson.ForeColor = $colText; $btnESaveJson.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnESaveJson.Add_Click({
+        $sfd = New-Object System.Windows.Forms.SaveFileDialog
+        $sfd.Title = "Export ButterCreme User Settings"
+        $sfd.Filter = "ButterCreme Settings (*.json)|*.json"
+        $sfd.FileName = "buttercreme-settings.json"
+        if ($sfd.ShowDialog($edlg) -eq [System.Windows.Forms.DialogResult]::OK) {
+            try {
+                $maps = Get-CurrentInGameMapsForExport
+                $jsonTxt = Export-UserSettingsBundle -PrefsObj $snap -PictureMap $maps.Picture -UntestedMap $maps.Untested -MenuMap $maps.Menu
+                [System.IO.File]::WriteAllText($sfd.FileName, $jsonTxt, [System.Text.UTF8Encoding]::new($false))
+                $lblEStat.Text = "Saved full settings bundle: $([System.IO.Path]::GetFileName($sfd.FileName))"
+            } catch {
+                $lblEStat.ForeColor = $colErrFg
+                $lblEStat.Text = "Export failed: $($_.Exception.Message)"
+            }
+        }
+        $sfd.Dispose()
+    })
+    $edlg.Controls.Add($btnESaveJson)
+
+    $btnEClose = New-Object System.Windows.Forms.Button
+    $btnEClose.Text = "Close"; $btnEClose.Font = $fontBtn
+    $btnEClose.Location = New-Object System.Drawing.Point(440, 180); $btnEClose.Size = New-Object System.Drawing.Size(100, 36)
+    $btnEClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnEClose.FlatAppearance.BorderColor = $colBorder
+    $btnEClose.BackColor = $colBtnSec; $btnEClose.ForeColor = $colText; $btnEClose.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnEClose.Add_Click({ $edlg.Close() })
+    $edlg.Controls.Add($btnEClose); $edlg.CancelButton = $btnEClose
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $edlg.Add_Shown({
+            $txtECode.SelectionStart = 0
+            $txtECode.SelectionLength = 0
+            [void]$btnECopy.Focus()
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 100
+            $bmp = New-Object System.Drawing.Bitmap($edlg.Width, $edlg.Height)
+            $edlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $edlg.Width, $edlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $edlg.Close()
+        })
+    } else {
+        $edlg.Add_Shown({
+            $txtECode.SelectionStart = 0
+            $txtECode.SelectionLength = 0
+            [void]$btnECopy.Focus()
+        })
+    }
+    [void]$edlg.ShowDialog($OwnerForm)
+    $edlg.Dispose()
+}
+
+$btnCopyProfile.Add_Click({ Show-ExportUserSettingsDialog -OwnerForm $form })
+$btnExportUserSettings.Add_Click({ Show-ExportUserSettingsDialog -OwnerForm $form })
 
 function Show-ImportProfileCodeDialog($OwnerForm = $form) {
     $pdlg = New-Object System.Windows.Forms.Form
@@ -20851,12 +21186,25 @@ function Show-ImportProfileCodeDialog($OwnerForm = $form) {
     $lblPPrev.Size = New-Object System.Drawing.Size(504, 48)
     $pnlPPrev.Controls.Add($lblPPrev)
 
+    $btnPLoadJson = New-Object System.Windows.Forms.Button
+    $btnPLoadJson.UseMnemonic = $false
+    $btnPLoadJson.Text = "Load .json File..."
+    $btnPLoadJson.Font = $fontSmall
+    $btnPLoadJson.Location = New-Object System.Drawing.Point(18, 178)
+    $btnPLoadJson.Size = New-Object System.Drawing.Size(156, 30)
+    $btnPLoadJson.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnPLoadJson.FlatAppearance.BorderColor = $colAccent2
+    $btnPLoadJson.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40)
+    $btnPLoadJson.ForeColor = $colText
+    $btnPLoadJson.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pdlg.Controls.Add($btnPLoadJson)
+
     $btnPApply = New-Object System.Windows.Forms.Button
     $btnPApply.UseMnemonic = $false
-    $btnPApply.Text = "Apply Profile"
+    $btnPApply.Text = "Apply Settings"
     $btnPApply.Font = $fontBtn
-    $btnPApply.Location = New-Object System.Drawing.Point(312, 178)
-    $btnPApply.Size = New-Object System.Drawing.Size(124, 30)
+    $btnPApply.Location = New-Object System.Drawing.Point(300, 178)
+    $btnPApply.Size = New-Object System.Drawing.Size(136, 30)
     $btnPApply.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnPApply.FlatAppearance.BorderSize = 0
     $btnPApply.BackColor = $colLaunch
@@ -20880,23 +21228,27 @@ function Show-ImportProfileCodeDialog($OwnerForm = $form) {
     $pdlg.CancelButton = $btnPCancel
 
     $script:pendingImportedProfile = $null
+    $script:pendingImportedBundle = $null
     $updatePrev = {
         $raw = $txtPCode.Text
         if ([string]::IsNullOrWhiteSpace($raw)) {
             $script:pendingImportedProfile = $null
+            $script:pendingImportedBundle = $null
             $lblPPrev.ForeColor = $colMuted
-            $lblPPrev.Text = "Paste a BC1:... code above to preview validated settings."
+            $lblPPrev.Text = "Paste a BC1:... code above or click Load .json File... to preview settings."
             $btnPApply.Enabled = $false
             return
         }
         $res = Import-LauncherProfileCode -Code $raw
         if ($res.Ok) {
             $script:pendingImportedProfile = $res
+            $script:pendingImportedBundle = $null
             $lblPPrev.ForeColor = $colOkFg
-            $lblPPrev.Text = "[VALID] " + $res.Summary
+            $lblPPrev.Text = "[VALID BC1] " + $res.Summary
             $btnPApply.Enabled = $true
         } else {
             $script:pendingImportedProfile = $null
+            $script:pendingImportedBundle = $null
             $lblPPrev.ForeColor = $colErrFg
             $lblPPrev.Text = "[INVALID] " + $res.Error
             $btnPApply.Enabled = $false
@@ -20904,28 +21256,88 @@ function Show-ImportProfileCodeDialog($OwnerForm = $form) {
     }
     $txtPCode.Add_TextChanged($updatePrev)
 
-    $btnPApply.Add_Click({
-        $imp = $script:pendingImportedProfile
-        if (-not $imp -or -not $imp.Ok) { return }
-        foreach ($k in $imp.Values.Keys) {
-            $val = $imp.Values[$k]
-            if ($script:prefs.PSObject.Properties[$k]) {
-                $script:prefs.$k = $val
-            } else {
-                $script:prefs | Add-Member -NotePropertyName $k -NotePropertyValue $val -Force
+    $btnPLoadJson.Add_Click({
+        $ofd = New-Object System.Windows.Forms.OpenFileDialog
+        $ofd.Title = "Import ButterCreme User Settings (.json)"
+        $ofd.Filter = "ButterCreme Settings (*.json)|*.json|All Files (*.*)|*.*"
+        if ($ofd.ShowDialog($pdlg) -eq [System.Windows.Forms.DialogResult]::OK) {
+            try {
+                $rawJson = [System.IO.File]::ReadAllText($ofd.FileName)
+                $bRes = Import-UserSettingsBundle -JsonText $rawJson
+                if ($bRes.Ok) {
+                    $script:pendingImportedBundle = $bRes
+                    $script:pendingImportedProfile = $null
+                    $lblPPrev.ForeColor = $colOkFg
+                    $lblPPrev.Text = "[VALID JSON] " + $bRes.Summary
+                    $btnPApply.Enabled = $true
+                } else {
+                    $script:pendingImportedBundle = $null
+                    $lblPPrev.ForeColor = $colErrFg
+                    $lblPPrev.Text = "[INVALID JSON] " + $bRes.Error
+                    $btnPApply.Enabled = $false
+                }
+            } catch {
+                $script:pendingImportedBundle = $null
+                $lblPPrev.ForeColor = $colErrFg
+                $lblPPrev.Text = "[ERROR] " + $_.Exception.Message
+                $btnPApply.Enabled = $false
             }
         }
-        $newPreset = if ($imp.Values.Contains("preset")) { [string]$imp.Values["preset"] } else { $script:selectedPreset }
-        $newPipe   = if ($imp.Values.Contains("pipelineMode")) { [string]$imp.Values["pipelineMode"] } else { $script:selectedPipelineMode }
-        $newOv     = if ($imp.Values.Contains("perfOverlay")) { [bool]$imp.Values["perfOverlay"] } else { $chkOverlay.Checked }
-        $chkOverlay.Checked = $newOv
-        Update-PresetCards $newPreset
-        Update-PipelineCards $newPipe
-        Sync-AdvOverridesFromPrefs
-        Save-Prefs $newPreset $newPipe $newOv $chkHighPerf.Checked
-        Update-VramBudgetUi
+        $ofd.Dispose()
+    })
+
+    $btnPApply.Add_Click({
+        $bun = $script:pendingImportedBundle
+        $imp = $script:pendingImportedProfile
+        $summaryMsg = ""
+        if ($bun -and $bun.Ok) {
+            foreach ($k in $bun.Prefs.Keys) {
+                $val = $bun.Prefs[$k]
+                if ($script:prefs.PSObject.Properties[$k]) { $script:prefs.$k = $val }
+                else { $script:prefs | Add-Member -NotePropertyName $k -NotePropertyValue $val -Force }
+            }
+            $script:suppressVramEvents = $true
+            try {
+                foreach ($k in $bun.Picture.Keys)  { Set-InGameControlValue -Key $k -Value ([string]$bun.Picture[$k]) }
+                foreach ($k in $bun.Untested.Keys) { Set-InGameControlValue -Key $k -Value ([string]$bun.Untested[$k]) }
+                foreach ($k in $bun.Menu.Keys)     { Set-InGameControlValue -Key $k -Value ([string]$bun.Menu[$k]) }
+            } finally {
+                $script:suppressVramEvents = $false
+            }
+            $newPreset = if ($bun.Prefs.ContainsKey("preset")) { [string]$bun.Prefs["preset"] } else { "ingame" }
+            $newPipe   = if ($bun.Prefs.ContainsKey("pipelineMode")) { [string]$bun.Prefs["pipelineMode"] } else { $script:selectedPipelineMode }
+            $newOv     = if ($bun.Prefs.ContainsKey("perfOverlay")) { [bool]$bun.Prefs["perfOverlay"] } else { $chkOverlay.Checked }
+            $chkOverlay.Checked = $newOv
+            if ($bun.Picture.Count -gt 0 -or $bun.Untested.Count -gt 0 -or $bun.Menu.Count -gt 0) {
+                [void](Save-InGameSettingsFromControls -SilentError)
+            }
+            Update-PresetCards $newPreset
+            Update-PipelineCards $newPipe
+            Sync-AdvOverridesFromPrefs
+            Save-Prefs $newPreset $newPipe $newOv $chkHighPerf.Checked
+            Update-VramBudgetUi
+            $summaryMsg = $bun.Summary
+        } elseif ($imp -and $imp.Ok) {
+            foreach ($k in $imp.Values.Keys) {
+                $val = $imp.Values[$k]
+                if ($script:prefs.PSObject.Properties[$k]) { $script:prefs.$k = $val }
+                else { $script:prefs | Add-Member -NotePropertyName $k -NotePropertyValue $val -Force }
+            }
+            $newPreset = if ($imp.Values.Contains("preset")) { [string]$imp.Values["preset"] } else { $script:selectedPreset }
+            $newPipe   = if ($imp.Values.Contains("pipelineMode")) { [string]$imp.Values["pipelineMode"] } else { $script:selectedPipelineMode }
+            $newOv     = if ($imp.Values.Contains("perfOverlay")) { [bool]$imp.Values["perfOverlay"] } else { $chkOverlay.Checked }
+            $chkOverlay.Checked = $newOv
+            Update-PresetCards $newPreset
+            Update-PipelineCards $newPipe
+            Sync-AdvOverridesFromPrefs
+            Save-Prefs $newPreset $newPipe $newOv $chkHighPerf.Checked
+            Update-VramBudgetUi
+            $summaryMsg = $imp.Summary
+        } else {
+            return
+        }
         $pdlg.Close()
-        [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Profile applied and saved:`r`n`r`n$($imp.Summary)", "Profile Imported", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Settings applied and saved to profile '$((Get-ActiveProfilePaths).Name)':`r`n`r`n$summaryMsg", "Settings Imported", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
     })
 
     try {
@@ -20940,6 +21352,396 @@ function Show-ImportProfileCodeDialog($OwnerForm = $form) {
 }
 
 $btnImportProfile.Add_Click({ Show-ImportProfileCodeDialog -OwnerForm $form })
+$btnImportUserSettings.Add_Click({ Show-ImportProfileCodeDialog -OwnerForm $form })
+
+$btnApplyBasePreset.Add_Click({
+    if (-not (Get-Command Get-InGameBasePresetValues -ErrorAction SilentlyContinue)) { return }
+    $idx = if ($cmbBasePreset.SelectedIndex -ge 0 -and $cmbBasePreset.SelectedIndex -lt $script:basePresetIds.Count) { $cmbBasePreset.SelectedIndex } else { 3 }
+    $bpId = $script:basePresetIds[$idx]
+    $bpLabel = $script:basePresetLabels[$idx]
+    $bp = Get-InGameBasePresetValues -PresetId $bpId
+    $script:suppressVramEvents = $true
+    try {
+        foreach ($k in $bp.Picture.Keys)  { Set-InGameControlValue -Key $k -Value ([string]$bp.Picture[$k]) }
+        foreach ($k in $bp.Untested.Keys) { Set-InGameControlValue -Key $k -Value ([string]$bp.Untested[$k]) }
+        foreach ($k in $bp.Menu.Keys)     { Set-InGameControlValue -Key $k -Value ([string]$bp.Menu[$k]) }
+        $script:prefs.resolution = [string]$bp.Overrides.resolution
+        $script:prefs.keptMipsMb = [string]$bp.Overrides.keptMipsMb
+        $script:prefs.drawScale = [int]$bp.Overrides.drawScale
+        $script:prefs.crowdDensity = [int]$bp.Overrides.crowdDensity
+        $script:prefs.trafficDensity = [int]$bp.Overrides.trafficDensity
+        $script:prefs.streamBudgetMb = [int]$bp.Overrides.streamBudgetMb
+        $script:prefs.compact8GbAmd = [bool]$bp.Overrides.compact8GbAmd
+        Sync-AdvOverridesFromPrefs
+    } finally {
+        $script:suppressVramEvents = $false
+    }
+    [void](Save-InGameSettingsFromControls -SwitchToInGamePreset -SilentError)
+    Update-VramBudgetUi
+    $lblIniStatus.Text = "Loaded '$bpLabel' into User Defined - tweak any setting to taste (auto-saves)."
+    $lblIniStatus.ForeColor = $colOkFg
+})
+
+# ==============================================================================
+# MULTI-USER PLAYER PROFILES (CREATE, SWITCH, RENAME, DELETE)
+# ==============================================================================
+$script:suppressProfileEvents = $false
+$script:footerProfileIds = @()
+
+function Refresh-FooterProfilePicker {
+    if (-not $cmbFooterProfile -or -not (Get-Command Get-ProfileRegistry -ErrorAction SilentlyContinue)) { return }
+    $reg = Get-ProfileRegistry -RootDir $rootDir
+    $ap = Get-ProfilePaths -RootDir $rootDir -ProfileId $reg.activeProfileId
+    $script:activeProfile = $ap
+    $script:suppressProfileEvents = $true
+    try {
+        $cmbFooterProfile.Items.Clear()
+        $ids = New-Object System.Collections.Generic.List[string]
+        $selIdx = 0
+        $i = 0
+        foreach ($pr in @($reg.profiles)) {
+            [void]$cmbFooterProfile.Items.Add([string]$pr.name)
+            $ids.Add([string]$pr.id)
+            if ($pr.id -eq $ap.Id) { $selIdx = $i }
+            $i++
+        }
+        $script:footerProfileIds = $ids.ToArray()
+        if ($cmbFooterProfile.Items.Count -gt 0) { $cmbFooterProfile.SelectedIndex = $selIdx }
+        if ($script:advToolTip) {
+            $script:advToolTip.SetToolTip($cmbFooterProfile, "Active Player Profile: $($ap.Name)`r`nSaves: $($ap.SavesDir)`r`nControls: $($ap.ControlsIni)")
+        }
+    } finally {
+        $script:suppressProfileEvents = $false
+    }
+}
+
+function Switch-ActiveLauncherProfile([string]$ProfileId) {
+    if (-not (Get-Command Set-ActiveLauncherProfile -ErrorAction SilentlyContinue)) { return $false }
+    if (Test-LarpProcessRunning) {
+        [System.Windows.Forms.MessageBox]::Show($form, "Close the running game before switching player profiles.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        Refresh-FooterProfilePicker
+        return $false
+    }
+    $curAp = Get-ActiveProfilePaths
+    if ($curAp.Id -eq $ProfileId) { return $true }
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    $swRes = Set-ActiveLauncherProfile -RootDir $rootDir -ProfileId $ProfileId
+    if (-not $swRes.Ok) {
+        [System.Windows.Forms.MessageBox]::Show($form, $swRes.Error, "Profile Switch Failed", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        Refresh-FooterProfilePicker
+        return $false
+    }
+    $script:activeProfile = $swRes.Paths
+    $script:prefs = Load-Prefs
+    $script:selectedPreset = [string]$script:prefs.preset
+    $script:selectedPipelineMode = [string]$script:prefs.pipelineMode
+    $chkOverlay.Checked = [bool]$script:prefs.perfOverlay
+    $chkHighPerf.Checked = [bool]$script:prefs.setHighPerfGpu
+    if ($chkAutoMinPlay) { $chkAutoMinPlay.Checked = [bool]$script:prefs.autoMinimize }
+    if ($chkBypassSetup) { $chkBypassSetup.Checked = [bool]$script:prefs.bypassSetupTab }
+    Reload-InGameSettingsControls
+    Sync-AdvOverridesFromPrefs
+    Update-PresetCards $script:selectedPreset
+    Update-PipelineCards $script:selectedPipelineMode
+    Update-VramBudgetUi
+    Update-SetupReadinessState
+    Refresh-FooterProfilePicker
+    return $true
+}
+
+$cmbFooterProfile.Add_SelectedIndexChanged({
+    if ($script:suppressProfileEvents) { return }
+    $idx = $cmbFooterProfile.SelectedIndex
+    if ($idx -lt 0 -or $idx -ge $script:footerProfileIds.Count) { return }
+    $pickId = $script:footerProfileIds[$idx]
+    [void](Switch-ActiveLauncherProfile -ProfileId $pickId)
+})
+
+function Show-ProfilesManagerDialog {
+    param(
+        $OwnerForm = $form,
+        [string]$CaptureTo = ""
+    )
+    $pdlg = New-Object System.Windows.Forms.Form
+    $pdlg.Text = "ButterCreme Player Profiles"
+    $pdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $pdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $pdlg.ClientSize = New-Object System.Drawing.Size(640, 444)
+    $pdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $pdlg.MaximizeBox = $false; $pdlg.MinimizeBox = $false
+    $pdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $pdlg.BackColor = $colBg; $pdlg.ForeColor = $colText
+    if ($form.Icon) { $pdlg.Icon = $form.Icon }
+    Enable-DarkTitleBar $pdlg
+
+    $pdlg.Add_Paint({
+        param($s, $ev)
+        $r = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $b = New-Object System.Drawing.Drawing2D.LinearGradientBrush($r, $colAccent, $colAccent2, 0.0)
+        try { $ev.Graphics.FillRectangle($b, $r) } finally { $b.Dispose() }
+    })
+
+    $lblPTit = New-Object System.Windows.Forms.Label
+    $lblPTit.UseMnemonic = $false
+    $lblPTit.Text = "Player Profiles (Separate Saves, Keybinds & Settings)"
+    $lblPTit.Font = $fontCardTit; $lblPTit.ForeColor = $colAccent
+    $lblPTit.Location = New-Object System.Drawing.Point(20, 14); $lblPTit.AutoSize = $true
+    $pdlg.Controls.Add($lblPTit)
+
+    $lblPSub = New-Object System.Windows.Forms.Label
+    $lblPSub.UseMnemonic = $false
+    $lblPSub.Text = "Your existing saves always stay with Default. New players never copy story progress. Renaming never moves saves."
+    $lblPSub.Font = $fontSmall; $lblPSub.ForeColor = $colMuted
+    $lblPSub.Location = New-Object System.Drawing.Point(20, 40); $lblPSub.Size = New-Object System.Drawing.Size(600, 18)
+    $pdlg.Controls.Add($lblPSub)
+
+    $lstProf = New-Object System.Windows.Forms.ListBox
+    $lstProf.Location = New-Object System.Drawing.Point(20, 68)
+    $lstProf.Size = New-Object System.Drawing.Size(374, 210)
+    $lstProf.Font = $fontBody; $lstProf.BackColor = $colInputBg; $lstProf.ForeColor = $colText
+    $lstProf.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pdlg.Controls.Add($lstProf)
+
+    $btnPSwitch = New-Object System.Windows.Forms.Button
+    $btnPSwitch.UseMnemonic = $false; $btnPSwitch.Text = "Set Active Profile"
+    $btnPSwitch.Font = $fontBtn; $btnPSwitch.Location = New-Object System.Drawing.Point(410, 68); $btnPSwitch.Size = New-Object System.Drawing.Size(210, 36)
+    $btnPSwitch.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnPSwitch.FlatAppearance.BorderSize = 0
+    $btnPSwitch.BackColor = $colLaunch; $btnPSwitch.ForeColor = $colAccentFg; $btnPSwitch.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pdlg.Controls.Add($btnPSwitch)
+
+    $btnPRename = New-Object System.Windows.Forms.Button
+    $btnPRename.UseMnemonic = $false; $btnPRename.Text = "Rename Selected"
+    $btnPRename.Font = $fontBtn; $btnPRename.Location = New-Object System.Drawing.Point(410, 114); $btnPRename.Size = New-Object System.Drawing.Size(210, 34)
+    $btnPRename.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnPRename.FlatAppearance.BorderColor = $colBorder
+    $btnPRename.BackColor = $colBtnSec; $btnPRename.ForeColor = $colText; $btnPRename.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pdlg.Controls.Add($btnPRename)
+
+    $btnPOpen = New-Object System.Windows.Forms.Button
+    $btnPOpen.UseMnemonic = $false; $btnPOpen.Text = "Open Profile Folder"
+    $btnPOpen.Font = $fontBtn; $btnPOpen.Location = New-Object System.Drawing.Point(410, 158); $btnPOpen.Size = New-Object System.Drawing.Size(210, 34)
+    $btnPOpen.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnPOpen.FlatAppearance.BorderColor = $colBorder
+    $btnPOpen.BackColor = $colBtnSec; $btnPOpen.ForeColor = $colText; $btnPOpen.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pdlg.Controls.Add($btnPOpen)
+
+    $btnPDelete = New-Object System.Windows.Forms.Button
+    $btnPDelete.UseMnemonic = $false; $btnPDelete.Text = "Delete Selected"
+    $btnPDelete.Font = $fontBtn; $btnPDelete.Location = New-Object System.Drawing.Point(410, 202); $btnPDelete.Size = New-Object System.Drawing.Size(210, 34)
+    $btnPDelete.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnPDelete.FlatAppearance.BorderColor = $colErrFg
+    $btnPDelete.BackColor = $colErrCard; $btnPDelete.ForeColor = $colErrFg; $btnPDelete.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pdlg.Controls.Add($btnPDelete)
+
+    $lblPInfo = New-Object System.Windows.Forms.Label
+    $lblPInfo.UseMnemonic = $false; $lblPInfo.AutoEllipsis = $true
+    $lblPInfo.Font = $fontSmall; $lblPInfo.ForeColor = $colMuted
+    $lblPInfo.Location = New-Object System.Drawing.Point(410, 244); $lblPInfo.Size = New-Object System.Drawing.Size(210, 34)
+    $pdlg.Controls.Add($lblPInfo)
+
+    $pnlPNew = New-Object System.Windows.Forms.Panel
+    $pnlPNew.Location = New-Object System.Drawing.Point(20, 290); $pnlPNew.Size = New-Object System.Drawing.Size(600, 92)
+    $pnlPNew.BackColor = $colCard; $pnlPNew.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pdlg.Controls.Add($pnlPNew)
+
+    $lblPN = New-Object System.Windows.Forms.Label
+    $lblPN.UseMnemonic = $false; $lblPN.Text = "CREATE NEW PLAYER PROFILE"
+    $lblPN.Font = $fontCardTag; $lblPN.ForeColor = $colAccent2
+    $lblPN.Location = New-Object System.Drawing.Point(14, 10); $lblPN.AutoSize = $true
+    $pnlPNew.Controls.Add($lblPN)
+
+    $txtPName = New-Object System.Windows.Forms.TextBox
+    $txtPName.Font = $fontBody; $txtPName.BackColor = $colInputBg; $txtPName.ForeColor = $colText
+    $txtPName.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $txtPName.Location = New-Object System.Drawing.Point(14, 32); $txtPName.Size = New-Object System.Drawing.Size(396, 26)
+    $pnlPNew.Controls.Add($txtPName)
+
+    $btnPCreate = New-Object System.Windows.Forms.Button
+    $btnPCreate.UseMnemonic = $false; $btnPCreate.Text = "Create Player"
+    $btnPCreate.Font = $fontBtn; $btnPCreate.Location = New-Object System.Drawing.Point(424, 29); $btnPCreate.Size = New-Object System.Drawing.Size(160, 32)
+    $btnPCreate.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnPCreate.FlatAppearance.BorderSize = 0
+    $btnPCreate.BackColor = $colLaunch; $btnPCreate.ForeColor = $colAccentFg; $btnPCreate.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pnlPNew.Controls.Add($btnPCreate)
+
+    $chkPCopyCfg = New-Object System.Windows.Forms.CheckBox
+    $chkPCopyCfg.UseMnemonic = $false
+    $chkPCopyCfg.Text = "Copy current player's visual settings & keybinds once (never copies story saves)"
+    $chkPCopyCfg.Font = $fontSmall; $chkPCopyCfg.ForeColor = $colText; $chkPCopyCfg.Checked = $true
+    $chkPCopyCfg.Location = New-Object System.Drawing.Point(14, 64); $chkPCopyCfg.AutoSize = $true
+    $pnlPNew.Controls.Add($chkPCopyCfg)
+
+    $lblPStat = New-Object System.Windows.Forms.Label
+    $lblPStat.UseMnemonic = $false; $lblPStat.Text = ""
+    $lblPStat.Font = $fontSmall; $lblPStat.ForeColor = $colOkFg
+    $lblPStat.Location = New-Object System.Drawing.Point(20, 398); $lblPStat.Size = New-Object System.Drawing.Size(470, 26)
+    $pdlg.Controls.Add($lblPStat)
+
+    $btnPClose = New-Object System.Windows.Forms.Button
+    $btnPClose.Text = "Close"; $btnPClose.Font = $fontBtn
+    $btnPClose.Location = New-Object System.Drawing.Point(508, 394); $btnPClose.Size = New-Object System.Drawing.Size(112, 34)
+    $btnPClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnPClose.FlatAppearance.BorderColor = $colBorder
+    $btnPClose.BackColor = $colBtnSec; $btnPClose.ForeColor = $colText; $btnPClose.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnPClose.Add_Click({ $pdlg.Close() })
+    $pdlg.Controls.Add($btnPClose); $pdlg.CancelButton = $btnPClose
+
+    $script:dlgProfList = @()
+    $refreshList = {
+        $reg = Get-ProfileRegistry -RootDir $rootDir
+        $script:dlgProfList = @($reg.profiles)
+        $lstProf.Items.Clear()
+        $sel = 0
+        for ($i = 0; $i -lt $script:dlgProfList.Count; $i++) {
+            $pr = $script:dlgProfList[$i]
+            $tag = if ($pr.id -eq $reg.activeProfileId) { "  [ACTIVE]" } elseif ($pr.isDefault) { "  (Default)" } else { "" }
+            [void]$lstProf.Items.Add("$($pr.name)$tag")
+            if ($pr.id -eq $reg.activeProfileId) { $sel = $i }
+        }
+        if ($lstProf.Items.Count -gt 0) { $lstProf.SelectedIndex = $sel }
+    }
+
+    $updateSelInfo = {
+        $idx = $lstProf.SelectedIndex
+        if ($idx -lt 0 -or $idx -ge $script:dlgProfList.Count) { $lblPInfo.Text = ""; return }
+        $pr = $script:dlgProfList[$idx]
+        $canDel = (-not $pr.isDefault -and $script:dlgProfList.Count -gt 1)
+        $lblPInfo.Text = if ($pr.isDefault) { "Main folder (data\ + controls.ini)`r`nDefault is protected." } else { "Isolated: profiles\$($pr.id)\" }
+        $btnPDelete.Enabled = $canDel
+        $btnPDelete.Visible = $canDel
+        if ($canDel) {
+            $btnPDelete.BackColor = $colErrCard
+            $btnPDelete.ForeColor = $colErrFg
+            $btnPDelete.FlatAppearance.BorderColor = $colErrFg
+        } else {
+            $btnPDelete.BackColor = $colBtnSec
+            $btnPDelete.ForeColor = [System.Drawing.Color]::FromArgb(140, 120, 104)
+            $btnPDelete.FlatAppearance.BorderColor = $colBorder
+        }
+    }
+    $lstProf.Add_SelectedIndexChanged($updateSelInfo)
+
+    $btnPSwitch.Add_Click({
+        $idx = $lstProf.SelectedIndex
+        if ($idx -lt 0 -or $idx -ge $script:dlgProfList.Count) { return }
+        $pr = $script:dlgProfList[$idx]
+        if (Switch-ActiveLauncherProfile -ProfileId $pr.id) {
+            $lblPStat.ForeColor = $colOkFg
+            $lblPStat.Text = "Switched active profile to '$($pr.name)'."
+            & $refreshList
+        }
+    })
+
+    $btnPCreate.Add_Click({
+        $nm = $txtPName.Text.Trim()
+        if ([string]::IsNullOrWhiteSpace($nm)) {
+            $lblPStat.ForeColor = $colWarnFg; $lblPStat.Text = "Enter a player name first."; return
+        }
+        $copyFrom = if ($chkPCopyCfg.Checked) { (Get-ActiveProfilePaths).Id } else { "" }
+        $res = New-LauncherProfile -RootDir $rootDir -Name $nm -CopySettingsFromId $copyFrom
+        if (-not $res.Ok) {
+            $lblPStat.ForeColor = $colErrFg; $lblPStat.Text = $res.Error; return
+        }
+        $txtPName.Text = ""
+        Refresh-FooterProfilePicker
+        & $refreshList
+        $lblPStat.ForeColor = $colOkFg
+        $lblPStat.Text = "Created player '$($res.Profile.name)' with separate saves & keybinds!"
+    })
+
+    $btnPRename.Add_Click({
+        $idx = $lstProf.SelectedIndex
+        if ($idx -lt 0 -or $idx -ge $script:dlgProfList.Count) { return }
+        $pr = $script:dlgProfList[$idx]
+        $inForm = New-Object System.Windows.Forms.Form
+        $inForm.Text = "Rename Player Profile"
+        $inForm.ClientSize = New-Object System.Drawing.Size(360, 126)
+        $inForm.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+        $inForm.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+        $inForm.BackColor = $colBg; $inForm.ForeColor = $colText
+        Enable-DarkTitleBar $inForm
+        $inLbl = New-Object System.Windows.Forms.Label
+        $inLbl.UseMnemonic = $false; $inLbl.Text = "New display name (saves never move):"
+        $inLbl.Font = $fontSmall; $inLbl.ForeColor = $colMuted
+        $inLbl.Location = New-Object System.Drawing.Point(16, 16); $inLbl.AutoSize = $true
+        $inForm.Controls.Add($inLbl)
+        $inTxt = New-Object System.Windows.Forms.TextBox
+        $inTxt.Text = $pr.name; $inTxt.Font = $fontBody; $inTxt.BackColor = $colInputBg; $inTxt.ForeColor = $colText
+        $inTxt.Location = New-Object System.Drawing.Point(16, 40); $inTxt.Size = New-Object System.Drawing.Size(328, 26)
+        $inForm.Controls.Add($inTxt)
+        $inOk = New-Object System.Windows.Forms.Button
+        $inOk.Text = "Save"; $inOk.Font = $fontBtn; $inOk.DialogResult = [System.Windows.Forms.DialogResult]::OK
+        $inOk.Location = New-Object System.Drawing.Point(164, 80); $inOk.Size = New-Object System.Drawing.Size(86, 30)
+        $inOk.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $inOk.FlatAppearance.BorderSize = 0
+        $inOk.BackColor = $colLaunch; $inOk.ForeColor = $colAccentFg
+        $inForm.Controls.Add($inOk); $inForm.AcceptButton = $inOk
+        $inCan = New-Object System.Windows.Forms.Button
+        $inCan.Text = "Cancel"; $inCan.Font = $fontBtn; $inCan.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+        $inCan.Location = New-Object System.Drawing.Point(258, 80); $inCan.Size = New-Object System.Drawing.Size(86, 30)
+        $inCan.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $inCan.FlatAppearance.BorderColor = $colBorder
+        $inCan.BackColor = $colBtnSec; $inCan.ForeColor = $colText
+        $inForm.Controls.Add($inCan); $inForm.CancelButton = $inCan
+        if ($inForm.ShowDialog($pdlg) -eq [System.Windows.Forms.DialogResult]::OK) {
+            $rn = Rename-LauncherProfile -RootDir $rootDir -ProfileId $pr.id -NewName $inTxt.Text
+            if ($rn.Ok) {
+                Refresh-FooterProfilePicker
+                & $refreshList
+                $lblPStat.ForeColor = $colOkFg; $lblPStat.Text = "Renamed profile."
+            } else {
+                $lblPStat.ForeColor = $colErrFg; $lblPStat.Text = $rn.Error
+            }
+        }
+        $inForm.Dispose()
+    })
+
+    $btnPOpen.Add_Click({
+        $idx = $lstProf.SelectedIndex
+        if ($idx -lt 0 -or $idx -ge $script:dlgProfList.Count) { return }
+        $pp = Get-ProfilePaths -RootDir $rootDir -ProfileId $script:dlgProfList[$idx].id
+        New-Item -ItemType Directory -Path $pp.SavesDir -Force | Out-Null
+        Start-Process explorer.exe -ArgumentList "`"$($pp.ProfileRoot)`""
+    })
+
+    $btnPDelete.Add_Click({
+        $idx = $lstProf.SelectedIndex
+        if ($idx -lt 0 -or $idx -ge $script:dlgProfList.Count) { return }
+        $pr = $script:dlgProfList[$idx]
+        if (Test-LarpProcessRunning) {
+            $lblPStat.ForeColor = $colErrFg; $lblPStat.Text = "Close the running game before deleting a profile."; return
+        }
+        $delAns = [System.Windows.Forms.MessageBox]::Show(
+            $pdlg,
+            "Delete player profile '$($pr.name)'?`r`n`r`nYes = Delete profile & ARCHIVE its saves under profiles\_deleted\`r`nNo  = Delete profile AND permanently delete its saves/settings folder`r`nCancel = Keep profile",
+            "Delete Player Profile",
+            [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
+            [System.Windows.Forms.MessageBoxIcon]::Warning
+        )
+        if ($delAns -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
+        $perm = ($delAns -eq [System.Windows.Forms.DialogResult]::No)
+        $rm = Remove-LauncherProfile -RootDir $rootDir -ProfileId $pr.id -DeleteData:$perm
+        if ($rm.Ok) {
+            [void](Switch-ActiveLauncherProfile -ProfileId $rm.NextActiveId)
+            Refresh-FooterProfilePicker
+            & $refreshList
+            $lblPStat.ForeColor = $colOkFg
+            $lblPStat.Text = if ($perm) { "Deleted '$($pr.name)' and its folder." } else { "Removed '$($pr.name)' (saves archived in profiles\_deleted\)." }
+        } else {
+            $lblPStat.ForeColor = $colErrFg; $lblPStat.Text = $rm.Error
+        }
+    })
+
+    & $refreshList
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $pdlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 100
+            $bmp = New-Object System.Drawing.Bitmap($pdlg.Width, $pdlg.Height)
+            $pdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $pdlg.Width, $pdlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $pdlg.Close()
+        })
+    }
+    [void]$pdlg.ShowDialog($OwnerForm)
+    $pdlg.Dispose()
+}
+
+$btnProfiles.Add_Click({ Show-ProfilesManagerDialog -OwnerForm $form })
 
 $picVramMeter.Add_Click({ Show-VramBreakdownDialog })
 $lblVramLastRun.Add_Click({ Show-VramBreakdownDialog })
@@ -21071,8 +21873,9 @@ $btnAdvEngineSwitches.Add_Click({
     Start-Process notepad.exe -ArgumentList "`"$es`""
 })
 $btnAdvOpenIni.Add_Click({
-    $iniDir = Join-Path $rootDir "data\7952987A"
-    $iniFile = Join-Path $iniDir "settings.ini"
+    $ap = Get-ActiveProfilePaths
+    $iniDir = $ap.TitleDataDir
+    $iniFile = $ap.SettingsIni
     if (-not (Test-Path -LiteralPath $iniFile -PathType Leaf)) {
         New-Item -ItemType Directory -Path $iniDir -Force | Out-Null
         [System.IO.File]::WriteAllText($iniFile, "[picture]`r`n", [System.Text.UTF8Encoding]::new($false))
@@ -21092,7 +21895,8 @@ $btnAdvDriverCache.Add_Click({ Show-GpuDriverCacheDialog -OwnerForm $form })
 $btnAdvCarry.Add_Click({ Show-CarryOverDialog })
 $btnAdvControls.Add_Click({
     if (Get-Command Show-ControlsEditorDialog -ErrorAction SilentlyContinue) {
-        Show-ControlsEditorDialog -OwnerForm $form -RootDir $rootDir
+        $ap = Get-ActiveProfilePaths
+        Show-ControlsEditorDialog -OwnerForm $form -RootDir $rootDir -ControlsIniPath $ap.ControlsIni
     } else {
         [System.Windows.Forms.MessageBox]::Show($form, "Controls editor module (bin\controls-editor.ps1) is missing.", "Controls Editor", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
     }
@@ -21168,18 +21972,6 @@ $btnAdvCachePick.Add_Click({
 })
 $btnAdvClearCache.Add_Click({
     Invoke-LauncherFixAction -ActionId "clear_cache" -OwnerForm $form
-})
-
-$btnLaunchDiag.Add_Click({
-    $gNow = Update-GameFolderStatus
-    if (-not $gNow.Valid) { Select-LauncherTab "setup"; [void]$btnBrowse.Focus(); return }
-    if (-not (Confirm-PreLaunchGpuWarning -OwnerForm $form -GpuInfo $script:gpuInfo)) { return }
-    if (-not (Show-RebarWarningIfNeeded -OwnerForm $form -Context "launch")) { return }
-    if (-not (Confirm-PreLaunchGameChecks -OwnerForm $form -GamePath $gNow.Path)) { return }
-    $dNow = Update-DllStatus
-    if (-not $dNow.AllRequiredOk) { Select-LauncherTab "setup"; [void](Show-RuntimeDllsDialog -TriggeredByLaunch); return }
-    if (-not (Confirm-DiagLaunchVersion -Owner $form -ActionVerb "Launch")) { return }
-    Invoke-LaunchWithAutoMinimize -SelectedChannel "diag" -GamePath $gNow.Path -OverlayFlag $true
 })
 
 $btnSysCheck.Add_Click({ Show-SystemCheckDialog })
@@ -21739,6 +22531,7 @@ $initStatus = Update-GameFolderStatus
 $initDlls = Update-DllStatus
 Update-SystemBar
 Update-VramBudgetUi
+Refresh-FooterProfilePicker
 Set-BootSplashStatus "Loading mods & finishing up..."
 if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { Refresh-ModsTabUi }
 
@@ -21888,6 +22681,8 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         Update-PresetCards $origPreset
         Show-CarryOverDialog -CaptureTo (Join-Path $CaptureDir "04-import-saves.png")
         Show-SaveManagerDialog -CaptureTo (Join-Path $CaptureDir "05-saves.png")
+        Show-ProfilesManagerDialog -OwnerForm $form -CaptureTo (Join-Path $CaptureDir "23-profiles-manager.png")
+        Show-ExportUserSettingsDialog -OwnerForm $form -CaptureTo (Join-Path $CaptureDir "24-export-settings.png")
         Show-SystemCheckDialog -CaptureTo (Join-Path $CaptureDir "06-system-check.png")
         Update-PresetCards "maxsettings"
         Show-VramBreakdownDialog -CaptureTo (Join-Path $CaptureDir "07-vram-breakdown.png")
