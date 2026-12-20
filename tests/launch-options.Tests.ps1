@@ -1605,26 +1605,47 @@ size = 14702080
     Assert-Equal $fAltFresh.Status "fresh" "Fallback shaders\shader-abi.json with 'digest' key matches abi_digest"
     Assert-Equal $fAltFresh.BadgeText "WARM & FRESH" "Fallback fresh badge text exact"
 
-    Write-Host "`n[23] Folder 3rd-Party DLL Scan (CR-10)" -ForegroundColor Cyan
+    Write-Host "`n[23] Folder 3rd-Party DLL Scan (CR-10 / PEG-25)" -ForegroundColor Cyan
     $modUserDir = Join-Path $tmpRoot "SecretUser"
     $modBinDir = Join-Path $modUserDir "bin"
     $modGameDir = Join-Path $modUserDir "game"
     $modPluginsDir = Join-Path $modGameDir "plugins"
     New-Item -ItemType Directory -Path $modBinDir, $modPluginsDir -Force | Out-Null
-    foreach ($fn in @("vcruntime140.dll", "d3d12core.dll", "dxcompiler.dll", "sl.dlss.dll", "amd_fidelityfx_dx12.dll", "ReShade64.dll", "dxgi.dll", "nvngx_dlss.dll")) {
+    foreach ($fn in @(
+        "vcruntime140.dll", "d3d12core.dll", "dxcompiler.dll", "sl.dlss.dll", "sl.dlss_d.dll",
+        "amd_fidelityfx_dx12.dll", "amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx_denoiser_dx12.dll",
+        "libxell.dll", "SDL3.dll", "dstorage.dll", "dstoragecore.dll",
+        "ReShade64.dll", "dxgi.dll", "nvngx_dlss.dll", "viper_core.dll", "MFGUnlocker.dll"
+    )) {
         [System.IO.File]::WriteAllBytes((Join-Path $modBinDir $fn), [byte[]](0))
     }
+    foreach ($stockFn in @(
+        "amd_fidelityfx_loader_xbox.dll", "amd_fidelityfx_upscaler_xbox.dll", "Bink2Scarlett.dll",
+        "libHttpClient.GDK.dll", "vcomp140.dll", "XboxBvhBuilder.dll", "XCurl.dll"
+    )) {
+        [System.IO.File]::WriteAllBytes((Join-Path $modGameDir $stockFn), [byte[]](0))
+        Assert-True (Test-IsSystemOrOwnModule (Join-Path $modGameDir $stockFn)) "Test-IsSystemOrOwnModule skips stock game DLL $stockFn"
+    }
+    Assert-True (Test-IsSystemOrOwnModule (Join-Path $modBinDir "SDL3.dll")) "Test-IsSystemOrOwnModule skips SDL3.dll"
+    Assert-True (-not (Test-IsSystemOrOwnModule (Join-Path $modBinDir "viper_core.dll"))) "Test-IsSystemOrOwnModule keeps viper_core.dll"
+    Assert-True (-not (Test-IsSystemOrOwnModule (Join-Path $modBinDir "MFGUnlocker.dll"))) "Test-IsSystemOrOwnModule keeps MFGUnlocker.dll"
+
     [System.IO.File]::WriteAllBytes((Join-Path $modGameDir "d3d12.dll"), [byte[]](0))
     [System.IO.File]::WriteAllBytes((Join-Path $modPluginsDir "CoolMod.asi"), [byte[]](0))
+    [System.IO.File]::WriteAllBytes((Join-Path $modPluginsDir "my_mod.asi"), [byte[]](0))
     [System.IO.File]::WriteAllText((Join-Path $modGameDir "readme.txt"), "ignore")
 
     $fMods = @(Get-FolderThirdPartyModules -SearchDirs @($modBinDir, $modGameDir, (Join-Path $tmpRoot "nonexistent-dir")))
-    Assert-Equal $fMods.Count 5 "Folder scan returns 5 third-party DLLs/ASIs and skips shipped runtimes"
+    Assert-Equal $fMods.Count 8 "Folder scan returns 8 third-party DLLs/ASIs and skips stock Xbox & shipped runtimes"
     Assert-True ($fMods -contains "ReShade64.dll") "Detects ReShade64.dll"
     Assert-True ($fMods -contains "dxgi.dll (non-system)") "Tags non-system dxgi.dll proxy"
     Assert-True ($fMods -contains "d3d12.dll (non-system)") "Tags non-system d3d12.dll proxy"
     Assert-True ($fMods -contains "nvngx_dlss.dll") "Detects nvngx_dlss.dll in root folder"
+    Assert-True ($fMods -contains "viper_core.dll") "Detects viper_core.dll"
+    Assert-True ($fMods -contains "MFGUnlocker.dll") "Detects MFGUnlocker.dll"
     Assert-True ($fMods -contains "CoolMod.asi") "Detects CoolMod.asi in plugins subfolder"
+    Assert-True ($fMods -contains "my_mod.asi") "Detects my_mod.asi in plugins subfolder"
+    Assert-True (($fMods -join ", ") -notmatch 'amd_fidelityfx_loader_xbox|amd_fidelityfx_upscaler_xbox|Bink2Scarlett|libHttpClient\.GDK|vcomp140|XboxBvhBuilder|XCurl|SDL3|dstorage|sl\.dlss_d|amd_fidelityfx_loader_dx12|amd_fidelityfx_denoiser_dx12|libxell') "No stock the v1.0.2.1 game Xbox or ButterCreme runtime DLLs reported"
     Assert-True (($fMods -join ", ") -notmatch 'SecretUser') "No username/path leaked from folder DLL scan"
     Assert-Equal (@(Get-FolderThirdPartyModules -SearchDirs @($modBinDir, $modGameDir) -MaxModules 2).Count) 2 "Respects MaxModules cap"
 

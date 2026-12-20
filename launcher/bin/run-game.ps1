@@ -1660,8 +1660,11 @@ function Test-IsSystemOrOwnModule([string]$ModulePathOrName) {
     $ownSkip = @(
         "vcruntime140.dll", "vcruntime140_1.dll",
         "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
-        "concrt140.dll", "vccorlib140.dll",
-        "d3d12core.dll", "d3d12sdklayers.dll"
+        "concrt140.dll", "vccorlib140.dll", "vcomp140.dll",
+        "d3d12core.dll", "d3d12sdklayers.dll", "dxcompiler.dll", "dxil.dll", "d3dcompiler_47.dll",
+        "dstorage.dll", "dstoragecore.dll", "sdl3.dll",
+        "amd_fidelityfx_loader_xbox.dll", "amd_fidelityfx_upscaler_xbox.dll",
+        "bink2scarlett.dll", "libhttpclient.gdk.dll", "xboxbvhbuilder.dll", "xcurl.dll"
     )
     if ($ownSkip -contains $leaf) { return $true }
     # Bare leaf names (no path) that are known Windows OS or stock GPU driver modules

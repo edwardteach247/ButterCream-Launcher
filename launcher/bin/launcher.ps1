@@ -316,7 +316,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.26.0"
+        launcherVersion     = "2.26.1"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -15269,8 +15269,11 @@ function Test-IsSystemOrOwnModule([string]$ModulePathOrName) {
     $ownSkip = @(
         "vcruntime140.dll", "vcruntime140_1.dll",
         "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
-        "concrt140.dll", "vccorlib140.dll",
-        "d3d12core.dll", "d3d12sdklayers.dll"
+        "concrt140.dll", "vccorlib140.dll", "vcomp140.dll",
+        "d3d12core.dll", "d3d12sdklayers.dll", "dxcompiler.dll", "dxil.dll", "d3dcompiler_47.dll",
+        "dstorage.dll", "dstoragecore.dll", "sdl3.dll",
+        "amd_fidelityfx_loader_xbox.dll", "amd_fidelityfx_upscaler_xbox.dll",
+        "bink2scarlett.dll", "libhttpclient.gdk.dll", "xboxbvhbuilder.dll", "xcurl.dll"
     )
     if ($ownSkip -contains $leaf) { return $true }
     if ($norm -notmatch '\\') {
@@ -15385,11 +15388,15 @@ function Get-FolderThirdPartyModules {
     foreach ($sd in @(
         "vcruntime140.dll", "vcruntime140_1.dll",
         "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
-        "concrt140.dll", "vccorlib140.dll",
+        "concrt140.dll", "vccorlib140.dll", "vcomp140.dll",
         "d3d12core.dll", "d3d12sdklayers.dll", "dxcompiler.dll", "dxil.dll", "d3dcompiler_47.dll",
-        "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll",
-        "amd_fidelityfx_dx12.dll", "amd_fidelityfx_upscaler_dx12.dll", "amd_fidelityfx_framegeneration_dx12.dll",
-        "libxess.dll", "libxess_fg.dll"
+        "dstorage.dll", "dstoragecore.dll", "sdl3.dll",
+        "amd_fidelityfx_loader_xbox.dll", "amd_fidelityfx_upscaler_xbox.dll",
+        "bink2scarlett.dll", "libhttpclient.gdk.dll", "xboxbvhbuilder.dll", "xcurl.dll",
+        "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_d.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll",
+        "amd_fidelityfx_dx12.dll", "amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx_upscaler_dx12.dll",
+        "amd_fidelityfx_framegeneration_dx12.dll", "amd_fidelityfx_denoiser_dx12.dll",
+        "libxess.dll", "libxess_fg.dll", "libxell.dll"
     )) { [void]$shippedSkip.Add($sd) }
     foreach ($kd in @($KnownOwnDlls)) {
         if (-not [string]::IsNullOrWhiteSpace($kd)) { [void]$shippedSkip.Add(([string]$kd).Trim()) }
