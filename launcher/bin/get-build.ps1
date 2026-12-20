@@ -73,6 +73,10 @@ function Test-ManifestSignature([byte[]]$ManifestBytes, [string]$SigBase64, [str
         $pubBytes = [System.Convert]::FromBase64String($PubKeyBase64.Trim())
         $sigBytes = [System.Convert]::FromBase64String($SigBase64.Trim())
         $cngKey = [System.Security.Cryptography.CngKey]::Import($pubBytes, [System.Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+        if ($cngKey.Algorithm -ne [System.Security.Cryptography.CngAlgorithm]::ECDsaP256) {
+            $cngKey.Dispose()
+            return [PSCustomObject]@{ Verified = $false; Enforced = $true; Message = "Unsupported signing key algorithm (expected ECDSA-P256)" }
+        }
         $ecdsa = New-Object System.Security.Cryptography.ECDsaCng($cngKey)
         try {
             $ecdsa.HashAlgorithm = [System.Security.Cryptography.CngAlgorithm]::Sha256
@@ -748,7 +752,25 @@ function Check-LauncherUpdateInfo {
         }
         foreach ($candPath in $candidates) {
             try {
-                $lm = Get-Content -LiteralPath $candPath -Raw | ConvertFrom-Json
+                $mfBytes = [System.IO.File]::ReadAllBytes($candPath)
+                $sigPath = $candPath + ".sig"
+                $sigText = if (Test-Path -LiteralPath $sigPath -PathType Leaf) { (Get-Content -LiteralPath $sigPath -Raw).Trim() } else { "" }
+                $sigRes = Test-ManifestSignature -ManifestBytes $mfBytes -SigBase64 $sigText -PubKeyBase64 $cfg.manifestPublicKey
+                if ($sigRes.Enforced -and -not $sigRes.Verified) {
+                    return [PSCustomObject]@{
+                        currentVersion         = $curVer
+                        latestVersion          = ""
+                        updateAvailable        = $false
+                        launcherRepoConfigured = $true
+                        source                 = "local"
+                        localZipPath           = ""
+                        downloadUrl            = ""
+                        sha256                 = ""
+                        notes                  = ""
+                        error                  = "Refusing unverified local launcher-manifest.json: $($sigRes.Message)"
+                    }
+                }
+                $lm = ([System.Text.Encoding]::UTF8.GetString($mfBytes)) | ConvertFrom-Json
                 $latVer = [string]$lm.launcherVersion
                 $isNewer = (Compare-SemVer $latVer $curVer) -gt 0
                 $zipPath = Join-Path (Split-Path -Parent $candPath) ([string]$lm.file)

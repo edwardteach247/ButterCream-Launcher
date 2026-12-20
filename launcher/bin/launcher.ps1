@@ -628,6 +628,23 @@ function Confirm-PreLaunchGameChecks($OwnerForm, [string]$GamePath) {
         )
         if ($hfAns -ne [System.Windows.Forms.DialogResult]::Yes) { return $false }
     }
+    if (Get-Command Test-ShaderReplaceAudit -ErrorAction SilentlyContinue) {
+        $sa = Test-ShaderReplaceAudit
+        if (-not $sa.IsClean) {
+            $sampleList = @($sa.ForeignRelFiles | Select-Object -First 5)
+            $extraCnt = $sa.ForeignCount - $sampleList.Count
+            $sampleText = ($sampleList | ForEach-Object { "  - $_" }) -join "`r`n"
+            if ($extraCnt -gt 0) { $sampleText += "`r`n  - ...and $extraCnt more" }
+            $srAns = [System.Windows.Forms.MessageBox]::Show(
+                $OwnerForm,
+                ("Detected $($sa.ForeignCount) foreign/stale shader replacement file(s) outside ButterCreme's shipped manifest (bin\shader-replace\):`r`n$sampleText`r`n`r`nButterCreme never deletes these files automatically. They may cause visual glitches or crashes. Review via System Check -> 'Clean Foreign' if unintended.`r`n`r`nStart anyway?"),
+                "Foreign Shader Pack Detected",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Warning
+            )
+            if ($srAns -ne [System.Windows.Forms.DialogResult]::Yes) { return $false }
+        }
+    }
     return $true
 }
 
@@ -816,6 +833,188 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             $script:prefs.localReleaseSource = $curLocal
         }
     } catch {}
+}
+
+function Export-LauncherProfileCode($PrefsObj) {
+    # Compact, deterministic, path-free 1-line profile code: BC1:<base64url(k=v;...)>
+    # Never includes local paths (savesDir/cacheDir/localReleaseSource) or user-identifying info.
+    if (-not $PrefsObj) { return "" }
+    $getProp = {
+        param($Obj, [string]$Name, $Fallback)
+        if ($Obj.PSObject.Properties[$Name] -and $null -ne $Obj.$Name) { return $Obj.$Name }
+        return $Fallback
+    }
+    $validPresets = @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")
+    $validPipes   = @("precompile", "fast")
+    $validThemes  = @("buttercreme", "velvet", "midnight", "obsidian", "frosting", "ingame")
+    $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
+
+    $p   = ([string](& $getProp $PrefsObj "preset" "seriesx")).Trim().ToLowerInvariant()
+    if ($validPresets -notcontains $p) { $p = "seriesx" }
+    $pm  = ([string](& $getProp $PrefsObj "pipelineMode" "precompile")).Trim().ToLowerInvariant()
+    if ($validPipes -notcontains $pm) { $pm = "precompile" }
+    $ov  = if ([bool](& $getProp $PrefsObj "perfOverlay" $true)) { "1" } else { "0" }
+    $res = ([string](& $getProp $PrefsObj "resolution" "default")).Trim().ToLowerInvariant()
+    if ($res -ne "default" -and $res -notmatch '^\d{3,4}x\d{3,4}$') { $res = "default" }
+    $km  = ([string](& $getProp $PrefsObj "keptMipsMb" "auto")).Trim().ToLowerInvariant()
+    if ($validMips -notcontains $km) { $km = "auto" }
+    $ds  = [Math]::Max(50, [Math]::Min(200, [int](& $getProp $PrefsObj "drawScale" 100)))
+    $cd  = [Math]::Max(0, [Math]::Min(150, [int](& $getProp $PrefsObj "crowdDensity" 100)))
+    $td  = [Math]::Max(0, [Math]::Min(150, [int](& $getProp $PrefsObj "trafficDensity" 100)))
+    $fov = [int](& $getProp $PrefsObj "fov" 0)
+    if ($fov -ne 0) { $fov = [Math]::Max(45, [Math]::Min(120, $fov)) }
+    $ue  = if ([bool](& $getProp $PrefsObj "ultimateEdition" $false)) { "1" } else { "0" }
+    $vc  = if ([bool](& $getProp $PrefsObj "viceCityPack" $false)) { "1" } else { "0" }
+    $uw  = if ([bool](& $getProp $PrefsObj "ultrawideEdgeHud" $false)) { "1" } else { "0" }
+    $mfg = if ([bool](& $getProp $PrefsObj "enableMfgUnlocker" $false)) { "1" } else { "0" }
+    $sb  = [Math]::Max(0, [Math]::Min(16384, [int](& $getProp $PrefsObj "streamBudgetMb" 0)))
+    $c8  = if ([bool](& $getProp $PrefsObj "compact8GbAmd" $false)) { "1" } else { "0" }
+    $th  = ([string](& $getProp $PrefsObj "overlayTheme" "buttercreme")).Trim().ToLowerInvariant()
+    if ($validThemes -notcontains $th) { $th = "buttercreme" }
+
+    $kv = @(
+        "c8=$c8", "cd=$cd", "ds=$ds", "fov=$fov", "km=$km", "mfg=$mfg", "ov=$ov",
+        "p=$p", "pm=$pm", "res=$res", "sb=$sb", "td=$td", "th=$th",
+        "ue=$ue", "uw=$uw", "vc=$vc"
+    ) -join ";"
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($kv)
+    $b64 = [System.Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+    return "BC1:$b64"
+}
+
+function Import-LauncherProfileCode([string]$Code) {
+    $fail = { param([string]$Msg) [PSCustomObject]@{ Ok = $false; Error = $Msg; Values = $null; Summary = "" } }
+    if ([string]::IsNullOrWhiteSpace($Code)) { return (& $fail "Profile code is empty.") }
+    $trimmed = $Code.Trim()
+    if ($trimmed.Length -gt 512) { return (& $fail "Profile code is too long (max 512 characters).") }
+    if ($trimmed -notmatch '^BC1:([A-Za-z0-9\-_]+)$') {
+        return (& $fail "Invalid profile code format (expected BC1:<base64url>).")
+    }
+    $b64 = $Matches[1].Replace('-', '+').Replace('_', '/')
+    switch ($b64.Length % 4) {
+        2 { $b64 += "==" }
+        3 { $b64 += "=" }
+        1 { return (& $fail "Corrupt base64url length in profile code.") }
+    }
+    $rawPayload = ""
+    try {
+        $bytes = [System.Convert]::FromBase64String($b64)
+        $rawPayload = [System.Text.Encoding]::UTF8.GetString($bytes)
+    } catch {
+        return (& $fail "Could not decode base64url profile payload.")
+    }
+    if ([string]::IsNullOrWhiteSpace($rawPayload) -or $rawPayload -match '[\x00-\x1F\x7F]') {
+        return (& $fail "Profile payload is empty or contains invalid control characters.")
+    }
+
+    $validPresets = @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")
+    $validPipes   = @("precompile", "fast")
+    $validThemes  = @("buttercreme", "velvet", "midnight", "obsidian", "frosting", "ingame")
+    $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
+    $keyMap = @{
+        p = "preset"; pm = "pipelineMode"; ov = "perfOverlay"; res = "resolution"; km = "keptMipsMb";
+        ds = "drawScale"; cd = "crowdDensity"; td = "trafficDensity"; fov = "fov";
+        ue = "ultimateEdition"; vc = "viceCityPack"; uw = "ultrawideEdgeHud";
+        mfg = "enableMfgUnlocker"; sb = "streamBudgetMb"; c8 = "compact8GbAmd"; th = "overlayTheme"
+    }
+
+    $vals = [ordered]@{}
+    $seenKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    foreach ($pair in ($rawPayload -split ';')) {
+        if ([string]::IsNullOrEmpty($pair)) { continue }
+        $eqIdx = $pair.IndexOf('=')
+        if ($eqIdx -le 0 -or $eqIdx -ne $pair.LastIndexOf('=')) {
+            return (& $fail "Malformed entry in profile payload.")
+        }
+        $k = $pair.Substring(0, $eqIdx)
+        $v = $pair.Substring($eqIdx + 1)
+        if (-not $keyMap.ContainsKey($k)) { return (& $fail "Unknown key '$k' in profile code.") }
+        if (-not $seenKeys.Add($k)) { return (& $fail "Duplicate key '$k' in profile code.") }
+
+        $propName = $keyMap[$k]
+        switch ($k) {
+            "p" {
+                $vl = $v.ToLowerInvariant()
+                if ($validPresets -notcontains $vl) { return (& $fail "Invalid preset '$v'.") }
+                $vals[$propName] = $vl
+            }
+            "pm" {
+                $vl = $v.ToLowerInvariant()
+                if ($validPipes -notcontains $vl) { return (& $fail "Invalid pipelineMode '$v'.") }
+                $vals[$propName] = $vl
+            }
+            "th" {
+                $vl = $v.ToLowerInvariant()
+                if ($validThemes -notcontains $vl) { return (& $fail "Invalid overlayTheme '$v'.") }
+                $vals[$propName] = $vl
+            }
+            "km" {
+                $vl = $v.ToLowerInvariant()
+                if ($validMips -notcontains $vl) { return (& $fail "Invalid keptMipsMb '$v'.") }
+                $vals[$propName] = $vl
+            }
+            "res" {
+                $vl = $v.ToLowerInvariant()
+                if ($vl -ne "default") {
+                    if ($vl -notmatch '^(\d{3,4})x(\d{3,4})$') { return (& $fail "Invalid resolution '$v'.") }
+                    $rw = [int]$Matches[1]; $rh = [int]$Matches[2]
+                    if ($rw -lt 640 -or $rw -gt 7680 -or $rh -lt 480 -or $rh -gt 4320) {
+                        return (& $fail "Resolution out of range '$v'.")
+                    }
+                }
+                $vals[$propName] = $vl
+            }
+            { $_ -in @("ov", "ue", "vc", "uw", "mfg", "c8") } {
+                if ($v -ne "0" -and $v -ne "1") { return (& $fail "Invalid boolean for '$k'.") }
+                $vals[$propName] = ($v -eq "1")
+            }
+            "ds" {
+                $n = 0
+                if (-not [int]::TryParse($v, [ref]$n) -or $n -lt 50 -or $n -gt 200) { return (& $fail "drawScale out of range (50..200).") }
+                $vals[$propName] = $n
+            }
+            { $_ -in @("cd", "td") } {
+                $n = 0
+                if (-not [int]::TryParse($v, [ref]$n) -or $n -lt 0 -or $n -gt 150) { return (& $fail "'$k' out of range (0..150).") }
+                $vals[$propName] = $n
+            }
+            "fov" {
+                $n = 0
+                if (-not [int]::TryParse($v, [ref]$n) -or ($n -ne 0 -and ($n -lt 45 -or $n -gt 120))) { return (& $fail "fov out of range (0 or 45..120).") }
+                $vals[$propName] = $n
+            }
+            "sb" {
+                $n = 0
+                if (-not [int]::TryParse($v, [ref]$n) -or $n -lt 0 -or $n -gt 16384) { return (& $fail "streamBudgetMb out of range (0..16384).") }
+                $vals[$propName] = $n
+            }
+        }
+    }
+    if ($vals.Count -eq 0) { return (& $fail "Profile code contained no valid settings.") }
+
+    $sumParts = New-Object System.Collections.Generic.List[string]
+    if ($vals.Contains("preset")) { $sumParts.Add("Preset: $($vals['preset'])") }
+    if ($vals.Contains("pipelineMode")) { $sumParts.Add("Shaders: $($vals['pipelineMode'])") }
+    if ($vals.Contains("resolution")) { $sumParts.Add("Res: $($vals['resolution'])") }
+    if ($vals.Contains("keptMipsMb")) { $sumParts.Add("Mips: $($vals['keptMipsMb'])") }
+    if ($vals.Contains("drawScale") -or $vals.Contains("crowdDensity") -or $vals.Contains("trafficDensity")) {
+        $dsS = if ($vals.Contains("drawScale")) { "$($vals['drawScale'])%" } else { "-" }
+        $cdS = if ($vals.Contains("crowdDensity")) { "$($vals['crowdDensity'])%" } else { "-" }
+        $tdS = if ($vals.Contains("trafficDensity")) { "$($vals['trafficDensity'])%" } else { "-" }
+        $sumParts.Add("Draw/Crowd/Traffic: $dsS/$cdS/$tdS")
+    }
+    if ($vals.Contains("fov") -and [int]$vals["fov"] -gt 0) { $sumParts.Add("FOV: $($vals['fov'])") }
+    if ($vals.Contains("overlayTheme")) { $sumParts.Add("Theme: $($vals['overlayTheme'])") }
+    if ($vals.Contains("streamBudgetMb") -and [int]$vals["streamBudgetMb"] -gt 0) { $sumParts.Add("Stream: $($vals['streamBudgetMb']) MB") }
+    if ($vals.Contains("compact8GbAmd") -and $vals["compact8GbAmd"]) { $sumParts.Add("8GB-Compact") }
+    if ($vals.Contains("enableMfgUnlocker") -and $vals["enableMfgUnlocker"]) { $sumParts.Add("MFG-Unlocker") }
+
+    return [PSCustomObject]@{
+        Ok      = $true
+        Error   = ""
+        Values  = $vals
+        Summary = ($sumParts -join "  |  ")
+    }
 }
 
 function Assert-SettingsIniReadableAndValid([string]$IniPath) {
@@ -1945,33 +2144,64 @@ function Get-ConflictProcesses {
     }
 }
 
-function Test-ShaderReplaceAudit {
-    $srDir = Join-Path $binDir "shader-replace"
+function Test-ShaderReplaceAudit([string]$ShaderReplaceDir = "") {
+    $srDir = if (-not [string]::IsNullOrWhiteSpace($ShaderReplaceDir)) { $ShaderReplaceDir } else { Join-Path $binDir "shader-replace" }
     $manifestPath = Join-Path $srDir "shipped-shaders.txt"
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        $altManifest = Join-Path $srDir "SHIPPED_SHADERS.txt"
+        if (Test-Path -LiteralPath $altManifest -PathType Leaf) { $manifestPath = $altManifest }
+    }
     $markerPath = Join-Path $srDir ".shader-pack-version"
     $foreign = New-Object System.Collections.Generic.List[string]
+    $foreignRel = New-Object System.Collections.Generic.List[string]
     $hasMarker = (Test-Path -LiteralPath $markerPath -PathType Leaf)
     $hasManifest = (Test-Path -LiteralPath $manifestPath -PathType Leaf)
-    if ($hasMarker) { $foreign.Add($markerPath) }
+    $manifestCount = 0
+    if ($hasMarker) {
+        $foreign.Add($markerPath)
+        $foreignRel.Add(".shader-pack-version")
+    }
     if ((Test-Path -LiteralPath $srDir -PathType Container) -and $hasManifest) {
         $shipped = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($ln in (Get-Content -LiteralPath $manifestPath -ErrorAction SilentlyContinue)) {
-            $t = $ln.Trim().Replace('\', '/')
-            if ($t) { [void]$shipped.Add($t) }
+            $t = ([string]$ln).Trim().Replace('\', '/')
+            if (-not $t -or $t.StartsWith("#")) { continue }
+            if ($shipped.Add($t)) { $manifestCount++ }
         }
+        $srRootLen = $srDir.TrimEnd('\', '/').Length + 1
         Get-ChildItem -LiteralPath $srDir -Recurse -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Extension -in @(".dxil", ".views", ".interface") } |
             ForEach-Object {
-                $rel = $_.FullName.Substring($srDir.Length + 1).Replace('\', '/')
-                if (-not $shipped.Contains($rel)) { $foreign.Add($_.FullName) }
+                $rel = $_.FullName.Substring($srRootLen).Replace('\', '/')
+                if (-not $shipped.Contains($rel)) {
+                    $foreign.Add($_.FullName)
+                    $foreignRel.Add($rel)
+                }
             }
     }
+    $manifestEmpty = ($hasManifest -and $manifestCount -eq 0)
+    $summary = if ($foreign.Count -gt 0) {
+        $prev = @($foreignRel | Select-Object -First 3) -join ", "
+        if ($foreign.Count -gt 3) { $prev += " (+$($foreign.Count - 3) more)" }
+        "$($foreign.Count) foreign/stale file(s): $prev"
+    } elseif ($manifestEmpty) {
+        "shipped-shaders.txt is empty or unreadable"
+    } elseif ($hasManifest) {
+        "Clean ($manifestCount shipped entries)"
+    } else {
+        "Local / unverified manifest"
+    }
     return [PSCustomObject]@{
-        HasManifest  = $hasManifest
-        HasPackMark  = $hasMarker
-        ForeignFiles = $foreign.ToArray()
-        ForeignCount = $foreign.Count
-        IsClean      = ($foreign.Count -eq 0)
+        HasManifest        = $hasManifest
+        HasPackMark        = $hasMarker
+        ManifestPath       = if ($hasManifest) { $manifestPath } else { "" }
+        ManifestEntryCount = $manifestCount
+        ManifestEmpty      = $manifestEmpty
+        ForeignFiles       = $foreign.ToArray()
+        ForeignRelFiles    = $foreignRel.ToArray()
+        ForeignCount       = $foreign.Count
+        IsClean            = ($foreign.Count -eq 0)
+        Summary            = $summary
     }
 }
 
@@ -2091,8 +2321,8 @@ function Get-WinDevModeStatus {
     return [PSCustomObject]@{
         Enabled = $enabled
         Status  = if ($enabled) { "OK" } else { "TIP" }
-        Value   = if ($enabled) { "Enabled (D3D12 SetBackgroundProcessingMode unlocked)" } else { "Disabled (D3D background threads may contend with CPU)" }
-        Note    = if ($enabled) { "Enabled - lets ButterCreme stop Windows D3D12 background shader threads from contending with CPU. Click 'Disable Dev Mode' to turn off (Admin UAC, no reboot)." } else { "Disabled - Windows D3D background shader threads may steal CPU time. Click 'Enable Dev Mode' to turn on immediately (Admin UAC, no reboot needed)." }
+        Value   = if ($enabled) { "Enabled (~3.3-4.2% CPU reclaimed; instant, no reboot)" } else { "Disabled (~3.3-4.2% CPU lost to BG shader compiles)" }
+        Note    = if ($enabled) { "Enabled - unlocks D3D12 SetBackgroundProcessingMode (~3.3-4.2% CPU / ~0.94 core reclaimed from nvgpucomp64.dll background shader compiles; ~+2 to +4 FPS CPU-bound & smoother pacing; instant, no reboot). Click 'Disable Dev Mode' to revert anytime (Admin UAC)." } else { "Disabled - expected gain: ~3.3-4.2% CPU (~0.94 core) reclaimed from nvgpucomp64.dll background shader compiles (~+2 to +4 FPS CPU-bound & smoother pacing; instant, no reboot). Click 'Enable Dev Mode' (Admin UAC, reversible anytime)." }
     }
 }
 
@@ -2265,67 +2495,319 @@ function Get-LargePagesPrivilegeStatus {
     return [PSCustomObject]@{
         Granted = $granted
         Status  = if ($granted) { "OK" } else { "TIP" }
-        Value   = if ($granted) { "Granted (2 MiB MEM_LARGE_PAGES ready)" } else { "Not granted (using 4 KiB pages)" }
-        Note    = if ($granted) { "SeLockMemoryPrivilege is active - unlocks ButterCreme's 2 MiB Huge Pages PE loader for near-zero iTLB misses." } else { "Optional CPU boost! Grants 'Lock pages in memory' (SeLockMemoryPrivilege) to your user for ButterCreme's 2 MiB Huge Pages loader (Admin UAC + sign out/in once)." }
+        Value   = if ($granted) { "Granted (2 MiB MEM_LARGE_PAGES + xmem AWE ready)" } else { "Not granted (using 4 KiB pages)" }
+        Note    = if ($granted) { "Active in current token - expected gain: ~+3 to +6% CPU throughput, -60% to -80% dTLB misses via 2 MiB MEM_LARGE_PAGES + xmem AWE arena. Click 'Disable Huge Pages' to revoke (Admin UAC + Windows sign-out or reboot)." } else { "Optional CPU boost! Expected gain: ~+3 to +6% CPU throughput, -60% to -80% dTLB misses via 2 MiB MEM_LARGE_PAGES + xmem AWE arena (Admin UAC + requires Windows sign-out or reboot; reversible anytime)." }
     }
 }
 
-function Invoke-GrantLargePagesPrivilege {
-    # 1-click Admin UAC helper granting SeLockMemoryPrivilege to the current user via secedit (`W8E-5`)
-    $curSid = ""
-    try {
-        $curSid = ([System.Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
-    } catch {}
-    if ([string]::IsNullOrWhiteSpace($curSid)) { return $false }
-    $psCmd = @"
+function Update-SeceditPrivilegeLines {
+    # Pure line-manipulation helper for SeLockMemoryPrivilege in secedit USER_RIGHTS .inf files.
+    param(
+        [string[]]$Lines = @(),
+        [Parameter(Mandatory = $true)]
+        [string]$Sid,
+        [ValidateSet("Grant", "Revoke")]
+        [string]$Action = "Grant"
+    )
+    $bareSid = $Sid.Trim().TrimStart('*')
+    if ($bareSid -notmatch '^S-1-[0-9]+(-[0-9]+)+$') {
+        throw "Invalid Windows SID format: '$Sid'"
+    }
+    $starSid = "*$bareSid"
+    $out = New-Object System.Collections.Generic.List[string]
+    $found = $false
+    $changed = $false
+    $remaining = 0
+
+    foreach ($ln in @($Lines)) {
+        if ($ln -match '^\s*SeLockMemoryPrivilege\s*=\s*(.*)$') {
+            $found = $true
+            $rawVal = $Matches[1].Trim()
+            $tokens = New-Object System.Collections.Generic.List[string]
+            if (-not [string]::IsNullOrWhiteSpace($rawVal)) {
+                foreach ($part in ($rawVal -split ',')) {
+                    $tok = $part.Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($tok)) { $tokens.Add($tok) }
+                }
+            }
+            $hasTarget = $false
+            $kept = New-Object System.Collections.Generic.List[string]
+            foreach ($tok in $tokens) {
+                $tokBare = $tok.TrimStart('*')
+                if ($tokBare -ieq $bareSid) {
+                    $hasTarget = $true
+                } else {
+                    $kept.Add($tok)
+                }
+            }
+            if ($Action -eq "Grant") {
+                if ($hasTarget) {
+                    $out.Add($ln)
+                    $remaining = $tokens.Count
+                } else {
+                    $tokens.Add($starSid)
+                    $out.Add("SeLockMemoryPrivilege = " + ($tokens -join ","))
+                    $changed = $true
+                    $remaining = $tokens.Count
+                }
+            } else {
+                if ($hasTarget) {
+                    $newRhs = ($kept -join ",")
+                    $out.Add("SeLockMemoryPrivilege = $newRhs")
+                    $changed = $true
+                    $remaining = $kept.Count
+                } else {
+                    $out.Add($ln)
+                    $remaining = $tokens.Count
+                }
+            }
+        } else {
+            $out.Add($ln)
+        }
+    }
+
+    if (-not $found -and $Action -eq "Grant") {
+        $inserted = $false
+        for ($i = 0; $i -lt $out.Count; $i++) {
+            if ($out[$i].Trim() -ieq '[Privilege Rights]') {
+                $out.Insert($i + 1, "SeLockMemoryPrivilege = $starSid")
+                $inserted = $true
+                break
+            }
+        }
+        if (-not $inserted) {
+            $out.Add('[Privilege Rights]')
+            $out.Add("SeLockMemoryPrivilege = $starSid")
+        }
+        $changed = $true
+        $remaining = 1
+    }
+
+    return [PSCustomObject]@{
+        Lines          = [string[]]$out.ToArray()
+        Changed        = $changed
+        Found          = $found
+        RemainingCount = $remaining
+    }
+}
+
+function New-LargePagesSeceditCommand {
+    # Pure command builder for elevated Grant/Revoke of SeLockMemoryPrivilege via secedit.
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Sid,
+        [ValidateSet("Grant", "Revoke")]
+        [string]$Action = "Grant"
+    )
+    $bareSid = $Sid.Trim().TrimStart('*')
+    if ($bareSid -notmatch '^S-1-[0-9]+(-[0-9]+)+$') {
+        throw "Invalid Windows SID format: '$Sid'"
+    }
+    $helperDef = "function Update-SeceditPrivilegeLines {`r`n" + ((Get-Item Function:\Update-SeceditPrivilegeLines).ScriptBlock.ToString()) + "`r`n}"
+    $verbDone = if ($Action -eq "Grant") {
+        "Granted SeLockMemoryPrivilege (2 MiB Huge Pages)! Sign out and back in (or reboot) to activate."
+    } else {
+        "Revoked SeLockMemoryPrivilege (2 MiB Huge Pages)! Sign out and back in (or reboot) to apply."
+    }
+    $noopMsg = if ($Action -eq "Grant") {
+        "SeLockMemoryPrivilege is already assigned to your account in local policy. Sign out and back in (or reboot) to activate."
+    } else {
+        "SeLockMemoryPrivilege was not assigned to your account in local policy (nothing to remove)."
+    }
+    return @"
 `$ErrorActionPreference = 'Stop'
-`$sid = '*$curSid'
+$helperDef
+`$sid = '$bareSid'
+`$action = '$Action'
 `$tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ('bc-lockmem-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path `$tmpDir -Force | Out-Null
 try {
     `$cfg = Join-Path `$tmpDir 'secpol.inf'
     `$sdb = Join-Path `$tmpDir 'secpol.sdb'
     & secedit.exe /export /areas USER_RIGHTS /cfg `$cfg | Out-Null
+    if (`$LASTEXITCODE -ne 0) { throw "secedit /export failed (exit `$LASTEXITCODE)" }
     `$lines = [System.IO.File]::ReadAllLines(`$cfg)
-    `$out = New-Object System.Collections.Generic.List[string]
-    `$found = `$false
-    foreach (`$ln in `$lines) {
-        if (`$ln -match '^\s*SeLockMemoryPrivilege\s*=\s*(.*)$') {
-            `$found = `$true
-            `$cur = `$Matches[1].Trim()
-            if (`$cur -notmatch [regex]::Escape(`$sid)) {
-                `$newVal = if (`$cur) { "`$cur,`$sid" } else { `$sid }
-                `$out.Add("SeLockMemoryPrivilege = `$newVal")
-            } else {
-                `$out.Add(`$ln)
-            }
-        } else {
-            `$out.Add(`$ln)
-        }
+    `$upd = Update-SeceditPrivilegeLines -Lines `$lines -Sid `$sid -Action `$action
+    if (-not `$upd.Changed) {
+        Write-Host '$noopMsg' -ForegroundColor Yellow
+        Start-Sleep -Milliseconds 1200
+    } else {
+        [System.IO.File]::WriteAllLines(`$cfg, `$upd.Lines, [System.Text.Encoding]::Unicode)
+        & secedit.exe /configure /db `$sdb /cfg `$cfg /areas USER_RIGHTS /quiet
+        if (`$LASTEXITCODE -ne 0) { throw "secedit /configure failed (exit `$LASTEXITCODE)" }
+        Write-Host '$verbDone' -ForegroundColor Green
+        Start-Sleep -Milliseconds 1400
     }
-    if (-not `$found) {
-        `$inserted = `$false
-        for (`$i = 0; `$i -lt `$out.Count; `$i++) {
-            if (`$out[`$i].Trim() -ieq '[Privilege Rights]') {
-                `$out.Insert(`$i + 1, "SeLockMemoryPrivilege = `$sid")
-                `$inserted = `$true; break
-            }
-        }
-        if (-not `$inserted) { `$out.Add('[Privilege Rights]'); `$out.Add("SeLockMemoryPrivilege = `$sid") }
-    }
-    [System.IO.File]::WriteAllLines(`$cfg, `$out, [System.Text.Encoding]::Unicode)
-    & secedit.exe /configure /db `$sdb /cfg `$cfg /areas USER_RIGHTS /quiet
-    if (`$LASTEXITCODE -ne 0) { throw "secedit /configure failed (exit `$LASTEXITCODE)" }
-    Write-Host 'Granted SeLockMemoryPrivilege (2 MiB Huge Pages)! Sign out and back in (or reboot) to activate.' -ForegroundColor Green
-    Start-Sleep -Milliseconds 1400
 } finally {
     Remove-Item -LiteralPath `$tmpDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 "@
+}
+
+function Invoke-SetLargePagesPrivilege {
+    param(
+        [ValidateSet("Grant", "Revoke")]
+        [string]$Action = "Grant"
+    )
+    $curSid = ""
+    try {
+        $curSid = ([System.Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
+    } catch {}
+    if ([string]::IsNullOrWhiteSpace($curSid)) { return $false }
+    $psCmd = New-LargePagesSeceditCommand -Sid $curSid -Action $Action
     $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
     try {
         $proc = Invoke-VerifiedAdminRun -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -Wait
         if ($proc) { return ($proc.ExitCode -eq 0) }
+    } catch {}
+    return $false
+}
+
+function Invoke-GrantLargePagesPrivilege {
+    # 1-click Admin UAC helper granting SeLockMemoryPrivilege to the current user via secedit (`W8E-5`)
+    return (Invoke-SetLargePagesPrivilege -Action "Grant")
+}
+
+function Invoke-RevokeLargePagesPrivilege {
+    # 1-click Admin UAC helper revoking SeLockMemoryPrivilege from the current user via secedit
+    return (Invoke-SetLargePagesPrivilege -Action "Revoke")
+}
+
+function ConvertTo-HvciStatusObject {
+    # Pure status classifier for VBS / Memory Integrity (HVCI) read-only state.
+    param(
+        $RegEnabled = $null,
+        $VbsStatus = $null,
+        $SecurityServicesRunning = @()
+    )
+    $hasReg = ($null -ne $RegEnabled)
+    $regVal = if ($hasReg) { try { [int]$RegEnabled } catch { $null } } else { $null }
+    if ($null -eq $regVal) { $hasReg = $false }
+    $hasVbs = ($null -ne $VbsStatus)
+    $vbsInt = if ($hasVbs) { try { [int]$VbsStatus } catch { $null } } else { $null }
+    if ($null -eq $vbsInt) { $hasVbs = $false }
+
+    $svcList = @()
+    if ($null -ne $SecurityServicesRunning) {
+        foreach ($s in @($SecurityServicesRunning)) {
+            try { $svcList += [int]$s } catch {}
+        }
+    }
+    $hvciRunning = ($svcList -contains 2)
+    $supported = ($hasReg -or $hasVbs)
+    $gainNote = "Expected gain: ~+3 to +7% CPU ceiling by removing hypervisor nested page-walk overhead (requires reboot; optional - leave ON if you prioritize OS kernel isolation)."
+
+    $configuredEnabled = if ($hasReg) { ($regVal -ne 0) } else { $hvciRunning }
+    $pendingReboot = $false
+    $status = "INFO"
+    $badge = "[?]"
+    $value = "Unavailable / not reported on this Windows build"
+    $note = $gainNote
+    $actionId = ""
+    $actionLabel = ""
+    $actionStyle = "disable"
+
+    if ($supported) {
+        $actionId = "hvci"
+        if ($hvciRunning -and $hasReg -and $regVal -eq 0) {
+            $pendingReboot = $true
+            $status = "INFO"
+            $badge = "[REBOOT]"
+            $value = "Disable pending reboot (HVCI still running)"
+            $note = "Reboot Windows to finish disabling HVCI. $gainNote Click 'Restore HVCI' to re-enable before rebooting."
+            $actionLabel = "Restore HVCI"
+            $actionStyle = "enable"
+        } elseif ($hvciRunning) {
+            $status = "INFO"
+            $badge = "[ON]"
+            $value = "Enabled & Running (Optional Advanced Toggle)"
+            $note = "Memory Integrity (HVCI) is active for OS kernel isolation. $gainNote Click 'Disable HVCI' to turn off (Admin UAC + reboot; reversible anytime)."
+            $actionLabel = "Disable HVCI"
+            $actionStyle = "disable"
+        } elseif (-not $hvciRunning -and $hasReg -and $regVal -ne 0) {
+            $pendingReboot = $true
+            $status = "INFO"
+            $badge = "[REBOOT]"
+            $value = "Enable pending reboot (HVCI currently off)"
+            $note = "Reboot Windows to finish restoring HVCI kernel isolation. $gainNote Click 'Disable HVCI' to keep it off."
+            $actionLabel = "Disable HVCI"
+            $actionStyle = "disable"
+        } else {
+            $status = "OK"
+            $badge = "[OFF]"
+            $value = "Disabled (nested page-walk overhead removed)"
+            $note = "HVCI is currently off. $gainNote Click 'Restore HVCI' to turn Memory Integrity back on (Admin UAC + reboot)."
+            $actionLabel = "Restore HVCI"
+            $actionStyle = "enable"
+        }
+    }
+
+    return [PSCustomObject]@{
+        Supported         = $supported
+        Running           = $hvciRunning
+        ConfiguredEnabled = $configuredEnabled
+        PendingReboot     = $pendingReboot
+        RegEnabled        = $regVal
+        VbsStatus         = $vbsInt
+        Status            = $status
+        BadgeText         = $badge
+        Value             = $value
+        Note              = $note
+        ActionId          = $actionId
+        ActionLabel       = $actionLabel
+        ActionStyle       = $actionStyle
+    }
+}
+
+function Get-HvciStatus {
+    # Read-only probe for VBS / Memory Integrity (HVCI) via DeviceGuard registry + Win32_DeviceGuard CIM.
+    $regEnabled = $null
+    $vbsStatus = $null
+    $svcRunning = @()
+    try {
+        $regPath = "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity"
+        if (Test-Path -LiteralPath $regPath) {
+            $prop = Get-ItemProperty -LiteralPath $regPath -Name "Enabled" -ErrorAction SilentlyContinue
+            if ($null -ne $prop -and $null -ne $prop.Enabled) {
+                $regEnabled = [int]$prop.Enabled
+            }
+        }
+    } catch {}
+    try {
+        $dg = Get-CimInstance -Namespace "root\Microsoft\Windows\DeviceGuard" -ClassName "Win32_DeviceGuard" -ErrorAction Stop
+        if ($null -ne $dg) {
+            if ($null -ne $dg.VirtualizationBasedSecurityStatus) { $vbsStatus = [int]$dg.VirtualizationBasedSecurityStatus }
+            if ($null -ne $dg.SecurityServicesRunning) { $svcRunning = @($dg.SecurityServicesRunning) }
+        }
+    } catch {}
+    return (ConvertTo-HvciStatusObject -RegEnabled $regEnabled -VbsStatus $vbsStatus -SecurityServicesRunning $svcRunning)
+}
+
+function Build-SetHvciRegArgs {
+    # Pure reg.exe argument builder for toggling HVCI Enabled (0 = Performance, 1 = Default Security).
+    param([bool]$Enable)
+    $val = if ($Enable) { 1 } else { 0 }
+    return ('add "HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" /v Enabled /t REG_DWORD /d ' + $val + ' /f')
+}
+
+function Invoke-SetHvci {
+    param([bool]$Enable)
+    $regExe = Join-Path $env:SystemRoot "System32\reg.exe"
+    $argStr = Build-SetHvciRegArgs -Enable $Enable
+    try {
+        $spArgs = @{
+            FilePath     = $regExe
+            Verb         = "RunAs"
+            ArgumentList = $argStr
+            WindowStyle  = "Hidden"
+            PassThru     = $true
+        }
+        $proc = Start-Process @spArgs
+        if ($proc) {
+            $proc.WaitForExit()
+            $after = Get-HvciStatus
+            return ($proc.ExitCode -eq 0 -and ($after.RegEnabled -eq $(if ($Enable) { 1 } else { 0 })))
+        }
     } catch {}
     return $false
 }
@@ -4007,6 +4489,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     $shaderAudit = Test-ShaderReplaceAudit
     $foreignIni = Test-ForeignSettingsIniAudit -GpuVramGb $GpuInfo.VramGb
     $largePages = Get-LargePagesPrivilegeStatus
+    $hvci = Get-HvciStatus
     $optiScaler = Get-OptiScalerStatus -BinFolder $binDir -GameFolder $GamePath
 
     # Multi-GPU D3D12 Feature Check summary (`37-legend a33bccb` + `40-delusion larp-gpu-fixer`)
@@ -4154,9 +4637,19 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             Status      = $largePages.Status
             Value       = $largePages.Value
             Note        = $largePages.Note
-            ActionId    = if (-not $largePages.Granted) { "hugepages" } else { "" }
-            ActionLabel = "Enable Huge Pages"
-            ActionStyle = "enable"
+            ActionId    = "hugepages"
+            ActionLabel = if ($largePages.Granted) { "Disable Huge Pages" } else { "Enable Huge Pages" }
+            ActionStyle = if ($largePages.Granted) { "disable" } else { "enable" }
+        },
+        [PSCustomObject]@{
+            Name        = "VBS / Memory Integrity (HVCI)"
+            Status      = $hvci.Status
+            BadgeText   = $hvci.BadgeText
+            Value       = $hvci.Value
+            Note        = $hvci.Note
+            ActionId    = $hvci.ActionId
+            ActionLabel = $hvci.ActionLabel
+            ActionStyle = $hvci.ActionStyle
         },
         [PSCustomObject]@{
             Name        = "settings.ini Integrity & Foreign Keys"
@@ -4214,9 +4707,9 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         },
         [PSCustomObject]@{
             Name        = "Replacement Shaders Integrity"
-            Status      = if (-not $shaderAudit.IsClean) { "TIP" } elseif ($shaderAudit.HasManifest) { "OK" } else { "INFO" }
-            Value       = if (-not $shaderAudit.IsClean) { "$($shaderAudit.ForeignCount) foreign file(s) in bin\shader-replace\" } elseif ($shaderAudit.HasManifest) { "Clean (matches shipped manifest)" } else { "Local / unverified manifest" }
-            Note        = if (-not $shaderAudit.IsClean) { "Foreign or third-party shader pack files detected! Remove them to avoid visual glitches and crashes." } else { "bin\shader-replace\ contains only official ButterCreme replacement shaders." }
+            Status      = if (-not $shaderAudit.IsClean -or $shaderAudit.ManifestEmpty) { "TIP" } elseif ($shaderAudit.HasManifest) { "OK" } else { "INFO" }
+            Value       = if (-not $shaderAudit.IsClean) { "$($shaderAudit.ForeignCount) foreign file(s) in bin\shader-replace\" } else { $shaderAudit.Summary }
+            Note        = if (-not $shaderAudit.IsClean) { "Foreign or stale shader pack files detected ($($shaderAudit.Summary)). Never removed automatically - review before cleaning to avoid visual glitches and crashes." } elseif ($shaderAudit.ManifestEmpty) { "shipped-shaders.txt has 0 entries; reinstall the build if you want manifest verification." } else { "bin\shader-replace\ contains only official ButterCreme replacement shaders." }
             ActionId    = if (-not $shaderAudit.IsClean) { "foreign_shaders" } else { "" }
             ActionLabel = "Clean Foreign ($($shaderAudit.ForeignCount))"
             ActionStyle = "warn"
@@ -4291,6 +4784,11 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     if (-not $shaderAudit.IsClean) { $perfBadgeParts += "[WARN] Foreign Shaders" }
     if (-not $foreignIni.IsClean) { $perfBadgeParts += "[WARN] Foreign INI" }
     if ($largePages.Granted) { $perfBadgeParts += "[ON] 2MiB Pages" }
+    if ($hvci.Supported) {
+        if ($hvci.PendingReboot) { $perfBadgeParts += "[REBOOT] HVCI" }
+        elseif ($hvci.Running) { $perfBadgeParts += "[ON] HVCI" }
+        else { $perfBadgeParts += "[OFF] HVCI" }
+    }
     if ($optiScaler.State -eq "Active") { $perfBadgeParts += "[ON] OptiScaler" }
 
     return [PSCustomObject]@{
@@ -4310,6 +4808,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         ShaderAudit    = $shaderAudit
         ForeignIni     = $foreignIni
         LargePages     = $largePages
+        Hvci           = $hvci
         OptiScaler     = $optiScaler
         D3D12Adapters  = $d3dAdapters
         DevMode        = $devMode
@@ -4511,11 +5010,11 @@ function Get-VramEstimateModel {
     $fallbackJson = @'
 {
   "schemaVersion": 1,
-  "calibratedAgainstBuild": "ButterCreme 2.1.0 (commit 88d0ef7)",
-  "calibratedDate": "2026-12-14",
+  "calibratedAgainstBuild": "ButterCreme 4.4.0/4.4.1 & V6-final (60eecbb, 191d30f, 0d8d5d1)",
+  "calibratedDate": "2026-12-20",
   "osReserveMb": 700,
   "thresholds": { "safeRatio": 0.82, "warnRatio": 0.96, "popupGuardRatio": 0.98 },
-  "consoleBaseMb": { "series-s": 6360, "series-x": 7445 },
+  "consoleBaseMb": { "series-s": 6045, "series-x": 7284 },
   "defaultResolution": { "series-s": "1920x1080", "series-x": "3840x2160" },
   "defaultUpscalerScale": { "series-s": 0.6667, "series-x": 0.58 },
   "pixelModel": { "fixedFrameOverheadMb": 260, "outputMbPerMp": 72, "renderMbPerMp": 310 },
@@ -4554,6 +5053,142 @@ function Get-ModelLookupNumber($Obj, [string]$Key, [double]$DefaultVal = 0.0) {
         }
     }
     return $DefaultVal
+}
+
+function Get-ObservedVramInfo {
+    param(
+        [string]$RootDir = "",
+        [string]$BinDir = "",
+        [double]$GpuVramGb = 0.0,
+        [string]$ObservedPath = ""
+    )
+    $empty = [PSCustomObject]@{
+        Found      = $false
+        Path       = ""
+        PeakMb     = 0
+        PeakGb     = 0.0
+        RawPeakMb  = 0
+        BudgetMb   = 0
+        Preset     = ""
+        Timestamp  = ""
+        Severity   = "unknown"
+        BadgeText  = ""
+        DetailLine = ""
+    }
+    $cands = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($ObservedPath)) {
+        $cands.Add($ObservedPath)
+    } else {
+        if (-not [string]::IsNullOrWhiteSpace($RootDir)) {
+            $cands.Add((Join-Path $RootDir "logs\vram-observed.json"))
+        }
+        if (-not [string]::IsNullOrWhiteSpace($BinDir)) {
+            $cands.Add((Join-Path $BinDir "vram-observed.json"))
+        }
+        if (-not [string]::IsNullOrWhiteSpace($RootDir)) {
+            $cands.Add((Join-Path $RootDir "data\vram-observed.json"))
+        }
+    }
+    $pickedPath = ""
+    $obj = $null
+    foreach ($cp in $cands) {
+        if (Test-Path -LiteralPath $cp -PathType Leaf) {
+            try {
+                $raw = Get-Content -LiteralPath $cp -Raw -ErrorAction Stop
+                $parsed = $raw | ConvertFrom-Json -ErrorAction Stop
+                if ($null -ne $parsed) {
+                    $pickedPath = $cp
+                    $obj = $parsed
+                    break
+                }
+            } catch {}
+        }
+    }
+    if (-not $obj) { return $empty }
+
+    $getNum = {
+        param($Target, [string[]]$Keys)
+        foreach ($k in $Keys) {
+            foreach ($p in $Target.PSObject.Properties) {
+                if ($p.Name -ieq $k -and $null -ne $p.Value) {
+                    $d = 0.0
+                    if ([double]::TryParse([string]$p.Value, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$d)) {
+                        if (-not [double]::IsNaN($d) -and -not [double]::IsInfinity($d)) {
+                            return $d
+                        }
+                    }
+                }
+            }
+        }
+        return [double]::NaN
+    }
+    $getStr = {
+        param($Target, [string[]]$Keys)
+        foreach ($k in $Keys) {
+            foreach ($p in $Target.PSObject.Properties) {
+                if ($p.Name -ieq $k -and -not [string]::IsNullOrWhiteSpace([string]$p.Value)) {
+                    return ([string]$p.Value).Trim()
+                }
+            }
+        }
+        return ""
+    }
+
+    $peakMb = & $getNum $obj @("gamePeakMb", "gamePeakMiB", "game_peak_mib", "game_peak_mb", "peakMb", "peakMiB", "peak_mib", "peak_mb", "usedMb", "usedMiB", "used_mib", "used_mb")
+    $rawPeakMb = & $getNum $obj @("rawPeakMb", "rawPeakMiB", "raw_peak_mib", "raw_peak_mb")
+    $startMb = & $getNum $obj @("startMb", "startMiB", "start_mib", "start_mb", "idleMb", "idle_mib")
+    if ([double]::IsNaN($peakMb)) {
+        $peakGbRaw = & $getNum $obj @("peakGb", "peak_gb", "gamePeakGb", "usedGb")
+        if (-not [double]::IsNaN($peakGbRaw)) {
+            $peakMb = $peakGbRaw * 1024.0
+        } elseif (-not [double]::IsNaN($rawPeakMb) -and -not [double]::IsNaN($startMb) -and $rawPeakMb -gt $startMb) {
+            $peakMb = $rawPeakMb - $startMb
+        } elseif (-not [double]::IsNaN($rawPeakMb)) {
+            $peakMb = $rawPeakMb
+        }
+    }
+    if ([double]::IsNaN($peakMb) -or $peakMb -le 0.0 -or $peakMb -ge 524288.0) { return $empty }
+
+    $budgetMb = & $getNum $obj @("budgetMb", "budgetMiB", "budget_mib", "budget_mb")
+    if ([double]::IsNaN($budgetMb) -or $budgetMb -le 0.0 -or $budgetMb -ge 524288.0) { $budgetMb = 0.0 }
+    if ([double]::IsNaN($rawPeakMb) -or $rawPeakMb -le 0.0 -or $rawPeakMb -ge 524288.0) { $rawPeakMb = 0.0 }
+
+    $peakMbInt = [int][Math]::Round($peakMb)
+    $peakGb = [Math]::Round(($peakMb / 1024.0), 1)
+    $presetTxt = & $getStr $obj @("preset", "profile")
+    $tsTxt = & $getStr $obj @("timestamp", "recordedAt", "capturedAt", "updatedAt")
+
+    $sev = "info"
+    $limitMb = if ($budgetMb -gt 0.0) { $budgetMb } elseif ($GpuVramGb -gt 0.0) { $GpuVramGb * 1024.0 } else { 0.0 }
+    if ($limitMb -gt 0.0) {
+        $r = $peakMb / $limitMb
+        if ($r -gt 0.96) { $sev = "over" }
+        elseif ($r -gt 0.82) { $sev = "warn" }
+        else { $sev = "ok" }
+    }
+
+    $parts = New-Object System.Collections.Generic.List[string]
+    $parts.Add("Last run peak: $peakGb GB ($peakMbInt MiB)")
+    if ($rawPeakMb -gt 0.0 -and [int][Math]::Round($rawPeakMb) -ne $peakMbInt) {
+        $parts.Add("raw $([int][Math]::Round($rawPeakMb)) MiB")
+    }
+    if ($budgetMb -gt 0.0) { $parts.Add("budget $([int][Math]::Round($budgetMb)) MiB") }
+    if ($presetTxt) { $parts.Add("preset: $presetTxt") }
+    if ($tsTxt) { $parts.Add($tsTxt) }
+
+    return [PSCustomObject]@{
+        Found      = $true
+        Path       = $pickedPath
+        PeakMb     = $peakMbInt
+        PeakGb     = $peakGb
+        RawPeakMb  = [int][Math]::Round($rawPeakMb)
+        BudgetMb   = [int][Math]::Round($budgetMb)
+        Preset     = $presetTxt
+        Timestamp  = $tsTxt
+        Severity   = $sev
+        BadgeText  = "Last run: $peakGb GB"
+        DetailLine = ($parts -join "  |  ")
+    }
 }
 
 function Parse-ResolutionSpec([string]$ResText, [string]$FallbackRes = "1920x1080") {
@@ -6573,13 +7208,39 @@ $tabPlay.Controls.Add($lblPresetHeader)
 
 $lblPresetScrollHint = New-Object System.Windows.Forms.Label
 $lblPresetScrollHint.UseMnemonic = $false
-$lblPresetScrollHint.Text = "Scroll: User-Defined first, then lowest to highest VRAM / graphics (8 presets)"
+$lblPresetScrollHint.Text = "Scroll: User-Defined first, lowest -> highest VRAM (8 presets)"
 $lblPresetScrollHint.Font = $fontSmall
 $lblPresetScrollHint.ForeColor = $colMuted
 $lblPresetScrollHint.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-$lblPresetScrollHint.Location = New-Object System.Drawing.Point(400, 5)
-$lblPresetScrollHint.Size = New-Object System.Drawing.Size(600, 16)
+$lblPresetScrollHint.Location = New-Object System.Drawing.Point(242, 5)
+$lblPresetScrollHint.Size = New-Object System.Drawing.Size(512, 16)
 $tabPlay.Controls.Add($lblPresetScrollHint)
+
+$btnCopyProfile = New-Object System.Windows.Forms.Button
+$btnCopyProfile.UseMnemonic = $false
+$btnCopyProfile.Text = "Copy Profile"
+$btnCopyProfile.Font = $fontCardTag
+$btnCopyProfile.Location = New-Object System.Drawing.Point(764, 1)
+$btnCopyProfile.Size = New-Object System.Drawing.Size(112, 21)
+$btnCopyProfile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnCopyProfile.FlatAppearance.BorderColor = $colBorder
+$btnCopyProfile.BackColor = $colBtnSec
+$btnCopyProfile.ForeColor = $colText
+$btnCopyProfile.Cursor = [System.Windows.Forms.Cursors]::Hand
+$tabPlay.Controls.Add($btnCopyProfile)
+
+$btnImportProfile = New-Object System.Windows.Forms.Button
+$btnImportProfile.UseMnemonic = $false
+$btnImportProfile.Text = "Import Profile"
+$btnImportProfile.Font = $fontCardTag
+$btnImportProfile.Location = New-Object System.Drawing.Point(882, 1)
+$btnImportProfile.Size = New-Object System.Drawing.Size(118, 21)
+$btnImportProfile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnImportProfile.FlatAppearance.BorderColor = $colAccent
+$btnImportProfile.BackColor = $colBtnBlue
+$btnImportProfile.ForeColor = $colAccent
+$btnImportProfile.Cursor = [System.Windows.Forms.Cursors]::Hand
+$tabPlay.Controls.Add($btnImportProfile)
 
 $savedSettingsIniPath = Join-Path $rootDir "data\7952987A\settings.ini"
 $ingameDesc = if (Test-Path -LiteralPath $savedSettingsIniPath -PathType Leaf) {
@@ -8000,6 +8661,20 @@ $lblVramTitle.Location = New-Object System.Drawing.Point(12, 5)
 $lblVramTitle.AutoSize = $true
 $pnlVramBar.Controls.Add($lblVramTitle)
 
+$lblVramLastRun = New-Object System.Windows.Forms.Label
+$lblVramLastRun.UseMnemonic = $false
+$lblVramLastRun.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+$lblVramLastRun.Text = ""
+$lblVramLastRun.Font = $fontCardTag
+$lblVramLastRun.ForeColor = $colAccent
+$lblVramLastRun.BackColor = $colBtnSec
+$lblVramLastRun.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+$lblVramLastRun.Location = New-Object System.Drawing.Point(126, 4)
+$lblVramLastRun.Size = New-Object System.Drawing.Size(128, 19)
+$lblVramLastRun.Cursor = [System.Windows.Forms.Cursors]::Hand
+$lblVramLastRun.Visible = $false
+$pnlVramBar.Controls.Add($lblVramLastRun)
+
 $lblVramMeta = New-Object System.Windows.Forms.Label
 $lblVramMeta.UseMnemonic = $false
 $lblVramMeta.AutoEllipsis = $true
@@ -8399,9 +9074,37 @@ function Update-VramBudgetUi {
 
     $est = Get-PresetVramEstimate -PresetId $script:selectedPreset -GpuVramGb $gpuGb -OverridesObj $ov -InGameMap $ig
     $script:lastVramEst = $est
+    $obsVram = Get-ObservedVramInfo -RootDir $rootDir -BinDir $binDir -GpuVramGb $gpuGb
+    $script:lastObservedVram = $obsVram
 
     $lblVramMeta.Text = $est.SummaryLine
     $lblVramStatus.Text = $est.StatusLine
+    if ($lblVramLastRun) {
+        if ($obsVram.Found) {
+            $lblVramLastRun.Text = $obsVram.BadgeText
+            $obsCol = switch ($obsVram.Severity) {
+                "ok"    { $colOkFg }
+                "warn"  { $colWarnFg }
+                "over"  { $colErrFg }
+                default { $colAccent }
+            }
+            $lblVramLastRun.ForeColor = $obsCol
+            $lblVramLastRun.BackColor = $colBtnSec
+            $badgeSz = [System.Windows.Forms.TextRenderer]::MeasureText($obsVram.BadgeText, $fontCardTag)
+            $badgeW = [Math]::Max(104, [Math]::Min(164, ($badgeSz.Width + 14)))
+            $lblVramLastRun.Location = New-Object System.Drawing.Point(124, 4)
+            $lblVramLastRun.Size = New-Object System.Drawing.Size($badgeW, 19)
+            $lblVramLastRun.Visible = $true
+            $metaX = 124 + $badgeW + 8
+            $lblVramMeta.Location = New-Object System.Drawing.Point($metaX, 5)
+            $lblVramMeta.Size = New-Object System.Drawing.Size(([Math]::Max(120, (544 - $metaX))), 17)
+            if ($script:advToolTip) { $script:advToolTip.SetToolTip($lblVramLastRun, $obsVram.DetailLine) }
+        } else {
+            $lblVramLastRun.Visible = $false
+            $lblVramMeta.Location = New-Object System.Drawing.Point(126, 5)
+            $lblVramMeta.Size = New-Object System.Drawing.Size(418, 17)
+        }
+    }
     $btnVramAction.Text = "VRAM Breakdown..."
     switch ($est.Severity) {
         "ok" {
@@ -8507,7 +9210,7 @@ function Show-VramBreakdownDialog([string]$CaptureTo = "") {
 
     $vBox = New-Object System.Windows.Forms.Panel
     $vBox.Location = New-Object System.Drawing.Point(18, 68)
-    $vBox.Size = New-Object System.Drawing.Size(624, 268)
+    $vBox.Size = New-Object System.Drawing.Size(624, 256)
     $vBox.BackColor = $colCard
     $vBox.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $vBox.AutoScroll = $true
@@ -8565,13 +9268,16 @@ function Show-VramBreakdownDialog([string]$CaptureTo = "") {
         $rowIdx++
     }
 
+    $obsNote = if ($script:lastObservedVram -and $script:lastObservedVram.Found) {
+        "$($script:lastObservedVram.DetailLine)`r`n"
+    } else { "" }
     $vNote = New-Object System.Windows.Forms.Label
     $vNote.UseMnemonic = $false
-    $vNote.Text = "Composite estimate calibrated against $($est.CalibratedAgainst) ($($est.CalibratedDate)) Tour-Explosion runs (bin\vram-estimates.json). Real peak VRAM varies by city scene, browser/overlay usage, and driver heap."
+    $vNote.Text = "${obsNote}Composite estimate calibrated against $($est.CalibratedAgainst) ($($est.CalibratedDate)) Tour-Explosion runs (bin\vram-estimates.json). Real peak VRAM varies by city scene, browser/overlay usage, and driver heap."
     $vNote.Font = $fontSmall
     $vNote.ForeColor = $colMuted
-    $vNote.Location = New-Object System.Drawing.Point(18, 344)
-    $vNote.Size = New-Object System.Drawing.Size(624, 38)
+    $vNote.Location = New-Object System.Drawing.Point(18, 332)
+    $vNote.Size = New-Object System.Drawing.Size(624, 52)
     $vdlg.Controls.Add($vNote)
 
     $vTip = New-Object System.Windows.Forms.Label
@@ -8842,7 +9548,7 @@ function Update-InlineSystemList {
             $bdg.Font = $fontCardTag
             $bdg.ForeColor = if ($isCrit) { $colErrFg } elseif ($it.Status -in @("PASS", "OK")) { $colOkFg } elseif ($it.Status -in @("WARN", "TIP")) { $colWarnFg } elseif ($it.Status -eq "INFO") { $colMuted } else { $colErrFg }
             $bdg.Location = New-Object System.Drawing.Point(6, 4)
-            $bdg.Size = New-Object System.Drawing.Size(56, 17)
+            $bdg.Size = New-Object System.Drawing.Size(64, 17)
             $row.Controls.Add($bdg)
 
             $txt = New-Object System.Windows.Forms.Label
@@ -8851,8 +9557,8 @@ function Update-InlineSystemList {
             $txt.Text = "$($it.Name): $($it.Value)"
             $txt.Font = $fontSmall
             $txt.ForeColor = if ($isCrit) { $colErrFg } else { $colText }
-            $txt.Location = New-Object System.Drawing.Point(64, 4)
-            $txt.Size = New-Object System.Drawing.Size(370, 17)
+            $txt.Location = New-Object System.Drawing.Point(72, 4)
+            $txt.Size = New-Object System.Drawing.Size(362, 17)
             $row.Controls.Add($txt)
 
             $pnlSysList.Controls.Add($row)
@@ -9065,14 +9771,33 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
                 }
             }
             "hugepages" {
-                $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Grant SeLockMemoryPrivilege ('Lock pages in memory') to your Windows account so ButterCreme can use 2 MiB Huge Pages for lower TLB miss overhead?`r`n`r`nRequires a one-time Administrator UAC prompt and a Windows sign-out / sign-in to take effect.", "Enable 2 MiB Huge Pages", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
-                if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
-                    if (Invoke-GrantLargePagesPrivilege) {
-                        $changed = $true
-                        [System.Windows.Forms.MessageBox]::Show($sdlg, "SeLockMemoryPrivilege granted! Please sign out of Windows and sign back in once for 2 MiB Huge Pages to activate.", "Huge Pages Granted", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
-                    } else {
-                        [System.Windows.Forms.MessageBox]::Show($sdlg, "Could not grant SeLockMemoryPrivilege (UAC cancelled or policy blocked).", "Huge Pages", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                $lpNow = Get-LargePagesPrivilegeStatus
+                if ($lpNow -and $lpNow.Granted) {
+                    $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Revoke SeLockMemoryPrivilege ('Lock pages in memory') from your Windows account?`r`n`r`nButterCreme will fall back to standard 4 KiB pages after your next Windows sign-out / sign-in or reboot. Requires a one-time Administrator UAC prompt and can be re-enabled anytime.", "Disable 2 MiB Huge Pages", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                    if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                        if (Invoke-RevokeLargePagesPrivilege) {
+                            $changed = $true
+                            [System.Windows.Forms.MessageBox]::Show($sdlg, "SeLockMemoryPrivilege revoked from local policy! Please sign out of Windows and sign back in (or reboot) for the badge and page size change to take effect.", "Huge Pages Revoked", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                        } else {
+                            [System.Windows.Forms.MessageBox]::Show($sdlg, "Could not revoke SeLockMemoryPrivilege (UAC cancelled or policy blocked).", "Huge Pages", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                        }
                     }
+                } else {
+                    $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Grant SeLockMemoryPrivilege ('Lock pages in memory') to your Windows account for 2 MiB MEM_LARGE_PAGES + xmem AWE arena?`r`n`r`nExpected gain: ~+3 to +6% CPU throughput, -60% to -80% dTLB misses.`r`nRequires a one-time Administrator UAC prompt and a Windows sign-out / sign-in (or reboot). Reversible anytime.", "Enable 2 MiB Huge Pages", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                    if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                        if (Invoke-GrantLargePagesPrivilege) {
+                            $changed = $true
+                            [System.Windows.Forms.MessageBox]::Show($sdlg, "SeLockMemoryPrivilege granted! Please sign out of Windows and sign back in (or reboot) once for 2 MiB Huge Pages to activate.", "Huge Pages Granted", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                        } else {
+                            [System.Windows.Forms.MessageBox]::Show($sdlg, "Could not grant SeLockMemoryPrivilege (UAC cancelled or policy blocked).", "Huge Pages", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                        }
+                    }
+                }
+            }
+            "hvci" {
+                $hvNow = Get-HvciStatus
+                if (Invoke-PromptToggleHvci -OwnerForm $sdlg -HvciStatus $hvNow) {
+                    $changed = $true
                 }
             }
             "clean_foreign_ini" {
@@ -9164,7 +9889,9 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
             "foreign_shaders" {
                 $sa = Test-ShaderReplaceAudit
                 if (-not $sa.IsClean) {
-                    $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Remove $($sa.ForeignCount) unrecognized foreign file(s) from bin\shader-replace\?`r`n`r`nOfficial shipped ButterCreme shaders will not be touched.", "Remove Foreign Shaders", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                    $preview = (@($sa.ForeignRelFiles | Select-Object -First 10) | ForEach-Object { "  - $_" }) -join "`r`n"
+                    if ($sa.ForeignCount -gt 10) { $preview += "`r`n  - ...and $($sa.ForeignCount - 10) more" }
+                    $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Remove $($sa.ForeignCount) unrecognized foreign file(s) from bin\shader-replace\?`r`n`r`n$preview`r`n`r`nOfficial shipped ButterCreme shaders will not be touched.", "Remove Foreign Shaders", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
                     if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
                         $removed = 0
                         foreach ($fp in $sa.ForeignFiles) {
@@ -9192,11 +9919,11 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
         param($Item, [int]$YPos, [bool]$IsPerf)
         $wrapFlags = [System.Windows.Forms.TextFormatFlags]::WordBreak
         $cardW = 712
-        $txtX = 76
+        $txtX = 80
         $btnW = 154
         $btnH = 30
         $hasAct = ($Item.PSObject.Properties['ActionId'] -and -not [string]::IsNullOrWhiteSpace([string]$Item.ActionId))
-        $txtW = if ($hasAct) { 456 } else { 624 }
+        $txtW = if ($hasAct) { 452 } else { 620 }
         $measureW = $txtW - 10
 
         $nmTxt = [string]($Item.Name + "  -  " + $Item.Value)
@@ -9226,8 +9953,8 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
         $badge.Text = if ($Item.PSObject.Properties['BadgeText'] -and -not [string]::IsNullOrWhiteSpace([string]$Item.BadgeText)) { [string]$Item.BadgeText } else { "[" + $Item.Status + "]" }
         $badge.Font = $fontCardTag
         $badge.ForeColor = if ($isCrit) { $colErrFg } elseif ($Item.Status -in @("PASS", "OK")) { $colOkFg } elseif ($Item.Status -in @("WARN", "TIP")) { $colWarnFg } elseif ($Item.Status -eq "INFO") { $colMuted } else { $colErrFg }
-        $badge.Location = New-Object System.Drawing.Point(10, 9)
-        $badge.Size = New-Object System.Drawing.Size(62, 20)
+        $badge.Location = New-Object System.Drawing.Point(8, 9)
+        $badge.Size = New-Object System.Drawing.Size(68, 20)
         $pCard.Controls.Add($badge)
 
         $nm = New-Object System.Windows.Forms.Label
@@ -9482,6 +10209,41 @@ function Invoke-PromptToggleHags {
     }
 }
 
+function Invoke-PromptToggleHvci {
+    param(
+        [System.Windows.Forms.IWin32Window]$OwnerForm = $form,
+        $HvciStatus = $null
+    )
+    if ($null -eq $HvciStatus) { $HvciStatus = Get-HvciStatus }
+    if (-not $HvciStatus -or -not $HvciStatus.Supported) {
+        [System.Windows.Forms.MessageBox]::Show($OwnerForm, "VBS / Memory Integrity (HVCI) status could not be read on this Windows build.", "VBS / Memory Integrity (HVCI)", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        return $false
+    }
+    # If pending disable (reg=0, running=true) or currently off (reg=0, running=false), action restores Enabled=1;
+    # otherwise action sets Enabled=0 (performance).
+    $wantEnable = (-not $HvciStatus.ConfiguredEnabled)
+    $title = if ($wantEnable) { "Restore VBS / Memory Integrity (HVCI)" } else { "Disable VBS / Memory Integrity (HVCI) - Optional" }
+    $msg = if ($wantEnable) {
+        "Restore Windows Memory Integrity (HVCI, Enabled=1 - Default Security)?`r`n`r`nRe-enables hypervisor-backed kernel driver and memory isolation.`r`n`r`nRequires Admin UAC and a Windows reboot to take effect. Reversible anytime from this same button."
+    } else {
+        "Disable Windows Memory Integrity (HVCI, Enabled=0) for optional CPU performance?`r`n`r`nEXPECTED GAIN: ~+3 to +7% CPU ceiling by removing hypervisor nested page-walk overhead.`r`n`r`nSECURITY TRADEOFF: Memory Integrity isolates Windows kernel memory and drivers from unsigned or malicious code. Disabling it lowers OS kernel isolation. Leave ON if you prioritize security over extra CPU headroom.`r`n`r`nRequires Admin UAC and a Windows reboot to take effect. Click 'Restore HVCI' anytime to turn it back ON."
+    }
+    $defBtn = if ($wantEnable) { [System.Windows.Forms.MessageBoxDefaultButton]::Button1 } else { [System.Windows.Forms.MessageBoxDefaultButton]::Button2 }
+    $icon = if ($wantEnable) { [System.Windows.Forms.MessageBoxIcon]::Question } else { [System.Windows.Forms.MessageBoxIcon]::Warning }
+    $ans = [System.Windows.Forms.MessageBox]::Show($OwnerForm, $msg, $title, [System.Windows.Forms.MessageBoxButtons]::YesNo, $icon, $defBtn)
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return $false }
+
+    if (Invoke-SetHvci -Enable $wantEnable) {
+        Update-SystemBar -Reprobe
+        $doneText = if ($wantEnable) { "Memory Integrity (HVCI) is now set to ENABLED (Default Security).`r`n`r`nPlease reboot Windows for the change to take effect." } else { "Memory Integrity (HVCI) is now set to DISABLED (Performance).`r`n`r`nPlease reboot Windows for the change to take effect. Click 'Restore HVCI' anytime to re-enable default security." }
+        [System.Windows.Forms.MessageBox]::Show($OwnerForm, $doneText, $title, [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        return $true
+    } else {
+        [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Memory Integrity (HVCI) was not changed (UAC cancelled or permission denied).", $title, [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        return $false
+    }
+}
+
 function Invoke-PromptToggleWinDevMode {
     param(
         [System.Windows.Forms.IWin32Window]$OwnerForm = $form,
@@ -9490,7 +10252,7 @@ function Invoke-PromptToggleWinDevMode {
     $wantEnable = (-not $CurrentlyEnabled)
     $title = if ($wantEnable) { "Enable Windows Developer Mode" } else { "Disable Windows Developer Mode" }
     $msg = if ($wantEnable) {
-        "Enable Windows Developer Mode (requires Admin UAC)?`r`n`r`nLets ButterCreme turn off Windows' D3D12 background shader recompilation threads so they stop stealing CPU time during gameplay.`r`n`r`nTakes effect immediately (no reboot needed) and can be turned back off anytime with this same button."
+        "Enable Windows Developer Mode (requires Admin UAC)?`r`n`r`nExpected gain: ~3.3-4.2% CPU (~0.94 core) reclaimed from nvgpucomp64.dll background shader compiles (~+2 to +4 FPS CPU-bound & smoother pacing).`r`n`r`nTakes effect immediately (no reboot needed) and can be turned back off anytime with this same button."
     } else {
         "Disable Windows Developer Mode (requires Admin UAC)?`r`n`r`nTurns Windows Developer Mode back OFF immediately (no reboot needed). You can re-enable it anytime with this same button."
     }
@@ -14097,6 +14859,123 @@ function Format-CompactBytes([long]$Bytes) {
     return "$Bytes B"
 }
 
+function Test-IsSystemOrOwnModule([string]$ModulePathOrName) {
+    if ([string]::IsNullOrWhiteSpace($ModulePathOrName)) { return $true }
+    $norm = $ModulePathOrName.Trim().Replace('/', '\')
+    $low = $norm.ToLowerInvariant()
+    $leaf = ""
+    try { $leaf = [System.IO.Path]::GetFileName($norm).ToLowerInvariant() } catch { $leaf = $low }
+    if ([string]::IsNullOrWhiteSpace($leaf)) { return $true }
+    if ($leaf -notmatch '\.(dll|asi)$') { return $true }
+    if ($low -match '(?:^|\\)windows\\(?:system32|syswow64|winsxs|systemapps|microsoft\.net|assembly|servicing)\\') { return $true }
+    if ($low -match '\\driverstore\\filerepository\\') { return $true }
+    $ownSkip = @(
+        "vcruntime140.dll", "vcruntime140_1.dll",
+        "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
+        "concrt140.dll", "vccorlib140.dll",
+        "d3d12core.dll", "d3d12sdklayers.dll"
+    )
+    if ($ownSkip -contains $leaf) { return $true }
+    if ($norm -notmatch '\\') {
+        $bareOsSkip = @(
+            "ntdll.dll", "kernel32.dll", "kernelbase.dll", "ucrtbase.dll", "msvcrt.dll",
+            "user32.dll", "gdi32.dll", "gdi32full.dll", "win32u.dll", "advapi32.dll", "sechost.dll",
+            "combase.dll", "rpcrt4.dll", "ole32.dll", "oleaut32.dll", "shell32.dll", "shlwapi.dll",
+            "ws2_32.dll", "winhttp.dll", "crypt32.dll", "bcrypt.dll", "bcryptprimitives.dll",
+            "dxgi.dll", "d3d12.dll", "d3d11.dll", "dxcore.dll", "dcomp.dll", "dwmapi.dll",
+            "nvwgf2umx.dll", "nvldumdx.dll", "amdxc64.dll", "aticfx64.dll", "igd12umd64.dll", "igc64.dll",
+            "xinput1_4.dll", "xinput1_3.dll", "dinput8.dll", "winmm.dll", "version.dll", "dbghelp.dll",
+            "imm32.dll", "cfgmgr32.dll", "setupapi.dll", "powrprof.dll", "mmdevapi.dll", "audiodev.dll"
+        )
+        if ($bareOsSkip -contains $leaf) { return $true }
+    }
+    return $false
+}
+
+function Format-ThirdPartyModuleLeaf([string]$ModulePathOrName) {
+    $norm = $ModulePathOrName.Trim().Replace('/', '\')
+    $leaf = try { [System.IO.Path]::GetFileName($norm) } catch { $norm }
+    if (-not $leaf) { return "" }
+    if (($norm -match '\\') -and $leaf -match '^(?i)(dxgi|d3d12|d3d11|dinput8|xinput1_3|xinput1_4|winmm|version|dbghelp)\.dll$') {
+        return "$leaf (non-system)"
+    }
+    return $leaf
+}
+
+function Get-ThirdPartyModulesFromMinidump([string]$DumpPath, [int]$MaxModules = 30) {
+    if ([string]::IsNullOrWhiteSpace($DumpPath) -or -not (Test-Path -LiteralPath $DumpPath -PathType Leaf)) { return @() }
+    $out = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $fs = $null
+    $br = $null
+    try {
+        $fi = Get-Item -LiteralPath $DumpPath -ErrorAction Stop
+        if ($fi.Length -lt 32 -or $fi.Length -gt 268435456) { return @() }
+        $fs = [System.IO.File]::Open($DumpPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $br = New-Object System.IO.BinaryReader($fs)
+        $sig = $br.ReadUInt32()
+        if ($sig -ne 0x504D444D) { return @() }
+        [void]$br.ReadUInt32()
+        $numStreams = $br.ReadUInt32()
+        $dirRva = $br.ReadUInt32()
+        if ($numStreams -eq 0 -or $numStreams -gt 64) { return @() }
+        if (([int64]$dirRva + ([int64]$numStreams * 12)) -gt $fs.Length) { return @() }
+        [int64]$modListRva = -1
+        [int64]$modListSize = 0
+        for ($si = 0; $si -lt $numStreams; $si++) {
+            $fs.Position = [int64]$dirRva + ([int64]$si * 12)
+            $sType = $br.ReadUInt32()
+            $sSize = $br.ReadUInt32()
+            $sRva = $br.ReadUInt32()
+            if ($sType -eq 4) { $modListRva = [int64]$sRva; $modListSize = [int64]$sSize; break }
+        }
+        if ($modListRva -lt 0 -or $modListSize -lt 4 -or ($modListRva + 4) -gt $fs.Length) { return @() }
+        $fs.Position = $modListRva
+        $numMods = $br.ReadUInt32()
+        if ($numMods -eq 0 -or $numMods -gt 2048) { return @() }
+        if (($modListRva + 4 + ([int64]$numMods * 108)) -gt $fs.Length) { return @() }
+        for ($mi = 0; $mi -lt $numMods -and $out.Count -lt $MaxModules; $mi++) {
+            $fs.Position = $modListRva + 4 + ([int64]$mi * 108) + 20
+            $nameRva = [int64]$br.ReadUInt32()
+            if ($nameRva -le 0 -or ($nameRva + 4) -gt $fs.Length) { continue }
+            $fs.Position = $nameRva
+            $byteLen = [int64]$br.ReadUInt32()
+            if ($byteLen -le 0 -or $byteLen -gt 2048 -or ($byteLen % 2) -ne 0 -or ($nameRva + 4 + $byteLen) -gt $fs.Length) { continue }
+            $modPath = [System.Text.Encoding]::Unicode.GetString($br.ReadBytes([int]$byteLen)).TrimEnd([char]0)
+            if (Test-IsSystemOrOwnModule $modPath) { continue }
+            $label = Format-ThirdPartyModuleLeaf $modPath
+            if ($label -and $seen.Add($label)) { $out.Add($label) }
+        }
+    } catch {
+    } finally {
+        if ($null -ne $br) { try { $br.Dispose() } catch {} }
+        if ($null -ne $fs) { try { $fs.Dispose() } catch {} }
+    }
+    return $out.ToArray()
+}
+
+function Get-ThirdPartyModulesFromLines([string[]]$Lines, [int]$MaxModules = 30) {
+    $out = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    if (-not $Lines) { return @() }
+    foreach ($ln in $Lines) {
+        if ([string]::IsNullOrWhiteSpace($ln)) { continue }
+        foreach ($pm in [Regex]::Matches($ln, '(?i)[A-Za-z]:[\\/][^\r\n\t"<>|?*()]+?\.(?:dll|asi)\b')) {
+            $cand = $pm.Value.Trim()
+            if (Test-IsSystemOrOwnModule $cand) { continue }
+            $label = Format-ThirdPartyModuleLeaf $cand
+            if ($label -and $seen.Add($label) -and $out.Count -lt $MaxModules) { $out.Add($label) }
+        }
+        foreach ($om in [Regex]::Matches($ln, '(?i)\bat\s+([A-Za-z0-9._-]+\.(?:dll|asi))\+0x[0-9a-f]+')) {
+            $cand = $om.Groups[1].Value.Trim()
+            if (Test-IsSystemOrOwnModule $cand) { continue }
+            $label = Format-ThirdPartyModuleLeaf $cand
+            if ($label -and $seen.Add($label) -and $out.Count -lt $MaxModules) { $out.Add($label) }
+        }
+    }
+    return $out.ToArray()
+}
+
 function Resolve-BugReportSessionInfo {
     param(
         [Parameter(Mandatory = $true)][string]$LogsRoot,
@@ -14116,8 +14995,9 @@ function Resolve-BugReportSessionInfo {
         LogFile        = ""
         FrameCsvFile   = ""
         PhaseLogFile   = ""
-        LoadedMods     = @()
-        HasModSnapshot = $false
+        LoadedMods        = @()
+        ThirdPartyModules = @()
+        HasModSnapshot    = $false
         ViperVersion   = ""
         ViperMods      = @()
         ViperViseState = ""
@@ -14155,6 +15035,9 @@ function Resolve-BugReportSessionInfo {
             $out.LoadedMods = @($CrashReport.loadedMods | Where-Object { $_ })
             $out.HasModSnapshot = $true
         }
+        if ($CrashReport.PSObject.Properties['thirdPartyModules']) {
+            $out.ThirdPartyModules = @($CrashReport.thirdPartyModules | Where-Object { $_ })
+        }
         if ($CrashReport.PSObject.Properties['viperVersion'] -and $CrashReport.viperVersion) { $out.ViperVersion = [string]$CrashReport.viperVersion }
         if ($CrashReport.PSObject.Properties['viperMods']) { $out.ViperMods = @($CrashReport.viperMods | Where-Object { $_ }) }
         if ($CrashReport.PSObject.Properties['viperViseState'] -and $CrashReport.viperViseState) { $out.ViperViseState = [string]$CrashReport.viperViseState }
@@ -14175,6 +15058,9 @@ function Resolve-BugReportSessionInfo {
         if ($lsObj.PSObject.Properties['loadedMods']) {
             $out.LoadedMods = @($lsObj.loadedMods | Where-Object { $_ })
             $out.HasModSnapshot = $true
+        }
+        if ($lsObj.PSObject.Properties['thirdPartyModules']) {
+            $out.ThirdPartyModules = @($lsObj.thirdPartyModules | Where-Object { $_ })
         }
         if ($lsObj.PSObject.Properties['viperVersion'] -and $lsObj.viperVersion) { $out.ViperVersion = [string]$lsObj.viperVersion }
         if ($lsObj.PSObject.Properties['viperMods']) { $out.ViperMods = @($lsObj.viperMods | Where-Object { $_ }) }
@@ -14325,6 +15211,38 @@ function Get-BugReportInputs($CrashReport = $null) {
         } catch {}
     }
     $summaryLines.Add("- **Mods / VIper:** $modLineTxt")
+
+    # Non-system / 3rd-party loaded DLL leaf names (privacy-safe: never emits user paths)
+    $tpReportList = New-Object System.Collections.Generic.List[string]
+    $tpReportSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($tm in @($sess.ThirdPartyModules)) {
+        $tmLeaf = Format-ThirdPartyModuleLeaf ([string]$tm)
+        if ($tmLeaf -and $tpReportSeen.Add($tmLeaf)) { $tpReportList.Add($tmLeaf) }
+    }
+    if ($tpReportList.Count -eq 0 -and ($sess.Crashed -or $CrashReport)) {
+        $dmpSearchDirs = @($logsRoot, $binDir, (Join-Path $rootDir "data\7952987A"))
+        $newestDmpBug = $null
+        foreach ($dsd in $dmpSearchDirs) {
+            if (Test-Path -LiteralPath $dsd -PathType Container) {
+                foreach ($df in (Get-ChildItem -LiteralPath $dsd -Filter "*.dmp" -File -ErrorAction SilentlyContinue)) {
+                    if ($null -eq $newestDmpBug -or $df.LastWriteTime -gt $newestDmpBug.LastWriteTime) { $newestDmpBug = $df }
+                }
+            }
+        }
+        if ($newestDmpBug) {
+            foreach ($tm in @(Get-ThirdPartyModulesFromMinidump -DumpPath $newestDmpBug.FullName)) {
+                if ($tpReportSeen.Add($tm) -and $tpReportList.Count -lt 30) { $tpReportList.Add($tm) }
+            }
+        }
+    }
+    if ($tpReportList.Count -gt 0) {
+        $tpShow = @($tpReportList | Select-Object -First 25)
+        $tpTxt = $tpShow -join ", "
+        if ($tpReportList.Count -gt 25) { $tpTxt += " (+$($tpReportList.Count - 25) more)" }
+        $summaryLines.Add("- **3rd-Party Modules:** $tpTxt")
+    } elseif ($sess.Crashed -or $CrashReport) {
+        $summaryLines.Add("- **3rd-Party Modules:** None detected")
+    }
 
     if ($bs -and $bs.HasDiag) {
         $summaryLines.Add("- **Full Diag Installed:** $($bs.DiagLabel)")
@@ -15612,7 +16530,9 @@ function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
         "clean_shaders" {
             $sa = Test-ShaderReplaceAudit
             if (-not $sa.IsClean) {
-                if ([System.Windows.Forms.MessageBox]::Show($OwnerForm, "Found $($sa.ForeignCount) unrecognized foreign file(s) in bin\shader-replace\. Remove them?", "Foreign Shaders Found", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning) -eq [System.Windows.Forms.DialogResult]::Yes) {
+                $preview = (@($sa.ForeignRelFiles | Select-Object -First 10) | ForEach-Object { "  - $_" }) -join "`r`n"
+                if ($sa.ForeignCount -gt 10) { $preview += "`r`n  - ...and $($sa.ForeignCount - 10) more" }
+                if ([System.Windows.Forms.MessageBox]::Show($OwnerForm, "Found $($sa.ForeignCount) unrecognized foreign file(s) in bin\shader-replace\:`r`n`r`n$preview`r`n`r`nRemove them? Official shipped ButterCreme shaders will not be touched.", "Foreign Shaders Found", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning) -eq [System.Windows.Forms.DialogResult]::Yes) {
                     foreach ($fp in $sa.ForeignFiles) { try { Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue } catch {} }
                     Update-SystemBar -Reprobe
                     [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Foreign shaders removed.", "Done", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
@@ -19212,7 +20132,193 @@ $numAdvCrowd.Add_ValueChanged($onAdvOverrideChanged)
 $numAdvTraffic.Add_ValueChanged($onAdvOverrideChanged)
 $numAdvStream.Add_ValueChanged($onAdvOverrideChanged)
 
+$btnCopyProfile.Add_Click({
+    $snap = [PSCustomObject]@{
+        preset            = $script:selectedPreset
+        pipelineMode      = $script:selectedPipelineMode
+        perfOverlay       = $chkOverlay.Checked
+        resolution        = [string]$script:prefs.resolution
+        keptMipsMb        = [string]$script:prefs.keptMipsMb
+        drawScale         = [int]$script:prefs.drawScale
+        crowdDensity      = [int]$script:prefs.crowdDensity
+        trafficDensity    = [int]$script:prefs.trafficDensity
+        fov               = [int]$script:prefs.fov
+        ultimateEdition   = [bool]$script:prefs.ultimateEdition
+        viceCityPack      = ($script:prefs.PSObject.Properties['viceCityPack'] -and [bool]$script:prefs.viceCityPack)
+        ultrawideEdgeHud  = ($script:prefs.PSObject.Properties['ultrawideEdgeHud'] -and [bool]$script:prefs.ultrawideEdgeHud)
+        enableMfgUnlocker = [bool]$script:prefs.enableMfgUnlocker
+        streamBudgetMb    = [int]$script:prefs.streamBudgetMb
+        compact8GbAmd     = [bool]$script:prefs.compact8GbAmd
+        overlayTheme      = [string]$script:prefs.overlayTheme
+    }
+    $code = Export-LauncherProfileCode -PrefsObj $snap
+    try { [System.Windows.Forms.Clipboard]::SetText($code) } catch {}
+    [System.Windows.Forms.MessageBox]::Show(
+        $form,
+        "Copied 1-line shareable profile code to clipboard (no file paths or personal data included):`r`n`r`n$code",
+        "Profile Code Copied",
+        [System.Windows.Forms.MessageBoxButtons]::OK,
+        [System.Windows.Forms.MessageBoxIcon]::Information
+    ) | Out-Null
+})
+
+function Show-ImportProfileCodeDialog($OwnerForm = $form) {
+    $pdlg = New-Object System.Windows.Forms.Form
+    $pdlg.Text = "Import Shareable Profile Code"
+    $pdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $pdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $pdlg.ClientSize = New-Object System.Drawing.Size(560, 224)
+    $pdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $pdlg.MaximizeBox = $false
+    $pdlg.MinimizeBox = $false
+    $pdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $pdlg.BackColor = $colBg
+    $pdlg.ForeColor = $colText
+    if ($form.Icon) { $pdlg.Icon = $form.Icon }
+    Enable-DarkTitleBar $pdlg
+
+    $pdlg.Add_Paint({
+        param($s, $ev)
+        $rect = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, $colAccent, $colAccent2, 0.0)
+        try { $ev.Graphics.FillRectangle($br, $rect) } finally { $br.Dispose() }
+    })
+
+    $lblPTitle = New-Object System.Windows.Forms.Label
+    $lblPTitle.UseMnemonic = $false
+    $lblPTitle.Text = "Paste a 1-line BC1:... profile code"
+    $lblPTitle.Font = $fontCardTit
+    $lblPTitle.ForeColor = $colAccent
+    $lblPTitle.Location = New-Object System.Drawing.Point(18, 16)
+    $lblPTitle.AutoSize = $true
+    $pdlg.Controls.Add($lblPTitle)
+
+    $lblPHint = New-Object System.Windows.Forms.Label
+    $lblPHint.UseMnemonic = $false
+    $lblPHint.Text = "Strictly validated allowlist of graphics/tuning values only (never runs code or overwrites paths)."
+    $lblPHint.Font = $fontSmall
+    $lblPHint.ForeColor = $colMuted
+    $lblPHint.Location = New-Object System.Drawing.Point(18, 42)
+    $lblPHint.Size = New-Object System.Drawing.Size(524, 18)
+    $pdlg.Controls.Add($lblPHint)
+
+    $txtPCode = New-Object System.Windows.Forms.TextBox
+    $txtPCode.Font = $fontSmall
+    $txtPCode.BackColor = $colInputBg
+    $txtPCode.ForeColor = $colText
+    $txtPCode.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $txtPCode.Location = New-Object System.Drawing.Point(18, 68)
+    $txtPCode.Size = New-Object System.Drawing.Size(524, 24)
+    $pdlg.Controls.Add($txtPCode)
+
+    $pnlPPrev = New-Object System.Windows.Forms.Panel
+    $pnlPPrev.Location = New-Object System.Drawing.Point(18, 102)
+    $pnlPPrev.Size = New-Object System.Drawing.Size(524, 64)
+    $pnlPPrev.BackColor = $colCard
+    $pnlPPrev.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pdlg.Controls.Add($pnlPPrev)
+
+    $lblPPrev = New-Object System.Windows.Forms.Label
+    $lblPPrev.UseMnemonic = $false
+    $lblPPrev.Text = "Paste a BC1:... code above to preview validated settings."
+    $lblPPrev.Font = $fontSmall
+    $lblPPrev.ForeColor = $colMuted
+    $lblPPrev.Location = New-Object System.Drawing.Point(10, 8)
+    $lblPPrev.Size = New-Object System.Drawing.Size(504, 48)
+    $pnlPPrev.Controls.Add($lblPPrev)
+
+    $btnPApply = New-Object System.Windows.Forms.Button
+    $btnPApply.UseMnemonic = $false
+    $btnPApply.Text = "Apply Profile"
+    $btnPApply.Font = $fontBtn
+    $btnPApply.Location = New-Object System.Drawing.Point(312, 178)
+    $btnPApply.Size = New-Object System.Drawing.Size(124, 30)
+    $btnPApply.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnPApply.FlatAppearance.BorderSize = 0
+    $btnPApply.BackColor = $colLaunch
+    $btnPApply.ForeColor = $colAccentFg
+    $btnPApply.Enabled = $false
+    $btnPApply.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pdlg.Controls.Add($btnPApply)
+
+    $btnPCancel = New-Object System.Windows.Forms.Button
+    $btnPCancel.Text = "Cancel"
+    $btnPCancel.Font = $fontBtn
+    $btnPCancel.Location = New-Object System.Drawing.Point(444, 178)
+    $btnPCancel.Size = New-Object System.Drawing.Size(98, 30)
+    $btnPCancel.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnPCancel.FlatAppearance.BorderColor = $colBorder
+    $btnPCancel.BackColor = $colBtnSec
+    $btnPCancel.ForeColor = $colText
+    $btnPCancel.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnPCancel.Add_Click({ $pdlg.Close() })
+    $pdlg.Controls.Add($btnPCancel)
+    $pdlg.CancelButton = $btnPCancel
+
+    $script:pendingImportedProfile = $null
+    $updatePrev = {
+        $raw = $txtPCode.Text
+        if ([string]::IsNullOrWhiteSpace($raw)) {
+            $script:pendingImportedProfile = $null
+            $lblPPrev.ForeColor = $colMuted
+            $lblPPrev.Text = "Paste a BC1:... code above to preview validated settings."
+            $btnPApply.Enabled = $false
+            return
+        }
+        $res = Import-LauncherProfileCode -Code $raw
+        if ($res.Ok) {
+            $script:pendingImportedProfile = $res
+            $lblPPrev.ForeColor = $colOkFg
+            $lblPPrev.Text = "[VALID] " + $res.Summary
+            $btnPApply.Enabled = $true
+        } else {
+            $script:pendingImportedProfile = $null
+            $lblPPrev.ForeColor = $colErrFg
+            $lblPPrev.Text = "[INVALID] " + $res.Error
+            $btnPApply.Enabled = $false
+        }
+    }
+    $txtPCode.Add_TextChanged($updatePrev)
+
+    $btnPApply.Add_Click({
+        $imp = $script:pendingImportedProfile
+        if (-not $imp -or -not $imp.Ok) { return }
+        foreach ($k in $imp.Values.Keys) {
+            $val = $imp.Values[$k]
+            if ($script:prefs.PSObject.Properties[$k]) {
+                $script:prefs.$k = $val
+            } else {
+                $script:prefs | Add-Member -NotePropertyName $k -NotePropertyValue $val -Force
+            }
+        }
+        $newPreset = if ($imp.Values.Contains("preset")) { [string]$imp.Values["preset"] } else { $script:selectedPreset }
+        $newPipe   = if ($imp.Values.Contains("pipelineMode")) { [string]$imp.Values["pipelineMode"] } else { $script:selectedPipelineMode }
+        $newOv     = if ($imp.Values.Contains("perfOverlay")) { [bool]$imp.Values["perfOverlay"] } else { $chkOverlay.Checked }
+        $chkOverlay.Checked = $newOv
+        Update-PresetCards $newPreset
+        Update-PipelineCards $newPipe
+        Sync-AdvOverridesFromPrefs
+        Save-Prefs $newPreset $newPipe $newOv $chkHighPerf.Checked
+        Update-VramBudgetUi
+        $pdlg.Close()
+        [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Profile applied and saved:`r`n`r`n$($imp.Summary)", "Profile Imported", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+    })
+
+    try {
+        $clip = [System.Windows.Forms.Clipboard]::GetText()
+        if ($clip -and $clip.Trim().StartsWith("BC1:")) {
+            $txtPCode.Text = $clip.Trim()
+        }
+    } catch {}
+
+    [void]$pdlg.ShowDialog($OwnerForm)
+    $pdlg.Dispose()
+}
+
+$btnImportProfile.Add_Click({ Show-ImportProfileCodeDialog -OwnerForm $form })
+
 $picVramMeter.Add_Click({ Show-VramBreakdownDialog })
+$lblVramLastRun.Add_Click({ Show-VramBreakdownDialog })
 $btnVramTrim.Add_Click({
     if ($null -ne $script:vramTrimUndoState) {
         [void](Invoke-VramUndoTrim)

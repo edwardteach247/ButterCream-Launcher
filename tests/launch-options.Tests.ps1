@@ -89,11 +89,15 @@ try {
         "Select-BestCrashEntry",
         "Get-PrimaryUnhandledException",
         "Get-LoadedModsFromLines",
+        "Test-IsSystemOrOwnModule",
+        "Format-ThirdPartyModuleLeaf",
+        "Get-ThirdPartyModulesFromMinidump",
+        "Get-ThirdPartyModulesFromLines",
         "Get-CrashDiagnosis",
         "Write-SettingsIniAtomic"
     )
     . $sb1.Block
-    Assert-Equal $sb1.Count 9 "Imported 9 testable functions from run-game.ps1"
+    Assert-Equal $sb1.Count 13 "Imported 13 testable functions from run-game.ps1"
 
     $sb2 = Get-FunctionsScriptBlock $launcherPath @(
         "Read-TextFileWithRetry",
@@ -113,11 +117,15 @@ try {
         "Parse-HardwareFeatureCheckLine",
         "Get-OptiScalerStatus",
         "Invoke-ToggleOptiScalerPark",
+        "Get-ObservedVramInfo",
+        "Test-ShaderReplaceAudit",
+        "Export-LauncherProfileCode",
+        "Import-LauncherProfileCode",
         "Limit-Utf8Bytes",
         "Build-GitHubIssueUrl"
     )
     . $sb2.Block
-    Assert-Equal $sb2.Count 19 "Imported 19 testable functions from launcher.ps1"
+    Assert-Equal $sb2.Count 23 "Imported 23 testable functions from launcher.ps1"
 
     # Provide minimal script-scoped defaults used by launcher helpers when tested in isolation
     $script:rootDir = $tmpRoot
@@ -1186,6 +1194,335 @@ size = 14702080
     Assert-Match $launcherSrc 'Highlight\s*=\s*if \(\$rebarState -eq "OFF"\) \{ "danger" \}' "ReBAR OFF sets Highlight=danger (Cherry Glaze)"
     Assert-Match $launcherSrc 'Reason -eq "no_catalog" -and -not \$script:prefs\.firstLaunchPrecompileInfoShown' "First launch without catalog shows follow-up precompile info dialog"
     Assert-Match $launcherSrc 'Show-RebarWarningIfNeeded -OwnerForm \$bdlg -Context "install"' "Normal build install triggers one-time ReBAR warning"
+
+    Write-Host "`n[18] Observed VRAM (vram-observed.json)" -ForegroundColor Cyan
+    $obsMissing = Get-ObservedVramInfo -ObservedPath (Join-Path $tmpRoot "missing-vram-observed.json") -GpuVramGb 12
+    Assert-True (-not $obsMissing.Found) "Missing vram-observed.json returns Found=false"
+
+    $obsRoot = Join-Path $tmpRoot "vram-obs"
+    $obsLogs = Join-Path $obsRoot "logs"
+    New-Item -ItemType Directory -Path $obsLogs -Force | Out-Null
+    $obsFile = Join-Path $obsLogs "vram-observed.json"
+    [System.IO.File]::WriteAllText($obsFile, '{"gamePeakMb":7578,"rawPeakMb":8290,"budgetMb":12288,"preset":"seriesx","timestamp":"2026-12-19 18:00:00"}')
+    $obsOk = Get-ObservedVramInfo -RootDir $obsRoot -GpuVramGb 12
+    Assert-True $obsOk.Found "Valid vram-observed.json parsed"
+    Assert-Equal $obsOk.PeakMb 7578 "Observed PeakMb exact"
+    Assert-Equal $obsOk.PeakGb 7.4 "Observed PeakGb rounded to 1 decimal"
+    Assert-Equal $obsOk.Severity "ok" "7.4 / 12 GB classified as ok"
+    Assert-Equal $obsOk.BadgeText "Last run: 7.4 GB" "Observed badge text crisp"
+    Assert-Match $obsOk.DetailLine "raw 8290 MiB" "Observed detail includes raw peak"
+
+    [System.IO.File]::WriteAllText($obsFile, '{"rawPeakMb":9000,"startMb":700,"preset":"balanced"}')
+    $obsDelta = Get-ObservedVramInfo -RootDir $obsRoot -GpuVramGb 8
+    Assert-True $obsDelta.Found "rawPeakMb - startMb fallback parsed"
+    Assert-Equal $obsDelta.PeakMb 8300 "Game peak computed as rawPeakMb - startMb"
+    Assert-Equal $obsDelta.Severity "over" "8300 / 8192 MiB classified as over"
+
+    [System.IO.File]::WriteAllText($obsFile, '{not valid json')
+    $obsBad = Get-ObservedVramInfo -RootDir $obsRoot -GpuVramGb 12
+    Assert-True (-not $obsBad.Found) "Corrupt vram-observed.json safely ignored"
+
+    [System.IO.File]::WriteAllText($obsFile, '{"peakMb":-50}')
+    $obsNeg = Get-ObservedVramInfo -RootDir $obsRoot -GpuVramGb 12
+    Assert-True (-not $obsNeg.Found) "Negative peakMb safely ignored"
+
+    Write-Host "=== SHIPPED_SHADERS Foreign-Pack Audit ===" -ForegroundColor Cyan
+    $srCleanDir = Join-Path $tmpRoot "sr-clean"
+    New-Item -ItemType Directory -Path (Join-Path $srCleanDir "sub") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $srCleanDir "shipped-shaders.txt"), "# header comment`r`na.dxil`r`nsub/b.views`r`n")
+    [System.IO.File]::WriteAllText((Join-Path $srCleanDir "a.dxil"), "x")
+    [System.IO.File]::WriteAllText((Join-Path $srCleanDir "sub\b.views"), "y")
+    $srAuditOk = Test-ShaderReplaceAudit -ShaderReplaceDir $srCleanDir
+    Assert-True $srAuditOk.IsClean "Matching shipped-shaders.txt is clean"
+    Assert-Equal $srAuditOk.ManifestEntryCount 2 "Comments skipped in manifest entry count"
+
+    [System.IO.File]::WriteAllText((Join-Path $srCleanDir "sub\foreign.dxil"), "z")
+    [System.IO.File]::WriteAllText((Join-Path $srCleanDir ".shader-pack-version"), "9.9")
+    $srAuditDirty = Test-ShaderReplaceAudit -ShaderReplaceDir $srCleanDir
+    Assert-True (-not $srAuditDirty.IsClean) "Foreign shader + marker detected"
+    Assert-Equal $srAuditDirty.ForeignCount 2 "Detects marker and foreign dxil"
+    Assert-True ($srAuditDirty.ForeignRelFiles -contains ".shader-pack-version") "Marker listed in ForeignRelFiles"
+    Assert-True ($srAuditDirty.ForeignRelFiles -contains "sub/foreign.dxil") "Foreign relative path normalized"
+    Assert-True (Test-Path -LiteralPath (Join-Path $srCleanDir "sub\foreign.dxil") -PathType Leaf) "Audit never silently deletes foreign shader"
+    Assert-True (Test-Path -LiteralPath (Join-Path $srCleanDir ".shader-pack-version") -PathType Leaf) "Audit never silently deletes pack marker"
+
+    $srEmptyDir = Join-Path $tmpRoot "sr-empty"
+    New-Item -ItemType Directory -Path $srEmptyDir -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $srEmptyDir "SHIPPED_SHADERS.txt"), "# only comment`r`n")
+    $srAuditEmpty = Test-ShaderReplaceAudit -ShaderReplaceDir $srEmptyDir
+    Assert-True $srAuditEmpty.ManifestEmpty "Empty SHIPPED_SHADERS.txt flagged as ManifestEmpty"
+
+    Write-Host "=== 3rd-Party Loaded Modules in Crash Reports (CR-10) ===" -ForegroundColor Cyan
+    $dmpPath = Join-Path $tmpRoot "synthetic-crash.dmp"
+    $dmpMods = @(
+        "C:\Windows\System32\kernel32.dll",
+        "C:\Windows\System32\DriverStore\FileRepository\nv_dispig.inf_amd64_1234\nvwgf2umx.dll",
+        "C:\Users\SecretUser\Games\ButterCreme\bin\vcruntime140.dll",
+        "C:\Users\SecretUser\Games\ButterCreme\bin\larp.exe",
+        "C:\Users\SecretUser\AppData\Local\Discord\DiscordHook64.dll",
+        "C:\Tools\RTSS\RTSSHooks64.dll",
+        "C:\Users\SecretUser\Games\ButterCreme\bin\winmm.dll"
+    )
+    $ms = New-Object System.IO.MemoryStream
+    $bw = New-Object System.IO.BinaryWriter($ms)
+    $headerSize = 32
+    $dirRva = $headerSize
+    $modListRva = $dirRva + 12
+    $strStartRva = $modListRva + 4 + ($dmpMods.Count * 108)
+    $nameRvas = New-Object System.Collections.Generic.List[int]
+    $strMs = New-Object System.IO.MemoryStream
+    $strBw = New-Object System.IO.BinaryWriter($strMs)
+    foreach ($mp in $dmpMods) {
+        $nameRvas.Add($strStartRva + [int]$strMs.Position)
+        $uBytes = [System.Text.Encoding]::Unicode.GetBytes($mp)
+        $strBw.Write([uint32]$uBytes.Length)
+        $strBw.Write($uBytes)
+        $strBw.Write([uint16]0)
+    }
+    $bw.Write([uint32]0x504D444D) # MDMP
+    $bw.Write([uint32]0x0000A793) # Version
+    $bw.Write([uint32]1)          # NumberOfStreams
+    $bw.Write([uint32]$dirRva)
+    $bw.Write([uint32]0); $bw.Write([uint32]0); $bw.Write([uint64]0)
+    $bw.Write([uint32]4)          # ModuleListStream
+    $bw.Write([uint32](4 + ($dmpMods.Count * 108)))
+    $bw.Write([uint32]$modListRva)
+    $bw.Write([uint32]$dmpMods.Count)
+    for ($i = 0; $i -lt $dmpMods.Count; $i++) {
+        $modBuf = New-Object byte[] 108
+        [Array]::Copy([BitConverter]::GetBytes([uint32]$nameRvas[$i]), 0, $modBuf, 20, 4)
+        $bw.Write($modBuf)
+    }
+    $bw.Write($strMs.ToArray())
+    [System.IO.File]::WriteAllBytes($dmpPath, $ms.ToArray())
+    $bw.Dispose(); $ms.Dispose(); $strBw.Dispose(); $strMs.Dispose()
+
+    $dmpRes = @(Get-ThirdPartyModulesFromMinidump -DumpPath $dmpPath)
+    Assert-Equal $dmpRes.Count 3 "Minidump parser returns only 3 non-system 3rd-party DLLs"
+    Assert-True ($dmpRes -contains "DiscordHook64.dll") "DiscordHook64.dll extracted"
+    Assert-True ($dmpRes -contains "RTSSHooks64.dll") "RTSSHooks64.dll extracted"
+    Assert-True ($dmpRes -contains "winmm.dll (non-system)") "Non-system winmm.dll proxy tagged"
+    $joinedDmp = ($dmpRes -join ", ")
+    Assert-True ($joinedDmp -notmatch 'SecretUser') "No username leaked from minidump module paths"
+    Assert-True ($joinedDmp -notmatch 'kernel32|nvwgf2umx|vcruntime140|larp\.exe') "System/driver/own modules excluded"
+
+    $badDmpPath = Join-Path $tmpRoot "corrupt.dmp"
+    [System.IO.File]::WriteAllBytes($badDmpPath, [byte[]](1,2,3,4,5))
+    Assert-Equal (@(Get-ThirdPartyModulesFromMinidump -DumpPath $badDmpPath).Count) 0 "Corrupt minidump safely ignored"
+
+    $lineRes = @(Get-ThirdPartyModulesFromLines @(
+        "Loaded plugin C:\Users\SecretUser\Mods\CoolShade.asi",
+        "larp: unhandled exception 0xC0000005 at MyOverlay.dll+0x1234",
+        "Loaded C:\Windows\System32\d3d12.dll"
+    ))
+    Assert-Equal $lineRes.Count 2 "Line parser finds 2 3rd-party modules and skips System32"
+    Assert-True ($lineRes -contains "CoolShade.asi") "ASI path reduced to leaf"
+    Assert-True ($lineRes -contains "MyOverlay.dll") "Exception offset module extracted"
+    Assert-True (($lineRes -join ",") -notmatch 'SecretUser') "No username leaked from log line paths"
+
+    $cdDmp = Get-CrashDiagnosis -Code -1073741819 -RawLogLines @("larp: unhandled exception 0xC0000005 at MyOverlay.dll+0x1234") -DumpPath $dmpPath
+    Assert-True ($cdDmp.thirdPartyModules -contains "DiscordHook64.dll") "Get-CrashDiagnosis merges minidump modules"
+    Assert-True ($cdDmp.thirdPartyModules -contains "MyOverlay.dll") "Get-CrashDiagnosis merges log line modules"
+
+    Write-Host "=== Shareable 1-Line Profile Code (CR-10) ===" -ForegroundColor Cyan
+    $samplePrefs = [PSCustomObject]@{
+        preset             = "balanced"
+        pipelineMode       = "fast"
+        perfOverlay        = $false
+        resolution         = "2560x1440"
+        keptMipsMb         = "1024"
+        drawScale          = 110
+        crowdDensity       = 80
+        trafficDensity     = 90
+        fov                = 95
+        ultimateEdition    = $true
+        viceCityPack       = $false
+        ultrawideEdgeHud   = $true
+        enableMfgUnlocker  = $false
+        streamBudgetMb     = 4096
+        compact8GbAmd      = $false
+        overlayTheme       = "velvet"
+        savesDir           = "C:\Users\SecretUser\Documents\Saves"
+        cacheDir           = "C:\Users\SecretUser\Cache"
+    }
+    $code = Export-LauncherProfileCode -PrefsObj $samplePrefs
+    Assert-Match $code '^BC1:[A-Za-z0-9\-_]+$' "Exported profile code uses BC1 base64url format"
+    $decodedKv = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String(($code.Substring(4).Replace('-','+').Replace('_','/').PadRight([int]([Math]::Ceiling($code.Substring(4).Length / 4.0) * 4), '='))))
+    Assert-True ($decodedKv -notmatch 'SecretUser|savesDir|cacheDir') "Profile code excludes local paths and PII"
+
+    $impOk = Import-LauncherProfileCode -Code $code
+    Assert-True $impOk.Ok "Round-trip profile code imports cleanly"
+    Assert-Equal $impOk.Values["preset"] "balanced" "Preset preserved"
+    Assert-Equal $impOk.Values["pipelineMode"] "fast" "Pipeline mode preserved"
+    Assert-Equal $impOk.Values["perfOverlay"] $false "Bool false preserved"
+    Assert-Equal $impOk.Values["resolution"] "2560x1440" "Resolution preserved"
+    Assert-Equal $impOk.Values["drawScale"] 110 "Draw scale preserved"
+    Assert-Equal $impOk.Values["fov"] 95 "FOV preserved"
+    Assert-Equal $impOk.Values["streamBudgetMb"] 4096 "Stream budget preserved"
+    Assert-Equal $impOk.Values["overlayTheme"] "velvet" "Theme preserved"
+
+    Assert-True (-not (Import-LauncherProfileCode -Code "BC2:abc").Ok) "Wrong prefix rejected"
+    Assert-True (-not (Import-LauncherProfileCode -Code ("BC1:" + ("A" * 520))).Ok) "Oversize profile code rejected"
+    $injB64 = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("p=balanced;evil=calc.exe")).TrimEnd('=').Replace('+','-').Replace('/','_')
+    Assert-True (-not (Import-LauncherProfileCode -Code "BC1:$injB64").Ok) "Unknown key rejected"
+    $oobB64 = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("ds=999")).TrimEnd('=').Replace('+','-').Replace('/','_')
+    Assert-True (-not (Import-LauncherProfileCode -Code "BC1:$oobB64").Ok) "Out-of-range drawScale rejected"
+    $cmdB64 = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("p=`$(Get-Process)")).TrimEnd('=').Replace('+','-').Replace('/','_')
+    Assert-True (-not (Import-LauncherProfileCode -Code "BC1:$cmdB64").Ok) "Command-injection preset rejected"
+
+    Write-Host "=== Manifest Signature Verification (V081-9) ===" -ForegroundColor Cyan
+    $getBuildPath = Join-Path $launcherBinDir "get-build.ps1"
+    $sbGb = Get-FunctionsScriptBlock $getBuildPath @("Test-ManifestSignature")
+    . $sbGb.Block
+    $mfSample = [System.Text.Encoding]::UTF8.GetBytes('{"launcherVersion":"2.99.0"}')
+    $unsignedRes = Test-ManifestSignature -ManifestBytes $mfSample -SigBase64 "" -PubKeyBase64 ""
+    Assert-True (-not $unsignedRes.Enforced -and -not $unsignedRes.Verified) "Empty manifestPublicKey reports unsigned/not enforced"
+    $kp = New-Object System.Security.Cryptography.CngKeyCreationParameters
+    $kp.ExportPolicy = [System.Security.Cryptography.CngExportPolicies]::AllowPlaintextExport
+    $ephemKey = [System.Security.Cryptography.CngKey]::Create([System.Security.Cryptography.CngAlgorithm]::ECDsaP256, [NullString]::Value, $kp)
+    $ephemEcdsa = New-Object System.Security.Cryptography.ECDsaCng($ephemKey)
+    try {
+        $ephemEcdsa.HashAlgorithm = [System.Security.Cryptography.CngAlgorithm]::Sha256
+        $pubB64 = [System.Convert]::ToBase64String($ephemKey.Export([System.Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob))
+        $sigB64 = [System.Convert]::ToBase64String($ephemEcdsa.SignData($mfSample))
+        $okSig = Test-ManifestSignature -ManifestBytes $mfSample -SigBase64 $sigB64 -PubKeyBase64 $pubB64
+        Assert-True ($okSig.Enforced -and $okSig.Verified) "Valid ECDSA-P256 signature verifies"
+        $missSig = Test-ManifestSignature -ManifestBytes $mfSample -SigBase64 "" -PubKeyBase64 $pubB64
+        Assert-True ($missSig.Enforced -and -not $missSig.Verified) "Missing signature fails closed when key pinned"
+        $tampered = [System.Text.Encoding]::UTF8.GetBytes('{"launcherVersion":"9.99.0"}')
+        $badSig = Test-ManifestSignature -ManifestBytes $tampered -SigBase64 $sigB64 -PubKeyBase64 $pubB64
+        Assert-True ($badSig.Enforced -and -not $badSig.Verified) "Tampered manifest rejected"
+    } finally {
+        $ephemEcdsa.Dispose()
+        $ephemKey.Dispose()
+    }
+
+    Write-Host "`n[19] Large Pages (SeLockMemoryPrivilege) Grant/Revoke Line & Command Builders" -ForegroundColor Cyan
+    $lpSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Update-SeceditPrivilegeLines", "New-LargePagesSeceditCommand")
+    . ([scriptblock]::Create($lpSb.Block))
+    $testSid = "S-1-5-21-111111-222222-333333-1001"
+    $otherSid = "S-1-5-21-111111-222222-333333-10010"
+    $thirdSid = "S-1-5-21-999999-888888-777777-500"
+
+    $gIns = Update-SeceditPrivilegeLines -Lines @("[Unicode]", "Unicode=yes", "[Privilege Rights]", "SeDebugPrivilege = *S-1-5-32-544") -Sid $testSid -Action "Grant"
+    Assert-True ($gIns.Changed -and -not $gIns.Found -and $gIns.RemainingCount -eq 1) "Grant inserts SeLockMemoryPrivilege when missing under [Privilege Rights]"
+    Assert-Equal $gIns.Lines[3] "SeLockMemoryPrivilege = *$testSid" "Grant inserted right after [Privilege Rights]"
+
+    $gNoSec = Update-SeceditPrivilegeLines -Lines @("[Version]", "signature=`"`$CHICAGO`$`"") -Sid $testSid -Action "Grant"
+    Assert-True ($gNoSec.Changed -and $gNoSec.Lines -contains "[Privilege Rights]" -and $gNoSec.Lines -contains "SeLockMemoryPrivilege = *$testSid") "Grant creates [Privilege Rights] section when missing"
+
+    $gPrefix = Update-SeceditPrivilegeLines -Lines @("[Privilege Rights]", "SeLockMemoryPrivilege = *$otherSid") -Sid $testSid -Action "Grant"
+    Assert-True ($gPrefix.Changed -and $gPrefix.RemainingCount -eq 2) "Grant does not collide with longer SID prefix"
+    Assert-Equal $gPrefix.Lines[1] "SeLockMemoryPrivilege = *$otherSid,*$testSid" "Grant appends target SID cleanly"
+
+    $gIdem = Update-SeceditPrivilegeLines -Lines @("[Privilege Rights]", "SeLockMemoryPrivilege = *$testSid, *$thirdSid") -Sid "*$testSid" -Action "Grant"
+    Assert-True (-not $gIdem.Changed -and $gIdem.RemainingCount -eq 2) "Grant is idempotent when SID already present"
+
+    $gEmpty = Update-SeceditPrivilegeLines -Lines @("[Privilege Rights]", "SeLockMemoryPrivilege = ") -Sid $testSid -Action "Grant"
+    Assert-True ($gEmpty.Changed -and $gEmpty.RemainingCount -eq 1) "Grant fills empty SeLockMemoryPrivilege line"
+    Assert-Equal $gEmpty.Lines[1] "SeLockMemoryPrivilege = *$testSid" "Grant avoids leading comma on empty line"
+
+    $rOnly = Update-SeceditPrivilegeLines -Lines @("[Privilege Rights]", "SeLockMemoryPrivilege = *$testSid") -Sid $testSid -Action "Revoke"
+    Assert-True ($rOnly.Changed -and $rOnly.RemainingCount -eq 0) "Revoke removes sole SID cleanly"
+    Assert-Equal $rOnly.Lines[1] "SeLockMemoryPrivilege = " "Revoke writes empty RHS to clear right in secedit"
+
+    $rMulti = Update-SeceditPrivilegeLines -Lines @("[Privilege Rights]", "SeLockMemoryPrivilege = *$testSid, DOMAIN\Admin, *$otherSid") -Sid $testSid -Action "Revoke"
+    Assert-True ($rMulti.Changed -and $rMulti.RemainingCount -eq 2) "Revoke removes only exact SID from mixed list"
+    Assert-Equal $rMulti.Lines[1] "SeLockMemoryPrivilege = DOMAIN\Admin,*$otherSid" "Revoke preserves DOMAIN\Admin and prefix-colliding SID"
+
+    $rNoop = Update-SeceditPrivilegeLines -Lines @("[Privilege Rights]", "SeLockMemoryPrivilege = *$otherSid") -Sid $testSid -Action "Revoke"
+    Assert-True (-not $rNoop.Changed -and $rNoop.RemainingCount -eq 1) "Revoke is no-op when target SID absent"
+
+    $rMiss = Update-SeceditPrivilegeLines -Lines @("[Privilege Rights]", "SeDebugPrivilege = *S-1-5-32-544") -Sid $testSid -Action "Revoke"
+    Assert-True (-not $rMiss.Changed -and -not $rMiss.Found) "Revoke is no-op when SeLockMemoryPrivilege line missing"
+
+    $badSidRejected = $false
+    try { [void](Update-SeceditPrivilegeLines -Lines @() -Sid "S-1-5-1;Calc" -Action "Revoke") } catch { $badSidRejected = $true }
+    Assert-True $badSidRejected "Update-SeceditPrivilegeLines rejects injected SID"
+
+    foreach ($act in @("Grant", "Revoke")) {
+        $cmdTxt = New-LargePagesSeceditCommand -Sid $testSid -Action $act
+        $tLp = $null; $eLp = $null
+        [void][System.Management.Automation.Language.Parser]::ParseInput($cmdTxt, [ref]$tLp, [ref]$eLp)
+        Assert-Equal $eLp.Count 0 "New-LargePagesSeceditCommand ($act) generates valid PS 5.1 AST"
+        Assert-Match $cmdTxt "secedit\.exe /configure" "New-LargePagesSeceditCommand ($act) invokes secedit /configure"
+        Assert-Match $cmdTxt ([regex]::Escape($testSid)) "New-LargePagesSeceditCommand ($act) embeds validated SID"
+    }
+    $badCmdRejected = $false
+    try { [void](New-LargePagesSeceditCommand -Sid "not-a-sid" -Action "Grant") } catch { $badCmdRejected = $true }
+    Assert-True $badCmdRejected "New-LargePagesSeceditCommand rejects malformed SID"
+
+    Write-Host "`n[20] VBS / Memory Integrity (HVCI) Read-Only Classifier & Toggle Arg Builder" -ForegroundColor Cyan
+    $hvSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("ConvertTo-HvciStatusObject", "Build-SetHvciRegArgs")
+    . ([scriptblock]::Create($hvSb.Block))
+
+    $hvOn = ConvertTo-HvciStatusObject -RegEnabled 1 -VbsStatus 2 -SecurityServicesRunning @(2)
+    Assert-True ($hvOn.Supported -and $hvOn.Running -and $hvOn.ConfiguredEnabled -and -not $hvOn.PendingReboot) "HVCI ON+Running classified accurately"
+    Assert-Equal $hvOn.Status "INFO" "HVCI ON stays INFO (optional, no nagging warning)"
+    Assert-Equal $hvOn.BadgeText "[ON]" "HVCI ON badge is [ON]"
+    Assert-Equal $hvOn.ActionLabel "Disable HVCI" "HVCI ON offers Disable HVCI"
+    Assert-Match $hvOn.Note "\+3 to \+7% CPU ceiling" "HVCI note surfaces expected gain"
+    Assert-Match $hvOn.Note "kernel isolation" "HVCI note surfaces security tradeoff"
+
+    $hvPendOff = ConvertTo-HvciStatusObject -RegEnabled 0 -VbsStatus 2 -SecurityServicesRunning @(2)
+    Assert-True ($hvPendOff.PendingReboot -and $hvPendOff.Running -and -not $hvPendOff.ConfiguredEnabled) "HVCI disable pending reboot detected"
+    Assert-Equal $hvPendOff.BadgeText "[REBOOT]" "HVCI pending disable shows [REBOOT]"
+    Assert-Equal $hvPendOff.ActionLabel "Restore HVCI" "HVCI pending disable lets user restore"
+
+    $hvPendOn = ConvertTo-HvciStatusObject -RegEnabled 1 -VbsStatus 0 -SecurityServicesRunning @()
+    Assert-True ($hvPendOn.PendingReboot -and -not $hvPendOn.Running -and $hvPendOn.ConfiguredEnabled) "HVCI enable pending reboot detected"
+    Assert-Equal $hvPendOn.BadgeText "[REBOOT]" "HVCI pending enable shows [REBOOT]"
+    Assert-Equal $hvPendOn.ActionLabel "Disable HVCI" "HVCI pending enable lets user disable"
+
+    $hvOff = ConvertTo-HvciStatusObject -RegEnabled 0 -VbsStatus 0 -SecurityServicesRunning @()
+    Assert-True ($hvOff.Supported -and -not $hvOff.Running -and -not $hvOff.ConfiguredEnabled -and -not $hvOff.PendingReboot) "HVCI OFF classified accurately"
+    Assert-Equal $hvOff.Status "OK" "HVCI OFF status is OK"
+    Assert-Equal $hvOff.BadgeText "[OFF]" "HVCI OFF badge is [OFF]"
+    Assert-Equal $hvOff.ActionLabel "Restore HVCI" "HVCI OFF offers Restore HVCI"
+
+    $hvNoRegOn = ConvertTo-HvciStatusObject -RegEnabled $null -VbsStatus 2 -SecurityServicesRunning @(1, 2)
+    Assert-True ($hvNoRegOn.Supported -and $hvNoRegOn.Running -and $hvNoRegOn.BadgeText -eq "[ON]") "HVCI falls back cleanly to Win32_DeviceGuard when registry key missing"
+
+    $hvNoRegOff = ConvertTo-HvciStatusObject -RegEnabled $null -VbsStatus 0 -SecurityServicesRunning @()
+    Assert-True ($hvNoRegOff.Supported -and -not $hvNoRegOff.Running -and $hvNoRegOff.BadgeText -eq "[OFF]") "HVCI handles missing registry key when VBS=0"
+
+    $hvUnavail = ConvertTo-HvciStatusObject -RegEnabled $null -VbsStatus $null -SecurityServicesRunning @()
+    Assert-True (-not $hvUnavail.Supported -and $hvUnavail.ActionId -eq "" -and $hvUnavail.BadgeText -eq "[?]") "HVCI gracefully handles unavailable DeviceGuard"
+
+    Assert-Equal (Build-SetHvciRegArgs -Enable $false) 'add "HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" /v Enabled /t REG_DWORD /d 0 /f' "Build-SetHvciRegArgs Disable exact"
+    Assert-Equal (Build-SetHvciRegArgs -Enable $true) 'add "HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" /v Enabled /t REG_DWORD /d 1 /f' "Build-SetHvciRegArgs Restore exact"
+
+    Write-Host "`n[21] vram-estimates.json <-> `$fallbackJson Parity & Recalibration Check" -ForegroundColor Cyan
+    $vramFilePath = Join-Path $launcherBinDir "vram-estimates.json"
+    $vramDisk = Get-Content -LiteralPath $vramFilePath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $launcherRawVram = [System.IO.File]::ReadAllText($launcherPath)
+    $fbMatch = [regex]::Match($launcherRawVram, '(?s)\$fallbackJson\s*=\s*@''\r?\n(.*?)\r?\n''@')
+    Assert-True $fbMatch.Success "Found `$fallbackJson inside Get-VramEstimateModel"
+    $vramFb = $fbMatch.Groups[1].Value | ConvertFrom-Json
+
+    function Compare-JsonObjects($A, $B, [string]$Path = "$") {
+        $diffs = New-Object System.Collections.Generic.List[string]
+        if ($null -eq $A -and $null -eq $B) { return $diffs }
+        if ($A -is [System.Management.Automation.PSCustomObject] -and $B -is [System.Management.Automation.PSCustomObject]) {
+            $aKeys = @($A.PSObject.Properties | ForEach-Object { $_.Name } | Where-Object { -not ($Path -eq "$" -and $_ -eq "notes") } | Sort-Object)
+            $bKeys = @($B.PSObject.Properties | ForEach-Object { $_.Name } | Where-Object { -not ($Path -eq "$" -and $_ -eq "notes") } | Sort-Object)
+            if (($aKeys -join "|") -ne ($bKeys -join "|")) {
+                $diffs.Add("$Path keys mismatch: [$($aKeys -join ',')] vs [$($bKeys -join ',')]")
+                return $diffs
+            }
+            foreach ($k in $aKeys) {
+                foreach ($d in (Compare-JsonObjects $A.$k $B.$k "$Path.$k")) { $diffs.Add($d) }
+            }
+        } elseif ([string]$A -ne [string]$B) {
+            $diffs.Add("$Path value mismatch: '$A' vs '$B'")
+        }
+        return $diffs
+    }
+
+    $vramDiffs = @(Compare-JsonObjects $vramDisk $vramFb)
+    Assert-Equal $vramDiffs.Count 0 ("vram-estimates.json matches `$fallbackJson: " + ($vramDiffs -join "; "))
+    Assert-Equal $vramDisk.consoleBaseMb.'series-s' 6045 "series-s base recalibrated to 4.4.x/V6 (6045 MiB)"
+    Assert-Equal $vramDisk.consoleBaseMb.'series-x' 7284 "series-x base recalibrated to 4.4.x/V6 (7284 MiB)"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
