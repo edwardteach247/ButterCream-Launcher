@@ -40,6 +40,10 @@ $prefsFile = Join-Path $rootDir "launcher-prefs.json"
 $versionFile = Join-Path $binDir "version.txt"
 $engineSwitchesFile = Join-Path $binDir "engine-switches.txt"
 
+# Phase 2 NM-5e flip toggle: set to $true ONLY after NM-0..NM-4 pass FullNative certification.
+# While $false, SM 6.6+ legacy/NoMesh GPUs (GTX 10/16, RDNA 1, Polaris) remain [FAIL] in System Check.
+$script:legacyGpuCompatCertified = $false
+
 # Dot-source optional modular helpers if present
 foreach ($modScript in @($savesHelperScript, $profilesHelperScript, $buildViewScript, $hdrShotsScript, $controlsEditorScript, $modsHelperScript)) {
     if (Test-Path -LiteralPath $modScript -PathType Leaf) {
@@ -750,6 +754,7 @@ function Load-Prefs {
     }
     $activeProf = Get-ActiveProfilePaths
     $activePrefsPath = $activeProf.PrefsFile
+    $migratedVodkaCache = $false
     if (Test-Path -LiteralPath $activePrefsPath -PathType Leaf) {
         try {
             $parsed = (Read-TextFileWithRetry -FilePath $activePrefsPath -MaxWaitMs 2000) | ConvertFrom-Json
@@ -771,7 +776,15 @@ function Load-Prefs {
             if ($null -ne $parsed.autoMinimize) { $defaults.autoMinimize = [bool]$parsed.autoMinimize }
             if ($null -ne $parsed.carryOverAsk) { $defaults.carryOverAsk = [string]$parsed.carryOverAsk }
             if ($null -ne $parsed.savesDir) { $defaults.savesDir = [string]$parsed.savesDir }
-            if ($null -ne $parsed.cacheDir) { $defaults.cacheDir = [string]$parsed.cacheDir }
+            if ($null -ne $parsed.cacheDir) {
+                $loadedCacheDir = [string]$parsed.cacheDir
+                if (Test-ForeignVodkaCacheDir $loadedCacheDir) {
+                    $defaults.cacheDir = ""
+                    $migratedVodkaCache = $true
+                } else {
+                    $defaults.cacheDir = $loadedCacheDir
+                }
+            }
             if ($null -ne $parsed.streamBudgetMb) { $defaults.streamBudgetMb = [Math]::Max(0, [int]$parsed.streamBudgetMb) }
             if ($null -ne $parsed.compact8GbAmd) { $defaults.compact8GbAmd = [bool]$parsed.compact8GbAmd }
             if ($null -ne $parsed.showPrereleases) { $defaults.showPrereleases = [bool]$parsed.showPrereleases }
@@ -795,6 +808,12 @@ function Load-Prefs {
             if ($parsed.legacyBaryMode -in @("fast", "exact")) { $defaults.legacyBaryMode = [string]$parsed.legacyBaryMode }
             if ($null -ne $parsed.legacySkipFarShadows) { $defaults.legacySkipFarShadows = [bool]$parsed.legacySkipFarShadows }
             if ($null -ne $parsed.legacyNanScrub) { $defaults.legacyNanScrub = [bool]$parsed.legacyNanScrub }
+        } catch {}
+    }
+    if ($migratedVodkaCache -and (Test-Path -LiteralPath $activePrefsPath -PathType Leaf)) {
+        try {
+            $sanJson = $defaults | ConvertTo-Json -Depth 3
+            [void](Write-TextFileAtomicWithRetry -FilePath $activePrefsPath -Content $sanJson -MaxWaitMs 2000)
         } catch {}
     }
     # Inherit launcher-wide setup/prompt flags from root launcher-prefs.json when on a non-default profile
@@ -3168,20 +3187,24 @@ function Get-LegacyGpuCompatInfo {
         $simName = if ($ForceMockLegacy) { "NVIDIA GeForce GTX 1080 [Mock Legacy]" } else { "$cleanName [LARP_PRETEND_GPU=$pretendEnv]" }
         $simNonRtxNv = ($ForceMockLegacy -or $nvCls.IsUnsupportedGtx)
         return [PSCustomObject]@{
-            Applies           = $true
-            IsSimulated       = $true
-            GpuName           = $simName
-            TierLabel         = "Pre-DX12U Legacy GPU (Simulated Pascal / NoMesh)"
-            IsNonRtxNvidia    = $simNonRtxNv
-            NeedsNoMesh       = $true
-            NeedsBaryFallback = $true
-            NeedsNoRt         = $true
-            MeshShaderTier    = 0
-            Barycentrics      = $false
-            RaytracingTier    = 0
-            ShaderModelLabel  = "6.6"
-            MissingSummary    = "Mesh Shaders, SV_Barycentrics, DXR 1.1"
-            CapSummary        = "SM 6.6 | Mesh: None | SV_Barycentrics: No | DXR: None  (Simulated)"
+            Applies             = $true
+            IsSimulated         = $true
+            GpuName             = $simName
+            TierLabel           = "Pre-DX12U Legacy GPU (Simulated Pascal / NoMesh)"
+            IsNonRtxNvidia      = $simNonRtxNv
+            NeedsNoMesh         = $true
+            NeedsBaryFallback   = $true
+            NeedsNoRt           = $true
+            ShaderModel         = 0x66
+            ResourceBindingTier = 3
+            EnhancedBarriers    = $true
+            BaselineOk          = $true
+            MeshShaderTier      = 0
+            Barycentrics        = $false
+            RaytracingTier      = 0
+            ShaderModelLabel    = "6.6"
+            MissingSummary      = "Mesh Shaders, SV_Barycentrics, DXR 1.1"
+            CapSummary          = "SM 6.6 | Tier 3 | EB: Yes | Mesh: None | SV_Barycentrics: No | DXR: None  (Simulated)"
         }
     }
 
@@ -3191,33 +3214,42 @@ function Get-LegacyGpuCompatInfo {
     }
 
     if ($bestD3D -and $bestD3D.DeviceOk) {
-        $smMajor = ([int]$bestD3D.ShaderModel -shr 4) -band 0xF
-        $smMinor = ([int]$bestD3D.ShaderModel) -band 0xF
-        $smLabel = if ($bestD3D.ShaderModel -gt 0) { "$smMajor.$smMinor" } else { "Unknown" }
+        $smVal = [int]$bestD3D.ShaderModel
+        $smMajor = ($smVal -shr 4) -band 0xF
+        $smMinor = $smVal -band 0xF
+        $smLabel = if ($smVal -gt 0) { "$smMajor.$smMinor" } else { "Unknown" }
+        $bindingTier = [int]$bestD3D.ResourceBindingTier
+        $ebOk = [bool]$bestD3D.EnhancedBarriers
+        $smOk = ($smVal -ge 0x66)
+        $baselineOk = ($smOk -and $bindingTier -ge 3 -and $ebOk)
         $meshTier = [int]$bestD3D.MeshShaderTier
         $baryOk = [bool]$bestD3D.Barycentrics
         $rtTier = [int]$bestD3D.RaytracingTier
         $needsMesh = ($meshTier -lt 10)
         $needsBary = (-not $baryOk)
-        $needsRt = ($rtTier -lt 10)
+        $needsRt = ($rtTier -lt 11)
 
-        # Modern DX12 Ultimate GPU (Mesh Tier 1 + SV_Barycentrics + DXR 1.0/1.1): completely untouched.
-        if (-not $needsMesh -and -not $needsBary -and -not $needsRt) {
+        # Modern DX12 Ultimate GPU (SM 6.6+ + Tier 3 + EB + Mesh Tier 1 + SV_Barycentrics + DXR 1.1): completely untouched.
+        if ($baselineOk -and -not $needsMesh -and -not $needsBary -and -not $needsRt) {
             return [PSCustomObject]@{
-                Applies           = $false
-                IsSimulated       = $false
-                GpuName           = $cleanName
-                TierLabel         = "DX12 Ultimate Capable"
-                IsNonRtxNvidia    = $false
-                NeedsNoMesh       = $false
-                NeedsBaryFallback = $false
-                NeedsNoRt         = $false
-                MeshShaderTier    = $meshTier
-                Barycentrics      = $true
-                RaytracingTier    = $rtTier
-                ShaderModelLabel  = $smLabel
-                MissingSummary    = ""
-                CapSummary        = "SM $smLabel | Mesh: Tier 1 | SV_Barycentrics: Yes | DXR: Supported"
+                Applies             = $false
+                IsSimulated         = $false
+                GpuName             = $cleanName
+                TierLabel           = "DX12 Ultimate Capable"
+                IsNonRtxNvidia      = $false
+                NeedsNoMesh         = $false
+                NeedsBaryFallback   = $false
+                NeedsNoRt           = $false
+                ShaderModel         = $smVal
+                ResourceBindingTier = $bindingTier
+                EnhancedBarriers    = $ebOk
+                BaselineOk          = $true
+                MeshShaderTier      = $meshTier
+                Barycentrics        = $true
+                RaytracingTier      = $rtTier
+                ShaderModelLabel    = $smLabel
+                MissingSummary      = ""
+                CapSummary          = "SM $smLabel | Tier $bindingTier | EB: Yes | Mesh: Tier 1 | SV_Barycentrics: Yes | DXR: 1.1+"
             }
         }
 
@@ -3225,34 +3257,43 @@ function Get-LegacyGpuCompatInfo {
         if ($needsMesh) { $missing.Add("Mesh Shaders") }
         if ($needsBary) { $missing.Add("SV_Barycentrics") }
         if ($needsRt) { $missing.Add("DXR 1.1") }
-        if ($bestD3D.ShaderModel -gt 0 -and $bestD3D.ShaderModel -lt 0x66) { $missing.Add("SM 6.6 ($smLabel)") }
+        if ($smVal -gt 0 -and -not $smOk) { $missing.Add("SM 6.6 ($smLabel)") }
+        if ($bindingTier -lt 3) { $missing.Add("Tier 3 Binding ($bindingTier)") }
+        if (-not $ebOk) { $missing.Add("Enhanced Barriers") }
 
         $meshStr = if ($meshTier -ge 10) { "Tier 1" } else { "None" }
         $baryStr = if ($baryOk) { "Yes" } else { "No" }
         $rtStr = if ($rtTier -ge 11) { "1.1" } elseif ($rtTier -ge 10) { "1.0" } else { "None" }
-        $tierLbl = if ($needsMesh -and $needsBary -and $needsRt) {
-            "Pre-DX12U Legacy GPU (No Mesh / No Bary / No RT)"
+        $ebStr = if ($ebOk) { "Yes" } else { "No" }
+        $tierLbl = if (-not $baselineOk) {
+            "Unsupported Pre-SM6.6 / Non-Tier3 GPU"
+        } elseif ($needsMesh -and $needsBary -and $needsRt) {
+            "Pre-DX12U Legacy GPU (No Mesh / No Bary / No DXR 1.1)"
         } elseif ((-not $needsMesh) -and $needsRt) {
-            "Pre-DXR GPU (Mesh OK, No Hardware RT)"
+            "Pre-DXR GPU (Mesh OK, No DXR 1.1)"
         } else {
             "Partial DX12U GPU (NoMesh / Fallback Needed)"
         }
 
         return [PSCustomObject]@{
-            Applies           = $true
-            IsSimulated       = $false
-            GpuName           = $cleanName
-            TierLabel         = $tierLbl
-            IsNonRtxNvidia    = [bool]$nvCls.IsUnsupportedGtx
-            NeedsNoMesh       = $needsMesh
-            NeedsBaryFallback = $needsBary
-            NeedsNoRt         = $needsRt
-            MeshShaderTier    = $meshTier
-            Barycentrics      = $baryOk
-            RaytracingTier    = $rtTier
-            ShaderModelLabel  = $smLabel
-            MissingSummary    = ($missing -join ", ")
-            CapSummary        = "SM $smLabel | Mesh: $meshStr | SV_Barycentrics: $baryStr | DXR: $rtStr"
+            Applies             = $true
+            IsSimulated         = $false
+            GpuName             = $cleanName
+            TierLabel           = $tierLbl
+            IsNonRtxNvidia      = [bool]$nvCls.IsUnsupportedGtx
+            NeedsNoMesh         = $needsMesh
+            NeedsBaryFallback   = $needsBary
+            NeedsNoRt           = $needsRt
+            ShaderModel         = $smVal
+            ResourceBindingTier = $bindingTier
+            EnhancedBarriers    = $ebOk
+            BaselineOk          = $baselineOk
+            MeshShaderTier      = $meshTier
+            Barycentrics        = $baryOk
+            RaytracingTier      = $rtTier
+            ShaderModelLabel    = $smLabel
+            MissingSummary      = ($missing -join ", ")
+            CapSummary          = "SM $smLabel | Tier $bindingTier | EB: $ebStr | Mesh: $meshStr | SV_Barycentrics: $baryStr | DXR: $rtStr"
         }
     }
 
@@ -3262,38 +3303,46 @@ function Get-LegacyGpuCompatInfo {
     if ($nvCls.IsUnsupportedGtx -or $isLegacyAmd) {
         $isGtx16 = ($nvCls.Arch -eq "turing-gtx")
         return [PSCustomObject]@{
-            Applies           = $true
-            IsSimulated       = $false
-            GpuName           = $cleanName
-            TierLabel         = if ($isGtx16) { "Pre-DXR GPU (GTX 16-series)" } else { "Pre-DX12U Legacy GPU" }
-            IsNonRtxNvidia    = [bool]$nvCls.IsUnsupportedGtx
-            NeedsNoMesh       = (-not $isGtx16)
-            NeedsBaryFallback = (-not $isGtx16)
-            NeedsNoRt         = $true
-            MeshShaderTier    = if ($isGtx16) { 10 } else { 0 }
-            Barycentrics      = $isGtx16
-            RaytracingTier    = 0
-            ShaderModelLabel  = "6.6"
-            MissingSummary    = if ($isGtx16) { "DXR 1.1" } else { "Mesh Shaders, SV_Barycentrics, DXR 1.1" }
-            CapSummary        = if ($isGtx16) { "Mesh: Tier 1 | SV_Barycentrics: Yes | DXR: None" } else { "Mesh: None | SV_Barycentrics: No | DXR: None" }
+            Applies             = $true
+            IsSimulated         = $false
+            GpuName             = $cleanName
+            TierLabel           = if ($isGtx16) { "Pre-DXR GPU (GTX 16-series)" } else { "Pre-DX12U Legacy GPU" }
+            IsNonRtxNvidia      = [bool]$nvCls.IsUnsupportedGtx
+            NeedsNoMesh         = (-not $isGtx16)
+            NeedsBaryFallback   = (-not $isGtx16)
+            NeedsNoRt           = $true
+            ShaderModel         = 0x66
+            ResourceBindingTier = 3
+            EnhancedBarriers    = $true
+            BaselineOk          = $true
+            MeshShaderTier      = if ($isGtx16) { 10 } else { 0 }
+            Barycentrics        = $isGtx16
+            RaytracingTier      = 0
+            ShaderModelLabel    = "6.6"
+            MissingSummary      = if ($isGtx16) { "DXR 1.1" } else { "Mesh Shaders, SV_Barycentrics, DXR 1.1" }
+            CapSummary          = if ($isGtx16) { "Mesh: Tier 1 | SV_Barycentrics: Yes | DXR: None" } else { "Mesh: None | SV_Barycentrics: No | DXR: None" }
         }
     }
 
     return [PSCustomObject]@{
-        Applies           = $false
-        IsSimulated       = $false
-        GpuName           = $cleanName
-        TierLabel         = "Modern GPU"
-        IsNonRtxNvidia    = $false
-        NeedsNoMesh       = $false
-        NeedsBaryFallback = $false
-        NeedsNoRt         = $false
-        MeshShaderTier    = 10
-        Barycentrics      = $true
-        RaytracingTier    = 11
-        ShaderModelLabel  = "6.6+"
-        MissingSummary    = ""
-        CapSummary        = "DirectX 12 Ultimate Capable"
+        Applies             = $false
+        IsSimulated         = $false
+        GpuName             = $cleanName
+        TierLabel           = "Modern GPU"
+        IsNonRtxNvidia      = $false
+        NeedsNoMesh         = $false
+        NeedsBaryFallback   = $false
+        NeedsNoRt           = $false
+        ShaderModel         = 0x66
+        ResourceBindingTier = 3
+        EnhancedBarriers    = $true
+        BaselineOk          = $true
+        MeshShaderTier      = 10
+        Barycentrics        = $true
+        RaytracingTier      = 11
+        ShaderModelLabel    = "6.6+"
+        MissingSummary      = ""
+        CapSummary          = "DirectX 12 Ultimate Capable"
     }
 }
 
@@ -3715,6 +3764,19 @@ function Test-SafeDataDir([string]$PathToCheck) {
     return $true
 }
 
+function Test-ForeignVodkaCacheDir([string]$PathToCheck) {
+    # Guard adapted from 20-tequila 126bb21: never let shader/pipeline cache
+    # point into VODKA's own %APPDATA%\app.skuza.vodka profile (clearing one
+    # cache would wipe the other). Leaves VODKA's own files completely untouched.
+    if ([string]::IsNullOrWhiteSpace($PathToCheck)) { return $false }
+    foreach ($seg in ($PathToCheck -split '[\\/]+')) {
+        if ($seg.Equals("app.skuza.vodka", [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+    }
+    return $false
+}
+
 function Import-F10SyncChanges {
     $syncFile = (Get-ActiveProfilePaths).F10SyncFile
     if (-not (Test-Path -LiteralPath $syncFile -PathType Leaf)) { return 0 }
@@ -3828,7 +3890,7 @@ function Get-HardwareAutoProfile($GpuInfo) {
 
 function Get-ActiveCacheDir {
     if ($script:prefs -and $script:prefs.PSObject.Properties['cacheDir'] -and -not [string]::IsNullOrWhiteSpace($script:prefs.cacheDir)) {
-        if (Test-SafeDataDir $script:prefs.cacheDir) {
+        if ((Test-SafeDataDir $script:prefs.cacheDir) -and -not (Test-ForeignVodkaCacheDir $script:prefs.cacheDir)) {
             return (Normalize-FolderPath $script:prefs.cacheDir)
         }
     }
@@ -4996,10 +5058,13 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
 
     # 4. GPU, Multi-GPU D3D12 Features (`37-legend a33bccb`) & Resizable BAR (`51-larp-battlemage ee57513` OPTIONS16 + cfgmgr32 fallback)
     $isUnsupportedGtx = ($GpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and [bool]$GpuInfo.IsUnsupportedGtx)
+    $legacyInfoAudit = if ($GpuInfo.PSObject.Properties['LegacyCompat']) { $GpuInfo.LegacyCompat } else { $null }
     $isPlaceholderGpu = ($GpuInfo.Name -match 'Microsoft Basic|Detecting')
     $vramOk = ($GpuInfo.VramGb -eq 0 -or $GpuInfo.VramGb -ge 6.0)
     $vramState = if ($GpuInfo.VramGb -gt 0 -and $GpuInfo.VramGb -lt 6.0) { "FAIL" } elseif ($GpuInfo.VramGb -gt 0 -and $GpuInfo.VramGb -lt 8.0) { "WARN" } else { "PASS" }
-    $gpuOk = (-not $isUnsupportedGtx -and -not $isPlaceholderGpu -and $vramOk)
+    # Phase 2 NM-5e toggle: stays [FAIL] until $script:legacyGpuCompatCertified = $true.
+    $legacyCompatPass = ($script:legacyGpuCompatCertified -and $legacyInfoAudit -and $legacyInfoAudit.Applies -and $legacyInfoAudit.BaselineOk -and $vramOk)
+    $gpuOk = ($legacyCompatPass -or (-not $isUnsupportedGtx -and -not $isPlaceholderGpu -and $vramOk))
     $gpuState = if (-not $gpuOk) { "FAIL" } elseif ($vramState -eq "WARN") { "WARN" } else { "PASS" }
 
     $d3dAdapters = @()
@@ -5119,7 +5184,11 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     $d3dFeatVal = "D3D12 adapter check unavailable"
     $d3dFeatNote = "Checks SM 6.6, Resource Binding Tier 3, Mesh Shaders, Barycentrics, DXR 1.1 & Enhanced Barriers per GPU."
     $amdVerTag = if ($GpuInfo.PSObject.Properties['IsAmd'] -and $GpuInfo.IsAmd -and $GpuInfo.PSObject.Properties['AmdDriverVersion'] -and $GpuInfo.AmdDriverVersion) { " | Adrenalin $($GpuInfo.AmdDriverVersion)" } else { "" }
-    if ($isUnsupportedGtx) {
+    if ($legacyCompatPass) {
+        $d3dFeatStatus = "PASS"
+        $d3dFeatVal = "Legacy Compat (Auto) - $($legacyInfoAudit.CapSummary)$amdVerTag"
+        $d3dFeatNote = "Automatic SM 6.6+ NoMesh / legacy compatibility active for $($legacyInfoAudit.GpuName) (missing: $($legacyInfoAudit.MissingSummary))."
+    } elseif ($isUnsupportedGtx) {
         $gtxDetail = if ($GpuInfo.PSObject.Properties['GtxInfo'] -and $GpuInfo.GtxInfo) { $GpuInfo.GtxInfo.Detail } else { "NVIDIA GeForce GTX cards are not supported (requires NVIDIA GeForce RTX 20+, AMD Radeon RX 6000+, or Intel Arc)." }
         $d3dFeatStatus = "FAIL"
         $d3dFeatVal = "Unsupported NVIDIA GeForce GTX (RTX 20+ required)"
@@ -6656,7 +6725,7 @@ function Start-SelectedGame(
     if (-not [string]::IsNullOrWhiteSpace($p.savesDir) -and (Test-SafeDataDir $p.savesDir)) {
         $argList += @("-SavesDir", "`"$($p.savesDir)`"")
     }
-    if ($p.PSObject.Properties['cacheDir'] -and -not [string]::IsNullOrWhiteSpace($p.cacheDir) -and (Test-SafeDataDir $p.cacheDir)) {
+    if ($p.PSObject.Properties['cacheDir'] -and -not [string]::IsNullOrWhiteSpace($p.cacheDir) -and (Test-SafeDataDir $p.cacheDir) -and -not (Test-ForeignVodkaCacheDir $p.cacheDir)) {
         $argList += @("-CacheDir", "`"$($p.cacheDir)`"")
     }
 
@@ -14061,7 +14130,17 @@ function Find-CrossRepoSaveSources([string]$CurrentGameDir = "") {
         @{ Label = "VictoryX Standalone";         Path = $(if ($localApp) { Join-Path $localApp "VictoryX\data" } else { "" }); Depth = 2 },
         @{ Label = "Leonida / Mandy / Kuma";      Path = $(if ($localApp) { Join-Path $localApp "Leonida\d3d12\data" } else { "" }); Depth = 2 },
         @{ Label = "Leonida Standalone";          Path = $(if ($localApp) { Join-Path $localApp "leonida\data" } else { "" }); Depth = 2 },
-        @{ Label = "Whiskey Launcher";            Path = $(if ($roamApp)  { Join-Path $roamApp  "app.whiskey.launcher\data" } else { "" }); Depth = 2 }
+        @{ Label = "Whiskey Launcher";            Path = $(if ($roamApp)  { Join-Path $roamApp  "app.whiskey.launcher\data" } else { "" }); Depth = 2 },
+        @{ Label = "VODKA AppData";               Path = $(if ($roamApp)  { Join-Path $roamApp  "app.skuza.vodka\data" } else { "" }); Depth = 2 },
+        @{ Label = "Tequila Launcher";            Path = $(if ($roamApp)  { Join-Path $roamApp  "app.tequila.launcher\data" } else { "" }); Depth = 2 },
+        @{ Label = "Victory-Bogdy Launcher";      Path = $(if ($roamApp)  { Join-Path $roamApp  "com.bybogdy.victory.launcher\data" } else { "" }); Depth = 2 },
+        @{ Label = "Mandy Launcher";              Path = $(if ($roamApp)  { Join-Path $roamApp  "app.mandy.launcher\data" } else { "" }); Depth = 2 },
+        @{ Label = "VODKA-RDNA Launcher";         Path = $(if ($roamApp)  { Join-Path $roamApp  "app.vglalala.vodka-rdna\data" } else { "" }); Depth = 2 },
+        @{ Label = "VODKA-Slim Launcher";         Path = $(if ($roamApp)  { Join-Path $roamApp  "app.pitxyqq.vodka-slim\data" } else { "" }); Depth = 2 },
+        @{ Label = "Manu VODKA";                  Path = $(if ($roamApp)  { Join-Path $roamApp  "local.manu.vodka\data" } else { "" }); Depth = 2 },
+        @{ Label = "Hyperport Launcher";          Path = $(if ($roamApp)  { Join-Path $roamApp  "com.zetra.hyperport\data" } else { "" }); Depth = 2 },
+        @{ Label = "Jinx Launcher";               Path = $(if ($roamApp)  { Join-Path $roamApp  "dev.jinx.launcher\data" } else { "" }); Depth = 2 },
+        @{ Label = "Cal Launcher";                Path = $(if ($roamApp)  { Join-Path $roamApp  "io.github.jamescicada.cal\data" } else { "" }); Depth = 2 }
     )
     foreach ($kr in $knownRoots) {
         if ($kr.Path -and (Test-Path -LiteralPath $kr.Path -PathType Container)) {
@@ -14088,7 +14167,7 @@ function Find-CrossRepoSaveSources([string]$CurrentGameDir = "") {
 
     # 3. Dynamic scan of %LOCALAPPDATA% for any fork/launcher folders (larp, buttercreme, victory, darner, whiskey, etc.)
     if ($localApp -and (Test-Path -LiteralPath $localApp -PathType Container)) {
-        $forkRegex = '(?i)(larp|buttercreme|buttercream|victory|revictory|darner|whiskey|leonida|americas|mangrove|foxhound|lowtide|vodka|oceandrive)'
+        $forkRegex = '(?i)(larp|buttercreme|buttercream|victory|revictory|darner|whiskey|leonida|americas|mangrove|foxhound|lowtide|vodka|oceandrive|tequila|mandy|kestrel|deviant|lumegx|pascalvodka|kittygasm|ravana|clancy|bandaid|vividia|aetos|vcrr|nyxia|jinx|hyperport|blackwall)'
         foreach ($d in (Get-ChildItem -LiteralPath $localApp -Directory -ErrorAction SilentlyContinue)) {
             if ($d.Name -match $forkRegex) {
                 & $mergeFound (Find-SaveSourcesInFolder -FolderPath $d.FullName -SourceHint $d.Name -MaxDepth 3)
@@ -14117,7 +14196,7 @@ function Find-CrossRepoSaveSources([string]$CurrentGameDir = "") {
     # 5. Downloads folder (common place users extract larp-* / ButterCreme-* / Victory* zips)
     $dlDir = if ($userProf) { Join-Path $userProf "Downloads" } else { "" }
     if ($dlDir -and (Test-Path -LiteralPath $dlDir -PathType Container)) {
-        $dlRegex = '(?i)(larp|buttercreme|buttercream|victory|revictory|darner|whiskey|leonida)'
+        $dlRegex = '(?i)(larp|buttercreme|buttercream|victory|revictory|darner|whiskey|leonida|vodka|tequila|mandy|kestrel|deviant|lumegx|pascalvodka|kittygasm|ravana|clancy|bandaid|vividia|aetos|vcrr|nyxia|jinx|hyperport|blackwall)'
         foreach ($d in (Get-ChildItem -LiteralPath $dlDir -Directory -ErrorAction SilentlyContinue)) {
             if ($d.Name -match $dlRegex) {
                 & $mergeFound (Find-SaveSourcesInFolder -FolderPath $d.FullName -SourceHint ("Downloads\" + $d.Name) -MaxDepth 3)
@@ -18662,6 +18741,7 @@ function Show-RebarWarningIfNeeded {
 function Confirm-PreLaunchGpuWarning($OwnerForm, $GpuInfo) {
     if ($NoLaunch -or $SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { return $true }
     if ($GpuInfo -and $GpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and $GpuInfo.IsUnsupportedGtx) {
+        # Phase 2 NM-5e: when $script:legacyGpuCompatCertified = $true, show friendly info banner for BaselineOk GPUs.
         return (Show-UnsupportedGtxWarningDialog -OwnerForm $OwnerForm -GtxInfo $GpuInfo.GtxInfo)
     }
     return $true
@@ -22495,7 +22575,9 @@ $btnAdvCachePick.Add_Click({
     if (Test-Path -LiteralPath $curCache -PathType Container) { $fbdCache.SelectedPath = $curCache }
     if ($fbdCache.ShowDialog($form) -eq [System.Windows.Forms.DialogResult]::OK) {
         $sel = Normalize-FolderPath $fbdCache.SelectedPath
-        if (-not (Test-SafeDataDir $sel)) {
+        if (Test-ForeignVodkaCacheDir $sel) {
+            [System.Windows.Forms.MessageBox]::Show($form, "Cannot use VODKA's profile folder (app.skuza.vodka) for ButterCreme's shader cache - sharing it would cause clearing one cache to wipe the other. Please pick ButterCreme's default cache or another dedicated folder.", "Foreign Profile Cache Blocked", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        } elseif (-not (Test-SafeDataDir $sel)) {
             [System.Windows.Forms.MessageBox]::Show($form, "Please pick a dedicated subfolder (not a drive root, Windows folder, or bare user profile folder).", "Unsafe Cache Folder", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         } else {
             $script:prefs.cacheDir = $sel

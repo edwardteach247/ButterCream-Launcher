@@ -241,7 +241,20 @@ $cleanControlsIni = if (-not [string]::IsNullOrWhiteSpace($ControlsIni)) {
     ""
 }
 $cacheDir = if (-not [string]::IsNullOrWhiteSpace($CacheDir)) {
-    $CacheDir.Trim().Trim('"').TrimEnd('\', '/')
+    $candCacheDir = $CacheDir.Trim().Trim('"').TrimEnd('\', '/')
+    $isForeignVodkaCache = $false
+    foreach ($seg in ($candCacheDir -split '[\\/]+')) {
+        if ($seg.Equals("app.skuza.vodka", [System.StringComparison]::OrdinalIgnoreCase)) {
+            $isForeignVodkaCache = $true
+            break
+        }
+    }
+    if ($isForeignVodkaCache) {
+        Write-Host "[WARN] Refusing foreign VODKA profile cache path ($candCacheDir); using ButterCreme's own cache folder." -ForegroundColor Yellow
+        Join-Path $rootDir "cache"
+    } else {
+        $candCacheDir
+    }
 } else {
     Join-Path $rootDir "cache"
 }
