@@ -61,6 +61,47 @@ try {
     [System.IO.File]::WriteAllText($tempLogPath, "", [System.Text.UTF8Encoding]::new($false))
 } catch {}
 
+$splashStatusFile = Join-Path ([System.IO.Path]::GetTempPath()) "bc-launcher-splash.status"
+$splashShownByUpdater = $false
+function Set-UpdaterSplashStatus([string]$Text) {
+    if (-not $splashShownByUpdater) { return }
+    try { [System.IO.File]::WriteAllText($splashStatusFile, $Text, [System.Text.UTF8Encoding]::new($false)) } catch {}
+}
+
+# Show branded splash immediately during Update & Restart so users always see live progress.
+if ($Relaunch) {
+    try {
+        $candSplash = Join-Path $StageDir "bin\splash.ps1"
+        if (-not (Test-Path -LiteralPath $candSplash -PathType Leaf)) {
+            $candSplash = Join-Path $InstallDir "bin\splash.ps1"
+        }
+        if (Test-Path -LiteralPath $candSplash -PathType Leaf) {
+            $tempSplash = Join-Path ([System.IO.Path]::GetTempPath()) "bc-launcher-splash-upd.ps1"
+            Copy-Item -LiteralPath $candSplash -Destination $tempSplash -Force -ErrorAction Stop
+            $iconArg = ""
+            $candIco = Join-Path $StageDir "bin\buttercreme.ico"
+            if (-not (Test-Path -LiteralPath $candIco -PathType Leaf)) {
+                $candIco = Join-Path $InstallDir "bin\buttercreme.ico"
+            }
+            if (Test-Path -LiteralPath $candIco -PathType Leaf) {
+                $tempIco = Join-Path ([System.IO.Path]::GetTempPath()) "bc-launcher-splash-upd.ico"
+                Copy-Item -LiteralPath $candIco -Destination $tempIco -Force -ErrorAction SilentlyContinue
+                if (Test-Path -LiteralPath $tempIco -PathType Leaf) {
+                    $iconArg = ' -IconPath "{0}"' -f $tempIco
+                }
+            }
+            $spArgLine = '-NoProfile -ExecutionPolicy Bypass -STA -File "{0}" -InitialStatus "Updating ButterCreme Launcher..." -StatusFile "{1}" -MaxSeconds 45{2}' -f $tempSplash, $splashStatusFile, $iconArg
+            $conhostUpd = Join-Path $env:SystemRoot "System32\conhost.exe"
+            if (Test-Path -LiteralPath $conhostUpd -PathType Leaf) {
+                Start-Process -FilePath $conhostUpd -ArgumentList ("--headless powershell.exe " + $spArgLine) -WorkingDirectory ([System.IO.Path]::GetTempPath()) | Out-Null
+            } else {
+                Start-Process -FilePath "powershell.exe" -ArgumentList $spArgLine -WorkingDirectory ([System.IO.Path]::GetTempPath()) -WindowStyle Hidden | Out-Null
+            }
+            $splashShownByUpdater = $true
+        }
+    } catch {}
+}
+
 Write-UpdLog "=== ButterCreme Launcher Updater starting ==="
 Write-UpdLog "InstallDir = $InstallDir"
 Write-UpdLog "StageDir   = $StageDir"
@@ -128,6 +169,7 @@ try {
         "Fix-NvidiaShaderHeap.cmd",
         "README-QUICKSTART.txt",
         "bin\launcher.bat",
+        "bin\splash.ps1",
         "bin\launcher.ps1",
         "bin\run-game.ps1",
         "bin\get-build.ps1",
@@ -256,6 +298,7 @@ try {
     } catch {}
 
     if ($Relaunch) {
+        Set-UpdaterSplashStatus "Restarting ButterCreme Launcher..."
         $launcherPs1 = Join-Path $installFull "bin\launcher.ps1"
         $conhostExe = Join-Path $env:SystemRoot "System32\conhost.exe"
         if (Test-Path -LiteralPath $launcherPs1 -PathType Leaf) {
@@ -281,6 +324,7 @@ try {
     Flush-InstallLog $installFull
     exit 0
 } catch {
+    Set-UpdaterSplashStatus "__CLOSE__"
     $errMsg = $_.Exception.Message
     Write-UpdLog "FATAL: $errMsg"
     Flush-InstallLog $InstallDir

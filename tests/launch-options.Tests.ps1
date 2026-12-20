@@ -1719,6 +1719,44 @@ size = 14702080
     Assert-True ($sacDiag.fixes -contains "system_check") "SAC diagnosis includes system_check fix"
     Assert-True (-not ($sacDiag.fixes -contains "dlls")) "SAC diagnosis omits irrelevant dlls fix"
 
+    Write-Host "`n[26] Instant Boot Splash (splash.ps1, launcher.bat, updater & shortcut wiring)" -ForegroundColor Cyan
+    $splashPath = Join-Path $launcherBinDir "splash.ps1"
+    $launcherBatPath = Join-Path $launcherBinDir "launcher.bat"
+    $applyUpdPath = Join-Path $launcherBinDir "apply-launcher-update.ps1"
+    Assert-True (Test-Path -LiteralPath $splashPath -PathType Leaf) "bin\splash.ps1 exists"
+    $spSrc = [System.IO.File]::ReadAllText($splashPath)
+    $spErrs = $null
+    [void][System.Management.Automation.Language.Parser]::ParseInput($spSrc, [ref]$null, [ref]$spErrs)
+    Assert-Equal $spErrs.Count 0 "bin\splash.ps1 parses with 0 PowerShell 5.1 AST errors"
+    Assert-Match $spSrc '\[switch\]\$LaunchLauncher' "splash.ps1 supports -LaunchLauncher"
+    Assert-Match $spSrc 'ButterCreme-Launcher-Ready' "splash.ps1 listens for ready event"
+    Assert-Match $spSrc 'ButterCreme-Launcher-Splash' "splash.ps1 uses single-instance splash mutex"
+    Assert-Match $spSrc '#F4C97A|#F06E9C|244,\s*201,\s*122' "splash.ps1 uses official ButterCreme Gold/Berry palette"
+
+    $spPng = Join-Path $tmpRoot "splash-capture.png"
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File $splashPath -CaptureTo $spPng -InitialStatus "Checking system readiness..."
+    Assert-Equal $LASTEXITCODE 0 "splash.ps1 -CaptureTo exits 0"
+    Assert-True ((Test-Path -LiteralPath $spPng -PathType Leaf) -and ((Get-Item -LiteralPath $spPng).Length -gt 2000)) "splash.ps1 renders non-empty PNG"
+
+    $batBytes = [System.IO.File]::ReadAllBytes($launcherBatPath)
+    $batText = [System.Text.Encoding]::ASCII.GetString($batBytes)
+    $hasBareLf = [regex]::IsMatch($batText, '(?<!\r)\n')
+    Assert-True (-not $hasBareLf) "bin\launcher.bat preserves CRLF line endings"
+    Assert-Match $batText 'splash\.ps1' "bin\launcher.bat launches splash.ps1 for instant feedback"
+    Assert-Match $batText '-LaunchLauncher' "bin\launcher.bat passes -LaunchLauncher to splash.ps1"
+
+    $updSrc = [System.IO.File]::ReadAllText($applyUpdPath)
+    Assert-Match $updSrc '"bin\\splash\.ps1"' "apply-launcher-update.ps1 includes bin\splash.ps1 in allowedRelFiles"
+    Assert-Match $updSrc 'Updating ButterCreme Launcher\.\.\.' "apply-launcher-update.ps1 shows splash during Update & Restart"
+    Assert-Match $updSrc 'Restarting ButterCreme Launcher\.\.\.' "apply-launcher-update.ps1 updates splash before relaunch"
+    Assert-Match $updSrc 'Set-UpdaterSplashStatus "__CLOSE__"' "apply-launcher-update.ps1 closes splash on update failure"
+
+    $lpSplashSrc = [System.IO.File]::ReadAllText($launcherPath)
+    Assert-Match $lpSplashSrc 'function Set-BootSplashStatus' "launcher.ps1 defines Set-BootSplashStatus"
+    Assert-Match $lpSplashSrc 'function Close-BootSplash' "launcher.ps1 defines Close-BootSplash"
+    Assert-Match $lpSplashSrc '\$form\.Add_Shown\(\{\r?\n\s*Close-BootSplash' "launcher.ps1 closes splash immediately when main window is shown"
+    Assert-Match $lpSplashSrc 'splashPs1.*-LaunchLauncher' "Desktop shortcut creation & upgrade wire splash.ps1 -LaunchLauncher"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

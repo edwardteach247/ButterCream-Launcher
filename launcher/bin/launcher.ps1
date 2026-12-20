@@ -316,7 +316,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.27.2"
+        launcherVersion     = "2.28.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -6583,6 +6583,32 @@ function Release-LauncherGuiMutex {
         $script:launcherGuiMutexHeld = $false
     }
 }
+$script:bootSplashStatusFile = Join-Path ([System.IO.Path]::GetTempPath()) "bc-launcher-splash.status"
+$script:bootSplashEventName  = "Local\ButterCreme-Launcher-Ready"
+$script:bootSplashEnabled    = (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoLaunch)
+$script:bootSplashClosed     = $false
+function Set-BootSplashStatus([string]$Text) {
+    if (-not $script:bootSplashEnabled -or $script:bootSplashClosed) { return }
+    try {
+        [System.IO.File]::WriteAllText($script:bootSplashStatusFile, $Text, [System.Text.UTF8Encoding]::new($false))
+    } catch {}
+}
+function Close-BootSplash {
+    if ($script:bootSplashClosed) { return }
+    $script:bootSplashClosed = $true
+    if (-not $script:bootSplashEnabled) { return }
+    try {
+        [System.IO.File]::WriteAllText($script:bootSplashStatusFile, "__CLOSE__", [System.Text.UTF8Encoding]::new($false))
+    } catch {}
+    try {
+        $ev = $null
+        if ([System.Threading.EventWaitHandle]::TryOpenExisting($script:bootSplashEventName, [ref]$ev)) {
+            [void]$ev.Set()
+            $ev.Dispose()
+        }
+    } catch {}
+}
+
 if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoLaunch) {
     try {
         $script:launcherGuiMutex = New-Object System.Threading.Mutex($false, "Local\ButterCreme-Launcher-Gui")
@@ -6594,6 +6620,7 @@ if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoL
         if (-not $script:launcherGuiMutexHeld) {
             try { $script:launcherGuiMutex.Dispose() } catch {}
             $script:launcherGuiMutex = $null
+            Close-BootSplash
             [System.Windows.Forms.MessageBox]::Show(
                 "ButterCreme Launcher is already running.`r`n`r`nSwitch to the existing launcher window instead of opening a second copy.",
                 "ButterCreme Launcher",
@@ -6606,8 +6633,28 @@ if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoL
         $script:launcherGuiMutex = $null
         $script:launcherGuiMutexHeld = $false
     }
+    # If launched directly (e.g. an older Desktop shortcut), start the splash now if none is open yet.
+    try {
+        $spPath = Join-Path $binDir "splash.ps1"
+        $existingSp = $null
+        $hasSp = $false
+        try {
+            $hasSp = [System.Threading.Mutex]::TryOpenExisting("Local\ButterCreme-Launcher-Splash", [ref]$existingSp)
+            if ($existingSp) { $existingSp.Dispose() }
+        } catch {}
+        if (-not $hasSp -and (Test-Path -LiteralPath $spPath -PathType Leaf)) {
+            $conhostSp = Join-Path $env:SystemRoot "System32\conhost.exe"
+            $spArgs = '-NoProfile -ExecutionPolicy Bypass -STA -File "{0}" -WatchPid {1} -InitialStatus "Loading native probes..."' -f $spPath, $PID
+            if (Test-Path -LiteralPath $conhostSp -PathType Leaf) {
+                Start-Process -FilePath $conhostSp -ArgumentList ("--headless powershell.exe " + $spArgs) -WorkingDirectory $rootDir | Out-Null
+            } else {
+                Start-Process -FilePath "powershell.exe" -ArgumentList $spArgs -WorkingDirectory $rootDir -WindowStyle Hidden | Out-Null
+            }
+        }
+    } catch {}
 }
 
+Set-BootSplashStatus "Loading native probes..."
 Ensure-NativeProbe
 try {
     if ("BcNativeProbe" -as [type]) {
@@ -6620,8 +6667,11 @@ try {
 
 $prefs = Load-Prefs
 $initialDir = Get-SavedGameDir
+Set-BootSplashStatus "Detecting GPU & display..."
 $script:gpuInfo = Get-GpuSummary
+Set-BootSplashStatus "Checking system readiness..."
 $script:sysAudit = Get-SystemAudit $script:gpuInfo $initialDir
+Set-BootSplashStatus "Building interface..."
 
 # Official ButterCreme Brand Palette (Dark Espresso + Whipped Buttercreme Gold + Berry Frosting Rose)
 $colBg        = [System.Drawing.Color]::FromArgb(18, 14, 12)     # #120E0C Dark Espresso
@@ -21159,9 +21209,14 @@ function New-ButterCremeDesktopShortcut {
     } else {
         $lnkPath = Join-Path $desktop "ButterCreme Launcher.lnk"
         $sc = $wsh.CreateShortcut($lnkPath)
+        $splashPs1 = Join-Path $binDir "splash.ps1"
         if ($useConhost) {
             $sc.TargetPath = $conhostExe
-            $sc.Arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$launcherPs1`""
+            if (Test-Path -LiteralPath $splashPs1 -PathType Leaf) {
+                $sc.Arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$splashPs1`" -LaunchLauncher -InitialStatus `"Opening ButterCreme Launcher...`""
+            } else {
+                $sc.Arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$launcherPs1`""
+            }
             $sc.WindowStyle = 1
         } else {
             $sc.TargetPath = Join-Path $binDir "launcher.bat"
@@ -21183,6 +21238,13 @@ function Update-OwnedDesktopShortcuts {
         if ([string]::IsNullOrWhiteSpace($desktop) -or -not (Test-Path -LiteralPath $desktop -PathType Container)) { return }
         $normRoot = $rootDir.TrimEnd('\', '/')
         $launcherPs1 = Join-Path $binDir "launcher.ps1"
+        $splashPs1 = Join-Path $binDir "splash.ps1"
+        $hasSplash = Test-Path -LiteralPath $splashPs1 -PathType Leaf
+        $entryArgs = if ($hasSplash) {
+            "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$splashPs1`" -LaunchLauncher -InitialStatus `"Opening ButterCreme Launcher...`""
+        } else {
+            "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$launcherPs1`""
+        }
         $icoPath = Ensure-ButterCremeIconFile
         $iconLoc = if (-not [string]::IsNullOrWhiteSpace($icoPath) -and (Test-Path -LiteralPath $icoPath -PathType Leaf)) { "$icoPath,0" } else { "" }
         $wsh = New-Object -ComObject WScript.Shell
@@ -21193,17 +21255,30 @@ function Update-OwnedDesktopShortcuts {
                 $wd = if ($sc.WorkingDirectory) { $sc.WorkingDirectory.Trim().TrimEnd('\', '/') } else { "" }
                 if (-not $wd.Equals($normRoot, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
                 $tp = if ($sc.TargetPath) { $sc.TargetPath.Trim() } else { "" }
-                if ($tp -match '(?i)conhost\.exe$') { continue }
+                if ($tp -match '(?i)conhost\.exe$') {
+                    # Upgrade plain launcher.ps1 shortcut (no -Preset direct-play args) to splash.ps1 for instant boot feedback.
+                    if ($hasSplash -and $sc.Arguments -match '(?i)launcher\.ps1' -and $sc.Arguments -notmatch '(?i)-Preset\b') {
+                        $sc.Arguments = $entryArgs
+                        if ($iconLoc) { $sc.IconLocation = $iconLoc }
+                        $sc.Save()
+                    }
+                    continue
+                }
                 if ($tp -match '(?i)(launcher\.bat|ButterCreme.*Launcher\.bat)$') {
                     $sc.TargetPath = $conhostExe
-                    $sc.Arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$launcherPs1`""
+                    $sc.Arguments = $entryArgs
                     $sc.WindowStyle = 1
                     if ($iconLoc) { $sc.IconLocation = $iconLoc }
                     $sc.Save()
                 } elseif ($tp -match '(?i)powershell\.exe$' -and $sc.Arguments -match '(?i)launcher\.ps1') {
-                    $cleanArgs = ($sc.Arguments -replace '(?i)-WindowStyle\s+Hidden\s*', '').Trim()
-                    $sc.TargetPath = $conhostExe
-                    $sc.Arguments = "--headless powershell.exe $cleanArgs"
+                    if ($hasSplash -and $sc.Arguments -notmatch '(?i)-Preset\b') {
+                        $sc.TargetPath = $conhostExe
+                        $sc.Arguments = $entryArgs
+                    } else {
+                        $cleanArgs = ($sc.Arguments -replace '(?i)-WindowStyle\s+Hidden\s*', '').Trim()
+                        $sc.TargetPath = $conhostExe
+                        $sc.Arguments = "--headless powershell.exe $cleanArgs"
+                    }
                     $sc.WindowStyle = 1
                     if ($iconLoc) { $sc.IconLocation = $iconLoc }
                     $sc.Save()
@@ -21540,10 +21615,12 @@ foreach ($pnl in @($pnlSys, $pnlBuild, $pnlGame, $pnlDlls, $pnlMig, $pnlSetupFoo
 }
 
 # Initialize visual state
+Set-BootSplashStatus "Loading presets & settings..."
 Reload-InGameSettingsControls
 Sync-AdvOverridesFromPrefs
 Update-PresetCards $script:selectedPreset
 Update-PipelineCards $script:selectedPipelineMode
+Set-BootSplashStatus "Checking shader cache ABI..."
 Update-ShaderFreshnessBadge
 Update-NvidiaBadge
 $initBuild = Update-BuildStatus
@@ -21551,6 +21628,7 @@ $initStatus = Update-GameFolderStatus
 $initDlls = Update-DllStatus
 Update-SystemBar
 Update-VramBudgetUi
+Set-BootSplashStatus "Loading mods & finishing up..."
 if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { Refresh-ModsTabUi }
 
 # Smart startup tab routing:
@@ -21568,6 +21646,7 @@ if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir)) {
     Update-OwnedDesktopShortcuts
 }
 $form.Add_Shown({
+    Close-BootSplash
     if ($script:activeTab -eq "setup") {
         if (-not $initBuild.HasNormal) {
             [void]$btnVersions.Focus()
@@ -21865,6 +21944,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
 try {
     [void]$form.ShowDialog()
 } finally {
+    Close-BootSplash
     if ($script:advToolTip) { try { $script:advToolTip.Dispose() } catch {} }
     try { $form.Dispose() } catch {}
     Release-LauncherGuiMutex
