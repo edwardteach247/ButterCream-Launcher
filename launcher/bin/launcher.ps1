@@ -351,7 +351,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.30.0"
+        launcherVersion     = "2.30.1"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -2398,9 +2398,10 @@ function Invoke-VerifiedAdminRun {
 }
 
 function Invoke-SetPagefileSystemManaged {
-    $psCmd = "Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' -Name 'PagingFiles' -Type MultiString -Value (`$env:SystemDrive + '\pagefile.sys 0 0'); Write-Host 'Pagefile set to System Managed on ' + `$env:SystemDrive + '. Reboot Windows for this change to take effect.' -ForegroundColor Green; Start-Sleep -Milliseconds 1200"
+    $psCmd = "Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' -Name 'PagingFiles' -Type MultiString -Value (`$env:SystemDrive + '\pagefile.sys 0 0'); Write-Host ('Pagefile set to System Managed on ' + `$env:SystemDrive + '. Reboot Windows for this change to take effect.') -ForegroundColor Green; Start-Sleep -Milliseconds 1200; exit 0"
+    $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
     try {
-        $proc = Invoke-VerifiedAdminRun -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$psCmd`"" -Wait
+        $proc = Invoke-VerifiedAdminRun -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -Wait
         if ($proc) { return ($proc.ExitCode -eq 0) }
     } catch {}
     return $false
@@ -2751,6 +2752,8 @@ $helperDef
 New-Item -ItemType Directory -Path `$tmpDir -Force | Out-Null
 try {
     `$cfg = Join-Path `$tmpDir 'secpol.inf'
+    `$applyCfg = Join-Path `$tmpDir 'secpol-apply.inf'
+    `$verifyCfg = Join-Path `$tmpDir 'secpol-verify.inf'
     `$sdb = Join-Path `$tmpDir 'secpol.sdb'
     & secedit.exe /export /areas USER_RIGHTS /cfg `$cfg | Out-Null
     if (`$LASTEXITCODE -ne 0) { throw "secedit /export failed (exit `$LASTEXITCODE)" }
@@ -2760,9 +2763,21 @@ try {
         Write-Host '$noopMsg' -ForegroundColor Yellow
         Start-Sleep -Milliseconds 1200
     } else {
-        [System.IO.File]::WriteAllLines(`$cfg, `$upd.Lines, [System.Text.Encoding]::Unicode)
-        & secedit.exe /configure /db `$sdb /cfg `$cfg /areas USER_RIGHTS /quiet
-        if (`$LASTEXITCODE -ne 0) { throw "secedit /configure failed (exit `$LASTEXITCODE)" }
+        `$privLine = @(`$upd.Lines | Where-Object { `$_ -match '^\s*SeLockMemoryPrivilege\s*=' }) | Select-Object -First 1
+        if ([string]::IsNullOrWhiteSpace(`$privLine)) { throw 'Missing updated SeLockMemoryPrivilege line' }
+        `$minInf = @('[Unicode]', 'Unicode=yes', '[Version]', 'signature="`$CHICAGO`$"', 'Revision=1', '[Privilege Rights]', `$privLine)
+        [System.IO.File]::WriteAllLines(`$applyCfg, `$minInf, [System.Text.Encoding]::Unicode)
+        & secedit.exe /configure /db `$sdb /cfg `$applyCfg /areas USER_RIGHTS /quiet
+        `$cfgRc = `$LASTEXITCODE
+        & secedit.exe /export /areas USER_RIGHTS /cfg `$verifyCfg | Out-Null
+        `$verifyOk = `$false
+        if (`$LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath `$verifyCfg -PathType Leaf)) {
+            `$vLines = [System.IO.File]::ReadAllLines(`$verifyCfg)
+            `$vUpd = Update-SeceditPrivilegeLines -Lines `$vLines -Sid `$sid -Action `$action
+            `$verifyOk = (-not `$vUpd.Changed)
+        }
+        if (-not `$verifyOk -and `$cfgRc -ne 0) { throw "secedit /configure failed (exit `$cfgRc)" }
+        if (-not `$verifyOk) { throw 'SeLockMemoryPrivilege did not update as expected in local policy' }
         Write-Host '$verbDone' -ForegroundColor Green
         Start-Sleep -Milliseconds 1400
     }

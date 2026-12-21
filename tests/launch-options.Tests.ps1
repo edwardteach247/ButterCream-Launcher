@@ -1989,6 +1989,28 @@ size = 14702080
     Assert-Equal $LASTEXITCODE 0 "run-game.ps1 -NoLaunch exits 0 with explicit LARP_XMEM_AWE=1"
     Assert-True (($aweOvrOut -join "`n") -match 'LARP_XMEM_AWE=1') "Explicit LARP_XMEM_AWE=1 override is respected"
 
+    Write-Host "`n[32] Standalone fix-nvidia-shader-heap, Pagefile & Secedit Single-Privilege Hardening" -ForegroundColor Cyan
+    $fixHeapScriptPath = Join-Path $repoRoot "launcher\scripts\fix-nvidia-shader-heap.ps1"
+    $fhToks = $null; $fhErrs = $null
+    $fhAst = [System.Management.Automation.Language.Parser]::ParseFile($fixHeapScriptPath, [ref]$fhToks, [ref]$fhErrs)
+    Assert-Equal $fhErrs.Count 0 "fix-nvidia-shader-heap.ps1 parses with 0 PS 5.1 AST errors"
+    $fhText = $fhAst.Extent.Text
+    Assert-Match $fhText '-EncodedCommand\s+\$enc' "fix-nvidia-shader-heap.ps1 uses -EncodedCommand for elevated nv-profile apply"
+    Assert-Match $fhText '-EncodedCommand\s+\$rmEnc' "fix-nvidia-shader-heap.ps1 uses -EncodedCommand for elevated -Remove"
+    Assert-True ($fhText -notmatch '-Command\s+"') "fix-nvidia-shader-heap.ps1 has no fragile nested -Command quoting"
+
+    $pfFnBody = ($nvAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Invoke-SetPagefileSystemManaged" }, $true)).Extent.Text
+    Assert-Match $pfFnBody '-EncodedCommand\s+\$enc' "Invoke-SetPagefileSystemManaged uses -EncodedCommand"
+    Assert-True ($pfFnBody -notmatch '-Command\s+"') "Invoke-SetPagefileSystemManaged has no fragile -Command quoting"
+    Assert-Match $pfFnBody "Write-Host \('Pagefile set to System Managed on ' \+" "Invoke-SetPagefileSystemManaged groups Write-Host message string cleanly"
+
+    foreach ($act in @("Grant", "Revoke")) {
+        $secCmd = New-LargePagesSeceditCommand -Sid $testSid -Action $act
+        Assert-Match $secCmd 'secpol-apply\.inf' "New-LargePagesSeceditCommand ($act) writes minimal single-privilege apply inf"
+        Assert-Match $secCmd 'signature="\$CHICAGO\$"' "New-LargePagesSeceditCommand ($act) includes valid literal secedit header"
+        Assert-Match $secCmd 'secpol-verify\.inf' "New-LargePagesSeceditCommand ($act) verifies SeLockMemoryPrivilege via post-apply export"
+    }
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

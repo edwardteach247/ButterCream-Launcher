@@ -127,10 +127,18 @@ if ($Status) {
     exit $LASTEXITCODE
 }
 
+function ConvertTo-PsSingleQuotedLiteral([string]$Value) {
+    if ($null -eq $Value) { return "''" }
+    return "'" + $Value.Replace("'", "''") + "'"
+}
+
 if ($Remove) {
     if (-not $isAdmin) {
         Write-Host 'Re-launching as Administrator to remove profile...' -ForegroundColor Yellow
-        Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Remove"
+        $qScript = ConvertTo-PsSingleQuotedLiteral $PSCommandPath
+        $rmCmd = "& $qScript -Remove"
+        $rmEnc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($rmCmd))
+        Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $rmEnc"
         exit 0
     }
     & $larpExe nv-profile --remove
@@ -181,9 +189,12 @@ if (-not $isAdmin) {
     Write-Host 'Administrator privilege is required to save the NVIDIA driver profile.' -ForegroundColor Yellow
     $elev = Read-Host 'Request UAC elevation now and run the command? [Y/n]'
     if ([string]::IsNullOrWhiteSpace($elev) -or $elev.Trim().ToUpperInvariant() -eq 'Y') {
-        $argStr = ($exeArgs -join ' ')
-        $psCmd = "`$env:LARP_CACHE_DIR = `"$cacheDir`"; & `"$larpExe`" $argStr; Write-Host ''; Write-Host 'Verification:'; & `"$larpExe`" nv-profile; Write-Host ''; Read-Host 'Press Enter to close'"
-        Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$psCmd`""
+        $qCache = ConvertTo-PsSingleQuotedLiteral $cacheDir
+        $qExe = ConvertTo-PsSingleQuotedLiteral $larpExe
+        $qArgs = ($exeArgs | ForEach-Object { ConvertTo-PsSingleQuotedLiteral $_ }) -join ' '
+        $psCmd = "`$env:LARP_CACHE_DIR = $qCache; & $qExe $qArgs; `$rc = `$LASTEXITCODE; Write-Host ''; Write-Host 'Verification:'; & $qExe nv-profile; Write-Host ''; if (`$rc -ne 0) { Write-Host ('NVIDIA profile update failed (exit code ' + `$rc + '). Review the message above.') -ForegroundColor Red }; Read-Host 'Press Enter to close'; exit `$rc"
+        $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
+        Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc"
         exit 0
     } else {
         Write-Host 'Please right-click Fix-NvidiaShaderHeap.cmd and choose "Run as administrator".' -ForegroundColor Yellow
