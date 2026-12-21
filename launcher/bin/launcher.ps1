@@ -351,7 +351,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.30.1"
+        launcherVersion     = "2.31.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -2398,6 +2398,7 @@ function Invoke-VerifiedAdminRun {
 }
 
 function Invoke-SetPagefileSystemManaged {
+    Capture-SystemBaselineKey "pagefile"
     $psCmd = "Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' -Name 'PagingFiles' -Type MultiString -Value (`$env:SystemDrive + '\pagefile.sys 0 0'); Write-Host ('Pagefile set to System Managed on ' + `$env:SystemDrive + '. Reboot Windows for this change to take effect.') -ForegroundColor Green; Start-Sleep -Milliseconds 1200; exit 0"
     $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
     try {
@@ -2431,6 +2432,7 @@ function New-TdrActionCommand {
 }
 
 function Invoke-TdrAction([ValidateSet("raise", "reset")][string]$Mode) {
+    Capture-SystemBaselineKey "tdr"
     $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
     $psCmd = New-TdrActionCommand -Mode $Mode -ToolExe $(if ($toolExe) { $toolExe } else { "" })
     $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
@@ -2456,6 +2458,7 @@ function Get-WinDevModeStatus {
 }
 
 function Invoke-SetWinDevMode([bool]$Enable) {
+    Capture-SystemBaselineKey "devmode"
     $val = if ($Enable) { 1 } else { 0 }
     $regExe = Join-Path $env:SystemRoot "System32\reg.exe"
     $argStr = 'add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d ' + $val + ' /f'
@@ -2591,6 +2594,7 @@ function Get-HagsStatus {
 }
 
 function Invoke-SetHags([bool]$Enable) {
+    Capture-SystemBaselineKey "hags"
     $val = if ($Enable) { 2 } else { 1 }
     $regExe = Join-Path $env:SystemRoot "System32\reg.exe"
     $argStr = 'add "HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" /v HwSchMode /t REG_DWORD /d ' + $val + ' /f'
@@ -2792,6 +2796,7 @@ function Invoke-SetLargePagesPrivilege {
         [ValidateSet("Grant", "Revoke")]
         [string]$Action = "Grant"
     )
+    Capture-SystemBaselineKey "hugepages"
     $curSid = ""
     try {
         $curSid = ([System.Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
@@ -2935,6 +2940,7 @@ function Build-SetHvciRegArgs {
 
 function Invoke-SetHvci {
     param([bool]$Enable)
+    Capture-SystemBaselineKey "hvci"
     $regExe = Join-Path $env:SystemRoot "System32\reg.exe"
     $argStr = Build-SetHvciRegArgs -Enable $Enable
     try {
@@ -2953,6 +2959,871 @@ function Invoke-SetHvci {
         }
     } catch {}
     return $false
+}
+
+function Get-SystemBaselinePath([string]$BaseRootDir = "") {
+    $dir = if (-not [string]::IsNullOrWhiteSpace($BaseRootDir)) { $BaseRootDir } else { $rootDir }
+    return (Join-Path $dir "system-baseline.json")
+}
+
+function Read-SystemBaseline([string]$Path = "") {
+    $fp = if (-not [string]::IsNullOrWhiteSpace($Path)) { $Path } else { Get-SystemBaselinePath }
+    $entries = [ordered]@{}
+    if (Test-Path -LiteralPath $fp -PathType Leaf) {
+        try {
+            $raw = Get-Content -LiteralPath $fp -Raw -ErrorAction Stop
+            if (-not [string]::IsNullOrWhiteSpace($raw)) {
+                $obj = $raw | ConvertFrom-Json -ErrorAction Stop
+                if ($obj -and $obj.PSObject.Properties['entries'] -and $obj.entries) {
+                    foreach ($p in $obj.entries.PSObject.Properties) {
+                        $entries[$p.Name] = $p.Value
+                    }
+                }
+            }
+        } catch {}
+    }
+    return [ordered]@{
+        version = 1
+        entries = $entries
+    }
+}
+
+function Write-SystemBaseline($Baseline, [string]$Path = "") {
+    $fp = if (-not [string]::IsNullOrWhiteSpace($Path)) { $Path } else { Get-SystemBaselinePath }
+    $parent = Split-Path -Parent $fp
+    if (-not [string]::IsNullOrWhiteSpace($parent) -and -not (Test-Path -LiteralPath $parent -PathType Container)) {
+        New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    }
+    $json = $Baseline | ConvertTo-Json -Depth 8
+    $tmp = "$fp.tmp." + [Guid]::NewGuid().ToString("N")
+    [System.IO.File]::WriteAllText($tmp, $json + "`r`n", [System.Text.UTF8Encoding]::new($false))
+    if (Test-Path -LiteralPath $fp -PathType Leaf) {
+        try {
+            [System.IO.File]::Replace($tmp, $fp, $null)
+            return
+        } catch {
+            Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Move-Item -LiteralPath $tmp -Destination $fp -Force
+}
+
+function Set-SystemBaselineEntryIfMissing {
+    param(
+        [Parameter(Mandatory = $true)][string]$Key,
+        [Parameter(Mandatory = $true)]$Snapshot,
+        [string]$Path = ""
+    )
+    $bl = Read-SystemBaseline -Path $Path
+    if ($bl.entries.Contains($Key)) { return $false }
+    $snapCopy = [ordered]@{
+        recordedAt = (Get-Date).ToUniversalTime().ToString("o")
+    }
+    if ($Snapshot -is [System.Collections.IDictionary]) {
+        foreach ($k in $Snapshot.Keys) { $snapCopy[$k] = $Snapshot[$k] }
+    } else {
+        foreach ($p in $Snapshot.PSObject.Properties) { $snapCopy[$p.Name] = $p.Value }
+    }
+    $bl.entries[$Key] = $snapCopy
+    Write-SystemBaseline -Baseline $bl -Path $Path
+    return $true
+}
+
+function Remove-SystemBaselineEntries {
+    param(
+        [Parameter(Mandatory = $true)][string[]]$Keys,
+        [string]$Path = ""
+    )
+    if (-not $Keys -or $Keys.Count -eq 0) { return }
+    $fp = if (-not [string]::IsNullOrWhiteSpace($Path)) { $Path } else { Get-SystemBaselinePath }
+    if (-not (Test-Path -LiteralPath $fp -PathType Leaf)) { return }
+    $bl = Read-SystemBaseline -Path $fp
+    $removed = $false
+    foreach ($k in $Keys) {
+        if ($bl.entries.Contains($k)) {
+            $bl.entries.Remove($k)
+            $removed = $true
+        }
+    }
+    if (-not $removed) { return }
+    if ($bl.entries.Count -eq 0) {
+        Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue
+    } else {
+        Write-SystemBaseline -Baseline $bl -Path $fp
+    }
+}
+
+function Get-RegistryValueSnapshot([string]$RegPath, [string]$Name) {
+    $had = $false
+    $val = $null
+    try {
+        if (Test-Path -LiteralPath $RegPath) {
+            $rk = Get-Item -LiteralPath $RegPath -ErrorAction SilentlyContinue
+            if ($rk -and (@($rk.GetValueNames()) -contains $Name)) {
+                $had = $true
+                $val = $rk.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            }
+        }
+    } catch {}
+    return [ordered]@{ hadValue = $had; value = $val }
+}
+
+function Capture-SystemBaselineKey([string]$Key, [string]$Path = "") {
+    if ($SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir) -or $NoLaunch) { return $false }
+    try {
+        switch ($Key) {
+            "devmode" {
+                $s = Get-RegistryValueSnapshot "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" "AllowDevelopmentWithoutDevLicense"
+                return (Set-SystemBaselineEntryIfMissing -Key "devmode" -Snapshot $s -Path $Path)
+            }
+            "hags" {
+                $s = Get-RegistryValueSnapshot "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" "HwSchMode"
+                return (Set-SystemBaselineEntryIfMissing -Key "hags" -Snapshot $s -Path $Path)
+            }
+            "hugepages" {
+                $lp = Get-LargePagesPrivilegeStatus
+                return (Set-SystemBaselineEntryIfMissing -Key "hugepages" -Snapshot ([ordered]@{ hadValue = $true; value = [bool]($lp -and $lp.Granted) }) -Path $Path)
+            }
+            "hvci" {
+                $s = Get-RegistryValueSnapshot "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" "Enabled"
+                return (Set-SystemBaselineEntryIfMissing -Key "hvci" -Snapshot $s -Path $Path)
+            }
+            "tdr" {
+                $d = Get-RegistryValueSnapshot "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" "TdrDelay"
+                $ddi = Get-RegistryValueSnapshot "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" "TdrDdiDelay"
+                return (Set-SystemBaselineEntryIfMissing -Key "tdr" -Snapshot ([ordered]@{
+                    delayHad = [bool]$d.hadValue; delay = $d.value
+                    ddiHad   = [bool]$ddi.hadValue; ddi = $ddi.value
+                }) -Path $Path)
+            }
+            "pagefile" {
+                $s = Get-RegistryValueSnapshot "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management" "PagingFiles"
+                $pfArr = if ($s.hadValue -and $null -ne $s.value) { @($s.value | ForEach-Object { [string]$_ }) } else { @() }
+                return (Set-SystemBaselineEntryIfMissing -Key "pagefile" -Snapshot ([ordered]@{ hadValue = [bool]$s.hadValue; value = $pfArr }) -Path $Path)
+            }
+            "nvprofile" {
+                $existed = [bool]($script:gpuInfo -and $script:gpuInfo.HeapOk)
+                return (Set-SystemBaselineEntryIfMissing -Key "nvprofile" -Snapshot ([ordered]@{ existed = $existed }) -Path $Path)
+            }
+            "highperf" {
+                $regPath = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
+                $exeMap = [ordered]@{}
+                $larpBenchExe = Join-Path $binDir "larp-bench.exe"
+                foreach ($cand in @($larpExe, $larpDiagExe, $larpBenchExe)) {
+                    $sv = Get-RegistryValueSnapshot $regPath $cand
+                    $exeMap[$cand] = [ordered]@{ hadValue = [bool]$sv.hadValue; value = $(if ($sv.hadValue) { [string]$sv.value } else { $null }) }
+                }
+                return (Set-SystemBaselineEntryIfMissing -Key "highperf" -Snapshot ([ordered]@{ entries = $exeMap }) -Path $Path)
+            }
+        }
+    } catch {}
+    return $false
+}
+
+function Get-SystemRestoreCurrentState {
+    $isWin11 = $false
+    try { $isWin11 = ([Environment]::OSVersion.Version.Build -ge 22000) } catch {}
+    $dm = Get-RegistryValueSnapshot "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" "AllowDevelopmentWithoutDevLicense"
+    $hg = Get-RegistryValueSnapshot "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" "HwSchMode"
+    $lp = Get-LargePagesPrivilegeStatus
+    $hv = Get-RegistryValueSnapshot "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" "Enabled"
+    $tdrD = Get-RegistryValueSnapshot "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" "TdrDelay"
+    $tdrDdi = Get-RegistryValueSnapshot "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" "TdrDdiDelay"
+    $pf = Get-RegistryValueSnapshot "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management" "PagingFiles"
+    $pfVals = if ($pf.hadValue -and $null -ne $pf.value) { @($pf.value | ForEach-Object { [string]$_ }) } else { @() }
+
+    $fixExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { "" }
+    $larpBenchExe = Join-Path $binDir "larp-bench.exe"
+    $hpReg = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
+    $hpCur = [ordered]@{}
+    foreach ($cand in @($larpExe, $larpDiagExe, $larpBenchExe)) {
+        $sv = Get-RegistryValueSnapshot $hpReg $cand
+        $hpCur[$cand] = [ordered]@{ hadValue = [bool]$sv.hadValue; value = $(if ($sv.hadValue) { [string]$sv.value } else { $null }) }
+    }
+
+    $nvIs = [bool]($script:gpuInfo -and $script:gpuInfo.IsNvidia)
+    $nvActive = [bool]($script:gpuInfo -and $nvIs -and ($script:gpuInfo.HeapOk -or ($script:gpuInfo.PSObject.Properties['DxCacheIsolated'] -and $script:gpuInfo.DxCacheIsolated)))
+
+    return [PSCustomObject]@{
+        IsWin11     = $isWin11
+        DevModeHad  = [bool]$dm.hadValue
+        DevModeVal  = $(if ($dm.hadValue) { [int]$dm.value } else { $null })
+        HagsHad     = [bool]$hg.hadValue
+        HagsVal     = $(if ($hg.hadValue) { [int]$hg.value } else { $null })
+        HugePages   = [bool]($lp -and $lp.Granted)
+        HvciHad     = [bool]$hv.hadValue
+        HvciVal     = $(if ($hv.hadValue) { [int]$hv.value } else { $null })
+        TdrDelayHad = [bool]$tdrD.hadValue
+        TdrDelayVal = $(if ($tdrD.hadValue) { [int]$tdrD.value } else { $null })
+        TdrDdiHad   = [bool]$tdrDdi.hadValue
+        TdrDdiVal   = $(if ($tdrDdi.hadValue) { [int]$tdrDdi.value } else { $null })
+        PagefileHad = [bool]$pf.hadValue
+        PagefileVal = $pfVals
+        IsNvidia    = $nvIs
+        NvActive    = $nvActive
+        FixExe      = $fixExe
+        HighPerfMap = $hpCur
+    }
+}
+
+function Get-SystemRestorePlan {
+    param(
+        [Parameter(Mandatory = $true)]$CurrentState,
+        $Baseline = $null
+    )
+    $entries = if ($Baseline -and $Baseline.entries) { $Baseline.entries } else { @{} }
+    $getBl = {
+        param([string]$K)
+        if ($entries -is [System.Collections.IDictionary]) {
+            if ($entries.Contains($K)) { return $entries[$K] }
+        } elseif ($entries.PSObject.Properties[$K]) {
+            return $entries.$K
+        }
+        return $null
+    }
+    $items = New-Object System.Collections.Generic.List[object]
+
+    # 1. Windows Developer Mode
+    $blDm = & $getBl "devmode"
+    $dmSrc = if ($blDm) { "saved" } else { "default" }
+    $dmTgtHad = if ($blDm) { [bool]$blDm.hadValue } else { $false }
+    $dmTgtVal = if ($blDm -and $dmTgtHad) { [int]$blDm.value } else { 0 }
+    $dmCurTxt = if ($CurrentState.DevModeHad -and $CurrentState.DevModeVal -ne 0) { "Enabled" } else { "Disabled" }
+    $dmTgtTxt = if ($dmTgtHad -and $dmTgtVal -ne 0) { "Enabled" } else { "Disabled" }
+    $dmNeed = if ($dmTgtHad) { (-not $CurrentState.DevModeHad) -or ($CurrentState.DevModeVal -ne $dmTgtVal) } else { $CurrentState.DevModeHad -and $CurrentState.DevModeVal -ne 0 }
+    $items.Add([PSCustomObject]@{
+        Key = "devmode"; Title = "Windows Developer Mode"; Current = $dmCurTxt; Target = $dmTgtTxt
+        Source = $dmSrc; Action = $(if ($dmNeed) { "change" } else { "skip" })
+        TargetHad = $dmTgtHad; TargetVal = $dmTgtVal; NeedsAdmin = $true; Reboot = $false; SignOut = $false
+        Note = $(if ($dmNeed) { "Applies immediately (no reboot)." } else { "Already matches target." })
+    })
+
+    # 2. Hardware GPU Scheduling (HAGS)
+    $blHg = & $getBl "hags"
+    $hgSrc = if ($blHg) { "saved" } else { "default" }
+    $hgDefVal = if ($CurrentState.IsWin11) { 2 } else { 1 }
+    $hgTgtHad = if ($blHg) { [bool]$blHg.hadValue } else { $true }
+    $hgTgtVal = if ($blHg -and $hgTgtHad) { [int]$blHg.value } elseif (-not $blHg) { $hgDefVal } else { $null }
+    $hgFmt = { param($h, $v) if (-not $h) { if ($CurrentState.IsWin11) { "OS Default (Win11: On)" } else { "OS Default (Win10: Off)" } } elseif ($v -eq 2) { "Enabled (HwSchMode=2)" } elseif ($v -eq 1) { "Disabled (HwSchMode=1)" } else { "Custom (HwSchMode=$v)" } }
+    $hgCurTxt = & $hgFmt $CurrentState.HagsHad $CurrentState.HagsVal
+    $hgTgtTxt = & $hgFmt $hgTgtHad $hgTgtVal
+    $hgNeed = if ($hgTgtHad) { (-not $CurrentState.HagsHad) -or ($CurrentState.HagsVal -ne $hgTgtVal) } else { [bool]$CurrentState.HagsHad }
+    $items.Add([PSCustomObject]@{
+        Key = "hags"; Title = "Hardware GPU Scheduling (HAGS)"; Current = $hgCurTxt; Target = $hgTgtTxt
+        Source = $hgSrc; Action = $(if ($hgNeed) { "change" } else { "skip" })
+        TargetHad = $hgTgtHad; TargetVal = $hgTgtVal; NeedsAdmin = $true; Reboot = $true; SignOut = $false
+        Note = $(if ($hgNeed) { "Takes effect after Windows reboot." } else { "Already matches target." })
+    })
+
+    # 3. 2 MiB Huge Pages (SeLockMemoryPrivilege)
+    $blLp = & $getBl "hugepages"
+    $lpSrc = if ($blLp) { "saved" } else { "default" }
+    $lpTgtGrant = if ($blLp) { [bool]$blLp.value } else { $false }
+    $lpCurTxt = if ($CurrentState.HugePages) { "Granted (active)" } else { "Not granted" }
+    $lpTgtTxt = if ($lpTgtGrant) { "Granted" } else { "Not granted (revoked)" }
+    $lpNeed = ($CurrentState.HugePages -ne $lpTgtGrant)
+    $items.Add([PSCustomObject]@{
+        Key = "hugepages"; Title = "2 MiB Huge Pages (SeLockMemoryPrivilege)"; Current = $lpCurTxt; Target = $lpTgtTxt
+        Source = $lpSrc; Action = $(if ($lpNeed) { "change" } else { "skip" })
+        TargetHad = $true; TargetVal = $(if ($lpTgtGrant) { "Grant" } else { "Revoke" }); NeedsAdmin = $true; Reboot = $false; SignOut = $true
+        Note = $(if ($lpNeed) { "Takes effect after Windows sign-out or reboot." } else { "Already matches target." })
+    })
+
+    # 4. VBS / Memory Integrity (HVCI)
+    $blHv = & $getBl "hvci"
+    $hvSrc = if ($blHv) { "saved" } else { "default" }
+    $hvTgtHad = if ($blHv) { [bool]$blHv.hadValue } else { $true }
+    $hvTgtVal = if ($blHv -and $hvTgtHad) { [int]$blHv.value } elseif (-not $blHv) { 1 } else { $null }
+    $hvFmt = { param($h, $v) if (-not $h) { "OS Default (Enabled)" } elseif ($v -eq 0) { "Disabled (Performance)" } else { "Enabled (Default Security)" } }
+    $hvCurTxt = & $hvFmt $CurrentState.HvciHad $CurrentState.HvciVal
+    $hvTgtTxt = & $hvFmt $hvTgtHad $hvTgtVal
+    $hvNeed = if ($hvTgtHad) { (-not $CurrentState.HvciHad) -or ($CurrentState.HvciVal -ne $hvTgtVal) } else { [bool]$CurrentState.HvciHad }
+    $items.Add([PSCustomObject]@{
+        Key = "hvci"; Title = "VBS / Memory Integrity (HVCI)"; Current = $hvCurTxt; Target = $hvTgtTxt
+        Source = $hvSrc; Action = $(if ($hvNeed) { "change" } else { "skip" })
+        TargetHad = $hvTgtHad; TargetVal = $hvTgtVal; NeedsAdmin = $true; Reboot = $true; SignOut = $false
+        Note = $(if ($hvNeed) { "Takes effect after Windows reboot." } else { "Already matches target." })
+    })
+
+    # 5. GPU Watchdog Timeout (TDR)
+    $blTdr = & $getBl "tdr"
+    $tdrSrc = if ($blTdr) { "saved" } else { "default" }
+    $tdrTgtDHad = if ($blTdr) { [bool]$blTdr.delayHad } else { $false }
+    $tdrTgtDVal = if ($blTdr -and $tdrTgtDHad) { [int]$blTdr.delay } else { $null }
+    $tdrTgtDdiHad = if ($blTdr) { [bool]$blTdr.ddiHad } else { $false }
+    $tdrTgtDdiVal = if ($blTdr -and $tdrTgtDdiHad) { [int]$blTdr.ddi } else { $null }
+    $tdrCurTxt = if ($CurrentState.TdrDelayHad -or $CurrentState.TdrDdiHad) {
+        "TdrDelay=$(if($CurrentState.TdrDelayHad){"$($CurrentState.TdrDelayVal)s"}else{"default"}), TdrDdi=$(if($CurrentState.TdrDdiHad){"$($CurrentState.TdrDdiVal)s"}else{"default"})"
+    } else { "Windows default (2s)" }
+    $tdrTgtTxt = if ($tdrTgtDHad -or $tdrTgtDdiHad) {
+        "TdrDelay=$(if($tdrTgtDHad){"${tdrTgtDVal}s"}else{"default"}), TdrDdi=$(if($tdrTgtDdiHad){"${tdrTgtDdiVal}s"}else{"default"})"
+    } else { "Windows default (2s)" }
+    $tdrNeed = (($CurrentState.TdrDelayHad -ne $tdrTgtDHad) -or ($tdrTgtDHad -and $CurrentState.TdrDelayVal -ne $tdrTgtDVal) -or ($CurrentState.TdrDdiHad -ne $tdrTgtDdiHad) -or ($tdrTgtDdiHad -and $CurrentState.TdrDdiVal -ne $tdrTgtDdiVal))
+    $items.Add([PSCustomObject]@{
+        Key = "tdr"; Title = "GPU Watchdog Timeout (TDR)"; Current = $tdrCurTxt; Target = $tdrTgtTxt
+        Source = $tdrSrc; Action = $(if ($tdrNeed) { "change" } else { "skip" })
+        TargetHad = ($tdrTgtDHad -or $tdrTgtDdiHad)
+        TargetVal = [ordered]@{ delayHad = $tdrTgtDHad; delay = $tdrTgtDVal; ddiHad = $tdrTgtDdiHad; ddi = $tdrTgtDdiVal }
+        ToolExe = [string]$CurrentState.FixExe; NeedsAdmin = $true; Reboot = $true; SignOut = $false
+        Note = $(if ($tdrNeed) { "Takes effect after Windows reboot." } else { "Already matches target." })
+    })
+
+    # 6. NVIDIA Driver Profile (Shader Heap + Isolated DXCache)
+    $blNv = & $getBl "nvprofile"
+    $nvHasExe = -not [string]::IsNullOrWhiteSpace([string]$CurrentState.FixExe)
+    $nvWantRemove = ($CurrentState.IsNvidia -or ($null -ne $blNv)) -and ($CurrentState.NvActive -or ($null -ne $blNv))
+    $nvSrc = if ($blNv) { "saved" } else { "default" }
+    $nvAction = if ($nvWantRemove -and $nvHasExe) { "change" } else { "skip" }
+    $nvNote = if ($nvWantRemove -and -not $nvHasExe) {
+        "Skipped (download Normal Build in Setup to remove ButterCreme's NVIDIA profile)."
+    } elseif ($nvWantRemove) {
+        "Removes only ButterCreme's NVIDIA profile (other apps untouched)."
+    } elseif (-not $CurrentState.IsNvidia) {
+        "Not needed (non-NVIDIA GPU)."
+    } else {
+        "Already at driver default."
+    }
+    $items.Add([PSCustomObject]@{
+        Key = "nvprofile"; Title = "NVIDIA Shader Heap & DXCache Profile"
+        Current = $(if ($CurrentState.NvActive) { "Custom ButterCreme profile" } elseif ($blNv) { "Applied by launcher" } else { "Driver default" })
+        Target = "Remove ButterCreme profile"; Source = $nvSrc; Action = $nvAction
+        TargetHad = $false; TargetVal = $null; ToolExe = [string]$CurrentState.FixExe
+        NeedsAdmin = $true; Reboot = $false; SignOut = $false; Note = $nvNote
+    })
+
+    # 7. Windows Pagefile (ONLY restored if saved in system-baseline.json!)
+    $blPf = & $getBl "pagefile"
+    if ($blPf) {
+        $pfTgtHad = [bool]$blPf.hadValue
+        $pfTgtArr = if ($pfTgtHad -and $null -ne $blPf.value) { @($blPf.value | ForEach-Object { [string]$_ }) } else { @() }
+        $pfCurStr = if ($CurrentState.PagefileHad -and @($CurrentState.PagefileVal).Count -gt 0) { (@($CurrentState.PagefileVal) -join "; ") } else { "Unset / Default" }
+        $pfTgtStr = if ($pfTgtHad -and $pfTgtArr.Count -gt 0) { ($pfTgtArr -join "; ") } else { "Unset / Default" }
+        $pfNeed = ($CurrentState.PagefileHad -ne $pfTgtHad) -or ($pfCurStr -ne $pfTgtStr)
+        $items.Add([PSCustomObject]@{
+            Key = "pagefile"; Title = "Windows Pagefile"; Current = $pfCurStr; Target = $pfTgtStr
+            Source = "saved"; Action = $(if ($pfNeed) { "change" } else { "skip" })
+            TargetHad = $pfTgtHad; TargetVal = $pfTgtArr; NeedsAdmin = $true; Reboot = $true; SignOut = $false
+            Note = $(if ($pfNeed) { "Takes effect after Windows reboot." } else { "Already matches saved original." })
+        })
+    } else {
+        $items.Add([PSCustomObject]@{
+            Key = "pagefile"; Title = "Windows Pagefile"; Current = "Unchanged by launcher"; Target = "Left untouched"
+            Source = "unsaved"; Action = "skip"
+            TargetHad = $false; TargetVal = $null; NeedsAdmin = $false; Reboot = $false; SignOut = $false
+            Note = "No saved original (left untouched so custom pagefiles are safe)."
+        })
+    }
+
+    # 8. Per-exe High-Performance GPU pin (HKCU, no UAC!)
+    $blHp = & $getBl "highperf"
+    $hpSrc = if ($blHp) { "saved" } else { "default" }
+    $hpOps = New-Object System.Collections.Generic.List[object]
+    $hpCurDict = $CurrentState.HighPerfMap
+    if ($hpCurDict) {
+        $hpKeys = if ($hpCurDict -is [System.Collections.IDictionary]) { @($hpCurDict.Keys) } else { @($hpCurDict.PSObject.Properties | ForEach-Object { $_.Name }) }
+        foreach ($exePath in $hpKeys) {
+            $curE = if ($hpCurDict -is [System.Collections.IDictionary]) { $hpCurDict[$exePath] } else { $hpCurDict.$exePath }
+            $savedE = $null
+            if ($blHp -and $blHp.entries) {
+                if ($blHp.entries -is [System.Collections.IDictionary] -and $blHp.entries.Contains($exePath)) { $savedE = $blHp.entries[$exePath] }
+                elseif ($blHp.entries.PSObject.Properties[$exePath]) { $savedE = $blHp.entries.$exePath }
+            }
+            $tgtHad = if ($savedE) { [bool]$savedE.hadValue } else { $false }
+            $tgtVal = if ($savedE -and $tgtHad) { [string]$savedE.value } else { $null }
+            $curHad = [bool]$curE.hadValue
+            $curVal = if ($curHad) { [string]$curE.value } else { $null }
+            if (($curHad -ne $tgtHad) -or ($tgtHad -and $curVal -ne $tgtVal)) {
+                $hpOps.Add([PSCustomObject]@{ ExePath = $exePath; TargetHad = $tgtHad; TargetVal = $tgtVal })
+            }
+        }
+    }
+    $hpNeed = ($hpOps.Count -gt 0)
+    $items.Add([PSCustomObject]@{
+        Key = "highperf"; Title = "Per-Exe High-Perf GPU Preference (HKCU)"
+        Current = $(if ($hpNeed) { "$($hpOps.Count) ButterCreme exe entry(ies) set" } else { "Not set / matches original" })
+        Target = $(if ($blHp) { "Restore original entries" } else { "Remove ButterCreme exe entries" })
+        Source = $hpSrc; Action = $(if ($hpNeed) { "change" } else { "skip" })
+        TargetHad = $false; TargetVal = $hpOps.ToArray(); NeedsAdmin = $false; Reboot = $false; SignOut = $false
+        Note = $(if ($hpNeed) { "Applies immediately (no UAC, only ButterCreme exes)." } else { "Already matches target." })
+    })
+
+    $elev = @($items | Where-Object { $_.Action -eq "change" -and $_.NeedsAdmin })
+    $hkcu = @($items | Where-Object { $_.Action -eq "change" -and -not $_.NeedsAdmin })
+    $chg  = @($items | Where-Object { $_.Action -eq "change" })
+    $skp  = @($items | Where-Object { $_.Action -ne "change" })
+
+    return [PSCustomObject]@{
+        Items         = $items.ToArray()
+        ElevatedItems = $elev
+        HkcuItems     = $hkcu
+        ChangeCount   = $chg.Count
+        SkipCount     = $skp.Count
+        RebootNeeded  = (@($chg | Where-Object { $_.Reboot }).Count -gt 0)
+        SignOutNeeded = (@($chg | Where-Object { $_.SignOut }).Count -gt 0)
+    }
+}
+
+function New-SystemRestoreElevatedCommand {
+    param(
+        [Parameter(Mandatory = $true)]$Plan,
+        [Parameter(Mandatory = $true)][string]$ResultJsonPath,
+        [string]$Sid = ""
+    )
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add('$ErrorActionPreference = "Continue"')
+    $lines.Add('$res = New-Object System.Collections.Generic.List[object]')
+    $lines.Add('$outPath = ' + (ConvertTo-PsSingleQuotedLiteral $ResultJsonPath))
+
+    foreach ($it in @($Plan.ElevatedItems)) {
+        switch ($it.Key) {
+            "devmode" {
+                $rp = "'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'"
+                if ($it.TargetHad) {
+                    $lines.Add("try { if (-not (Test-Path -LiteralPath $rp)) { New-Item -Path $rp -Force | Out-Null }; Set-ItemProperty -LiteralPath $rp -Name 'AllowDevelopmentWithoutDevLicense' -Type DWord -Value $([int]$it.TargetVal) -ErrorAction Stop; `$res.Add(@{ key='devmode'; status='ok'; message='Developer Mode restored.' }) } catch { `$res.Add(@{ key='devmode'; status='fail'; message=`$_.Exception.Message }) }")
+                } else {
+                    $lines.Add("try { if (Test-Path -LiteralPath $rp) { Remove-ItemProperty -LiteralPath $rp -Name 'AllowDevelopmentWithoutDevLicense' -ErrorAction SilentlyContinue }; `$res.Add(@{ key='devmode'; status='ok'; message='Developer Mode removed (default Off).' }) } catch { `$res.Add(@{ key='devmode'; status='fail'; message=`$_.Exception.Message }) }")
+                }
+            }
+            "hags" {
+                $rp = "'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'"
+                if ($it.TargetHad) {
+                    $lines.Add("try { if (-not (Test-Path -LiteralPath $rp)) { New-Item -Path $rp -Force | Out-Null }; Set-ItemProperty -LiteralPath $rp -Name 'HwSchMode' -Type DWord -Value $([int]$it.TargetVal) -ErrorAction Stop; `$res.Add(@{ key='hags'; status='ok'; message='HAGS set (reboot required).' }) } catch { `$res.Add(@{ key='hags'; status='fail'; message=`$_.Exception.Message }) }")
+                } else {
+                    $lines.Add("try { if (Test-Path -LiteralPath $rp) { Remove-ItemProperty -LiteralPath $rp -Name 'HwSchMode' -ErrorAction SilentlyContinue }; `$res.Add(@{ key='hags'; status='ok'; message='HAGS reset to OS default (reboot required).' }) } catch { `$res.Add(@{ key='hags'; status='fail'; message=`$_.Exception.Message }) }")
+                }
+            }
+            "hugepages" {
+                $bareSid = ([string]$Sid).Trim().TrimStart('*')
+                if ($bareSid -notmatch '^S-1-[0-9]+(-[0-9]+)+$') {
+                    $lines.Add("`$res.Add(@{ key='hugepages'; status='fail'; message='Invalid Windows SID for SeLockMemoryPrivilege.' })")
+                } else {
+                    $lpAct = if ([string]$it.TargetVal -eq "Grant") { "Grant" } else { "Revoke" }
+                    $helperDef = "function Update-SeceditPrivilegeLines {`r`n" + ((Get-Item Function:\Update-SeceditPrivilegeLines).ScriptBlock.ToString()) + "`r`n}"
+                    $lines.Add($helperDef)
+                    $lines.Add(@"
+try {
+    `$tmpLp = Join-Path ([System.IO.Path]::GetTempPath()) ('bc-restore-lp-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path `$tmpLp -Force | Out-Null
+    try {
+        `$cfg = Join-Path `$tmpLp 'secpol.inf'
+        `$applyCfg = Join-Path `$tmpLp 'secpol-apply.inf'
+        `$verifyCfg = Join-Path `$tmpLp 'secpol-verify.inf'
+        `$sdb = Join-Path `$tmpLp 'secpol.sdb'
+        & secedit.exe /export /areas USER_RIGHTS /cfg `$cfg | Out-Null
+        if (`$LASTEXITCODE -ne 0) { throw "secedit /export failed (exit `$LASTEXITCODE)" }
+        `$upd = Update-SeceditPrivilegeLines -Lines ([System.IO.File]::ReadAllLines(`$cfg)) -Sid '$bareSid' -Action '$lpAct'
+        if (-not `$upd.Changed) {
+            `$res.Add(@{ key='hugepages'; status='ok'; message='SeLockMemoryPrivilege already matches target.' })
+        } else {
+            `$privLine = @(`$upd.Lines | Where-Object { `$_ -match '^\s*SeLockMemoryPrivilege\s*=' }) | Select-Object -First 1
+            if ([string]::IsNullOrWhiteSpace(`$privLine)) { throw 'Missing SeLockMemoryPrivilege line' }
+            `$minInf = @('[Unicode]', 'Unicode=yes', '[Version]', 'signature="`$CHICAGO`$"', 'Revision=1', '[Privilege Rights]', `$privLine)
+            [System.IO.File]::WriteAllLines(`$applyCfg, `$minInf, [System.Text.Encoding]::Unicode)
+            & secedit.exe /configure /db `$sdb /cfg `$applyCfg /areas USER_RIGHTS /quiet
+            `$cfgRc = `$LASTEXITCODE
+            & secedit.exe /export /areas USER_RIGHTS /cfg `$verifyCfg | Out-Null
+            `$verifyOk = `$false
+            if (`$LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath `$verifyCfg -PathType Leaf)) {
+                `$vUpd = Update-SeceditPrivilegeLines -Lines ([System.IO.File]::ReadAllLines(`$verifyCfg)) -Sid '$bareSid' -Action '$lpAct'
+                `$verifyOk = (-not `$vUpd.Changed)
+            }
+            if (-not `$verifyOk -and `$cfgRc -ne 0) { throw "secedit /configure failed (exit `$cfgRc)" }
+            if (-not `$verifyOk) { throw 'SeLockMemoryPrivilege did not update as expected' }
+            `$res.Add(@{ key='hugepages'; status='ok'; message='2 MiB Huge Pages updated (sign out/reboot required).' })
+        }
+    } finally {
+        Remove-Item -LiteralPath `$tmpLp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+} catch {
+    `$res.Add(@{ key='hugepages'; status='fail'; message=`$_.Exception.Message })
+}
+"@)
+                }
+            }
+            "hvci" {
+                $rp = "'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity'"
+                if ($it.TargetHad) {
+                    $lines.Add("try { if (-not (Test-Path -LiteralPath $rp)) { New-Item -Path $rp -Force | Out-Null }; Set-ItemProperty -LiteralPath $rp -Name 'Enabled' -Type DWord -Value $([int]$it.TargetVal) -ErrorAction Stop; `$res.Add(@{ key='hvci'; status='ok'; message='HVCI set (reboot required).' }) } catch { `$res.Add(@{ key='hvci'; status='fail'; message=`$_.Exception.Message }) }")
+                } else {
+                    $lines.Add("try { if (Test-Path -LiteralPath $rp) { Remove-ItemProperty -LiteralPath $rp -Name 'Enabled' -ErrorAction SilentlyContinue }; `$res.Add(@{ key='hvci'; status='ok'; message='HVCI reset to OS default (reboot required).' }) } catch { `$res.Add(@{ key='hvci'; status='fail'; message=`$_.Exception.Message }) }")
+                }
+            }
+            "tdr" {
+                $rp = "'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'"
+                $tv = $it.TargetVal
+                if ($tv -and ($tv.delayHad -or $tv.ddiHad)) {
+                    $ops = New-Object System.Collections.Generic.List[string]
+                    if ($tv.delayHad) { $ops.Add("Set-ItemProperty -LiteralPath $rp -Name 'TdrDelay' -Type DWord -Value $([int]$tv.delay) -ErrorAction Stop") }
+                    else { $ops.Add("Remove-ItemProperty -LiteralPath $rp -Name 'TdrDelay' -ErrorAction SilentlyContinue") }
+                    if ($tv.ddiHad) { $ops.Add("Set-ItemProperty -LiteralPath $rp -Name 'TdrDdiDelay' -Type DWord -Value $([int]$tv.ddi) -ErrorAction Stop") }
+                    else { $ops.Add("Remove-ItemProperty -LiteralPath $rp -Name 'TdrDdiDelay' -ErrorAction SilentlyContinue") }
+                    $lines.Add("try { if (-not (Test-Path -LiteralPath $rp)) { New-Item -Path $rp -Force | Out-Null }; $($ops -join '; '); `$res.Add(@{ key='tdr'; status='ok'; message='TDR values restored (reboot required).' }) } catch { `$res.Add(@{ key='tdr'; status='fail'; message=`$_.Exception.Message }) }")
+                } elseif (-not [string]::IsNullOrWhiteSpace([string]$it.ToolExe)) {
+                    $qExe = ConvertTo-PsSingleQuotedLiteral ([string]$it.ToolExe)
+                    $lines.Add("try { & $qExe tdr --reset; if (`$LASTEXITCODE -ne 0) { throw ('tdr --reset exited with code ' + `$LASTEXITCODE) }; `$res.Add(@{ key='tdr'; status='ok'; message='TDR reset to Windows default (reboot required).' }) } catch { `$res.Add(@{ key='tdr'; status='fail'; message=`$_.Exception.Message }) }")
+                } else {
+                    $lines.Add("try { if (Test-Path -LiteralPath $rp) { Remove-ItemProperty -LiteralPath $rp -Name 'TdrDelay' -ErrorAction SilentlyContinue; Remove-ItemProperty -LiteralPath $rp -Name 'TdrDdiDelay' -ErrorAction SilentlyContinue }; `$res.Add(@{ key='tdr'; status='ok'; message='TDR reset to Windows default (reboot required).' }) } catch { `$res.Add(@{ key='tdr'; status='fail'; message=`$_.Exception.Message }) }")
+                }
+            }
+            "nvprofile" {
+                $qExe = ConvertTo-PsSingleQuotedLiteral ([string]$it.ToolExe)
+                $lines.Add("try { & $qExe nv-profile --remove; if (`$LASTEXITCODE -ne 0) { throw ('nv-profile --remove exited with code ' + `$LASTEXITCODE) }; `$res.Add(@{ key='nvprofile'; status='ok'; message='ButterCreme NVIDIA profile removed.' }) } catch { `$res.Add(@{ key='nvprofile'; status='fail'; message=`$_.Exception.Message }) }")
+            }
+            "pagefile" {
+                $rp = "'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management'"
+                if ($it.TargetHad -and @($it.TargetVal).Count -gt 0) {
+                    $pfLiterals = (@($it.TargetVal) | ForEach-Object { ConvertTo-PsSingleQuotedLiteral ([string]$_) }) -join ", "
+                    $lines.Add("try { Set-ItemProperty -LiteralPath $rp -Name 'PagingFiles' -Type MultiString -Value @($pfLiterals) -ErrorAction Stop; `$res.Add(@{ key='pagefile'; status='ok'; message='Pagefile restored (reboot required).' }) } catch { `$res.Add(@{ key='pagefile'; status='fail'; message=`$_.Exception.Message }) }")
+                } else {
+                    $lines.Add("try { Remove-ItemProperty -LiteralPath $rp -Name 'PagingFiles' -ErrorAction SilentlyContinue; `$res.Add(@{ key='pagefile'; status='ok'; message='Pagefile reset to unset (reboot required).' }) } catch { `$res.Add(@{ key='pagefile'; status='fail'; message=`$_.Exception.Message }) }")
+                }
+            }
+        }
+    }
+
+    $lines.Add('$jsonOut = $res.ToArray() | ConvertTo-Json -Depth 5')
+    $lines.Add('[System.IO.File]::WriteAllText($outPath, $jsonOut, [System.Text.UTF8Encoding]::new($false))')
+    $lines.Add('Write-Host ""')
+    $lines.Add('$fails = @($res | Where-Object { $_.status -eq "fail" }).Count')
+    $lines.Add('if ($fails -gt 0) { Write-Host ("Restore finished with " + $fails + " warning(s).") -ForegroundColor Yellow; Start-Sleep -Milliseconds 2200; exit 1 } else { Write-Host "All selected PC defaults restored!" -ForegroundColor Green; Start-Sleep -Milliseconds 1200; exit 0 }')
+    return ($lines -join "`r`n")
+}
+
+function Invoke-SystemRestoreExecution {
+    param(
+        [Parameter(Mandatory = $true)]$Plan,
+        [string]$BaselinePath = ""
+    )
+    $results = New-Object System.Collections.Generic.List[object]
+    $okKeys = New-Object System.Collections.Generic.List[string]
+    $cancelled = $false
+
+    if (@($Plan.ElevatedItems).Count -gt 0) {
+        $tmpRes = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-restore-res-" + [Guid]::NewGuid().ToString("N") + ".json")
+        $curSid = ""
+        try { $curSid = ([System.Security.Principal.WindowsIdentity]::GetCurrent()).User.Value } catch {}
+        $targetExe = ""
+        foreach ($it in @($Plan.ElevatedItems)) {
+            if ($it.Key -in @("nvprofile", "tdr") -and -not [string]::IsNullOrWhiteSpace([string]$it.ToolExe)) {
+                $targetExe = [string]$it.ToolExe
+                break
+            }
+        }
+        $psCmd = New-SystemRestoreElevatedCommand -Plan $Plan -ResultJsonPath $tmpRes -Sid $curSid
+        $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
+        try {
+            $proc = Invoke-VerifiedAdminRun -TargetFilePath $targetExe -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -Wait
+            if (-not $proc) {
+                $cancelled = $true
+            } elseif (Test-Path -LiteralPath $tmpRes -PathType Leaf) {
+                $parsed = @((Get-Content -LiteralPath $tmpRes -Raw) | ConvertFrom-Json)
+                foreach ($r in $parsed) {
+                    if ($null -eq $r) { continue }
+                    $results.Add([PSCustomObject]@{ Key = [string]$r.key; Status = [string]$r.status; Message = [string]$r.message })
+                    if ([string]$r.status -eq "ok") { $okKeys.Add([string]$r.key) }
+                }
+            } else {
+                foreach ($it in @($Plan.ElevatedItems)) {
+                    $results.Add([PSCustomObject]@{ Key = $it.Key; Status = "fail"; Message = "Elevated step exited with code $($proc.ExitCode)." })
+                }
+            }
+        } catch {
+            if ($_.Exception.Message -match '(?i)cancel|1223|operation was canceled') {
+                $cancelled = $true
+            } else {
+                foreach ($it in @($Plan.ElevatedItems)) {
+                    $results.Add([PSCustomObject]@{ Key = $it.Key; Status = "fail"; Message = $_.Exception.Message })
+                }
+            }
+        } finally {
+            Remove-Item -LiteralPath $tmpRes -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    if (-not $cancelled) {
+        foreach ($it in @($Plan.HkcuItems)) {
+            if ($it.Key -eq "highperf") {
+                try {
+                    $hpReg = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
+                    foreach ($op in @($it.TargetVal)) {
+                        if ($op.TargetHad) {
+                            if (-not (Test-Path -LiteralPath $hpReg)) { New-Item -Path $hpReg -Force | Out-Null }
+                            Set-ItemProperty -LiteralPath $hpReg -Name ([string]$op.ExePath) -Value ([string]$op.TargetVal) -Type String -ErrorAction Stop
+                        } elseif (Test-Path -LiteralPath $hpReg) {
+                            Remove-ItemProperty -LiteralPath $hpReg -Name ([string]$op.ExePath) -ErrorAction SilentlyContinue
+                        }
+                    }
+                    $results.Add([PSCustomObject]@{ Key = "highperf"; Status = "ok"; Message = "Per-exe High-Perf GPU entries cleaned." })
+                    $okKeys.Add("highperf")
+                } catch {
+                    $results.Add([PSCustomObject]@{ Key = "highperf"; Status = "fail"; Message = $_.Exception.Message })
+                }
+            }
+        }
+    }
+
+    if ($okKeys.Count -gt 0) {
+        Remove-SystemBaselineEntries -Keys $okKeys.ToArray() -Path $BaselinePath
+    }
+
+    $okCount = @($results | Where-Object { $_.Status -eq "ok" }).Count
+    $failCount = @($results | Where-Object { $_.Status -eq "fail" }).Count
+    return [PSCustomObject]@{
+        Ok            = (-not $cancelled -and $failCount -eq 0)
+        Cancelled     = $cancelled
+        Succeeded     = $okCount
+        Failed        = $failCount
+        Results       = $results.ToArray()
+        RebootNeeded  = ($okCount -gt 0 -and $Plan.RebootNeeded)
+        SignOutNeeded = ($okCount -gt 0 -and $Plan.SignOutNeeded)
+    }
+}
+
+function Show-RestorePcDefaultsDialog {
+    param(
+        $OwnerForm = $form,
+        [string]$CaptureTo = "",
+        $MockPlan = $null
+    )
+    $plan = if ($null -ne $MockPlan) {
+        $MockPlan
+    } else {
+        $curState = Get-SystemRestoreCurrentState
+        $blNow = Read-SystemBaseline
+        Get-SystemRestorePlan -CurrentState $curState -Baseline $blNow
+    }
+
+    $rdlg = New-Object System.Windows.Forms.Form
+    $rdlg.Text = "Restore PC to Default Settings"
+    $rdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $rdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $rdlg.ClientSize = New-Object System.Drawing.Size(700, 560)
+    $rdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $rdlg.MaximizeBox = $false
+    $rdlg.MinimizeBox = $false
+    $rdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $rdlg.BackColor = $colBg
+    $rdlg.ForeColor = $colText
+    try { if ($form.Icon) { $rdlg.Icon = $form.Icon } } catch {}
+    Enable-DarkTitleBar $rdlg
+    Set-DoubleBuffered $rdlg
+
+    $rdlg.Add_Paint({
+        param($s, $ev)
+        $barRect = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $barBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            $barRect, $colAccent, $colAccent2, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal
+        )
+        try { $ev.Graphics.FillRectangle($barBrush, $barRect) } finally { $barBrush.Dispose() }
+    })
+
+    $lblH = New-Object System.Windows.Forms.Label
+    $lblH.UseMnemonic = $false
+    $lblH.Text = "Restore PC to Default Settings"
+    $lblH.Font = $fontSecTitle
+    $lblH.ForeColor = $colAccent
+    $lblH.Location = New-Object System.Drawing.Point(22, 16)
+    $lblH.AutoSize = $true
+    $rdlg.Controls.Add($lblH)
+
+    $lblIntro = New-Object System.Windows.Forms.Label
+    $lblIntro.UseMnemonic = $false
+    $lblIntro.Text = "Undoes Windows & GPU tweaks made by ButterCreme using your saved pre-ButterCreme snapshot (or standard Windows defaults when none was saved). Game files, saves, and launcher profiles are NOT deleted."
+    $lblIntro.Font = $fontSmall
+    $lblIntro.ForeColor = $colMuted
+    $lblIntro.Location = New-Object System.Drawing.Point(22, 42)
+    $lblIntro.Size = New-Object System.Drawing.Size(656, 36)
+    $rdlg.Controls.Add($lblIntro)
+
+    $scrollR = New-Object System.Windows.Forms.Panel
+    $scrollR.Location = New-Object System.Drawing.Point(22, 86)
+    $scrollR.Size = New-Object System.Drawing.Size(656, 376)
+    $scrollR.AutoScroll = $true
+    $scrollR.BackColor = $colBg
+    $scrollR.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    Set-DoubleBuffered $scrollR
+    $rdlg.Controls.Add($scrollR)
+
+    $ry = 8
+    $cardW = 626
+    $chgItems = @($plan.Items | Where-Object { $_.Action -eq "change" })
+    $skpItems = @($plan.Items | Where-Object { $_.Action -ne "change" })
+
+    $hdrChg = New-Object System.Windows.Forms.Label
+    $hdrChg.UseMnemonic = $false
+    $hdrChg.Text = "WILL CHANGE ($($chgItems.Count))"
+    $hdrChg.Font = $fontCardTag
+    $hdrChg.ForeColor = $colAccent
+    $hdrChg.Location = New-Object System.Drawing.Point(10, $ry)
+    $hdrChg.AutoSize = $true
+    $scrollR.Controls.Add($hdrChg)
+    $ry += 22
+
+    if ($chgItems.Count -eq 0) {
+        $lblNone = New-Object System.Windows.Forms.Label
+        $lblNone.UseMnemonic = $false
+        $lblNone.Text = "Your PC already matches its saved original / Windows default settings."
+        $lblNone.Font = $fontSmall
+        $lblNone.ForeColor = $colOkFg
+        $lblNone.Location = New-Object System.Drawing.Point(12, $ry)
+        $lblNone.AutoSize = $true
+        $scrollR.Controls.Add($lblNone)
+        $ry += 28
+    } else {
+        foreach ($it in $chgItems) {
+            $c = New-Object System.Windows.Forms.Panel
+            $c.Location = New-Object System.Drawing.Point(10, $ry)
+            $c.Size = New-Object System.Drawing.Size($cardW, 64)
+            $c.BackColor = $colCard
+            $c.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+
+            $lt = New-Object System.Windows.Forms.Label
+            $lt.UseMnemonic = $false
+            $lt.Text = $it.Title
+            $lt.Font = $fontBtn
+            $lt.ForeColor = $colText
+            $lt.Location = New-Object System.Drawing.Point(12, 6)
+            $lt.Size = New-Object System.Drawing.Size(446, 20)
+            $c.Controls.Add($lt)
+
+            $badge = New-Object System.Windows.Forms.Label
+            $badge.UseMnemonic = $false
+            $badge.Text = if ($it.Source -eq "saved") { "SAVED ORIGINAL" } else { "WINDOWS DEFAULT" }
+            $badge.Font = $fontCardTag
+            $badge.ForeColor = if ($it.Source -eq "saved") { $colOkFg } else { $colWarnFg }
+            $badge.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+            $badge.Location = New-Object System.Drawing.Point(460, 6)
+            $badge.Size = New-Object System.Drawing.Size(154, 20)
+            $c.Controls.Add($badge)
+
+            $ld = New-Object System.Windows.Forms.Label
+            $ld.UseMnemonic = $false
+            $ld.Text = "$($it.Current)  ->  $($it.Target)   ($($it.Note))"
+            $ld.Font = $fontSmall
+            $ld.ForeColor = $colMuted
+            $ld.Location = New-Object System.Drawing.Point(12, 28)
+            $ld.Size = New-Object System.Drawing.Size(602, 30)
+            $c.Controls.Add($ld)
+
+            $scrollR.Controls.Add($c)
+            $ry += 70
+        }
+    }
+
+    $ry += 6
+    $hdrSkp = New-Object System.Windows.Forms.Label
+    $hdrSkp.UseMnemonic = $false
+    $hdrSkp.Text = "LEFT UNTOUCHED ($($skpItems.Count))"
+    $hdrSkp.Font = $fontCardTag
+    $hdrSkp.ForeColor = $colMuted
+    $hdrSkp.Location = New-Object System.Drawing.Point(10, $ry)
+    $hdrSkp.AutoSize = $true
+    $scrollR.Controls.Add($hdrSkp)
+    $ry += 20
+
+    foreach ($it in $skpItems) {
+        $ls = New-Object System.Windows.Forms.Label
+        $ls.UseMnemonic = $false
+        $ls.Text = "- $($it.Title): $($it.Note)"
+        $ls.Font = $fontSmall
+        $ls.ForeColor = $colMuted
+        $ls.Location = New-Object System.Drawing.Point(14, $ry)
+        $ls.Size = New-Object System.Drawing.Size(($cardW - 10), 22)
+        $scrollR.Controls.Add($ls)
+        $ry += 22
+    }
+
+    $footParts = New-Object System.Collections.Generic.List[string]
+    if (@($plan.ElevatedItems).Count -gt 0) { $footParts.Add("1 Admin UAC prompt") }
+    if ($plan.RebootNeeded) { $footParts.Add("Windows reboot required after") }
+    elseif ($plan.SignOutNeeded) { $footParts.Add("Windows sign-out/reboot required after") }
+    $lblFoot = New-Object System.Windows.Forms.Label
+    $lblFoot.UseMnemonic = $false
+    $lblFoot.Text = if ($plan.ChangeCount -eq 0) { "Nothing to change." } elseif ($footParts.Count -gt 0) { ($footParts -join "  |  ") } else { "No Admin prompt or reboot required." }
+    $lblFoot.Font = $fontSmall
+    $lblFoot.ForeColor = if ($plan.RebootNeeded -or $plan.SignOutNeeded) { $colWarnFg } else { $colMuted }
+    $lblFoot.Location = New-Object System.Drawing.Point(22, 474)
+    $lblFoot.Size = New-Object System.Drawing.Size(656, 22)
+    $rdlg.Controls.Add($lblFoot)
+
+    $script:restoreDialogChanged = $false
+    $btnGo = New-Object System.Windows.Forms.Button
+    $btnGo.UseMnemonic = $false
+    $btnGo.Text = if ($plan.ChangeCount -eq 0) { "Already at Default" } elseif (@($plan.ElevatedItems).Count -gt 0) { "Restore All (1 UAC)" } else { "Restore All" }
+    $btnGo.Font = $fontBtn
+    $btnGo.Location = New-Object System.Drawing.Point(342, 504)
+    $btnGo.Size = New-Object System.Drawing.Size(214, 38)
+    $btnGo.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnGo.FlatAppearance.BorderSize = 0
+    $btnGo.BackColor = if ($plan.ChangeCount -gt 0) { $colLaunch } else { $colBtnSec }
+    $btnGo.ForeColor = if ($plan.ChangeCount -gt 0) { $colAccentFg } else { $colMuted }
+    $btnGo.Enabled = ($plan.ChangeCount -gt 0)
+    $btnGo.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $rdlg.Controls.Add($btnGo)
+
+    $btnCan = New-Object System.Windows.Forms.Button
+    $btnCan.Text = "Cancel"
+    $btnCan.Font = $fontBtn
+    $btnCan.Location = New-Object System.Drawing.Point(568, 504)
+    $btnCan.Size = New-Object System.Drawing.Size(110, 38)
+    $btnCan.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnCan.FlatAppearance.BorderColor = $colBorder
+    $btnCan.BackColor = $colBtnSec
+    $btnCan.ForeColor = $colText
+    $btnCan.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnCan.Add_Click({ $rdlg.Close() })
+    $rdlg.Controls.Add($btnCan)
+    $rdlg.CancelButton = $btnCan
+
+    $btnGo.Add_Click({
+        $btnGo.Enabled = $false
+        $btnCan.Enabled = $false
+        try {
+            $execRes = Invoke-SystemRestoreExecution -Plan $plan
+            if ($execRes.Cancelled) {
+                [System.Windows.Forms.MessageBox]::Show($rdlg, "Administrator prompt was cancelled. No Windows or driver settings were changed.", "Restore Cancelled", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                return
+            }
+            if ($execRes.Succeeded -gt 0) { $script:restoreDialogChanged = $true }
+            $summaryLines = New-Object System.Collections.Generic.List[string]
+            foreach ($r in @($execRes.Results)) {
+                $tag = switch ($r.Status) { "ok" { "[OK]" } default { "[FAIL]" } }
+                $summaryLines.Add("$tag $($r.Key): $($r.Message)")
+            }
+            if ($execRes.RebootNeeded) {
+                $summaryLines.Add("")
+                $summaryLines.Add("Please reboot Windows to finish applying HAGS / HVCI / TDR / Pagefile changes.")
+            } elseif ($execRes.SignOutNeeded) {
+                $summaryLines.Add("")
+                $summaryLines.Add("Please sign out and back in (or reboot) to finish revoking 2 MiB Huge Pages.")
+            }
+            $icon = if ($execRes.Failed -gt 0) { [System.Windows.Forms.MessageBoxIcon]::Warning } else { [System.Windows.Forms.MessageBoxIcon]::Information }
+            $title = if ($execRes.Failed -gt 0) { "Restore Finished With Warnings" } else { "PC Settings Restored" }
+            [System.Windows.Forms.MessageBox]::Show($rdlg, ($summaryLines -join "`r`n"), $title, [System.Windows.Forms.MessageBoxButtons]::OK, $icon) | Out-Null
+            $rdlg.Close()
+        } finally {
+            if (-not $rdlg.IsDisposed) {
+                $btnGo.Enabled = ($plan.ChangeCount -gt 0)
+                $btnCan.Enabled = $true
+            }
+        }
+    })
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $rdlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $rb = New-Object System.Drawing.Bitmap($rdlg.Width, $rdlg.Height)
+            $rdlg.DrawToBitmap($rb, (New-Object System.Drawing.Rectangle(0, 0, $rdlg.Width, $rdlg.Height)))
+            $rb.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $rb.Dispose()
+            $rdlg.Close()
+        })
+    }
+
+    [void]$rdlg.ShowDialog($OwnerForm)
+    $rdlg.Dispose()
+    return [bool]$script:restoreDialogChanged
 }
 
 function Get-OptiScalerStatus([string]$BinFolder = "", [string]$GameFolder = "") {
@@ -3661,6 +4532,7 @@ function Get-HighPerfGpuStatus {
 }
 
 function Set-HighPerfGpuBothExes {
+    Capture-SystemBaselineKey "highperf"
     try {
         $regPath = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
         if (-not (Test-Path -LiteralPath $regPath)) { New-Item -Path $regPath -Force | Out-Null }
@@ -6646,6 +7518,7 @@ function New-NvidiaHeapFixCommand {
 }
 
 function Invoke-NvidiaHeapFix([int]$TargetMb, [switch]$IsolateDxCache) {
+    Capture-SystemBaselineKey "nvprofile"
     $script:lastNvHeapError = ""
     $fixExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
     if (-not $fixExe) {
@@ -11092,6 +11965,29 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
     $btnSysCopy.Cursor = [System.Windows.Forms.Cursors]::Hand
     $sdlg.Controls.Add($btnSysCopy)
 
+    $btnSysRestorePc = New-Object System.Windows.Forms.Button
+    $btnSysRestorePc.UseMnemonic = $false
+    $btnSysRestorePc.Text = "Restore PC Defaults..."
+    $btnSysRestorePc.Font = $fontBtn
+    $btnSysRestorePc.Location = New-Object System.Drawing.Point(288, 644)
+    $btnSysRestorePc.Size = New-Object System.Drawing.Size(218, 34)
+    $btnSysRestorePc.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnSysRestorePc.FlatAppearance.BorderSize = 1
+    $btnSysRestorePc.FlatAppearance.BorderColor = $colAccent2
+    $btnSysRestorePc.BackColor = $colActDisBg
+    $btnSysRestorePc.ForeColor = $colText
+    $btnSysRestorePc.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnSysRestorePc.Add_Click({
+        if (Show-RestorePcDefaultsDialog -OwnerForm $sdlg) {
+            $script:gpuInfo = Get-GpuSummary
+            Update-NvidiaBadge
+            Update-DevModeButtons
+            Update-SystemBar -Reprobe
+            & $populateAudit
+        }
+    })
+    $sdlg.Controls.Add($btnSysRestorePc)
+
     $btnSysClose = New-Object System.Windows.Forms.Button
     $btnSysClose.Text = "Close"
     $btnSysClose.Font = $fontBtn
@@ -13387,7 +14283,8 @@ function Show-DiagnosticsHubDialog {
         @{ Title = "Keyboard, Mouse, or Controller doesn't respond at startup"; Desc = "Wait for the top shader compilation bar to reach 100% before pressing inputs! For DualSense/controllers, close Steam, DS4Windows, and reWASD."; Btn = "Scan Conflicts"; Action = "check_conflicts"; Style = "sec" },
         @{ Title = "Visual glitches / Broken shadows / 'no replacement shaders' error"; Desc = "Remove unrecognized foreign shaders in bin\shader-replace\ (or re-download the Normal build if shader-replace\ is missing)."; Btn = "Audit & Clean Shaders"; Action = "clean_shaders"; Style = "gold" },
         @{ Title = "Won't start / Missing DLLs / Agility SDK mismatch (0xC0000135 / 0x887E0003)"; Desc = "Verify or re-download required SDK DLLs (D3D12 Agility 1.620+, DXC, DLSS/FSR) or install Visual C++ 2015-2022 x64 Redistributable."; Btn = "Check Runtime DLLs"; Action = "dlls"; Style = "gold" },
-        @{ Title = "Transferring saves from Darner / Victory / LARP or missing phone audio"; Desc = "Use the built-in Save Importer (copies both saves\ and storage\ safely) and update to the latest ButterCreme release for fixed phone-call voice audio."; Btn = "Import Saves..."; Action = "import_saves"; Style = "sec" }
+        @{ Title = "Transferring saves from Darner / Victory / LARP or missing phone audio"; Desc = "Use the built-in Save Importer (copies both saves\ and storage\ safely) and update to the latest ButterCreme release for fixed phone-call voice audio."; Btn = "Import Saves..."; Action = "import_saves"; Style = "sec" },
+        @{ Title = "Want to undo ButterCreme's Windows & GPU performance tweaks?"; Desc = "Restore Dev Mode, HAGS, 2 MiB Huge Pages, HVCI, TDR, NVIDIA profile, saved pagefile, and per-exe GPU pin back to your saved originals (or Windows defaults) in 1 UAC prompt."; Btn = "Restore PC Defaults..."; Action = "restore_pc_defaults"; Style = "berry" }
     )
     $wrapFlags = [System.Windows.Forms.TextFormatFlags]::WordBreak
     $cardW = 732; $txtW = 532; $measureW = 522; $btnW = 164; $btnH = 30; $sy = 2
@@ -18069,6 +18966,14 @@ function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
                     Update-SystemBar -Reprobe
                     [System.Windows.Forms.MessageBox]::Show($OwnerForm, "SeLockMemoryPrivilege granted! Sign out and back in once to activate 2 MiB Huge Pages.", "Huge Pages Granted", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
                 }
+            }
+        }
+        "restore_pc_defaults" {
+            if (Show-RestorePcDefaultsDialog -OwnerForm $OwnerForm) {
+                $script:gpuInfo = Get-GpuSummary
+                Update-NvidiaBadge
+                Update-DevModeButtons
+                Update-SystemBar -Reprobe
             }
         }
         "clean_foreign_ini" {
@@ -23627,6 +24532,23 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         }
         Show-BugReportReadyDialog -OwnerForm $form -ZipPath "C:\ButterCreme\logs\buttercreme-bugreport-LITE-all-20261219-143200.zip" -ZipBytes 4404019 -UrlTruncated $false -HasUserNotes $true -SessionSummary "2026-12-19 14:32 | seriesx | LiteDiag: all | 2 mod(s)" -CaptureTo (Join-Path $CaptureDir "16-bugreport-ready.png")
         Show-BugReportReadyDialog -OwnerForm $form -ZipPaths @("C:\ButterCreme\logs\buttercreme-bugreport-20261217-175900-part1of3.zip","C:\ButterCreme\logs\buttercreme-bugreport-20261217-175900-part2of3.zip","C:\ButterCreme\logs\buttercreme-bugreport-20261217-175900-part3of3.zip") -ZipSizes @([long]23173529,[long]23068672,[long]8808038) -UrlTruncated $false -HasUserNotes $true -CaptureTo (Join-Path $CaptureDir "16b-bugreport-ready-split.png")
+        $mockRestoreCur = [PSCustomObject]@{
+            IsWin11 = $true; DevModeHad = $true; DevModeVal = 1; HagsHad = $true; HagsVal = 2
+            HugePages = $true; HvciHad = $true; HvciVal = 0; TdrDelayHad = $true; TdrDelayVal = 10; TdrDdiHad = $true; TdrDdiVal = 10
+            PagefileHad = $true; PagefileVal = @("C:\pagefile.sys 0 0"); IsNvidia = $true; NvActive = $true
+            FixExe = "C:\ButterCreme\bin\larp.exe"; HighPerfMap = @{ "C:\ButterCreme\bin\larp.exe" = @{ hadValue = $true; value = "GpuPreference=2;" } }
+        }
+        $mockRestoreBl = [ordered]@{
+            version = 1
+            entries = [ordered]@{
+                devmode = [ordered]@{ hadValue = $true; value = 0 }
+                hvci    = [ordered]@{ hadValue = $true; value = 1 }
+                tdr     = [ordered]@{ delayHad = $false; delay = $null; ddiHad = $false; ddi = $null }
+            }
+        }
+        $mockRestorePlan = Get-SystemRestorePlan -CurrentState $mockRestoreCur -Baseline $mockRestoreBl
+        [void](Show-RestorePcDefaultsDialog -OwnerForm $form -MockPlan $mockRestorePlan -CaptureTo (Join-Path $CaptureDir "26-restore-pc-defaults.png"))
+        Show-DiagnosticsHubDialog -InitialTab "fixes" -CaptureTo (Join-Path $CaptureDir "26b-diag-common-fixes.png")
         $savedBsCap = $script:buildState
         try {
             $script:buildState = $mockBsOldDiag

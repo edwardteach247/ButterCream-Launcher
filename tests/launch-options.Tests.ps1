@@ -2011,6 +2011,102 @@ size = 14702080
         Assert-Match $secCmd 'secpol-verify\.inf' "New-LargePagesSeceditCommand ($act) verifies SeLockMemoryPrivilege via post-apply export"
     }
 
+    Write-Host "`n[33] Hybrid Restore PC Defaults (Baseline Snapshot, Plan & Single-UAC Command)" -ForegroundColor Cyan
+    foreach ($fnName in @("Read-SystemBaseline", "Write-SystemBaseline", "Set-SystemBaselineEntryIfMissing", "Remove-SystemBaselineEntries", "Get-SystemRestorePlan", "New-SystemRestoreElevatedCommand")) {
+        $fnAstR = $nvAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName }, $true)
+        Assert-True ($null -ne $fnAstR) "Function $fnName exists in launcher.ps1"
+        if ($fnAstR) { Invoke-Expression $fnAstR.Extent.Text }
+    }
+
+    $blPath = Join-Path $tmpRoot "system-baseline.json"
+    [System.IO.File]::WriteAllText($blPath, "{broken-json", [System.Text.UTF8Encoding]::new($false))
+    $blBad = Read-SystemBaseline -Path $blPath
+    Assert-Equal $blBad.entries.Count 0 "Corrupt system-baseline.json recovers cleanly as empty baseline"
+    Remove-Item -LiteralPath $blPath -Force -ErrorAction SilentlyContinue
+
+    $wrote1 = Set-SystemBaselineEntryIfMissing -Key "devmode" -Snapshot @{ hadValue = $true; value = 1 } -Path $blPath
+    $wrote2 = Set-SystemBaselineEntryIfMissing -Key "devmode" -Snapshot @{ hadValue = $true; value = 0 } -Path $blPath
+    Assert-True $wrote1 "First snapshot writes devmode entry"
+    Assert-True (-not $wrote2) "Second snapshot never overwrites saved original devmode entry"
+    [void](Set-SystemBaselineEntryIfMissing -Key "tdr" -Snapshot @{ delayHad = $true; delay = 20; ddiHad = $false; ddi = $null } -Path $blPath)
+    [void](Set-SystemBaselineEntryIfMissing -Key "pagefile" -Snapshot @{ hadValue = $true; value = @("D:\pagefile.sys 4096 8192") } -Path $blPath)
+    [void](Set-SystemBaselineEntryIfMissing -Key "hugepages" -Snapshot @{ hadValue = $true; value = $true } -Path $blPath)
+    [void](Set-SystemBaselineEntryIfMissing -Key "highperf" -Snapshot @{ entries = @{ "C:\GameFiles\bin\larp.exe" = @{ hadValue = $true; value = "GpuPreference=1;" } } } -Path $blPath)
+    $blSaved = Read-SystemBaseline -Path $blPath
+    Assert-Equal ([int]$blSaved.entries["devmode"].value) 1 "Saved original devmode=1 preserved"
+    Assert-Equal ([int]$blSaved.entries["tdr"].delay) 20 "Saved original TdrDelay=20 preserved"
+    Assert-Equal ([string]$blSaved.entries["pagefile"].value[0]) "D:\pagefile.sys 4096 8192" "Saved original pagefile array preserved"
+
+    # Scenario A: With saved original baseline
+    $curA = [PSCustomObject]@{
+        IsWin11 = $true; DevModeHad = $true; DevModeVal = 1; HagsHad = $true; HagsVal = 2
+        HugePages = $true; HvciHad = $true; HvciVal = 0; TdrDelayHad = $true; TdrDelayVal = 10; TdrDdiHad = $true; TdrDdiVal = 10
+        PagefileHad = $true; PagefileVal = @("C:\pagefile.sys 0 0"); IsNvidia = $true; NvActive = $true
+        FixExe = "C:\GameFiles\O'Brien\bin\larp.exe"
+        HighPerfMap = @{ "C:\GameFiles\bin\larp.exe" = @{ hadValue = $true; value = "GpuPreference=2;" } }
+    }
+    $planA = Get-SystemRestorePlan -CurrentState $curA -Baseline $blSaved
+    $byKeyA = @{}; foreach ($it in $planA.Items) { $byKeyA[$it.Key] = $it }
+    Assert-Equal $byKeyA["devmode"].Action "skip" "Pre-existing DevMode=1 is left untouched (matches saved original)"
+    Assert-Equal $byKeyA["hugepages"].Action "skip" "Pre-existing HugePages=true is left untouched (matches saved original)"
+    Assert-Equal $byKeyA["tdr"].Action "change" "Modified TDR scheduled for restore"
+    Assert-Equal $byKeyA["tdr"].Source "saved" "TDR tagged as saved original"
+    Assert-Equal ([int]$byKeyA["tdr"].TargetVal.delay) 20 "TDR restores saved 20s delay"
+    Assert-Equal $byKeyA["pagefile"].Action "change" "Pagefile IS restored when saved baseline exists"
+    Assert-Equal $byKeyA["hvci"].Source "default" "Unsaved HVCI falls back to Windows default"
+    Assert-Equal $byKeyA["nvprofile"].Action "change" "Active NVIDIA profile scheduled for removal"
+    Assert-Equal $byKeyA["highperf"].Action "change" "Modified HKCU GPU preference scheduled for restore"
+    Assert-True ($planA.RebootNeeded) "RebootNeeded set when HVCI/TDR/Pagefile change"
+
+    # Scenario B: No saved baseline (existing users prior to snapshot feature)
+    $curB = [PSCustomObject]@{
+        IsWin11 = $false; DevModeHad = $true; DevModeVal = 1; HagsHad = $true; HagsVal = 2
+        HugePages = $true; HvciHad = $true; HvciVal = 0; TdrDelayHad = $true; TdrDelayVal = 10; TdrDdiHad = $true; TdrDdiVal = 10
+        PagefileHad = $true; PagefileVal = @("C:\pagefile.sys 0 0"); IsNvidia = $false; NvActive = $false
+        FixExe = ""; HighPerfMap = @{ "C:\BC\bin\larp.exe" = @{ hadValue = $true; value = "GpuPreference=2;" } }
+    }
+    $planB = Get-SystemRestorePlan -CurrentState $curB -Baseline $null
+    $byKeyB = @{}; foreach ($it in $planB.Items) { $byKeyB[$it.Key] = $it }
+    Assert-Equal $byKeyB["devmode"].Action "change" "Unsaved DevMode resets to Off"
+    Assert-Equal ([int]$byKeyB["hags"].TargetVal) 1 "Unsaved HAGS on Win10 targets Off (1)"
+    Assert-Equal $byKeyB["hugepages"].TargetVal "Revoke" "Unsaved HugePages targets Revoke"
+    Assert-Equal $byKeyB["pagefile"].Action "skip" "Unsaved Pagefile is safely left untouched"
+    Assert-Equal $byKeyB["nvprofile"].Action "skip" "Non-NVIDIA GPU skips nv-profile --remove"
+
+    $elevCmd = New-SystemRestoreElevatedCommand -Plan $planA -ResultJsonPath "C:\GameFiles\O'Brien\res.json" -Sid $testSid
+    $rTok = $null; $rErr = $null
+    [void][System.Management.Automation.Language.Parser]::ParseInput($elevCmd, [ref]$rTok, [ref]$rErr)
+    Assert-Equal $rErr.Count 0 "Single-UAC restore script parses with 0 AST errors (spaced + apostrophe paths)"
+    Assert-Match $elevCmd "nv-profile --remove" "Single-UAC script removes only ButterCreme NVIDIA profile"
+    Assert-Match $elevCmd "D:\\pagefile\.sys 4096 8192" "Single-UAC script restores saved pagefile array"
+    Assert-Match $elevCmd "Set-ItemProperty.*TdrDelay.*20" "Single-UAC script restores saved TdrDelay=20"
+    Assert-Match $elevCmd "Remove-ItemProperty.*TdrDdiDelay" "Single-UAC script deletes originally-absent TdrDdiDelay"
+
+    # Partial baseline cleanup: removing only succeeded keys keeps failed keys for retry
+    Remove-SystemBaselineEntries -Keys @("devmode", "tdr") -Path $blPath
+    $blAfter = Read-SystemBaseline -Path $blPath
+    Assert-True (-not $blAfter.entries.Contains("devmode")) "Succeeded key devmode cleared from baseline"
+    Assert-True ($blAfter.entries.Contains("pagefile")) "Unrestored key pagefile kept in baseline for retry"
+    Remove-SystemBaselineEntries -Keys @("pagefile", "hugepages", "highperf") -Path $blPath
+    Assert-True (-not (Test-Path -LiteralPath $blPath -PathType Leaf)) "Empty system-baseline.json deleted cleanly"
+
+    # Verify all 8 mutation helpers call Capture-SystemBaselineKey & both UI entry points exist
+    foreach ($pair in @(
+        @{ Fn = "Invoke-SetPagefileSystemManaged"; Key = "pagefile" },
+        @{ Fn = "Invoke-TdrAction"; Key = "tdr" },
+        @{ Fn = "Invoke-SetWinDevMode"; Key = "devmode" },
+        @{ Fn = "Invoke-SetHags"; Key = "hags" },
+        @{ Fn = "Invoke-SetLargePagesPrivilege"; Key = "hugepages" },
+        @{ Fn = "Invoke-SetHvci"; Key = "hvci" },
+        @{ Fn = "Invoke-NvidiaHeapFix"; Key = "nvprofile" },
+        @{ Fn = "Set-HighPerfGpuBothExes"; Key = "highperf" }
+    )) {
+        $mBody = ($nvAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $pair.Fn }, $true)).Extent.Text
+        Assert-Match $mBody ("Capture-SystemBaselineKey\s+`"" + $pair.Key + "`"") "$($pair.Fn) snapshots $($pair.Key) before first mutation"
+    }
+    Assert-Match $lpFull '\$btnSysRestorePc' "System Readiness dialog includes Restore PC Defaults button"
+    Assert-Match $lpFull '"restore_pc_defaults"' "Diag & Fixes Common Fixes tab wires Restore PC Defaults action"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
