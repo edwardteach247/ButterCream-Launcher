@@ -351,7 +351,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.32.0"
+        launcherVersion     = "2.32.1"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -5885,16 +5885,19 @@ function Format-GpuReqBadgeParts {
         [double]$VramGb = 0.0,
         [bool]$IsUnsupportedGtx = $false,
         [bool]$IsPlaceholderGpu = $false,
-        [bool]$D3dFeatFailed = $false
+        [bool]$D3dFeatFailed = $false,
+        [bool]$LegacyCompatPass = $false
     )
     $parts = New-Object System.Collections.Generic.List[string]
     if ($VramGb -gt 0) {
         $vramTag = if ($VramGb -lt 6.0) { "[FAIL]" } elseif ($VramGb -lt 8.0) { "[TIGHT]" } else { "[OK]" }
         $parts.Add("$vramTag ${VramGb}GB VRAM")
-    } elseif (-not $IsUnsupportedGtx -and -not $D3dFeatFailed) {
+    } elseif (-not $IsUnsupportedGtx -and -not $D3dFeatFailed -and -not $LegacyCompatPass) {
         $parts.Add($(if ($IsPlaceholderGpu) { "[FAIL] GPU" } else { "[OK] GPU" }))
     }
-    if ($IsUnsupportedGtx) {
+    if ($LegacyCompatPass) {
+        $parts.Add("[AUTO] Legacy")
+    } elseif ($IsUnsupportedGtx) {
         $parts.Add("[FAIL] GTX GPU")
     } elseif ($D3dFeatFailed) {
         $parts.Add("[FAIL] No DX12U")
@@ -6362,7 +6365,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         ($(if ($cpuIsaOk) { "[OK]" } else { "[FAIL]" }) + " AVX2+SSE4.2"),
         ($(if ($ramState -eq "PASS") { "[OK]" } elseif ($ramState -eq "WARN") { "[TIGHT]" } else { "[LOW]" }) + " $([int][math]::Round($ramGb))GB RAM")
     )
-    $reqBadgeParts += @(Format-GpuReqBadgeParts -VramGb ([double]$GpuInfo.VramGb) -IsUnsupportedGtx $isUnsupportedGtx -IsPlaceholderGpu $isPlaceholderGpu -D3dFeatFailed ($d3dFeatStatus -eq "FAIL"))
+    $reqBadgeParts += @(Format-GpuReqBadgeParts -VramGb ([double]$GpuInfo.VramGb) -IsUnsupportedGtx $isUnsupportedGtx -IsPlaceholderGpu $isPlaceholderGpu -D3dFeatFailed ($d3dFeatStatus -eq "FAIL") -LegacyCompatPass ([bool]$legacyCompatPass))
     if ($pagefile.Status -eq "FAIL") { $reqBadgeParts += "[FAIL] Pagefile" } elseif ($pagefile.Status -eq "WARN") { $reqBadgeParts += "[WARN] Pagefile" }
     $perfBadgeParts = @(
         ($(if ($rebarState -eq "ON") { "[ON]" } elseif ($rebarState -eq "OFF") { "[OFF!]" } else { "[?]" }) + " ReBAR" + $(if ($rebarState -eq "ON" -and $barGb -ge 1) { " ($([int][math]::Round($barGb))GB)" } else { "" })),
@@ -19762,7 +19765,11 @@ function Show-RebarWarningIfNeeded {
 function Confirm-PreLaunchGpuWarning($OwnerForm, $GpuInfo) {
     if ($NoLaunch -or $SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { return $true }
     if ($GpuInfo -and $GpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and $GpuInfo.IsUnsupportedGtx) {
-        # Phase 2 NM-5e: when $script:legacyGpuCompatCertified = $true, show friendly info banner for BaselineOk GPUs.
+        $legInfo = if ($GpuInfo.PSObject.Properties['LegacyCompat']) { $GpuInfo.LegacyCompat } else { $null }
+        $vramOk = ($GpuInfo.VramGb -eq 0 -or $GpuInfo.VramGb -ge 6.0)
+        if ($script:legacyGpuCompatCertified -and $legInfo -and $legInfo.Applies -and $legInfo.BaselineOk -and $vramOk) {
+            return $true
+        }
         return (Show-UnsupportedGtxWarningDialog -OwnerForm $OwnerForm -GtxInfo $GpuInfo.GtxInfo)
     }
     return $true

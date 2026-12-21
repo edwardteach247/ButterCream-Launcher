@@ -1776,6 +1776,15 @@ size = 14702080
     Assert-Equal $bGtx1080 "[OK] 8GB VRAM  [FAIL] GTX GPU" "GTX 1080 8 GB shows [OK] 8GB VRAM + [FAIL] GTX GPU (never [FAIL] 8GB VRAM)"
     Assert-True ($bGtx1080 -notmatch '\[FAIL\]\s+8GB VRAM') "GTX 1080 8 GB never mislabels 8GB VRAM as FAIL"
 
+    $bGtx1080Compat = (@(Format-GpuReqBadgeParts -VramGb 8 -IsUnsupportedGtx $true -LegacyCompatPass $true) -join "  ")
+    Assert-Equal $bGtx1080Compat "[OK] 8GB VRAM  [AUTO] Legacy" "Certified GTX 1080 8 GB shows [OK] 8GB VRAM + [AUTO] Legacy (GH #36)"
+
+    $bGtxNoVramCompat = (@(Format-GpuReqBadgeParts -VramGb 0 -IsUnsupportedGtx $true -LegacyCompatPass $true) -join "  ")
+    Assert-Equal $bGtxNoVramCompat "[AUTO] Legacy" "Certified Legacy GPU with unknown VRAM omits [OK] GPU and shows [AUTO] Legacy"
+
+    $bRdna1Compat = (@(Format-GpuReqBadgeParts -VramGb 8 -IsUnsupportedGtx $false -LegacyCompatPass $true) -join "  ")
+    Assert-Equal $bRdna1Compat "[OK] 8GB VRAM  [AUTO] Legacy" "Certified RDNA 1 / Polaris 8 GB shows [OK] 8GB VRAM + [AUTO] Legacy"
+
     $bGtx1050 = (@(Format-GpuReqBadgeParts -VramGb 4 -IsUnsupportedGtx $true) -join "  ")
     Assert-Equal $bGtx1050 "[FAIL] 4GB VRAM  [FAIL] GTX GPU" "GTX 1050 4 GB flags both VRAM capacity and unsupported GTX arch"
 
@@ -1823,7 +1832,8 @@ size = 14702080
     $bHdrNotInst = Format-BugReportBuildHeader -InstalledBuild "not installed / local" -ReportedBuild "tag=5.0.1 commit=5f3dbc1"
     Assert-Equal $bHdrNotInst "5.0.1 (5f3dbc1)" "Bug Report build header omits installed note when local build is absent"
 
-    Assert-Match $lpSplashSrc 'Format-GpuReqBadgeParts -VramGb' "Get-SystemAudit calls Format-GpuReqBadgeParts"
+    Assert-Match $lpSplashSrc 'Format-GpuReqBadgeParts -VramGb.*-LegacyCompatPass' "Get-SystemAudit calls Format-GpuReqBadgeParts with -LegacyCompatPass"
+    Assert-Match $lpSplashSrc 'function Confirm-PreLaunchGpuWarning[\s\S]*?legacyGpuCompatCertified' "Confirm-PreLaunchGpuWarning skips obsolete GTX warning when LegacyCompat is certified"
     Assert-Match $lpSplashSrc 'Format-BugReportBuildHeader -InstalledBuild' "Get-BugReportInputs calls Format-BugReportBuildHeader"
 
     Write-Host "`n[29] Multi-User Profiles, Base Presets, Live User Defined & Portable Settings JSON" -ForegroundColor Cyan
