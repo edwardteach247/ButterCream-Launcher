@@ -1198,6 +1198,7 @@ if ($LegacyNanScrub) {
 }
 
 $ts = Get-Date -Format "yyyyMMdd-HHmmss"
+$sessionStartUtc = [DateTime]::UtcNow
 $logPrefix = if ($isDiag) { "buttercreme-DIAG-$Preset" } elseif ($isLiteDiag) { "buttercreme-LITE-$safeDiagSlug-$Preset" } else { "buttercreme-$Preset" }
 $logFile = Join-Path $logsDir ($logPrefix + "-" + $ts + ".log")
 $frameCsv = ""
@@ -2647,13 +2648,50 @@ if ($exitCode -eq 0 -and (Test-Path -LiteralPath $lastCrashJsonPath -PathType Le
     try { Remove-Item -LiteralPath $lastCrashJsonPath -Force -ErrorAction SilentlyContinue } catch {}
 }
 
+$sessDurationMin = [Math]::Round(([Math]::Max(0.0, ([DateTime]::UtcNow - $sessionStartUtc).TotalMinutes)), 2)
+$sessCrashTitle = ""
+$diag = $null
 # Ignore normal exit (0) and Ctrl+C (-1073741510 / 0xC000013A)
 if ($sessCrashed) {
     $diag = Get-CrashDiagnosis -Code $exitCode -SessionLogPath $logFile
+    $sessCrashTitle = [string]$diag.title
     try {
         $crashJson = $diag | ConvertTo-Json -Depth 4
         [System.IO.File]::WriteAllText($lastCrashJsonPath, $crashJson, $utf8NoBom)
     } catch {}
+}
+
+# Append compact 1-line JSONL record for Play Report crash-frequency history (trimmed to last 100 runs)
+try {
+    $histJsonlPath = Join-Path $logsDir "session-history.jsonl"
+    $histRow = [PSCustomObject]@{
+        sessionId    = $ts
+        timestamp    = $sessObj.timestamp
+        durationMin  = $sessDurationMin
+        exitCode     = $exitCode
+        exitHex      = $sessHex
+        crashed      = $sessCrashed
+        crashTitle   = $sessCrashTitle
+        channel      = $Channel
+        diagProfile  = $sessDiagProf
+        preset       = $Preset
+        build        = $buildMetaText
+        logFile      = $logFile
+        frameCsvFile = $sessObj.frameCsvFile
+    }
+    $histLine = ($histRow | ConvertTo-Json -Compress)
+    $existingHist = @()
+    if (Test-Path -LiteralPath $histJsonlPath -PathType Leaf) {
+        $existingHist = @(Get-Content -LiteralPath $histJsonlPath -ErrorAction SilentlyContinue | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    }
+    $existingHist += $histLine
+    if ($existingHist.Count -gt 100) {
+        $existingHist = @($existingHist[($existingHist.Count - 100)..($existingHist.Count - 1)])
+    }
+    [System.IO.File]::WriteAllLines($histJsonlPath, [string[]]$existingHist, $utf8NoBom)
+} catch {}
+
+if ($sessCrashed -and $diag) {
 
     Write-Host ""
     Write-Host ("ButterCreme [$Channel] exited with code $exitCode ($($diag.exitHex)).") -ForegroundColor Red

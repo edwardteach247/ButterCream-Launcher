@@ -31,6 +31,7 @@ $buildViewScript = Join-Path $binDir "buildview.ps1"
 $hdrShotsScript = Join-Path $binDir "hdrshots.ps1"
 $controlsEditorScript = Join-Path $binDir "controls-editor.ps1"
 $modsHelperScript = Join-Path $binDir "mods.ps1"
+$playReportScript = Join-Path $binDir "play-report.ps1"
 $configFile = Join-Path $binDir "launcher-config.json"
 $vramModelFile = Join-Path $binDir "vram-estimates.json"
 $buttercremeIcoFile = Join-Path $binDir "buttercreme.ico"
@@ -45,7 +46,7 @@ $engineSwitchesFile = Join-Path $binDir "engine-switches.txt"
 $script:legacyGpuCompatCertified = $true
 
 # Dot-source optional modular helpers if present
-foreach ($modScript in @($savesHelperScript, $profilesHelperScript, $buildViewScript, $hdrShotsScript, $controlsEditorScript, $modsHelperScript)) {
+foreach ($modScript in @($savesHelperScript, $profilesHelperScript, $buildViewScript, $hdrShotsScript, $controlsEditorScript, $modsHelperScript, $playReportScript)) {
     if (Test-Path -LiteralPath $modScript -PathType Leaf) {
         try { . $modScript } catch {}
     }
@@ -350,7 +351,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.29.3"
+        launcherVersion     = "2.30.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -7487,6 +7488,21 @@ $btnSupportUs.ForeColor = $colAccent2
 $btnSupportUs.Cursor = [System.Windows.Forms.Cursors]::Hand
 $form.Controls.Add($btnSupportUs)
 
+$btnPlayReport = New-Object System.Windows.Forms.Button
+$btnPlayReport.UseMnemonic = $false
+$btnPlayReport.Text = "Play Report"
+$btnPlayReport.Font = $fontSmall
+$btnPlayReport.Location = New-Object System.Drawing.Point(384, 16)
+$btnPlayReport.Size = New-Object System.Drawing.Size(116, 28)
+$btnPlayReport.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnPlayReport.FlatAppearance.BorderSize = 1
+$btnPlayReport.FlatAppearance.BorderColor = $colAccent
+$btnPlayReport.FlatAppearance.MouseOverBackColor = $colCardSel
+$btnPlayReport.BackColor = $colBtnBlue
+$btnPlayReport.ForeColor = $colText
+$btnPlayReport.Cursor = [System.Windows.Forms.Cursors]::Hand
+$form.Controls.Add($btnPlayReport)
+
 $gpuText = $script:gpuInfo.Name
 if ($script:gpuInfo.VramGb -gt 0) { $gpuText += (" (" + $script:gpuInfo.VramGb + " GB VRAM)") }
 $lblSub = New-Object System.Windows.Forms.Label
@@ -13506,10 +13522,10 @@ function Show-DiagnosticsHubDialog {
     # Persistent Footer (ALWAYS visible on Diagnostics, Common Fixes, AND Live Logs tabs!)
     $btnReportBug = New-Object System.Windows.Forms.Button
     $btnReportBug.UseMnemonic = $false
-    $btnReportBug.Text = "Report Bug (Zip Logs + GitHub Issues)"
+    $btnReportBug.Text = "Report Bug (.zip + GitHub)"
     $btnReportBug.Font = $fontBtn
     $btnReportBug.Location = New-Object System.Drawing.Point(20, 626)
-    $btnReportBug.Size = New-Object System.Drawing.Size(316, 36)
+    $btnReportBug.Size = New-Object System.Drawing.Size(234, 36)
     $btnReportBug.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnReportBug.FlatAppearance.BorderSize = 0
     $btnReportBug.BackColor = $colLaunch
@@ -13524,10 +13540,31 @@ function Show-DiagnosticsHubDialog {
     })
     $hdlg.Controls.Add($btnReportBug)
 
+    $btnPlayReportHub = New-Object System.Windows.Forms.Button
+    $btnPlayReportHub.UseMnemonic = $false
+    $btnPlayReportHub.Text = "Play Report (No Zip)"
+    $btnPlayReportHub.Font = $fontBtn
+    $btnPlayReportHub.Location = New-Object System.Drawing.Point(264, 626)
+    $btnPlayReportHub.Size = New-Object System.Drawing.Size(210, 36)
+    $btnPlayReportHub.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnPlayReportHub.FlatAppearance.BorderSize = 1
+    $btnPlayReportHub.FlatAppearance.BorderColor = $colAccent
+    $btnPlayReportHub.BackColor = $colBtnBlue
+    $btnPlayReportHub.ForeColor = $colText
+    $btnPlayReportHub.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnPlayReportHub.Add_Click({
+        if (Get-Command Show-PlayReportDialog -ErrorAction SilentlyContinue) {
+            Show-PlayReportDialog -OwnerForm $hdlg -RootDir $rootDir
+        } else {
+            [System.Windows.Forms.MessageBox]::Show($hdlg, "Play Report module (bin\play-report.ps1) is missing.", "Play Report", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        }
+    })
+    $hdlg.Controls.Add($btnPlayReportHub)
+
     $btnLogOpenDir = New-Object System.Windows.Forms.Button
     $btnLogOpenDir.Text = "Open Logs Folder"
     $btnLogOpenDir.Font = $fontBtn
-    $btnLogOpenDir.Location = New-Object System.Drawing.Point(348, 626)
+    $btnLogOpenDir.Location = New-Object System.Drawing.Point(484, 626)
     $btnLogOpenDir.Size = New-Object System.Drawing.Size(166, 36)
     $btnLogOpenDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnLogOpenDir.FlatAppearance.BorderColor = $colBorder
@@ -22667,7 +22704,15 @@ if ($script:advToolTip) {
 $btnLauncherUpd.Add_Click({ Show-LauncherUpdateDialog })
 if ($script:advToolTip) {
     $script:advToolTip.SetToolTip($btnSupportUs, "Support ButterCreme development on Ko-fi ($($script:kofiSupportUrl))")
+    $script:advToolTip.SetToolTip($btnPlayReport, "Quickly share a no-zip Play Report (FPS, frame times, crash history & feedback) as a pre-filled GitHub issue.")
 }
+$btnPlayReport.Add_Click({
+    if (Get-Command Show-PlayReportDialog -ErrorAction SilentlyContinue) {
+        Show-PlayReportDialog -OwnerForm $form -RootDir $rootDir
+    } else {
+        [System.Windows.Forms.MessageBox]::Show($form, "Play Report module (bin\play-report.ps1) is missing.", "Play Report", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+    }
+})
 $btnSupportUs.Add_Click({
     try {
         Start-Process $script:kofiSupportUrl | Out-Null
@@ -23489,6 +23534,82 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         [void](Show-BugReportComposerDialog -OwnerForm $form -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "15-bugreport-composer-packing.png") -CaptureMock @{ Ready = $false; Frac = 0.62; Step = "Packing larp-diag-20261217.log (1/3) - 134.2 MB / 216.5 MB"; Pct = "62%"; Notes = "Driving down Vice Beach at night with rain after turning DLSS-FG 2x on. Ran smooth for ~20s, then froze for a couple seconds and closed." })
         [void](Show-BugReportComposerDialog -OwnerForm $form -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "15b-bugreport-composer-ready.png") -CaptureMock @{ Ready = $true; Frac = 1.0; Step = "Log bundle ready (4.2 MB) - username scrubbed"; Pct = "Ready"; Notes = "Driving down Vice Beach at night with rain after turning DLSS-FG 2x on. Ran smooth for ~20s, then froze for a couple seconds and closed." })
         [void](Show-BugReportComposerDialog -OwnerForm $form -CrashReport $null -CaptureTo (Join-Path $CaptureDir "15c-bugreport-composer-nocrash.png") -CaptureMock @{ Ready = $true; Frac = 1.0; Step = "Log bundle ready (1.1 MB) - username scrubbed"; Pct = "Ready"; Notes = "" })
+        if (Get-Command Show-PlayReportDialog -ErrorAction SilentlyContinue) {
+            $mockPrStats = [PSCustomObject]@{
+                EvaluatedSessions = 8
+                CrashCount        = 1
+                CleanCount        = 7
+                CrashRatePct      = 12.5
+                CrashesByCode     = @("0x887A0005 x1")
+                CrashSummaryLine  = "1 crash in 8 recent session(s) (12.5%) - 0x887A0005 x1"
+            }
+            $mockPrMetrics = [PSCustomObject]@{
+                Build            = "5.0.3 (a1b2c3d)"
+                LauncherVersion  = [string]$script:launcherCfg.launcherVersion
+                SessionTimestamp = "2026-12-20 22:15:00"
+                Channel          = "release"
+                DiagProfile      = "all"
+                Preset           = "seriess"
+                ConsoleProfile   = "Xbox Series S"
+                GpuName          = "NVIDIA GeForce RTX 5060 Ti"
+                GpuVramGb        = 8.0
+                GpuDriver        = "621.47"
+                CpuLabel         = "AMD Ryzen 7 7700X 8-Core (4.50 GHz base, 16 threads)"
+                RamGb            = 32.0
+                OsLabel          = "Win11 26H2 (Build 26300)"
+                RenderRes        = "1280x720"
+                OutputRes        = "1920x1080"
+                Upscaler         = "DLSS"
+                UpscalerMode     = "Quality"
+                UpscalerPreset   = "K"
+                RayRecon         = $false
+                FrameGen         = "off"
+                RayTracing       = "on"
+                FrameRateCap     = "uncapped"
+                ModsText         = "None"
+                FirstLaunchGuess = "Later launch (warm shader cache: 9221 hits, 0 misses)"
+                TotalMin         = 45.2
+                GameplayMin      = 42.8
+                Crashed          = $false
+                CtrlC            = $false
+                ExitHex          = "0x00000000"
+                ExitCode         = 0
+                CrashTitle       = ""
+                FpsSource        = "csv"
+                SampleCount      = 12450
+                AvgFps           = 46.4
+                MedFps           = 48.7
+                Low1Fps          = 28.4
+                MedMs            = 20.5
+                P95Ms            = 31.8
+                P99Ms            = 39.1
+                WorstMs          = 62.4
+                Hitches50        = 12
+                Hitches100       = 0
+                VramAvgMb        = 5809
+                VramPeakMb       = 6518
+                VramBudgetMb     = 7123
+                SharedPeakMb     = 812
+                PrivatePeakMb    = 18323
+                WorkingPeakMb    = 12216
+                ErrorLines       = 0
+                MipsTrimWarns    = 0
+                ShaderHeapWarn   = $false
+                DevModeOffWarn   = $false
+                DroppedNoPso     = 0
+                CrashSummaryLine = $mockPrStats.CrashSummaryLine
+                CrashCount       = 1
+                EvaluatedCount   = 8
+            }
+            Show-PlayReportDialog -OwnerForm $form -RootDir $rootDir -CaptureTo (Join-Path $CaptureDir "25-play-report-dialog.png") -MockCapture @{
+                CrashStats     = $mockPrStats
+                Metrics        = $mockPrMetrics
+                Satisfaction   = "Good"
+                Checklist      = @{ menus = "works"; intro = "works"; driving = "works"; camera = "works"; lighting = "issue"; audio = "works"; saving = "works" }
+                Notes          = "Ran smooth overall; saw brief reflection flicker when switching from locked 30 to uncapped."
+                SessionDisplay = "2026-12-20 22:15 | seriess | Clean | 45.2m"
+            }
+        }
         Show-BugReportReadyDialog -OwnerForm $form -ZipPath "C:\ButterCreme\logs\buttercreme-bugreport-LITE-all-20261219-143200.zip" -ZipBytes 4404019 -UrlTruncated $false -HasUserNotes $true -SessionSummary "2026-12-19 14:32 | seriesx | LiteDiag: all | 2 mod(s)" -CaptureTo (Join-Path $CaptureDir "16-bugreport-ready.png")
         Show-BugReportReadyDialog -OwnerForm $form -ZipPaths @("C:\ButterCreme\logs\buttercreme-bugreport-20261217-175900-part1of3.zip","C:\ButterCreme\logs\buttercreme-bugreport-20261217-175900-part2of3.zip","C:\ButterCreme\logs\buttercreme-bugreport-20261217-175900-part3of3.zip") -ZipSizes @([long]23173529,[long]23068672,[long]8808038) -UrlTruncated $false -HasUserNotes $true -CaptureTo (Join-Path $CaptureDir "16b-bugreport-ready-split.png")
         $savedBsCap = $script:buildState
