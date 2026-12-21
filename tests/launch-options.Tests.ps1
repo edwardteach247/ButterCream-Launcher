@@ -1975,6 +1975,20 @@ size = 14702080
     Assert-Match $tdrFnBody '-EncodedCommand\s+\$enc' "Invoke-TdrAction uses -EncodedCommand (no nested double-quote stripping)"
     Assert-True ($tdrFnBody -notmatch '-Command\s+"') "Invoke-TdrAction no longer uses fragile nested -Command quoting"
 
+    Write-Host "`n[31] Issue #35 LARP_XMEM_AWE=0 safe default with 2 MiB Huge Pages" -ForegroundColor Cyan
+    $aweGameDir = Join-Path $tmpRoot "awe-game"
+    New-Item -ItemType Directory -Path $aweGameDir -Force | Out-Null
+    [System.IO.File]::WriteAllBytes((Join-Path $aweGameDir "game_scarlett_master.exe"), [byte[]](0x4D, 0x5A, 0x90, 0x00))
+    Remove-Item Env:LARP_XMEM_AWE -ErrorAction SilentlyContinue
+    $aweDefOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runGamePath -Preset seriess -GameDir $aweGameDir -NoLaunch -NoPauseOnError
+    Assert-Equal $LASTEXITCODE 0 "run-game.ps1 -NoLaunch exits 0 for default LARP_XMEM_AWE=0 check"
+    Assert-Match ($aweDefOut -join "`n") 'LARP_XMEM_AWE=0' "run-game.ps1 defaults LARP_XMEM_AWE=0 to avoid GH #35 AWE placeholder mismatch"
+    $env:LARP_XMEM_AWE = "1"
+    $aweOvrOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runGamePath -Preset seriess -GameDir $aweGameDir -NoLaunch -NoPauseOnError
+    Remove-Item Env:LARP_XMEM_AWE -ErrorAction SilentlyContinue
+    Assert-Equal $LASTEXITCODE 0 "run-game.ps1 -NoLaunch exits 0 with explicit LARP_XMEM_AWE=1"
+    Assert-True (($aweOvrOut -join "`n") -match 'LARP_XMEM_AWE=1') "Explicit LARP_XMEM_AWE=1 override is respected"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

@@ -1026,6 +1026,14 @@ if ($DisableMods) {
         $startupWarnings.Add("$($viperStatusAtLaunch.EnabledViperModCount) VIper mod(s) are in viper\mods\ while VIper Framework is OFF - enable VIper in Tab 4 (Mods) to load them.")
     }
 }
+# Issue #35 workaround: ButterCreme 5.0.3 enabled LARP_XMEM_AWE=auto when SeLockMemoryPrivilege
+# (2 MiB Huge Pages) is granted, causing XMemMapPhysicalPages to refuse mapping AWE pages into
+# placeholder reservations and crash at boot (0x80000003). Default LARP_XMEM_AWE=0 while keeping
+# 2 MiB MEM_LARGE_PAGES active; explicit env / engine-switches.txt / user.env / user.ps1 still win.
+if (-not $explicitProcessEnv.Contains("LARP_XMEM_AWE") -and [string]::IsNullOrWhiteSpace($env:LARP_XMEM_AWE)) {
+    $env:LARP_XMEM_AWE = "0"
+    $tuningNotes.Add("AWE=0 (safe default with 2 MiB Huge Pages; GH #35)")
+}
 function Test-AmdRx9000Gpu([string]$Name = "", [int]$VendorId = 0, [int]$DeviceId = 0, [string]$PnpDeviceId = "") {
     # Detects AMD Radeon RX 9000 / R9000 (RDNA 4) GPUs (e.g. RX 9070 XT, RX 9060 XT, Radeon AI PRO R9700).
     $vid = $VendorId
