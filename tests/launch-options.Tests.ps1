@@ -1912,6 +1912,69 @@ size = 14702080
     Assert-Match $lpFull '\$btnApplyBasePreset' "Tab 3 Base Preset quick-load wired"
     Assert-Match (Get-Content -LiteralPath (Join-Path $launcherBinDir "apply-launcher-update.ps1") -Raw) '"bin\\profiles\.ps1"' "Updater includes bin\profiles.ps1"
 
+    Write-Host "`n[30] Elevated NVIDIA Heap / DXCache & TDR quoting with spaced paths" -ForegroundColor Cyan
+    $nvTokens = $null; $nvParseErrs = $null
+    $nvAst = [System.Management.Automation.Language.Parser]::ParseFile($launcherPath, [ref]$nvTokens, [ref]$nvParseErrs)
+    Assert-Equal $nvParseErrs.Count 0 "launcher.ps1 parses cleanly for Section [30]"
+    foreach ($fnName in @("ConvertTo-PsSingleQuotedLiteral", "New-TdrActionCommand", "New-NvidiaHeapFixCommand")) {
+        $fnAst = $nvAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName }, $true)
+        Assert-True ($null -ne $fnAst) "Function $fnName exists in launcher.ps1"
+        if ($fnAst) { Invoke-Expression $fnAst.Extent.Text }
+    }
+    Assert-Equal (ConvertTo-PsSingleQuotedLiteral "C:\GameFiles\O'Brien\cache") "'C:\GameFiles\O''Brien\cache'" "Single-quoted literal escapes apostrophes cleanly"
+    Assert-Equal (ConvertTo-PsSingleQuotedLiteral "C:\A `$B\cache") "'C:\A `$B\cache'" "Single-quoted literal preserves dollar signs verbatim"
+
+    $nvSpaceRoot = Join-Path $tmpRoot "GameFiles\ButterCreme-Launcher"
+    $nvSpaceBin = Join-Path $nvSpaceRoot "bin"
+    $nvSpaceCache = Join-Path $nvSpaceRoot "cache"
+    New-Item -ItemType Directory -Path $nvSpaceBin -Force | Out-Null
+    New-Item -ItemType Directory -Path $nvSpaceCache -Force | Out-Null
+    $nvStubOut = Join-Path $nvSpaceRoot "stub-calls.txt"
+    $nvStubPs1 = Join-Path $nvSpaceBin "mock-larp.ps1"
+    $nvStubBody = @(
+        'param([Parameter(ValueFromRemainingArguments=$true)][string[]]$Rest)',
+        ('$outFile = ' + (ConvertTo-PsSingleQuotedLiteral $nvStubOut)),
+        '$line = "CACHE=$($env:LARP_CACHE_DIR)|ARGS=$($Rest -join '' '')"',
+        'Add-Content -LiteralPath $outFile -Value $line -Encoding ASCII',
+        'if ($env:MOCK_NV_RC -and $env:MOCK_NV_RC -ne "0") { cmd.exe /c ("exit " + $env:MOCK_NV_RC) } else { cmd.exe /c "exit 0" }'
+    ) -join "`r`n"
+    [System.IO.File]::WriteAllText($nvStubPs1, $nvStubBody, [System.Text.UTF8Encoding]::new($false))
+
+    $nvCmdOk = New-NvidiaHeapFixCommand -CacheDir $nvSpaceCache -FixExe $nvStubPs1 -TargetMb 1024 -IsolateDxCache -IncludeDiagExe
+    $nvEncOk = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($nvCmdOk))
+    $env:MOCK_NV_RC = "0"
+    $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $nvEncOk 2>&1
+    $nvRcOk = $LASTEXITCODE
+    Assert-Equal $nvRcOk 0 "Encoded NVIDIA heap + DXCache command exits 0 with spaces in root path"
+    $nvLines = @(Get-Content -LiteralPath $nvStubOut)
+    Assert-Equal $nvLines.Count 2 "Encoded NVIDIA heap command runs apply call plus status call"
+    Assert-Equal $nvLines[0] ("CACHE=" + $nvSpaceCache + "|ARGS=nv-profile --mb 1024 --isolate-dxcache --dxcache-mb unlimited --exe larp-diag.exe") "Spaced LARP_CACHE_DIR and all nv-profile flags survive -EncodedCommand intact"
+    Assert-Equal $nvLines[1] ("CACHE=" + $nvSpaceCache + "|ARGS=nv-profile") "Second nv-profile status query runs with spaced exe path"
+
+    Remove-Item -LiteralPath $nvStubOut -Force -ErrorAction SilentlyContinue
+    $env:MOCK_NV_RC = "7"
+    $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $nvEncOk 2>&1
+    $nvRcFail = $LASTEXITCODE
+    Remove-Item Env:MOCK_NV_RC -ErrorAction SilentlyContinue
+    Assert-Equal $nvRcFail 7 "Encoded NVIDIA heap command propagates non-zero nv-profile exit code"
+
+    $nvCmdQuote = New-NvidiaHeapFixCommand -CacheDir "C:\GameFiles\O'Brien\cache" -FixExe "C:\GameFiles\O'Brien\bin\larp.exe" -TargetMb 2048
+    $nvAstErrs = $null; $nvToks = $null
+    [void][System.Management.Automation.Language.Parser]::ParseInput($nvCmdQuote, [ref]$nvToks, [ref]$nvAstErrs)
+    Assert-Equal $nvAstErrs.Count 0 "NVIDIA heap command with spaces and apostrophes parses with 0 AST errors"
+    $tdrCmdQuote = New-TdrActionCommand -Mode "raise" -ToolExe "C:\GameFiles\O'Brien\bin\larp.exe"
+    [void][System.Management.Automation.Language.Parser]::ParseInput($tdrCmdQuote, [ref]$nvToks, [ref]$nvAstErrs)
+    Assert-Equal $nvAstErrs.Count 0 "TDR command with spaces and apostrophes parses with 0 AST errors"
+    Assert-Match $tdrCmdQuote 'tdr --delay 10' "TDR raise command invokes larp tdr --delay 10"
+
+    $nvFnBody = ($nvAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Invoke-NvidiaHeapFix" }, $true)).Extent.Text
+    $tdrFnBody = ($nvAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Invoke-TdrAction" }, $true)).Extent.Text
+    Assert-Match $nvFnBody '-EncodedCommand\s+\$enc' "Invoke-NvidiaHeapFix uses -EncodedCommand (no nested double-quote stripping)"
+    Assert-True ($nvFnBody -notmatch '-Command\s+"') "Invoke-NvidiaHeapFix no longer uses fragile nested -Command quoting"
+    Assert-Match $nvFnBody 'ExitCode\s+-eq\s+0' "Invoke-NvidiaHeapFix checks elevated process ExitCode instead of always returning true"
+    Assert-Match $tdrFnBody '-EncodedCommand\s+\$enc' "Invoke-TdrAction uses -EncodedCommand (no nested double-quote stripping)"
+    Assert-True ($tdrFnBody -notmatch '-Command\s+"') "Invoke-TdrAction no longer uses fragile nested -Command quoting"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

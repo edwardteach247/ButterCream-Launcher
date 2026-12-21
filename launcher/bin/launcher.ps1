@@ -350,7 +350,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.29.1"
+        launcherVersion     = "2.29.2"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -2405,19 +2405,35 @@ function Invoke-SetPagefileSystemManaged {
     return $false
 }
 
+function ConvertTo-PsSingleQuotedLiteral([string]$Value) {
+    if ($null -eq $Value) { return "''" }
+    return "'" + $Value.Replace("'", "''") + "'"
+}
+
+function New-TdrActionCommand {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet("raise", "reset")]
+        [string]$Mode,
+        [string]$ToolExe = ""
+    )
+    if (-not [string]::IsNullOrWhiteSpace($ToolExe)) {
+        $qExe = ConvertTo-PsSingleQuotedLiteral $ToolExe
+        $arg = if ($Mode -eq "raise") { "tdr --delay 10" } else { "tdr --reset" }
+        return "& $qExe $arg; `$rc = `$LASTEXITCODE; Write-Host ''; if (`$rc -ne 0) { Write-Host ('TDR update exited with code ' + `$rc + '.') -ForegroundColor Red; Start-Sleep -Milliseconds 3000 } else { Start-Sleep -Milliseconds 1200 }; exit `$rc"
+    }
+    if ($Mode -eq "raise") {
+        return "`$p = 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'; `$cur = Get-ItemProperty -LiteralPath `$p -ErrorAction SilentlyContinue; `$d = if (`$cur.TdrDelay -and [int]`$cur.TdrDelay -gt 10) { [int]`$cur.TdrDelay } else { 10 }; `$ddi = if (`$cur.TdrDdiDelay -and [int]`$cur.TdrDdiDelay -gt 10) { [int]`$cur.TdrDdiDelay } else { 10 }; Set-ItemProperty -LiteralPath `$p -Name TdrDelay -Type DWord -Value `$d; Set-ItemProperty -LiteralPath `$p -Name TdrDdiDelay -Type DWord -Value `$ddi; Write-Host 'Raised TdrDelay/TdrDdiDelay to 10s+. Reboot Windows to apply.' -ForegroundColor Green; Start-Sleep -Milliseconds 1200; exit 0"
+    }
+    return "`$p = 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'; Remove-ItemProperty -LiteralPath `$p -Name TdrDelay -ErrorAction SilentlyContinue; Remove-ItemProperty -LiteralPath `$p -Name TdrDdiDelay -ErrorAction SilentlyContinue; Write-Host 'Reset TdrDelay/TdrDdiDelay to Windows defaults. Reboot Windows to apply.' -ForegroundColor Green; Start-Sleep -Milliseconds 1200; exit 0"
+}
+
 function Invoke-TdrAction([ValidateSet("raise", "reset")][string]$Mode) {
     $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
-    $psCmd = ""
-    if ($toolExe) {
-        $arg = if ($Mode -eq "raise") { "tdr --delay 10" } else { "tdr --reset" }
-        $psCmd = "& `"$toolExe`" $arg; Write-Host ''; Start-Sleep -Milliseconds 1200"
-    } elseif ($Mode -eq "raise") {
-        $psCmd = "`$p = 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'; `$cur = Get-ItemProperty -LiteralPath `$p -ErrorAction SilentlyContinue; `$d = if (`$cur.TdrDelay -and [int]`$cur.TdrDelay -gt 10) { [int]`$cur.TdrDelay } else { 10 }; `$ddi = if (`$cur.TdrDdiDelay -and [int]`$cur.TdrDdiDelay -gt 10) { [int]`$cur.TdrDdiDelay } else { 10 }; Set-ItemProperty -LiteralPath `$p -Name TdrDelay -Type DWord -Value `$d; Set-ItemProperty -LiteralPath `$p -Name TdrDdiDelay -Type DWord -Value `$ddi; Write-Host 'Raised TdrDelay/TdrDdiDelay to 10s+. Reboot Windows to apply.' -ForegroundColor Green; Start-Sleep -Milliseconds 1200"
-    } else {
-        $psCmd = "`$p = 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'; Remove-ItemProperty -LiteralPath `$p -Name TdrDelay -ErrorAction SilentlyContinue; Remove-ItemProperty -LiteralPath `$p -Name TdrDdiDelay -ErrorAction SilentlyContinue; Write-Host 'Reset TdrDelay/TdrDdiDelay to Windows defaults. Reboot Windows to apply.' -ForegroundColor Green; Start-Sleep -Milliseconds 1200"
-    }
+    $psCmd = New-TdrActionCommand -Mode $Mode -ToolExe $(if ($toolExe) { $toolExe } else { "" })
+    $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
     try {
-        $proc = Invoke-VerifiedAdminRun -TargetFilePath $(if ($toolExe) { $toolExe } else { "" }) -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$psCmd`"" -Wait
+        $proc = Invoke-VerifiedAdminRun -TargetFilePath $(if ($toolExe) { $toolExe } else { "" }) -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -Wait
         if ($proc) { return ($proc.ExitCode -eq 0) }
     } catch {}
     return $false
@@ -6586,24 +6602,62 @@ function Invoke-BuildInstallConsole([string]$ChannelName, [string]$TagName, [str
     return $false
 }
 
-function Invoke-NvidiaHeapFix([int]$TargetMb, [switch]$IsolateDxCache) {
-    $fixExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
-    if (-not $fixExe) { return $false }
-    $cacheDir = Join-Path $rootDir "cache"
-    $nvArgs = "nv-profile --mb $TargetMb"
+function New-NvidiaHeapFixCommand {
+    param(
+        [Parameter(Mandatory = $true)][string]$CacheDir,
+        [Parameter(Mandatory = $true)][string]$FixExe,
+        [Parameter(Mandatory = $true)][int]$TargetMb,
+        [switch]$IsolateDxCache,
+        [switch]$IncludeDiagExe
+    )
+    $qCache = ConvertTo-PsSingleQuotedLiteral $CacheDir
+    $qExe = ConvertTo-PsSingleQuotedLiteral $FixExe
+    $nvArgParts = New-Object System.Collections.Generic.List[string]
+    $nvArgParts.Add("nv-profile")
+    $nvArgParts.Add("--mb")
+    $nvArgParts.Add([string]$TargetMb)
     if ($IsolateDxCache) {
-        $nvArgs += " --isolate-dxcache --dxcache-mb unlimited"
+        $nvArgParts.Add("--isolate-dxcache")
+        $nvArgParts.Add("--dxcache-mb")
+        $nvArgParts.Add("unlimited")
     }
-    if ((Test-Path -LiteralPath $larpDiagExe -PathType Leaf) -and -not $fixExe.EndsWith("larp-diag.exe", [System.StringComparison]::OrdinalIgnoreCase)) {
-        $nvArgs += " --exe larp-diag.exe"
+    if ($IncludeDiagExe) {
+        $nvArgParts.Add("--exe")
+        $nvArgParts.Add("larp-diag.exe")
     }
-    $psCmd = "`$env:LARP_CACHE_DIR = `"$cacheDir`"; & `"$fixExe`" $nvArgs; Write-Host ''; Write-Host 'Updated NVIDIA profile status:'; & `"$fixExe`" nv-profile; Write-Host ''; Start-Sleep -Milliseconds 1000"
-    try {
-        [void](Invoke-VerifiedAdminRun -TargetFilePath $fixExe -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$psCmd`"" -Wait)
-        return $true
-    } catch {
+    $nvArgs = $nvArgParts -join " "
+    return "`$env:LARP_CACHE_DIR = $qCache; & $qExe $nvArgs; `$rc = `$LASTEXITCODE; Write-Host ''; Write-Host 'Updated NVIDIA profile status:'; & $qExe nv-profile; Write-Host ''; if (`$rc -ne 0) { Write-Host ('NVIDIA profile update failed (exit code ' + `$rc + '). Review the message above.') -ForegroundColor Red; Start-Sleep -Milliseconds 3500 } else { Start-Sleep -Milliseconds 1000 }; exit `$rc"
+}
+
+function Invoke-NvidiaHeapFix([int]$TargetMb, [switch]$IsolateDxCache) {
+    $script:lastNvHeapError = ""
+    $fixExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
+    if (-not $fixExe) {
+        $script:lastNvHeapError = "larp.exe not found."
         return $false
     }
+    $cacheDir = Join-Path $rootDir "cache"
+    $includeDiag = (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) -and -not $fixExe.EndsWith("larp-diag.exe", [System.StringComparison]::OrdinalIgnoreCase)
+    $psCmd = New-NvidiaHeapFixCommand -CacheDir $cacheDir -FixExe $fixExe -TargetMb $TargetMb -IsolateDxCache:$IsolateDxCache -IncludeDiagExe:$includeDiag
+    $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
+    try {
+        $proc = Invoke-VerifiedAdminRun -TargetFilePath $fixExe -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -Wait
+        if ($proc -and $proc.ExitCode -eq 0) { return $true }
+        if ($proc) {
+            $script:lastNvHeapError = "larp.exe nv-profile exited with code $($proc.ExitCode)."
+        } else {
+            $script:lastNvHeapError = "Administrator prompt was cancelled or could not start."
+        }
+        return $false
+    } catch {
+        $script:lastNvHeapError = $_.Exception.Message
+        return $false
+    }
+}
+
+function Show-NvidiaHeapFixFailure($OwnerForm = $form) {
+    $detail = if (-not [string]::IsNullOrWhiteSpace($script:lastNvHeapError)) { "`r`n`r`nDetails: $($script:lastNvHeapError)" } else { "" }
+    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "NVIDIA Shader Heap / DXCache update did not complete.$detail", "NVIDIA Profile Not Updated", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
 }
 
 function Test-ShouldAutoOpenBugReportAfterRun {
@@ -10766,11 +10820,17 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
                     $msg = "Apply the recommended NVIDIA Driver Shader Heap ($rec MiB) + Isolated Unlimited DXCache?`r`n`r`nYes = Apply Shader Heap ($rec MiB) + DXCache Isolation (recommended)`r`nNo  = Apply Shader Heap ($rec MiB) only`r`nCancel = Abort`r`n`r`nRequires a quick Administrator UAC prompt."
                     $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, $msg, "Fix NVIDIA Shader Heap & DXCache", [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Question)
                     if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
-                        [void](Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache)
-                        $changed = $true
+                        if (Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache) {
+                            $changed = $true
+                        } else {
+                            Show-NvidiaHeapFixFailure $sdlg
+                        }
                     } elseif ($ans -eq [System.Windows.Forms.DialogResult]::No) {
-                        [void](Invoke-NvidiaHeapFix -TargetMb $rec)
-                        $changed = $true
+                        if (Invoke-NvidiaHeapFix -TargetMb $rec) {
+                            $changed = $true
+                        } else {
+                            Show-NvidiaHeapFixFailure $sdlg
+                        }
                     }
                 }
             }
@@ -15086,7 +15146,9 @@ function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
         $rec = $script:gpuInfo.RecHeapMb
         $ans = [System.Windows.Forms.MessageBox]::Show($adlg, "Apply NVIDIA Shader Heap ($rec MiB) AND isolated unlimited DXCache in .\cache\ (Admin UAC)?", "NVIDIA Profile + DXCache", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
         if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
-            [void](Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache)
+            if (-not (Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache)) {
+                Show-NvidiaHeapFixFailure $adlg
+            }
             Update-NvidiaBadge
             Update-SystemBar -Reprobe
         }
@@ -17856,7 +17918,9 @@ function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
                 }
                 $rec = $script:gpuInfo.RecHeapMb
                 if ([System.Windows.Forms.MessageBox]::Show($OwnerForm, "Apply NVIDIA Shader Heap ($rec MiB) + Isolated DXCache (Admin UAC)?", "Fix GPU Heap", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question) -eq [System.Windows.Forms.DialogResult]::Yes) {
-                    [void](Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache)
+                    if (-not (Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache)) {
+                        Show-NvidiaHeapFixFailure $OwnerForm
+                    }
                     Update-NvidiaBadge; Update-SystemBar -Reprobe
                 }
             } else {
@@ -22501,7 +22565,9 @@ $btnAdvNvDx.Add_Click({
     $rec = $script:gpuInfo.RecHeapMb
     $ans = [System.Windows.Forms.MessageBox]::Show($form, "Apply NVIDIA Shader Heap ($rec MiB) AND isolated unlimited DXCache in .\cache\ (Admin UAC)?", "NVIDIA Profile + DXCache", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
     if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
-        [void](Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache)
+        if (-not (Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache)) {
+            Show-NvidiaHeapFixFailure $form
+        }
         Update-NvidiaBadge
         Update-SystemBar -Reprobe
     }
@@ -22667,11 +22733,15 @@ $onNvFixClick = {
     $msg = "Apply the recommended NVIDIA Driver Shader Heap ($rec MiB) + Isolated Unlimited DXCache?`r`n`r`nYes = Apply Shader Heap ($rec MiB) + DXCache Isolation (recommended)`r`nNo  = Apply Shader Heap ($rec MiB) only`r`nCancel = Abort`r`n`r`nRequires a quick Administrator UAC prompt."
     $ans = [System.Windows.Forms.MessageBox]::Show($form, $msg, "Fix NVIDIA Shader Heap & DXCache", [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Question)
     if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
-        [void](Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache)
+        if (-not (Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache)) {
+            Show-NvidiaHeapFixFailure $form
+        }
         Update-NvidiaBadge
         Update-SystemBar -Reprobe
     } elseif ($ans -eq [System.Windows.Forms.DialogResult]::No) {
-        [void](Invoke-NvidiaHeapFix -TargetMb $rec)
+        if (-not (Invoke-NvidiaHeapFix -TargetMb $rec)) {
+            Show-NvidiaHeapFixFailure $form
+        }
         Update-NvidiaBadge
         Update-SystemBar -Reprobe
     }
@@ -22930,7 +23000,9 @@ $btnLaunch.Add_Click({
         )
         if ($nvAns -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
         if ($nvAns -eq [System.Windows.Forms.DialogResult]::Yes) {
-            [void](Invoke-NvidiaHeapFix $rec)
+            if (-not (Invoke-NvidiaHeapFix $rec)) {
+                Show-NvidiaHeapFixFailure $form
+            }
             Update-NvidiaBadge
         }
     }
