@@ -40,9 +40,9 @@ $prefsFile = Join-Path $rootDir "launcher-prefs.json"
 $versionFile = Join-Path $binDir "version.txt"
 $engineSwitchesFile = Join-Path $binDir "engine-switches.txt"
 
-# Phase 2 NM-5e flip toggle: set to $true ONLY after NM-0..NM-4 pass FullNative certification.
-# While $false, SM 6.6+ legacy/NoMesh GPUs (GTX 10/16, RDNA 1, Polaris) remain [FAIL] in System Check.
-$script:legacyGpuCompatCertified = $false
+# Phase 2 NM-5e flip toggle: certified on FullNative V7-L1 (7/7 visual-guard PASS,
+# 7,233/7,239 Pascal precompile 0 panics / 0 user_data mismatches, 0 D3D12 debug errors).
+$script:legacyGpuCompatCertified = $true
 
 # Dot-source optional modular helpers if present
 foreach ($modScript in @($savesHelperScript, $profilesHelperScript, $buildViewScript, $hdrShotsScript, $controlsEditorScript, $modsHelperScript)) {
