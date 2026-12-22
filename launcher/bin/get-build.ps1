@@ -10,6 +10,8 @@ param(
     [string]$Tag = "latest",
     [string]$GameRepo = "",
     [string]$LauncherRepo = "",
+    [string[]]$FallbackGameRepos = @(),
+    [string[]]$FallbackLauncherRepos = @(),
     [string]$LocalSource = "",
     [int]$WaitPid = 0,
     [switch]$Relaunch,
@@ -30,12 +32,37 @@ $versionTxtPath = Join-Path $binDir "version.txt"
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 # Load defaults from bin\launcher-config.json
+$defaultFallbackGameRepos = @("https://git.gtahub.st/edwearteach247/ButterCream")
+$defaultFallbackLauncherRepos = @("https://git.gtahub.st/edwearteach247/ButterCream_Launcher")
 $cfg = [PSCustomObject]@{
-    launcherVersion     = "2.43.3"
-    gameRepo            = "edwardteach247/ButterCream"
-    launcherRepo        = "edwardteach247/ButterCream-Launcher"
-    launcherManifestUrl = ""
-    manifestPublicKey   = ""
+    launcherVersion       = "2.44.0"
+    gameRepo              = "edwardteach247/ButterCream"
+    launcherRepo          = "edwardteach247/ButterCream-Launcher"
+    fallbackGameRepos     = $defaultFallbackGameRepos
+    fallbackLauncherRepos = $defaultFallbackLauncherRepos
+    launcherManifestUrl   = ""
+    manifestPublicKey     = ""
+}
+function Normalize-RepoList($RawVal, [string[]]$DefaultVal = @()) {
+    $out = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    if ($null -ne $RawVal) {
+        $items = if ($RawVal -is [string]) { @($RawVal) } else { @($RawVal) }
+        foreach ($it in $items) {
+            $s = ([string]$it).Trim()
+            if (-not [string]::IsNullOrWhiteSpace($s) -and $seen.Add($s)) {
+                [void]$out.Add($s)
+            }
+        }
+        return $out.ToArray()
+    }
+    foreach ($d in $DefaultVal) {
+        $s = ([string]$d).Trim()
+        if (-not [string]::IsNullOrWhiteSpace($s) -and $seen.Add($s)) {
+            [void]$out.Add($s)
+        }
+    }
+    return $out.ToArray()
 }
 if (Test-Path -LiteralPath $configPath -PathType Leaf) {
     try {
@@ -43,9 +70,72 @@ if (Test-Path -LiteralPath $configPath -PathType Leaf) {
         if ($loaded.launcherVersion) { $cfg.launcherVersion = [string]$loaded.launcherVersion }
         if ($loaded.gameRepo) { $cfg.gameRepo = [string]$loaded.gameRepo }
         if ($null -ne $loaded.launcherRepo) { $cfg.launcherRepo = [string]$loaded.launcherRepo }
+        if ($loaded.PSObject.Properties['fallbackGameRepos']) {
+            $cfg.fallbackGameRepos = Normalize-RepoList $loaded.fallbackGameRepos
+        }
+        if ($loaded.PSObject.Properties['fallbackLauncherRepos']) {
+            $cfg.fallbackLauncherRepos = Normalize-RepoList $loaded.fallbackLauncherRepos
+        }
         if ($null -ne $loaded.launcherManifestUrl) { $cfg.launcherManifestUrl = [string]$loaded.launcherManifestUrl }
         if ($null -ne $loaded.manifestPublicKey) { $cfg.manifestPublicKey = [string]$loaded.manifestPublicKey }
     } catch {}
+}
+
+function Resolve-RepoEndpoint([string]$Spec) {
+    if ([string]::IsNullOrWhiteSpace($Spec)) { return $null }
+    $clean = $Spec.Trim().TrimEnd('/')
+    if ($clean -match '\.git$') {
+        $clean = $clean.Substring(0, $clean.Length - 4)
+    }
+    if ($clean -match '^https?://github\.com/([^/\s]+/[^/\s]+)$') {
+        $slug = $Matches[1]
+        return [PSCustomObject]@{
+            Kind    = "github"
+            Host    = "github.com"
+            Slug    = $slug
+            WebBase = "https://github.com/$slug"
+            ApiBase = "https://api.github.com/repos/$slug"
+            Label   = $slug
+        }
+    }
+    if ($clean -match '^https?://([^/]+)/([^/\s]+/[^/\s]+)$') {
+        $hostName = $Matches[1].ToLowerInvariant()
+        $slug = $Matches[2]
+        $parts = $slug -split '/', 2
+        $escSlug = [System.Uri]::EscapeDataString($parts[0]) + "/" + [System.Uri]::EscapeDataString($parts[1])
+        return [PSCustomObject]@{
+            Kind    = "forgejo"
+            Host    = $hostName
+            Slug    = $slug
+            WebBase = "https://$hostName/$slug"
+            ApiBase = "https://$hostName/api/v1/repos/$escSlug"
+            Label   = "mirror:$hostName/$slug"
+        }
+    }
+    if ($clean -match '^[^/\s]+/[^/\s]+$') {
+        return [PSCustomObject]@{
+            Kind    = "github"
+            Host    = "github.com"
+            Slug    = $clean
+            WebBase = "https://github.com/$clean"
+            ApiBase = "https://api.github.com/repos/$clean"
+            Label   = $clean
+        }
+    }
+    return $null
+}
+
+function Get-RepoEndpoints([string]$PrimarySpec, [string[]]$FallbackSpecs) {
+    $list = New-Object System.Collections.Generic.List[object]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $allSpecs = @($PrimarySpec) + @($FallbackSpecs)
+    foreach ($sp in $allSpecs) {
+        $ep = Resolve-RepoEndpoint $sp
+        if ($ep -and $seen.Add($ep.WebBase)) {
+            [void]$list.Add($ep)
+        }
+    }
+    return $list.ToArray()
 }
 
 function Assert-SafePathNoReparse([string]$PathToCheck) {
@@ -96,6 +186,8 @@ function Test-ManifestSignature([byte[]]$ManifestBytes, [string]$SigBase64, [str
 }
 if (-not [string]::IsNullOrWhiteSpace($GameRepo)) { $cfg.gameRepo = $GameRepo.Trim() }
 if (-not [string]::IsNullOrWhiteSpace($LauncherRepo)) { $cfg.launcherRepo = $LauncherRepo.Trim() }
+if ($FallbackGameRepos -and $FallbackGameRepos.Count -gt 0) { $cfg.fallbackGameRepos = Normalize-RepoList $FallbackGameRepos }
+if ($FallbackLauncherRepos -and $FallbackLauncherRepos.Count -gt 0) { $cfg.fallbackLauncherRepos = Normalize-RepoList $FallbackLauncherRepos }
 
 $userAgent = "ButterCream-Launcher/" + $cfg.launcherVersion
 
@@ -245,6 +337,9 @@ function Invoke-DownloadFile([string]$Url, [string]$DestPath, [string]$Label = "
                     $startedWithPartial = $false
                     continue
                 }
+                if ($code -in @(400, 401, 403, 404, 410, 451)) {
+                    throw "NONRETRYABLE_HTTP:$code downloading $Url"
+                }
                 if ($code -ne 200 -and $code -ne 206) {
                     throw "HTTP error $code downloading $Url"
                 }
@@ -308,6 +403,9 @@ function Invoke-DownloadFile([string]$Url, [string]$DestPath, [string]$Label = "
                 if ($inStream) { $inStream.Dispose(); $inStream = $null }
                 if ($resp) { $resp.Close(); $resp = $null }
 
+                if ($_.Exception.Message -like "NONRETRYABLE_HTTP:*") {
+                    throw ($_.Exception.Message -replace '^NONRETRYABLE_HTTP:', 'HTTP error ')
+                }
                 if ($sessionBytes -gt 0) {
                     $zeroProgressFailures = 0
                 } else {
@@ -458,6 +556,106 @@ function Get-GitHubReleaseEntries([string]$RepoSlug) {
     return $entries
 }
 
+function Get-ForgejoReleaseEntries($Endpoint) {
+    $entries = New-Object System.Collections.Generic.List[object]
+    $res = Invoke-HttpText -Url "$($Endpoint.ApiBase)/releases?limit=50" -TimeoutSec 15
+    if ($res.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($res.Content)) {
+        try {
+            $parsed = $res.Content | ConvertFrom-Json
+            $arr = if ($parsed -is [System.Array]) { $parsed } elseif ($null -ne $parsed) { @($parsed) } else { @() }
+            foreach ($r in $arr) {
+                if ($null -eq $r -or $r.draft -eq $true) { continue }
+                $tagName = [string]$r.tag_name
+                if ([string]::IsNullOrWhiteSpace($tagName)) { continue }
+                $titleStr = if ($r.name) { [string]$r.name } else { $tagName }
+                $updated = if ($r.published_at) { [string]$r.published_at } elseif ($r.created_at) { [string]$r.created_at } else { "" }
+                $entries.Add([PSCustomObject]@{
+                    tag          = $tagName
+                    title        = $titleStr.Trim()
+                    updated      = $updated
+                    commit       = ""
+                    notes        = ""
+                    isPrerelease = ($r.prerelease -eq $true) -or ($tagName -match '-(alpha|beta|rc|pre|dev)')
+                    hasManifest  = $null
+                    source       = $Endpoint.Label
+                    localDir     = ""
+                    url          = if ($r.html_url) { [string]$r.html_url } else { "$($Endpoint.WebBase)/releases/tag/$([System.Uri]::EscapeDataString($tagName))" }
+                })
+            }
+        } catch {}
+    }
+    return $entries
+}
+
+function Get-RemoteReleaseEntries([string]$PrimarySpec, [string[]]$FallbackSpecs) {
+    $endpoints = Get-RepoEndpoints $PrimarySpec $FallbackSpecs
+    $lastLabel = $PrimarySpec
+    foreach ($ep in $endpoints) {
+        $lastLabel = $ep.Label
+        $items = if ($ep.Kind -eq "forgejo") {
+            Get-ForgejoReleaseEntries $ep
+        } else {
+            Get-GitHubReleaseEntries $ep.Slug
+        }
+        if ($items.Count -gt 0) {
+            return [PSCustomObject]@{
+                Source   = if ($ep.Kind -eq "github") { "github" } else { $ep.Label }
+                Repo     = $ep.Slug
+                RepoBase = $ep.WebBase
+                Releases = @($items)
+            }
+        }
+    }
+    return [PSCustomObject]@{
+        Source   = "github"
+        Repo     = $lastLabel
+        RepoBase = ""
+        Releases = @()
+    }
+}
+
+function Find-ForgejoAssetUrl($Endpoint, [string]$RequestedTag, [string]$AssetName) {
+    $isLatest = ([string]::IsNullOrWhiteSpace($RequestedTag) -or $RequestedTag -eq "latest")
+    $apiUrl = if ($isLatest) {
+        "$($Endpoint.ApiBase)/releases/latest"
+    } else {
+        "$($Endpoint.ApiBase)/releases/tags/$([System.Uri]::EscapeDataString($RequestedTag))"
+    }
+    $apiRes = Invoke-HttpText -Url $apiUrl -TimeoutSec 12
+    if ($apiRes.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($apiRes.Content)) {
+        try {
+            $rel = $apiRes.Content | ConvertFrom-Json
+            if ($rel -and $rel.assets) {
+                $hit = @($rel.assets) | Where-Object { [string]$_.name -eq $AssetName } | Select-Object -First 1
+                if ($hit -and $hit.browser_download_url) {
+                    return [PSCustomObject]@{ Url = [string]$hit.browser_download_url; Tag = [string]$rel.tag_name; HtmlUrl = [string]$rel.html_url }
+                }
+            }
+        } catch {}
+    }
+    return $null
+}
+
+function Invoke-DownloadWithFailover([string[]]$CandidateUrls, [string]$DestPath, [string]$Label = "", [string]$ExpectedSha256 = "") {
+    $errors = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($u in $CandidateUrls) {
+        if ([string]::IsNullOrWhiteSpace($u) -or -not $seen.Add($u)) { continue }
+        try {
+            Invoke-DownloadFile -Url $u -DestPath $DestPath -Label $Label -ExpectedSha256 $ExpectedSha256
+            return $u
+        } catch {
+            $msg = $_.Exception.Message
+            $errors.Add("$u -> $msg")
+            if ($msg -match '^SHA-256 mismatch') {
+                throw
+            }
+            Write-Log ("  Source failed ($msg); trying backup mirror...") Yellow
+        }
+    }
+    throw ("All download sources failed for $Label`: " + ($errors -join " | "))
+}
+
 function Get-ReleaseManifest([string]$RequestedTag) {
     $useLocal = -not [string]::IsNullOrWhiteSpace($LocalSource)
     if ($useLocal) {
@@ -470,6 +668,7 @@ function Get-ReleaseManifest([string]$RequestedTag) {
                 source     = "local"
                 localDir   = $LocalSource
                 releaseUrl = $LocalSource
+                repoBase   = ""
                 manifest   = $null
                 error      = "No manifest.json found in local folder: $LocalSource"
             }
@@ -488,6 +687,7 @@ function Get-ReleaseManifest([string]$RequestedTag) {
                 source     = "local"
                 localDir   = $LocalSource
                 releaseUrl = $LocalSource
+                repoBase   = ""
                 manifest   = $null
                 error      = "Release tag '$RequestedTag' was not found in local folder: $LocalSource"
             }
@@ -505,6 +705,7 @@ function Get-ReleaseManifest([string]$RequestedTag) {
                 source     = "local"
                 localDir   = $picked.localDir
                 releaseUrl = $picked.localDir
+                repoBase   = ""
                 manifest   = $null
                 error      = "Refusing unverified local manifest.json: $($sigCheck.Message)"
             }
@@ -517,6 +718,7 @@ function Get-ReleaseManifest([string]$RequestedTag) {
             source     = "local"
             localDir   = $picked.localDir
             releaseUrl = $picked.localDir
+            repoBase   = ""
             manifest   = $mf
             signature  = $sigCheck.Message
             error      = ""
@@ -524,80 +726,96 @@ function Get-ReleaseManifest([string]$RequestedTag) {
     }
 
     $isLatest = ([string]::IsNullOrWhiteSpace($RequestedTag) -or $RequestedTag -eq "latest")
-    $manifestUrl = if ($isLatest) {
-        "https://github.com/$($cfg.gameRepo)/releases/latest/download/manifest.json"
-    } else {
-        $esc = [System.Uri]::EscapeDataString($RequestedTag)
-        "https://github.com/$($cfg.gameRepo)/releases/download/$esc/manifest.json"
-    }
-    $res = Invoke-HttpText -Url $manifestUrl -TimeoutSec 15
-    if ($res.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($res.Content)) {
-        try {
-            $mfBytes = [System.Text.Encoding]::UTF8.GetBytes($res.Content)
-            $sigCheck = [PSCustomObject]@{ Verified = $false; Enforced = $false; Message = "unsigned" }
-            if (-not [string]::IsNullOrWhiteSpace($cfg.manifestPublicKey)) {
-                $sigUrl = $manifestUrl + ".sig"
-                $sigRes = Invoke-HttpText -Url $sigUrl -TimeoutSec 10
-                $sigText = if ($sigRes.StatusCode -eq 200) { $sigRes.Content.Trim() } else { "" }
-                $sigCheck = Test-ManifestSignature $mfBytes $sigText $cfg.manifestPublicKey
-                if (-not $sigCheck.Verified) {
-                    return [PSCustomObject]@{
-                        found      = $false
-                        legacy     = $false
-                        tag        = $RequestedTag
-                        source     = "github"
-                        localDir   = ""
-                        releaseUrl = "https://github.com/$($cfg.gameRepo)/releases"
-                        manifest   = $null
-                        error      = "Refusing unverified manifest.json from GitHub: $($sigCheck.Message)"
-                    }
-                }
-            }
-            $mf = $res.Content | ConvertFrom-Json
-            $actualTag = if ($mf.tag) { [string]$mf.tag } else { $RequestedTag }
-            return [PSCustomObject]@{
-                found      = $true
-                legacy     = $false
-                tag        = $actualTag
-                source     = "github"
-                localDir   = ""
-                releaseUrl = "https://github.com/$($cfg.gameRepo)/releases/tag/$([System.Uri]::EscapeDataString($actualTag))"
-                manifest   = $mf
-                signature  = $sigCheck.Message
-                error      = ""
-            }
-        } catch {
-            return [PSCustomObject]@{
-                found      = $false
-                legacy     = $false
-                tag        = $RequestedTag
-                source     = "github"
-                localDir   = ""
-                releaseUrl = "https://github.com/$($cfg.gameRepo)/releases"
-                manifest   = $null
-                error      = "Invalid manifest.json from GitHub: $($_.Exception.Message)"
+    $esc = if ($isLatest) { "" } else { [System.Uri]::EscapeDataString($RequestedTag) }
+    $endpoints = Get-RepoEndpoints $cfg.gameRepo $cfg.fallbackGameRepos
+    $all404 = ($endpoints.Count -gt 0)
+    $lastErr = ""
+    $lastRelUrl = if ($endpoints.Count -gt 0) { "$($endpoints[0].WebBase)/releases" } else { "" }
+
+    foreach ($ep in $endpoints) {
+        $manifestUrl = if ($isLatest) {
+            "$($ep.WebBase)/releases/latest/download/manifest.json"
+        } else {
+            "$($ep.WebBase)/releases/download/$esc/manifest.json"
+        }
+        $sigUrl = $manifestUrl + ".sig"
+        $res = Invoke-HttpText -Url $manifestUrl -TimeoutSec 15
+
+        if (($res.StatusCode -ne 200 -or [string]::IsNullOrWhiteSpace($res.Content)) -and $ep.Kind -eq "forgejo") {
+            $fjHit = Find-ForgejoAssetUrl -Endpoint $ep -RequestedTag $RequestedTag -AssetName "manifest.json"
+            if ($fjHit -and $fjHit.Url) {
+                $manifestUrl = $fjHit.Url
+                $fjSig = Find-ForgejoAssetUrl -Endpoint $ep -RequestedTag $RequestedTag -AssetName "manifest.json.sig"
+                $sigUrl = if ($fjSig -and $fjSig.Url) { $fjSig.Url } else { "" }
+                $res = Invoke-HttpText -Url $manifestUrl -TimeoutSec 15
             }
         }
+
+        if ($res.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($res.Content)) {
+            try {
+                $mfBytes = [System.Text.Encoding]::UTF8.GetBytes($res.Content)
+                $sigCheck = [PSCustomObject]@{ Verified = $false; Enforced = $false; Message = "unsigned" }
+                if (-not [string]::IsNullOrWhiteSpace($cfg.manifestPublicKey)) {
+                    $sigText = ""
+                    if ($sigUrl) {
+                        $sigRes = Invoke-HttpText -Url $sigUrl -TimeoutSec 10
+                        if ($sigRes.StatusCode -eq 200) { $sigText = $sigRes.Content.Trim() }
+                    }
+                    $sigCheck = Test-ManifestSignature $mfBytes $sigText $cfg.manifestPublicKey
+                    if (-not $sigCheck.Verified) {
+                        # Fail closed immediately on signature failure — NEVER fall over past a tampered manifest.
+                        return [PSCustomObject]@{
+                            found      = $false
+                            legacy     = $false
+                            tag        = $RequestedTag
+                            source     = if ($ep.Kind -eq "github") { "github" } else { $ep.Label }
+                            localDir   = ""
+                            releaseUrl = "$($ep.WebBase)/releases"
+                            repoBase   = $ep.WebBase
+                            manifest   = $null
+                            error      = "Refusing unverified manifest.json from $($ep.Label): $($sigCheck.Message)"
+                        }
+                    }
+                }
+                $mf = $res.Content | ConvertFrom-Json
+                $actualTag = if ($mf.tag) { [string]$mf.tag } else { $RequestedTag }
+                return [PSCustomObject]@{
+                    found      = $true
+                    legacy     = $false
+                    tag        = $actualTag
+                    source     = if ($ep.Kind -eq "github") { "github" } else { $ep.Label }
+                    localDir   = ""
+                    releaseUrl = "$($ep.WebBase)/releases/tag/$([System.Uri]::EscapeDataString($actualTag))"
+                    repoBase   = $ep.WebBase
+                    manifest   = $mf
+                    signature  = $sigCheck.Message
+                    error      = ""
+                }
+            } catch {
+                $all404 = $false
+                $lastErr = "Invalid manifest.json from $($ep.Label): $($_.Exception.Message)"
+                continue
+            }
+        }
+
+        if ($res.StatusCode -ne 404) { $all404 = $false }
+        $lastRelUrl = if ($isLatest) { "$($ep.WebBase)/releases/latest" } else { "$($ep.WebBase)/releases/tag/$esc" }
+        $lastErr = if ($res.StatusCode -eq 404) { "HTTP 404 from $($ep.Label)" } else { "$($ep.Label): $($res.Error)" }
     }
 
-    $relUrl = if ($isLatest) {
-        "https://github.com/$($cfg.gameRepo)/releases/latest"
-    } else {
-        "https://github.com/$($cfg.gameRepo)/releases/tag/$([System.Uri]::EscapeDataString($RequestedTag))"
-    }
-    $is404 = ($res.StatusCode -eq 404)
     return [PSCustomObject]@{
         found      = $false
-        legacy     = $is404
+        legacy     = $all404
         tag        = $RequestedTag
         source     = "github"
         localDir   = ""
-        releaseUrl = $relUrl
+        releaseUrl = $lastRelUrl
+        repoBase   = ""
         manifest   = $null
-        error      = if ($is404) {
-            "Release '$RequestedTag' does not include a launcher manifest.json (pre-v2 release). Use 'Open on GitHub' to download manually, or select a newer release."
+        error      = if ($all404) {
+            "Release '$RequestedTag' does not include a launcher manifest.json on primary or backup mirrors (pre-v2 release). Use 'Open on GitHub' to download manually, or select a newer release."
         } else {
-            "Could not reach GitHub ($($res.Error)). Check internet connection or use a Local Release Folder."
+            "Could not reach GitHub or backup mirror ($lastErr). Check internet connection or use a Local Release Folder."
         }
     }
 }
@@ -678,38 +896,47 @@ function Check-GameUpdateInfo {
         }
     }
 
-    # 2. Primary GitHub check via /releases/latest/download/manifest.json (zero GitHub API rate limit!)
-    if ([string]::IsNullOrWhiteSpace($latTag) -and -not [string]::IsNullOrWhiteSpace($cfg.gameRepo)) {
-        $mfUrl = "https://github.com/$($cfg.gameRepo)/releases/latest/download/manifest.json"
-        $res = Invoke-HttpText -Url $mfUrl -TimeoutSec 10
-        if ($res.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($res.Content)) {
-            try {
-                $mf = $res.Content | ConvertFrom-Json
-                if ($mf.tag) { $latTag = [string]$mf.tag } elseif ($mf.version) { $latTag = [string]$mf.version }
-                if ($mf.notes) { $latNotes = [string]$mf.notes }
-                if ($mf.builtAt) { $latDate = [string]$mf.builtAt }
-                if ($latTag) {
-                    $latUrl = "https://github.com/$($cfg.gameRepo)/releases/tag/$latTag"
-                    $srcUsed = "github-manifest"
+    # 2. Primary + backup mirror check via /releases/latest/download/manifest.json (zero API rate limit!)
+    if ([string]::IsNullOrWhiteSpace($latTag)) {
+        $endpoints = Get-RepoEndpoints $cfg.gameRepo $cfg.fallbackGameRepos
+        foreach ($ep in $endpoints) {
+            $mfUrl = "$($ep.WebBase)/releases/latest/download/manifest.json"
+            $res = Invoke-HttpText -Url $mfUrl -TimeoutSec 10
+            if (($res.StatusCode -ne 200 -or [string]::IsNullOrWhiteSpace($res.Content)) -and $ep.Kind -eq "forgejo") {
+                $fjHit = Find-ForgejoAssetUrl -Endpoint $ep -RequestedTag "latest" -AssetName "manifest.json"
+                if ($fjHit -and $fjHit.Url) {
+                    $res = Invoke-HttpText -Url $fjHit.Url -TimeoutSec 10
                 }
-            } catch {}
-        }
-        # 3. Fallback to GitHub Releases API latest endpoint
-        if ([string]::IsNullOrWhiteSpace($latTag)) {
-            $apiUrl = "https://api.github.com/repos/$($cfg.gameRepo)/releases/latest"
+            }
+            if ($res.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($res.Content)) {
+                try {
+                    $mf = $res.Content | ConvertFrom-Json
+                    if ($mf.tag) { $latTag = [string]$mf.tag } elseif ($mf.version) { $latTag = [string]$mf.version }
+                    if ($mf.notes) { $latNotes = [string]$mf.notes }
+                    if ($mf.builtAt) { $latDate = [string]$mf.builtAt } elseif ($mf.releasedAt) { $latDate = [string]$mf.releasedAt }
+                    if ($latTag) {
+                        $latUrl = "$($ep.WebBase)/releases/tag/$([System.Uri]::EscapeDataString($latTag))"
+                        $srcUsed = if ($ep.Kind -eq "github") { "github-manifest" } else { "$($ep.Label)-manifest" }
+                        break
+                    }
+                } catch {}
+            }
+            # 3. Fallback to provider Releases API latest endpoint
+            $apiUrl = "$($ep.ApiBase)/releases/latest"
             $apiRes = Invoke-HttpText -Url $apiUrl -TimeoutSec 10
             if ($apiRes.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($apiRes.Content)) {
                 try {
                     $rel = $apiRes.Content | ConvertFrom-Json
                     if ($rel.tag_name) {
                         $latTag = [string]$rel.tag_name
-                        $latUrl = if ($rel.html_url) { [string]$rel.html_url } else { "https://github.com/$($cfg.gameRepo)/releases/tag/$latTag" }
+                        $latUrl = if ($rel.html_url) { [string]$rel.html_url } else { "$($ep.WebBase)/releases/tag/$([System.Uri]::EscapeDataString($latTag))" }
                         if ($rel.published_at) { $latDate = [string]$rel.published_at }
-                        $srcUsed = "github-api"
+                        $srcUsed = if ($ep.Kind -eq "github") { "github-api" } else { "$($ep.Label)-api" }
+                        break
                     }
                 } catch {}
-            } elseif (-not $errMsg) {
-                $errMsg = "Could not reach $($cfg.gameRepo) releases ($($apiRes.Error))"
+            } else {
+                $errMsg = "Could not reach $($ep.Label) releases ($($apiRes.Error))"
             }
         }
     }
@@ -738,7 +965,7 @@ function Check-GameUpdateInfo {
 
 function Check-LauncherUpdateInfo {
     $curVer = $cfg.launcherVersion
-    $hasRemoteRepo = (-not [string]::IsNullOrWhiteSpace($cfg.launcherRepo)) -or (-not [string]::IsNullOrWhiteSpace($cfg.launcherManifestUrl))
+    $hasRemoteRepo = (-not [string]::IsNullOrWhiteSpace($cfg.launcherRepo)) -or (-not [string]::IsNullOrWhiteSpace($cfg.launcherManifestUrl)) -or ($cfg.fallbackLauncherRepos -and $cfg.fallbackLauncherRepos.Count -gt 0)
 
     # 1. Local source mode (great for testing & offline distribution)
     if (-not [string]::IsNullOrWhiteSpace($LocalSource)) {
@@ -803,37 +1030,68 @@ function Check-LauncherUpdateInfo {
         }
     }
 
-    # 2. Dedicated launcher remote repo (https://github.com/edwardteach247/ButterCream-Launcher)
-    $manifestUrl = ""
-    $baseDl = ""
+    # 2. Dedicated launcher remote repo + backup mirrors (GitHub primary -> Forgejo mirror)
+    $launcherCandidates = New-Object System.Collections.Generic.List[object]
     if (-not [string]::IsNullOrWhiteSpace($cfg.launcherManifestUrl)) {
-        $manifestUrl = $cfg.launcherManifestUrl.Trim()
-        $baseDl = $manifestUrl.Substring(0, $manifestUrl.LastIndexOf('/') + 1)
-    } elseif (-not [string]::IsNullOrWhiteSpace($cfg.launcherRepo)) {
-        $manifestUrl = "https://github.com/$($cfg.launcherRepo)/releases/latest/download/launcher-manifest.json"
-        $baseDl = "https://github.com/$($cfg.launcherRepo)/releases/latest/download/"
+        $mUrl = $cfg.launcherManifestUrl.Trim()
+        [void]$launcherCandidates.Add([PSCustomObject]@{
+            Kind        = "direct"
+            Label       = "launcher-manifest-url"
+            ManifestUrl = $mUrl
+            SigUrl      = $mUrl + ".sig"
+            BaseDl      = $mUrl.Substring(0, $mUrl.LastIndexOf('/') + 1)
+            Endpoint    = $null
+        })
+    }
+    foreach ($ep in (Get-RepoEndpoints $cfg.launcherRepo $cfg.fallbackLauncherRepos)) {
+        [void]$launcherCandidates.Add([PSCustomObject]@{
+            Kind        = $ep.Kind
+            Label       = if ($ep.Kind -eq "github") { "launcher-repo" } else { "launcher-$($ep.Label)" }
+            ManifestUrl = "$($ep.WebBase)/releases/latest/download/launcher-manifest.json"
+            SigUrl      = "$($ep.WebBase)/releases/latest/download/launcher-manifest.json.sig"
+            BaseDl      = "$($ep.WebBase)/releases/latest/download/"
+            Endpoint    = $ep
+        })
     }
 
-    $launcherRepoErr = ""
-    if ($manifestUrl) {
+    $launcherRepoErrs = New-Object System.Collections.Generic.List[string]
+    foreach ($cand in $launcherCandidates) {
+        $manifestUrl = $cand.ManifestUrl
+        $sigUrl = $cand.SigUrl
+        $baseDl = $cand.BaseDl
         $res = Invoke-HttpText -Url $manifestUrl -TimeoutSec 12
+
+        if (($res.StatusCode -ne 200 -or [string]::IsNullOrWhiteSpace($res.Content)) -and $cand.Kind -eq "forgejo" -and $cand.Endpoint) {
+            $fjHit = Find-ForgejoAssetUrl -Endpoint $cand.Endpoint -RequestedTag "latest" -AssetName "launcher-manifest.json"
+            if ($fjHit -and $fjHit.Url) {
+                $manifestUrl = $fjHit.Url
+                $fjSig = Find-ForgejoAssetUrl -Endpoint $cand.Endpoint -RequestedTag "latest" -AssetName "launcher-manifest.json.sig"
+                $sigUrl = if ($fjSig -and $fjSig.Url) { $fjSig.Url } else { "" }
+                $res = Invoke-HttpText -Url $manifestUrl -TimeoutSec 12
+            }
+        }
+
         if ($res.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($res.Content)) {
             $sigRes = $null
             if (-not [string]::IsNullOrWhiteSpace($cfg.manifestPublicKey)) {
-                $sigUrl = $manifestUrl + ".sig"
-                $sigHttp = Invoke-HttpText -Url $sigUrl -TimeoutSec 10
-                $sigText = if ($sigHttp.StatusCode -eq 200) { $sigHttp.Content.Trim() } else { "" }
+                $sigText = ""
+                if ($sigUrl) {
+                    $sigHttp = Invoke-HttpText -Url $sigUrl -TimeoutSec 10
+                    if ($sigHttp.StatusCode -eq 200) { $sigText = $sigHttp.Content.Trim() }
+                }
                 $mfBytes = [System.Text.Encoding]::UTF8.GetBytes($res.Content)
                 $sigRes = Test-ManifestSignature -ManifestBytes $mfBytes -SigBase64 $sigText -PubKeyBase64 $cfg.manifestPublicKey
                 if ($sigRes.Enforced -and -not $sigRes.Verified) {
+                    # Fail closed immediately on signature failure — NEVER fall over past a tampered manifest.
                     return [PSCustomObject]@{
                         currentVersion         = $curVer
                         latestVersion          = ""
                         updateAvailable        = $false
                         launcherRepoConfigured = $true
-                        source                 = "launcher-repo"
+                        source                 = $cand.Label
                         localZipPath           = ""
                         downloadUrl            = ""
+                        fallbackDownloadUrls   = @()
                         sha256                 = ""
                         notes                  = ""
                         error                  = "Launcher manifest signature verification FAILED: $($sigRes.Message)"
@@ -843,45 +1101,63 @@ function Check-LauncherUpdateInfo {
             try {
                 $lm = $res.Content | ConvertFrom-Json
                 $latVer = [string]$lm.launcherVersion
-                $dl = if ($lm.url) { [string]$lm.url } else { $baseDl + ([string]$lm.file) }
+                $fileName = [string]$lm.file
+                $dl = if ($lm.url) { [string]$lm.url } else { $baseDl + $fileName }
+                $fbDl = New-Object System.Collections.Generic.List[string]
+                foreach ($other in $launcherCandidates) {
+                    if ($other.BaseDl -and $fileName) {
+                        $candZipUrl = $other.BaseDl + $fileName
+                        if ($candZipUrl -ne $dl) { [void]$fbDl.Add($candZipUrl) }
+                    }
+                }
                 return [PSCustomObject]@{
                     currentVersion         = $curVer
                     latestVersion          = $latVer
                     updateAvailable        = ((Compare-SemVer $latVer $curVer) -gt 0)
                     launcherRepoConfigured = $true
-                    source                 = "launcher-repo"
+                    source                 = $cand.Label
                     localZipPath           = ""
-                    file                   = [string]$lm.file
+                    file                   = $fileName
                     downloadUrl            = $dl
+                    fallbackDownloadUrls   = $fbDl.ToArray()
                     sha256                 = [string]$lm.sha256
                     notes                  = [string]$lm.notes
                     error                  = ""
                 }
             } catch {}
         }
-        $launcherRepoErr = if ($res.StatusCode -eq 404) {
-            "No published launcher release with launcher-manifest.json on $($cfg.launcherRepo) yet."
+        $epErr = if ($res.StatusCode -eq 404) {
+            "404 on $($cand.Label)"
         } else {
-            "Could not fetch launcher-manifest.json from $manifestUrl ($($res.Error))"
+            "$($cand.Label) ($($res.Error))"
         }
+        [void]$launcherRepoErrs.Add($epErr)
     }
+    $launcherRepoErr = $launcherRepoErrs -join "; "
 
-    # 3. Fallback if launcher repo has no standalone release yet: check game repo's latest manifest.json for assets.launcher
+    # 3. Fallback if launcher repos have no standalone release yet: check game repo (+ mirrors) latest manifest.json for assets.launcher
     $gameMf = Get-ReleaseManifest -RequestedTag "latest"
     if ($gameMf.found -and $gameMf.manifest.assets -and $gameMf.manifest.assets.launcher) {
         $la = $gameMf.manifest.assets.launcher
         $latVer = if ($la.launcherVersion) { [string]$la.launcherVersion } elseif ($gameMf.manifest.launcherVersion) { [string]$gameMf.manifest.launcherVersion } else { $curVer }
         $escTag = [System.Uri]::EscapeDataString([string]$gameMf.tag)
-        $dl = "https://github.com/$($cfg.gameRepo)/releases/download/$escTag/$($la.file)"
+        $dlBase = if ($gameMf.repoBase) { $gameMf.repoBase } else { "https://github.com/$($cfg.gameRepo)" }
+        $dl = "$dlBase/releases/download/$escTag/$($la.file)"
+        $fbDl = New-Object System.Collections.Generic.List[string]
+        foreach ($ep in (Get-RepoEndpoints $cfg.gameRepo $cfg.fallbackGameRepos)) {
+            $u = "$($ep.WebBase)/releases/download/$escTag/$($la.file)"
+            if ($u -ne $dl) { [void]$fbDl.Add($u) }
+        }
         return [PSCustomObject]@{
             currentVersion         = $curVer
             latestVersion          = $latVer
             updateAvailable        = ((Compare-SemVer $latVer $curVer) -gt 0)
             launcherRepoConfigured = $hasRemoteRepo
-            source                 = "game-release"
+            source                 = if ($gameMf.source -eq "github") { "game-release" } else { "game-$($gameMf.source)" }
             localZipPath           = ""
             file                   = [string]$la.file
             downloadUrl            = $dl
+            fallbackDownloadUrls   = $fbDl.ToArray()
             sha256                 = [string]$la.sha256
             notes                  = [string]$gameMf.manifest.notes
             error                  = ""
@@ -912,20 +1188,25 @@ function Check-LauncherUpdateInfo {
 try {
     switch ($Action) {
         "list" {
-            $items = if (-not [string]::IsNullOrWhiteSpace($LocalSource)) {
-                Get-LocalReleaseEntries $LocalSource
+            if (-not [string]::IsNullOrWhiteSpace($LocalSource)) {
+                $items = Get-LocalReleaseEntries $LocalSource
+                $listSource = "local"
+                $listRepo = $LocalSource
             } else {
-                Get-GitHubReleaseEntries $cfg.gameRepo
+                $remote = Get-RemoteReleaseEntries $cfg.gameRepo $cfg.fallbackGameRepos
+                $items = @($remote.Releases)
+                $listSource = $remote.Source
+                $listRepo = $remote.Repo
             }
             if ($Json) {
                 $payload = [PSCustomObject]@{
-                    source   = if (-not [string]::IsNullOrWhiteSpace($LocalSource)) { "local" } else { "github" }
-                    repo     = $cfg.gameRepo
+                    source   = $listSource
+                    repo     = $listRepo
                     releases = @($items)
                 }
                 Write-Output ($payload | ConvertTo-Json -Depth 6)
             } else {
-                Write-Host "Available ButterCream Releases ($($items.Count)):" -ForegroundColor Cyan
+                Write-Host "Available ButterCream Releases ($($items.Count)) [$listSource]:" -ForegroundColor Cyan
                 foreach ($it in $items) {
                     Write-Host ("  {0,-16} {1,-24} {2}" -f $it.tag, $it.updated, $it.title)
                 }
@@ -983,9 +1264,16 @@ try {
                     Copy-Item -LiteralPath $srcZip -Destination $zipFile -Force
                 } else {
                     $escTag = [System.Uri]::EscapeDataString($actualTag)
-                    $dlUrl = if ($asset.url) { [string]$asset.url } else { "https://github.com/$($cfg.gameRepo)/releases/download/$escTag/$($asset.file)" }
+                    $dlUrls = New-Object System.Collections.Generic.List[string]
+                    if ($mfRes.repoBase) {
+                        [void]$dlUrls.Add("$($mfRes.repoBase)/releases/download/$escTag/$($asset.file)")
+                    }
+                    if ($asset.url) { [void]$dlUrls.Add([string]$asset.url) }
+                    foreach ($ep in (Get-RepoEndpoints $cfg.gameRepo $cfg.fallbackGameRepos)) {
+                        [void]$dlUrls.Add("$($ep.WebBase)/releases/download/$escTag/$($asset.file)")
+                    }
                     $expHash = if ($asset.sha256) { [string]$asset.sha256 } else { "" }
-                    Invoke-DownloadFile -Url $dlUrl -DestPath $zipFile -Label ("$($asset.file) ($($asset.sizeMb) MB)") -ExpectedSha256 $expHash
+                    [void](Invoke-DownloadWithFailover -CandidateUrls $dlUrls.ToArray() -DestPath $zipFile -Label ("$($asset.file) ($($asset.sizeMb) MB)") -ExpectedSha256 $expHash)
                 }
 
                 # Verify SHA-256 checksum
@@ -1252,7 +1540,14 @@ try {
                 Copy-Item -LiteralPath $info.localZipPath -Destination $zipFile -Force
             } else {
                 $expHash = if ($info.sha256) { [string]$info.sha256 } else { "" }
-                Invoke-DownloadFile -Url $info.downloadUrl -DestPath $zipFile -Label ("ButterCream Launcher v$($info.latestVersion)") -ExpectedSha256 $expHash
+                $dlUrls = New-Object System.Collections.Generic.List[string]
+                [void]$dlUrls.Add([string]$info.downloadUrl)
+                if ($info.PSObject.Properties['fallbackDownloadUrls'] -and $info.fallbackDownloadUrls) {
+                    foreach ($fu in @($info.fallbackDownloadUrls)) {
+                        if (-not [string]::IsNullOrWhiteSpace([string]$fu)) { [void]$dlUrls.Add([string]$fu) }
+                    }
+                }
+                [void](Invoke-DownloadWithFailover -CandidateUrls $dlUrls.ToArray() -DestPath $zipFile -Label ("ButterCream Launcher v$($info.latestVersion)") -ExpectedSha256 $expHash)
             }
 
             if (-not [string]::IsNullOrWhiteSpace($info.sha256)) {

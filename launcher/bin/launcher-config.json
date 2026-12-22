@@ -1,7 +1,13 @@
 {
-    "launcherVersion":  "2.43.3",
+    "launcherVersion":  "2.44.0",
     "gameRepo":  "edwardteach247/ButterCream",
     "launcherRepo":  "edwardteach247/ButterCream-Launcher",
+    "fallbackGameRepos":  [
+                              "https://git.gtahub.st/edwearteach247/ButterCream"
+                          ],
+    "fallbackLauncherRepos":  [
+                                  "https://git.gtahub.st/edwearteach247/ButterCream_Launcher"
+                              ],
     "launcherManifestUrl":  "",
     "manifestPublicKey":  ""
 }

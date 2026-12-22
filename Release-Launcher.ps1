@@ -9,8 +9,8 @@
       4. Packages ButterCreme-Launcher.zip + launcher-manifest.json via Package-ButterCream-Release.ps1 -LauncherOnly
          and verifies the local manifest with get-build.ps1 -Action check-launcher-update
       5. Generates user-facing RELEASE-NOTES.md
-      6. Pushes main --follow-tags to origin (and local-backup if configured) and publishes the --latest
-         GitHub Release on edwardteach247/ButterCream-Launcher via GitHub CLI (gh)
+      6. Pushes main --follow-tags to origin + backup-gtahub (+ local-backup/backup-d if configured) and publishes the --latest
+         release identically to BOTH GitHub (edwardteach247/ButterCream-Launcher) and Forgejo mirror (git.gtahub.st)
 
 .EXAMPLE
     # Auto-resolve version (uses current launcherVersion if unreleased, else bumps patch) and publish:
@@ -36,6 +36,9 @@ param(
 
     [string]$LauncherRepo = "edwardteach247/ButterCream-Launcher",
     [string]$GameRepo = "edwardteach247/ButterCream",
+    [string]$MirrorRemote = "backup-gtahub",
+    [string]$MirrorLauncherRepoUrl = "https://git.gtahub.st/edwearteach247/ButterCream_Launcher",
+    [string]$MirrorGameRepoUrl = "https://git.gtahub.st/edwearteach247/ButterCream",
     [string]$OutRoot = "",
     [string]$SigningKeyPath = "",
 
@@ -43,6 +46,7 @@ param(
     [switch]$SkipCommit,
     [switch]$SkipTag,
     [switch]$SkipPublish,
+    [switch]$SkipMirror,
     [switch]$DryRun
 )
 
@@ -54,6 +58,7 @@ if ([string]::IsNullOrWhiteSpace($OutRoot)) {
     $OutRoot = Join-Path $workspaceRoot "ButterCream-Release-Packages"
 }
 $packagerPs1 = Join-Path $repoRoot "Package-ButterCream-Release.ps1"
+$mirrorPublishPs1 = Join-Path $repoRoot "Publish-ForgejoRelease.ps1"
 $cfgPath = Join-Path $repoRoot "launcher\bin\launcher-config.json"
 $launcherPs1 = Join-Path $repoRoot "launcher\bin\launcher.ps1"
 $getBuildPs1 = Join-Path $repoRoot "launcher\bin\get-build.ps1"
@@ -147,7 +152,9 @@ function Build-LauncherReleaseNotesMarkdown(
     [string[]]$HighlightList,
     [string[]]$CreditList,
     [string]$LauncherRepoSlug,
-    [string]$GameRepoSlug
+    [string]$GameRepoSlug,
+    [string]$MirrorLauncherUrl = "",
+    [string]$MirrorGameUrl = ""
 ) {
     $sb = New-Object System.Text.StringBuilder
 
@@ -168,6 +175,10 @@ function Build-LauncherReleaseNotesMarkdown(
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine(('- **Already have the launcher?** Open it and click the green **`Update {0}!`** button (or **Launcher Update...**) to auto-update in place while keeping your game path, builds, DLLs, and settings.' -f $ReleaseTag))
     [void]$sb.AppendLine(('- **Fresh install:** Download **`ButterCreme-Launcher.zip`** from the assets below (or [Latest Launcher Release](https://github.com/{0}/releases/latest)), extract anywhere, run **`ButterCream-Launcher.bat`**, install the latest game build from [{1}](https://github.com/{1}/releases/latest), point to your v1.0.2.1 game files, click **Download DLLs**, and hit **Launch**.' -f $LauncherRepoSlug, $GameRepoSlug))
+    if (-not [string]::IsNullOrWhiteSpace($MirrorLauncherUrl)) {
+        $mGamePart = if (-not [string]::IsNullOrWhiteSpace($MirrorGameUrl)) { (' | Game mirror: [{0}]({0}/releases)' -f $MirrorGameUrl.TrimEnd('/')) } else { '' }
+        [void]$sb.AppendLine(('- **Backup mirror:** [{0}]({0}/releases){1}' -f $MirrorLauncherUrl.TrimEnd('/'), $mGamePart))
+    }
     [void]$sb.AppendLine('')
 
     if ($CreditList -and $CreditList.Count -gt 0) {
@@ -362,6 +373,7 @@ try {
     Write-Host "  Credits     : $(if ($creditList.Count -gt 0) { $creditList -join ', ' } else { '(none - pass -Credits if porting from other repos in this tag)' })" -ForegroundColor Gray
     Write-Host "  Output Dir  : $releaseOutDir" -ForegroundColor Gray
     Write-Host "  GitHub Repo : $LauncherRepo  (publish: $(if ($SkipPublish) { 'SKIPPED' } else { 'YES (--latest, non-prerelease)' }))" -ForegroundColor White
+    Write-Host "  Mirror Repo : $MirrorLauncherRepoUrl  (remote: $MirrorRemote, publish: $(if ($SkipPublish -or $SkipMirror) { 'SKIPPED' } else { 'YES' }))" -ForegroundColor White
     Write-Host "  GitHub CLI  : $(if ($ghExe) { $ghExe } else { '(NOT FOUND - install GitHub CLI or pass -SkipPublish)' })" -ForegroundColor $(if ($ghExe -or $SkipPublish) { "Gray" } else { "Yellow" })
     Write-Host ""
 
@@ -374,10 +386,14 @@ try {
         Write-Host "  4.  Package-ButterCream-Release.ps1 -LauncherOnly -Tag $targetTag -LauncherVersion $targetVer -Notes `"$summaryNotes`" -NoPause + local check-launcher-update test"
         Write-Host "  5.  Write $releaseNotesPath"
         if (-not $SkipPublish) {
-            Write-Host "  6a. git push origin $branchName --follow-tags$(if ($remotes -contains 'local-backup') { ' (+ sync local-backup)' } else { '' })"
+            $syncExtras = @($remotes | Where-Object { $_ -in @('local-backup', 'backup-d') }) -join ', '
+            Write-Host "  6a. git push origin $branchName --follow-tags$(if (-not $SkipMirror -and ($remotes -contains $MirrorRemote)) { " + $MirrorRemote" } else { '' })$(if ($syncExtras) { " (+ sync $syncExtras)" } else { '' })"
             Write-Host "  6b. gh release create $targetTag launcher-manifest.json ButterCreme-Launcher.zip --repo $LauncherRepo --title `"ButterCream Launcher $targetTag`" --notes-file RELEASE-NOTES.md --latest"
+            if (-not $SkipMirror -and $MirrorLauncherRepoUrl) {
+                Write-Host "  6c. Publish-ForgejoRelease.ps1 -RepoUrl $MirrorLauncherRepoUrl -Tag $targetTag (launcher-manifest.json + ButterCreme-Launcher.zip)"
+            }
         } else {
-            Write-Host "  6.  (GitHub push & release publish skipped via -SkipPublish)"
+            Write-Host "  6.  (GitHub + mirror push & release publish skipped via -SkipPublish)"
         }
         Write-Host ""
         Write-Host "[DRY-RUN] Preview of RELEASE-NOTES.md:" -ForegroundColor Yellow
@@ -385,7 +401,7 @@ try {
         if (-not [string]::IsNullOrWhiteSpace($ReleaseBodyFile)) {
             Write-Host (Get-Content -LiteralPath $ReleaseBodyFile -Raw -Encoding UTF8)
         } else {
-            Write-Host (Build-LauncherReleaseNotesMarkdown -ReleaseTag $targetTag -VerNum $targetVer -SummaryNotes $summaryNotes -HighlightList $highlightList -CreditList $creditList -LauncherRepoSlug $LauncherRepo -GameRepoSlug $GameRepo)
+            Write-Host (Build-LauncherReleaseNotesMarkdown -ReleaseTag $targetTag -VerNum $targetVer -SummaryNotes $summaryNotes -HighlightList $highlightList -CreditList $creditList -LauncherRepoSlug $LauncherRepo -GameRepoSlug $GameRepo -MirrorLauncherUrl $MirrorLauncherRepoUrl -MirrorGameUrl $MirrorGameRepoUrl)
         }
         Write-Host "----------------------------------------------------------------------" -ForegroundColor DarkGray
         Write-Host "DRY-RUN OK." -ForegroundColor Green
@@ -509,13 +525,16 @@ try {
             -HighlightList $highlightList `
             -CreditList $creditList `
             -LauncherRepoSlug $LauncherRepo `
-            -GameRepoSlug $GameRepo
+            -GameRepoSlug $GameRepo `
+            -MirrorLauncherUrl $MirrorLauncherRepoUrl `
+            -MirrorGameUrl $MirrorGameRepoUrl
     }
     [System.IO.File]::WriteAllText($releaseNotesPath, $bodyContent, $utf8NoBom)
     Write-Host "  Saved: $releaseNotesPath" -ForegroundColor Gray
 
-    # [6/6] Push branch + tag & publish --latest GitHub Release on ButterCream-Launcher
+    # [6/6] Push branch + tag & publish --latest release to BOTH GitHub and Forgejo mirror
     $publishedUrl = ""
+    $publishedMirrorUrl = ""
     if (-not $SkipPublish) {
         if (-not $ghExe) {
             throw "GitHub CLI (gh) not found. Install GitHub CLI (winget install GitHub.cli) and run 'gh auth login', or pass -SkipPublish."
@@ -533,10 +552,20 @@ try {
             if ($LASTEXITCODE -ne 0) {
                 throw "git push origin $branchName --follow-tags failed (exit $LASTEXITCODE)."
             }
-            if ($remotes -contains "local-backup") {
-                & git -c safe.directory=* -C $repoRoot push local-backup $branchName --follow-tags 2>$null
-                if ($LASTEXITCODE -eq 0) {
-                    Write-Host "  [OK] Synced local-backup remote." -ForegroundColor Gray
+            if (-not $SkipMirror -and ($remotes -contains $MirrorRemote)) {
+                Write-Host "[6a/6] Pushing '$branchName' and tag '$targetTag' to mirror '$MirrorRemote'..." -ForegroundColor Cyan
+                & git -c safe.directory=* -C $repoRoot push $MirrorRemote $branchName --follow-tags
+                if ($LASTEXITCODE -ne 0) {
+                    throw "git push $MirrorRemote $branchName --follow-tags failed (exit $LASTEXITCODE)."
+                }
+                Write-Host "  [OK] Synced $MirrorRemote remote." -ForegroundColor Green
+            }
+            foreach ($localRem in @("local-backup", "backup-d")) {
+                if ($remotes -contains $localRem) {
+                    & git -c safe.directory=* -C $repoRoot push $localRem $branchName --follow-tags 2>$null
+                    if ($LASTEXITCODE -eq 0) {
+                        Write-Host "  [OK] Synced $localRem remote." -ForegroundColor Gray
+                    }
                 }
             }
 
@@ -563,6 +592,18 @@ try {
                 throw "gh release create failed (exit $LASTEXITCODE)."
             }
             $publishedUrl = "https://github.com/$LauncherRepo/releases/tag/$targetTag"
+
+            if (-not $SkipMirror -and -not [string]::IsNullOrWhiteSpace($MirrorLauncherRepoUrl)) {
+                if (-not (Test-Path -LiteralPath $mirrorPublishPs1 -PathType Leaf)) {
+                    throw "Missing Forgejo publisher helper: $mirrorPublishPs1"
+                }
+                Write-Host "[6c/6] Publishing Forgejo mirror release '$targetTag' on $MirrorLauncherRepoUrl..." -ForegroundColor Cyan
+                & $mirrorPublishPs1 -RepoUrl $MirrorLauncherRepoUrl -Tag $targetTag -Title "ButterCream Launcher $targetTag" -NotesFile $releaseNotesPath -AssetPaths $assetPaths -VerifyLatestDownload
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Forgejo mirror release publish failed (exit $LASTEXITCODE)."
+                }
+                $publishedMirrorUrl = "$($MirrorLauncherRepoUrl.TrimEnd('/'))/releases/tag/$targetTag"
+            }
         } finally {
             $ErrorActionPreference = $prevEap
         }
@@ -577,6 +618,10 @@ try {
     if ($publishedUrl) {
         Write-Host "  Release  : $publishedUrl" -ForegroundColor Cyan
         Write-Host "  Manifest : https://github.com/$LauncherRepo/releases/latest/download/launcher-manifest.json" -ForegroundColor Gray
+    }
+    if ($publishedMirrorUrl) {
+        Write-Host "  Mirror   : $publishedMirrorUrl" -ForegroundColor Cyan
+        Write-Host "  MirrorMF : $($MirrorLauncherRepoUrl.TrimEnd('/'))/releases/latest/download/launcher-manifest.json" -ForegroundColor Gray
     }
     Write-Host "======================================================================" -ForegroundColor Green
 } finally {

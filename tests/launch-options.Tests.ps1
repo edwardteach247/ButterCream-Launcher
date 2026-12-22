@@ -2362,6 +2362,52 @@ size = 14702080
     Assert-Match $lnSrc 'if\s*\(-not\s+\$scopeChosen\s+-or\s+\$pcDisabled\)\s*\{\s*\$chosenScope\s*=\s*Show-PrecompileScopeDialog' "Precompile button only prompts if scope was never chosen or disabled via env"
     Assert-Match $lnSrc '\$scopeChosenPost\s*=[\s\S]{0,400}\$useFullPost\s*=\s*\$false[\s\S]{0,200}precompileScope\s*=\s*"used"[\s\S]{0,120}precompileScopeChosen\s*=\s*\$true' "Post-update precompile silently chooses used and marks precompileScopeChosen=true when unset"
 
+    Write-Host "`n[42] Dual-repo mirror failover (GitHub -> git.gtahub.st Forgejo) & dual publisher" -ForegroundColor Cyan
+    $gbPath = Join-Path $launcherBinDir "get-build.ps1"
+    $applyPath = Join-Path $launcherBinDir "apply-launcher-update.ps1"
+    $fjPubPath = Join-Path $repoRoot "Publish-ForgejoRelease.ps1"
+    $cfgTestPath = Join-Path $launcherBinDir "launcher-config.json"
+    $cfgObj42 = Get-Content -LiteralPath $cfgTestPath -Raw | ConvertFrom-Json
+    Assert-True ($cfgObj42.fallbackGameRepos -contains "https://git.gtahub.st/edwearteach247/ButterCream") "launcher-config.json sets Forgejo fallback game repo"
+    Assert-True ($cfgObj42.fallbackLauncherRepos -contains "https://git.gtahub.st/edwearteach247/ButterCream_Launcher") "launcher-config.json sets Forgejo fallback launcher repo"
+    $gbSb = Get-FunctionsScriptBlock $gbPath @("Normalize-RepoList", "Resolve-RepoEndpoint", "Get-RepoEndpoints", "Get-ForgejoReleaseEntries")
+    . $gbSb.Block
+    $epGh = Resolve-RepoEndpoint "edwardteach247/ButterCream"
+    Assert-Equal $epGh.Kind "github" "GitHub slug resolves to github endpoint"
+    Assert-Equal $epGh.WebBase "https://github.com/edwardteach247/ButterCream" "GitHub WebBase normalized"
+    $epFj = Resolve-RepoEndpoint "https://git.gtahub.st/edwearteach247/ButterCream_Launcher.git"
+    Assert-Equal $epFj.Kind "forgejo" "Non-GitHub HTTPS URL resolves to forgejo endpoint"
+    Assert-Equal $epFj.WebBase "https://git.gtahub.st/edwearteach247/ButterCream_Launcher" "Forgejo WebBase strips .git suffix"
+    Assert-Equal $epFj.ApiBase "https://git.gtahub.st/api/v1/repos/edwearteach247/ButterCream_Launcher" "Forgejo ApiBase built properly"
+    $epList = Get-RepoEndpoints "edwardteach247/ButterCream" @("https://github.com/edwardteach247/ButterCream.git", "https://git.gtahub.st/edwearteach247/ButterCream")
+    Assert-Equal $epList.Count 2 "Get-RepoEndpoints deduplicates GitHub primary while preserving Forgejo fallback"
+    Assert-Equal $epList[1].Kind "forgejo" "Get-RepoEndpoints keeps Forgejo second in order"
+    $origInvokeHttp = Get-Command Invoke-HttpText -ErrorAction SilentlyContinue
+    function Invoke-HttpText([string]$Url, [int]$TimeoutSec = 15) {
+        return [PSCustomObject]@{
+            StatusCode = 200
+            FinalUri   = $Url
+            Content    = '[{"tag_name":"6.8.0","name":"ButterCream 6.8.0","draft":false,"prerelease":false,"published_at":"2026-12-22T23:00:00Z","html_url":"https://git.gtahub.st/edwearteach247/ButterCream/releases/tag/6.8.0"},{"tag_name":"draft-1","draft":true,"prerelease":false},{"tag_name":"6.9.0-rc1","name":"RC1","draft":false,"prerelease":true}]'
+        }
+    }
+    $fjItems = @(Get-ForgejoReleaseEntries $epFj)
+    Assert-Equal $fjItems.Count 2 "Get-ForgejoReleaseEntries skips drafts and parses published + prerelease entries"
+    if ($fjItems.Count -ge 2) {
+        Assert-Equal $fjItems[0].tag "6.8.0" "First Forgejo release tag parsed"
+        Assert-True (-not $fjItems[0].isPrerelease) "Stable Forgejo release isPrerelease=false"
+        Assert-True ([bool]$fjItems[1].isPrerelease) "Prerelease Forgejo release isPrerelease=true"
+    }
+    Remove-Item Function:\Invoke-HttpText -ErrorAction SilentlyContinue
+    if ($origInvokeHttp) { Set-Item -Path Function:\Invoke-HttpText -Value $origInvokeHttp.ScriptBlock }
+    $applySrc = [System.IO.File]::ReadAllText($applyPath)
+    Assert-Match $applySrc 'fallbackGameRepos' "apply-launcher-update.ps1 preserves fallbackGameRepos"
+    Assert-Match $applySrc 'fallbackLauncherRepos' "apply-launcher-update.ps1 preserves fallbackLauncherRepos"
+    $gbSrc = [System.IO.File]::ReadAllText($gbPath)
+    Assert-Match $gbSrc 'NONRETRYABLE_HTTP:' "get-build.ps1 fails immediately on 404/410/451 without burning 12 retries"
+    Assert-Match $gbSrc 'NEVER fall over past a tampered manifest' "get-build.ps1 fails closed on signature failure"
+    $dryFj = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fjPubPath -RepoUrl "https://git.gtahub.st/edwearteach247/ButterCream_Launcher" -Tag "v9.9.9" -AssetPaths @($cfgTestPath) -DryRun -Json | Out-String) | ConvertFrom-Json
+    Assert-True ($dryFj.ok -and $dryFj.dryRun -and $dryFj.repo -eq "edwearteach247/ButterCream_Launcher") "Publish-ForgejoRelease.ps1 -DryRun -Json works cleanly"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

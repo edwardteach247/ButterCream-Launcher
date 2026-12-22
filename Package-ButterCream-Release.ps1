@@ -6,6 +6,8 @@ param(
     [string]$OutRoot = "",
     [string]$GameRepo = "edwardteach247/ButterCream",
     [string]$LauncherRepo = "edwardteach247/ButterCream-Launcher",
+    [string[]]$FallbackGameRepos = @(),
+    [string[]]$FallbackLauncherRepos = @(),
     [string]$LauncherVersion = "",
     [string]$SigningKeyPath = "",
     [switch]$Build,
@@ -317,6 +319,20 @@ $pinnedPubKey = if ($defaultCfg.PSObject.Properties.Name -contains 'manifestPubl
 } else {
     ""
 }
+if (-not $FallbackGameRepos -or $FallbackGameRepos.Count -eq 0) {
+    if ($defaultCfg.PSObject.Properties.Name -contains 'fallbackGameRepos' -and $defaultCfg.fallbackGameRepos) {
+        $FallbackGameRepos = @($defaultCfg.fallbackGameRepos | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+    } else {
+        $FallbackGameRepos = @("https://git.gtahub.st/edwearteach247/ButterCream")
+    }
+}
+if (-not $FallbackLauncherRepos -or $FallbackLauncherRepos.Count -eq 0) {
+    if ($defaultCfg.PSObject.Properties.Name -contains 'fallbackLauncherRepos' -and $defaultCfg.fallbackLauncherRepos) {
+        $FallbackLauncherRepos = @($defaultCfg.fallbackLauncherRepos | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+    } else {
+        $FallbackLauncherRepos = @("https://git.gtahub.st/edwearteach247/ButterCream_Launcher")
+    }
+}
 
 # Resolve git commit & branch safely
 $gitCommit = "unknown"
@@ -446,13 +462,15 @@ try {
     New-Item -ItemType Directory -Path $stLauncher -Force | Out-Null
     Copy-Item -Path (Join-Path $launcherSrcDir "*") -Destination $stLauncher -Recurse -Force
 
-    # Inject clean launcher-config.json with requested GameRepo / LauncherRepo / LauncherVersion / manifestPublicKey
+    # Inject clean launcher-config.json with requested GameRepo / LauncherRepo / Fallback Mirrors / LauncherVersion / manifestPublicKey
     $outCfg = [ordered]@{
-        launcherVersion     = $LauncherVersion
-        gameRepo            = $GameRepo
-        launcherRepo        = $LauncherRepo
-        launcherManifestUrl = ""
-        manifestPublicKey   = $pinnedPubKey
+        launcherVersion       = $LauncherVersion
+        gameRepo              = $GameRepo
+        launcherRepo          = $LauncherRepo
+        fallbackGameRepos     = @($FallbackGameRepos)
+        fallbackLauncherRepos = @($FallbackLauncherRepos)
+        launcherManifestUrl   = ""
+        manifestPublicKey     = $pinnedPubKey
     }
     Write-Utf8File -Path (Join-Path $stLauncher "bin\launcher-config.json") -Content ($outCfg | ConvertTo-Json -Depth 4)
     # Create empty standard folders inside launcher-unpacked (not needed inside zip, created on first run)
@@ -801,7 +819,13 @@ in xperf.exe, WPA, or WinDbg to symbolize crash dumps or ETW traces from Release
     $uploadLines.Add("")
     $uploadLines.Add("FOR LAUNCHER AUTO-UPDATES (https://github.com/$LauncherRepo/releases/new?tag=v$LauncherVersion):")
     $uploadLines.Add("  Upload 'launcher-manifest.json' + 'ButterCreme-Launcher.zip' (+ optional 'launcher-manifest.json.sig')")
-    $uploadLines.Add("  to $LauncherRepo Releases (keep 'Set as the latest release' checked, NOT Pre-release).")
+    $uploadLines.Add("  to $LauncherRepo Releases (keep 'Set as the latest release' checked, NOT Pre-release)")
+    if ($FallbackLauncherRepos -and $FallbackLauncherRepos.Count -gt 0) {
+        $uploadLines.Add("  AND mirror identically to: $($FallbackLauncherRepos -join ', ')")
+    }
+    if ($FallbackGameRepos -and $FallbackGameRepos.Count -gt 0) {
+        $uploadLines.Add("  GAME MIRROR(S): $($FallbackGameRepos -join ', ')")
+    }
     $uploadLines.Add("")
     $uploadLines.Add("SHA-256 CHECKSUMS:")
     foreach ($a in @($launcherAsset, $releaseAsset, $diagAsset, $symbolsDiagAsset, $symbolsRelAsset)) {

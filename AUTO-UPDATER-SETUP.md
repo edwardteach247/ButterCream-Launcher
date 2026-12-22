@@ -2,12 +2,14 @@
 
 The portable launcher is configured out of the box to check for self-updates at:
 
-- **Launcher Repository:** `https://github.com/edwardteach247/ButterCream-Launcher`
+- **Launcher Repository (primary):** `https://github.com/edwardteach247/ButterCream-Launcher`
+- **Launcher Mirror (auto-failover on 404):** `https://git.gtahub.st/edwearteach247/ButterCream_Launcher`
 - **Auto-Update Manifest URL (zero-rate-limit):**
   `https://github.com/edwardteach247/ButterCream-Launcher/releases/latest/download/launcher-manifest.json`
-- **Game Releases Repository:** `https://github.com/edwardteach247/ButterCream`
+- **Game Releases Repository (primary):** `https://github.com/edwardteach247/ButterCream`
+- **Game Releases Mirror (auto-failover on 404):** `https://git.gtahub.st/edwearteach247/ButterCream`
 
-If `ButterCream-Launcher` does not have a published GitHub Release yet, the launcher automatically falls back to checking the latest release's `manifest.json` on `edwardteach247/ButterCream` (`assets.launcher`).
+If GitHub returns `404` or is unreachable, the launcher automatically fails over to the Forgejo mirror (`fallbackLauncherRepos` / `fallbackGameRepos` in `launcher\bin\launcher-config.json`), including Forgejo REST API fallback if direct `/releases/latest/download/` is unavailable. Signature failures (`manifestPublicKey` mismatch) fail closed and **never** fall over. If no standalone launcher release exists, the launcher also falls back to the game repo's latest `manifest.json` (`assets.launcher`).
 
 ---
 
@@ -50,6 +52,8 @@ Edit `launcher\bin\launcher-config.json` and increment `launcherVersion` using S
   "launcherVersion": "2.2.1",
   "gameRepo": "edwardteach247/ButterCream",
   "launcherRepo": "edwardteach247/ButterCream-Launcher",
+  "fallbackGameRepos": ["https://git.gtahub.st/edwearteach247/ButterCream"],
+  "fallbackLauncherRepos": ["https://git.gtahub.st/edwearteach247/ButterCream_Launcher"],
   "launcherManifestUrl": "",
   "manifestPublicKey": ""
 }

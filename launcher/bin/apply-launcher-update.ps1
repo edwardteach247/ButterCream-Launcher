@@ -152,10 +152,12 @@ try {
     Assert-NotSymlinkOrJunction $installFull
     Assert-NotSymlinkOrJunction $stageFull
 
-    # Preserve any existing custom launcher-config.json overrides (e.g. custom launcherRepo/gameRepo/manifestPublicKey)
+    # Preserve any existing custom launcher-config.json overrides (e.g. custom launcherRepo/gameRepo/fallbacks/manifestPublicKey)
     $existingCfgPath = Join-Path $installFull "bin\launcher-config.json"
     $preservedRepo = $null
     $preservedLauncherRepo = $null
+    $preservedFallbackGameRepos = $null
+    $preservedFallbackLauncherRepos = $null
     $preservedManifestUrl = $null
     $preservedPubKey = $null
     if (Test-Path -LiteralPath $existingCfgPath -PathType Leaf) {
@@ -163,6 +165,12 @@ try {
             $oldCfg = Get-Content -LiteralPath $existingCfgPath -Raw | ConvertFrom-Json
             if ($oldCfg.gameRepo) { $preservedRepo = [string]$oldCfg.gameRepo }
             if ($oldCfg.launcherRepo) { $preservedLauncherRepo = [string]$oldCfg.launcherRepo }
+            if ($oldCfg.PSObject.Properties['fallbackGameRepos'] -and $oldCfg.fallbackGameRepos) {
+                $preservedFallbackGameRepos = @($oldCfg.fallbackGameRepos | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            }
+            if ($oldCfg.PSObject.Properties['fallbackLauncherRepos'] -and $oldCfg.fallbackLauncherRepos) {
+                $preservedFallbackLauncherRepos = @($oldCfg.fallbackLauncherRepos | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            }
             if ($oldCfg.launcherManifestUrl) { $preservedManifestUrl = [string]$oldCfg.launcherManifestUrl }
             if ($oldCfg.manifestPublicKey) { $preservedPubKey = [string]$oldCfg.manifestPublicKey }
         } catch {}
@@ -284,6 +292,16 @@ try {
             }
             if ([string]::IsNullOrWhiteSpace($newCfg.gameRepo) -and -not [string]::IsNullOrWhiteSpace($preservedRepo)) {
                 $newCfg.gameRepo = $preservedRepo
+                $changed = $true
+            }
+            $hasNewFbGame = ($newCfg.PSObject.Properties['fallbackGameRepos'] -and @($newCfg.fallbackGameRepos | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0)
+            if (-not $hasNewFbGame -and $preservedFallbackGameRepos -and $preservedFallbackGameRepos.Count -gt 0) {
+                $newCfg | Add-Member -NotePropertyName "fallbackGameRepos" -NotePropertyValue @($preservedFallbackGameRepos) -Force
+                $changed = $true
+            }
+            $hasNewFbLauncher = ($newCfg.PSObject.Properties['fallbackLauncherRepos'] -and @($newCfg.fallbackLauncherRepos | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0)
+            if (-not $hasNewFbLauncher -and $preservedFallbackLauncherRepos -and $preservedFallbackLauncherRepos.Count -gt 0) {
+                $newCfg | Add-Member -NotePropertyName "fallbackLauncherRepos" -NotePropertyValue @($preservedFallbackLauncherRepos) -Force
                 $changed = $true
             }
             if ([string]::IsNullOrWhiteSpace($newCfg.manifestPublicKey) -and -not [string]::IsNullOrWhiteSpace($preservedPubKey)) {

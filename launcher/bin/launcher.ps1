@@ -352,11 +352,13 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.43.3"
-        gameRepo            = "edwardteach247/ButterCream"
-        launcherRepo        = "edwardteach247/ButterCream-Launcher"
-        launcherManifestUrl = ""
-        manifestPublicKey   = ""
+        launcherVersion       = "2.44.0"
+        gameRepo              = "edwardteach247/ButterCream"
+        launcherRepo          = "edwardteach247/ButterCream-Launcher"
+        fallbackGameRepos     = @("https://git.gtahub.st/edwearteach247/ButterCream")
+        fallbackLauncherRepos = @("https://git.gtahub.st/edwearteach247/ButterCream_Launcher")
+        launcherManifestUrl   = ""
+        manifestPublicKey     = ""
     }
     if (Test-Path -LiteralPath $targetCfg -PathType Leaf) {
         try {
@@ -365,6 +367,12 @@ function Load-LauncherConfig([string]$ConfigPathOverride = "") {
             if ($parsed.launcherVersion) { $c.launcherVersion = [string]$parsed.launcherVersion }
             if ($parsed.gameRepo) { $c.gameRepo = [string]$parsed.gameRepo }
             if ($null -ne $parsed.launcherRepo) { $c.launcherRepo = [string]$parsed.launcherRepo }
+            if ($parsed.PSObject.Properties['fallbackGameRepos']) {
+                $c.fallbackGameRepos = @($parsed.fallbackGameRepos | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+            }
+            if ($parsed.PSObject.Properties['fallbackLauncherRepos']) {
+                $c.fallbackLauncherRepos = @($parsed.fallbackLauncherRepos | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+            }
             if ($null -ne $parsed.launcherManifestUrl) { $c.launcherManifestUrl = [string]$parsed.launcherManifestUrl }
             if ($null -ne $parsed.manifestPublicKey) { $c.manifestPublicKey = [string]$parsed.manifestPublicKey }
         } catch {}
@@ -14064,7 +14072,7 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
 
     $rbGh = New-Object System.Windows.Forms.RadioButton
     $rbGh.UseMnemonic = $false
-    $rbGh.Text = "GitHub Releases ($($script:launcherCfg.gameRepo))"
+    $rbGh.Text = "Online Releases ($($script:launcherCfg.gameRepo) + backup mirror)"
     $rbGh.Font = $fontBtn
     $rbGh.ForeColor = $colText
     $rbGh.Location = New-Object System.Drawing.Point(12, 8)
@@ -14451,7 +14459,7 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
             $txtDetails.Text = if ($loc) {
                 "No releases with manifest.json found in local folder:`r`n  $loc`r`n`r`nPoint to a folder created by Package-ButterCream-Release.bat (either the version folder or its parent Releases folder)."
             } else {
-                "Could not load release list from GitHub ($($script:launcherCfg.gameRepo)). Check your internet connection or switch to a Local Release Folder."
+                "Could not load release list from GitHub ($($script:launcherCfg.gameRepo)) or backup mirrors. Check your internet connection or switch to a Local Release Folder."
             }
             $btnInstNormal.Enabled = $false
             $btnInstDiag.Enabled = $false
@@ -15721,7 +15729,7 @@ function Show-LauncherUpdateDialog([string]$LocalSourceOverride = "", [string]$C
 
     $lblCfgHint = New-Object System.Windows.Forms.Label
     $lblCfgHint.UseMnemonic = $false
-    $lblCfgHint.Text = "GitHub owner/repo for self-updates (default: edwardteach247/ButterCream-Launcher). Falls back to the game repo's latest release if no standalone launcher release exists."
+    $lblCfgHint.Text = "GitHub owner/repo for self-updates (default: edwardteach247/ButterCream-Launcher). Auto-switches to backup mirror (git.gtahub.st) and game releases on 404."
     $lblCfgHint.Font = $fontSmall
     $lblCfgHint.ForeColor = $colMuted
     $lblCfgHint.Location = New-Object System.Drawing.Point(12, 27)
