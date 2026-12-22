@@ -2180,6 +2180,54 @@ size = 14702080
     Assert-Match $lpUpdText 'function Invoke-MainLaunchFlow' "Shared launch flow supports normal, lite, and diag modes"
     Assert-Match $lpUpdText 'Start-AutoDiagZipBackground' "Background auto-zip wired after diagnostics runs"
 
+    Write-Host "`n[37] Safe Mode detection, footer notice & 1-click clear in Diagnostics" -ForegroundColor Cyan
+    foreach ($fnName in @("ConvertFrom-SafeModeMarkerText", "Test-SafeModeExeMatch", "Get-SafeModeStatus", "Clear-SafeModeState")) {
+        $fnAstS = $nvAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName }, $true)
+        Assert-True ($null -ne $fnAstS) "Function $fnName exists in launcher.ps1"
+        if ($fnAstS) { Invoke-Expression $fnAstS.Extent.Text }
+    }
+    $smCache = Join-Path $tmpRoot "sm-cache"
+    New-Item -ItemType Directory -Path $smCache -Force | Out-Null
+    $smExe = Join-Path $tmpRoot "game_scarlett_master.exe"
+    [System.IO.File]::WriteAllBytes($smExe, [byte[]](0x4D, 0x5A, 0x90, 0x00))
+    $smFi = New-Object System.IO.FileInfo($smExe)
+    $smNanos = [decimal]($smFi.LastWriteTimeUtc.ToFileTimeUtc() - 116444736000000000L) * [decimal]100
+    $smNanosStr = [string]::Format([System.Globalization.CultureInfo]::InvariantCulture, "{0:0}", $smNanos)
+    $smMarkerTxt = "larp-safe-mode-marker=1`npath=\\?\$smExe`nsize=$($smFi.Length)`nmodified=$smNanosStr`n"
+    $smStreakTxt = $smMarkerTxt + "streak=2`n"
+
+    $smParsed = ConvertFrom-SafeModeMarkerText -Text $smMarkerTxt
+    Assert-True ($null -ne $smParsed -and $smParsed.Size -eq 4) "Parses valid safe-mode.marker format"
+    Assert-True ($null -eq (ConvertFrom-SafeModeMarkerText -Text "garbage")) "Rejects corrupt safe-mode.marker"
+    Assert-True (Test-SafeModeExeMatch -MarkerObj $smParsed -GameExePath $smExe) "Matches canonical \\?\ exe path, size & Unix ns mtime"
+
+    [System.IO.File]::WriteAllText((Join-Path $smCache "safe-mode.marker"), $smMarkerTxt, [System.Text.UTF8Encoding]::new($false))
+    $stArmed = Get-SafeModeStatus -CacheDir $smCache -GameExePath $smExe -SafeEnvValue "" -StrictEnvValue ""
+    Assert-True ($stArmed.Armed -and -not $stArmed.StrictNext) "Matching marker arms standard Safe Mode"
+
+    [System.IO.File]::WriteAllText((Join-Path $smCache "safe-mode.streak"), $smStreakTxt, [System.Text.UTF8Encoding]::new($false))
+    $stStrict = Get-SafeModeStatus -CacheDir $smCache -GameExePath $smExe -SafeEnvValue "" -StrictEnvValue ""
+    Assert-True ($stStrict.Armed -and $stStrict.StrictNext -and $stStrict.StreakCount -eq 2) "streak=2 arms strict Safe Mode for next crash launch"
+
+    $stSuppressed = Get-SafeModeStatus -CacheDir $smCache -GameExePath $smExe -SafeEnvValue "0" -StrictEnvValue ""
+    Assert-True ((-not $stSuppressed.Armed) -and $stSuppressed.DisabledByEnv) "LARP_SAFE_MODE=0 suppresses Safe Mode marker"
+
+    $stForced = Get-SafeModeStatus -CacheDir $smCache -GameExePath $smExe -SafeEnvValue "1" -StrictEnvValue "1"
+    Assert-True ($stForced.Armed -and $stForced.StrictNext -and $stForced.ForcedByEnv) "LARP_SAFE_STRICT=1 forces strict Safe Mode"
+
+    [System.IO.File]::WriteAllText((Join-Path $smCache "safe-mode.marker"), "larp-safe-mode-marker=1`npath=$smExe`nsize=9999`nmodified=$smNanosStr`n", [System.Text.UTF8Encoding]::new($false))
+    $stStale = Get-SafeModeStatus -CacheDir $smCache -GameExePath $smExe -SafeEnvValue "" -StrictEnvValue ""
+    Assert-True ((-not $stStale.Armed) -and $stStale.HasStaleFiles) "Mismatched exe size marks marker stale without false-positive warning"
+
+    $clrSm = Clear-SafeModeState -CacheDir $smCache
+    Assert-True ($clrSm.Ok -and $clrSm.RemovedCount -eq 2) "Clear-SafeModeState deletes both marker and streak files"
+    $stClean = Get-SafeModeStatus -CacheDir $smCache -GameExePath $smExe -SafeEnvValue "" -StrictEnvValue ""
+    Assert-True ((-not $stClean.Armed) -and (-not $stClean.HasStaleFiles)) "Cache reports clean after Clear-SafeModeState"
+
+    Assert-Match $lpUpdText '\$btnClearSafeMode' "Diagnostics Hub exposes Clear Safe Mode button"
+    Assert-Match $lpUpdText 'smTag NEXT LAUNCH' "Main footer shows Safe Mode warning when armed"
+    Assert-Match $lpUpdText 'Clear Safe Mode & launch normally' "Pre-launch flow lets users clear Safe Mode or continue"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

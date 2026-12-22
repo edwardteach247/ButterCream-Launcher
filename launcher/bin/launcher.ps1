@@ -351,7 +351,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.35.1"
+        launcherVersion     = "2.36.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -7769,6 +7769,219 @@ function Show-NvidiaHeapFixFailure($OwnerForm = $form) {
     [System.Windows.Forms.MessageBox]::Show($OwnerForm, "NVIDIA Shader Heap / DXCache update did not complete.$detail", "NVIDIA Profile Not Updated", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
 }
 
+function ConvertFrom-SafeModeMarkerText {
+    param(
+        [string]$Text = "",
+        [switch]$ExpectStreak
+    )
+    if ([string]::IsNullOrEmpty($Text)) { return $null }
+    $lines = @($Text -split "\r?\n")
+    if ($lines.Count -eq 0 -or $lines[0] -ne "larp-safe-mode-marker=1") { return $null }
+    $path = $null; $size = $null; $modifiedSet = $false; $modified = $null; $streak = $null
+    for ($i = 1; $i -lt $lines.Count; $i++) {
+        $ln = $lines[$i]
+        if ([string]::IsNullOrEmpty($ln)) { continue }
+        $eq = $ln.IndexOf('=')
+        if ($eq -lt 1) { return $null }
+        $k = $ln.Substring(0, $eq)
+        $v = $ln.Substring($eq + 1)
+        switch ($k) {
+            "path" {
+                if ($null -ne $path) { return $null }
+                $path = $v
+            }
+            "size" {
+                if ($null -ne $size) { return $null }
+                $parsedSize = [uint64]0
+                if (-not [uint64]::TryParse($v, [ref]$parsedSize)) { return $null }
+                $size = $parsedSize
+            }
+            "modified" {
+                if ($modifiedSet) { return $null }
+                $modifiedSet = $true
+                if ($v -eq "none") {
+                    $modified = $null
+                } else {
+                    $parsedMod = [decimal]0
+                    if (-not [decimal]::TryParse($v, [ref]$parsedMod) -or $parsedMod -lt 0) { return $null }
+                    $modified = $parsedMod
+                }
+            }
+            "streak" {
+                if (-not $ExpectStreak -or $null -ne $streak) { return $null }
+                $parsedSt = [uint32]0
+                if (-not [uint32]::TryParse($v, [ref]$parsedSt)) { return $null }
+                $streak = $parsedSt
+            }
+            default { return $null }
+        }
+    }
+    if ($null -eq $path -or $null -eq $size -or -not $modifiedSet) { return $null }
+    if ($ExpectStreak -and $null -eq $streak) { return $null }
+    return [PSCustomObject]@{
+        Path     = $path
+        Size     = $size
+        Modified = $modified
+        Streak   = $(if ($ExpectStreak) { [int]$streak } else { 0 })
+    }
+}
+
+function Test-SafeModeExeMatch {
+    param(
+        $MarkerObj,
+        [string]$GameExePath = ""
+    )
+    if (-not $MarkerObj -or [string]::IsNullOrWhiteSpace($GameExePath)) { return $false }
+    if (-not (Test-Path -LiteralPath $GameExePath -PathType Leaf)) { return $false }
+    try {
+        $fi = New-Object System.IO.FileInfo($GameExePath)
+        if ([uint64]$fi.Length -ne [uint64]$MarkerObj.Size) { return $false }
+        $mPath = ([string]$MarkerObj.Path) -replace '^\\\\\?\\', ''
+        $ePath = [System.IO.Path]::GetFullPath($fi.FullName) -replace '^\\\\\?\\', ''
+        if (-not $mPath.Equals($ePath, [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+        if ($null -ne $MarkerObj.Modified) {
+            # Compare Unix nanoseconds (FileTime ticks = 100 ns since 1601-01-01)
+            $unixTicks = [decimal]($fi.LastWriteTimeUtc.ToFileTimeUtc() - 116444736000000000L)
+            $exeNanos = $unixTicks * [decimal]100
+            if ([Math]::Abs($exeNanos - [decimal]$MarkerObj.Modified) -gt 1000) { return $false }
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Get-SafeModeStatus {
+    param(
+        [string]$CacheDir = "",
+        [string]$GameExePath = "",
+        [string]$SafeEnvValue = "__AUTO__",
+        [string]$StrictEnvValue = "__AUTO__"
+    )
+    $cDir = if (-not [string]::IsNullOrWhiteSpace($CacheDir)) { $CacheDir } else { Get-ActiveCacheDir }
+    $gExe = if (-not [string]::IsNullOrWhiteSpace($GameExePath)) {
+        $GameExePath
+    } elseif ($txtGameDir -and -not [string]::IsNullOrWhiteSpace($txtGameDir.Text)) {
+        Join-Path (Normalize-FolderPath $txtGameDir.Text) "game_scarlett_master.exe"
+    } else { "" }
+
+    $rawSafe = if ($SafeEnvValue -ne "__AUTO__") { $SafeEnvValue } else { [string](Get-EffectiveEngineSwitchValue -Key "LARP_SAFE_MODE") }
+    $rawStrict = if ($StrictEnvValue -ne "__AUTO__") { $StrictEnvValue } else { [string](Get-EffectiveEngineSwitchValue -Key "LARP_SAFE_STRICT") }
+    $sTrim = ([string]$rawSafe).Trim().ToLowerInvariant()
+    $stTrim = ([string]$rawStrict).Trim().ToLowerInvariant()
+    $disabledByEnv = ($sTrim -in @("0", "false", "off", "no"))
+    $forcedStrict = ($stTrim -in @("1", "true", "on", "yes"))
+    $forcedSafe = ($forcedStrict -or ($sTrim -in @("1", "true", "on", "yes")))
+
+    $markerPath = Join-Path $cDir "safe-mode.marker"
+    $streakPath = Join-Path $cDir "safe-mode.streak"
+    $markerExists = Test-Path -LiteralPath $markerPath -PathType Leaf
+    $streakExists = Test-Path -LiteralPath $streakPath -PathType Leaf
+    $markerHit = $false
+    $staleFiles = $false
+    $streakCount = 0
+
+    if ($markerExists) {
+        try {
+            $mText = [System.IO.File]::ReadAllText($markerPath)
+            $mObj = ConvertFrom-SafeModeMarkerText -Text $mText
+            if ($mObj -and (Test-SafeModeExeMatch -MarkerObj $mObj -GameExePath $gExe)) {
+                $markerHit = $true
+            } else {
+                $staleFiles = $true
+            }
+        } catch {
+            $staleFiles = $true
+        }
+    }
+    if ($streakExists) {
+        try {
+            $stText = [System.IO.File]::ReadAllText($streakPath)
+            $stObj = ConvertFrom-SafeModeMarkerText -Text $stText -ExpectStreak
+            if ($stObj -and (Test-SafeModeExeMatch -MarkerObj $stObj -GameExePath $gExe)) {
+                $streakCount = [int]$stObj.Streak
+            } else {
+                $staleFiles = $true
+            }
+        } catch {
+            $staleFiles = $true
+        }
+    }
+
+    $armed = $false
+    $strictNext = $false
+    if ($forcedSafe) {
+        $armed = $true
+        $strictNext = $forcedStrict
+    } elseif (-not $disabledByEnv -and $markerHit) {
+        $armed = $true
+        # Engine increments streak on launch when previous_crash=true and trips strict at 3.
+        $strictNext = ($streakCount -ge 2)
+    }
+
+    $summary = if ($armed -and $strictNext) {
+        "Next launch: STRICT SAFE MODE"
+    } elseif ($armed) {
+        "Next launch: SAFE MODE"
+    } elseif ($disabledByEnv -and $markerHit) {
+        "Safe Mode suppressed by LARP_SAFE_MODE=0"
+    } elseif ($staleFiles) {
+        "Safe Mode: Not armed (stale marker on disk)"
+    } else {
+        "Safe Mode: Not armed (normal launch)"
+    }
+    $detail = if ($forcedSafe) {
+        "Forced by LARP_SAFE_MODE/LARP_SAFE_STRICT env var or engine-switches.txt."
+    } elseif ($armed -and $strictNext) {
+        "3-crash streak reached: mods, Frame Gen, RT-SER, upscalers & replacement shaders off for 1 launch."
+    } elseif ($armed) {
+        "Previous run did not exit cleanly: mods, Frame Gen, RT-SER & separate cache active for 1 launch."
+    } elseif ($staleFiles) {
+        "Old/unmatched marker file found in cache; safe to clear."
+    } else {
+        "Auto-arms for 1 run only if the game crashes or is force-closed."
+    }
+
+    return [PSCustomObject]@{
+        Armed         = $armed
+        StrictNext    = $strictNext
+        ForcedByEnv   = $forcedSafe
+        DisabledByEnv = $disabledByEnv
+        StreakCount   = $streakCount
+        MarkerExists  = $markerExists
+        StreakExists  = $streakExists
+        HasStaleFiles = $staleFiles
+        MarkerPath    = $markerPath
+        StreakPath    = $streakPath
+        Summary       = $summary
+        Detail        = $detail
+    }
+}
+
+function Clear-SafeModeState {
+    param([string]$CacheDir = "")
+    $cDir = if (-not [string]::IsNullOrWhiteSpace($CacheDir)) { $CacheDir } else { Get-ActiveCacheDir }
+    $removed = New-Object System.Collections.Generic.List[string]
+    $errs = New-Object System.Collections.Generic.List[string]
+    foreach ($fn in @("safe-mode.marker", "safe-mode.streak")) {
+        $fp = Join-Path $cDir $fn
+        if (Test-Path -LiteralPath $fp -PathType Leaf) {
+            try {
+                Remove-Item -LiteralPath $fp -Force -ErrorAction Stop
+                $removed.Add($fn)
+            } catch {
+                $errs.Add("$fn`: $($_.Exception.Message)")
+            }
+        }
+    }
+    return [PSCustomObject]@{
+        Ok           = ($errs.Count -eq 0)
+        RemovedCount = $removed.Count
+        RemovedFiles = $removed.ToArray()
+        Error        = ($errs -join "; ")
+    }
+}
+
 function Test-ShouldAutoOpenBugReportAfterRun {
     param(
         [string]$Channel = "release",
@@ -11633,7 +11846,13 @@ function Update-SetupReadinessState {
         $ovStr = if ($script:lastVramEst.OverflowGb -gt 0) { "+$($script:lastVramEst.OverflowGb) GB" } else { "at cliff" }
         $vWarnPrefix = "[!] OVER VRAM ($ovStr)  |  "
     }
-    if ($allReady) {
+    $smFoot = if ($SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { $null } else { Get-SafeModeStatus }
+    if ($smFoot -and $smFoot.Armed) {
+        $smTag = if ($smFoot.StrictNext) { "STRICT SAFE MODE" } else { "SAFE MODE" }
+        $smOff = if ($smFoot.StrictNext) { "Mods/FG/Upscalers off" } else { "Mods/FG/RT-SER off" }
+        $lblFooterStatus.Text = "[!] $smTag NEXT LAUNCH  |  $smOff (Clear in Diag & Fixes)"
+        $lblFooterStatus.ForeColor = $colWarnFg
+    } elseif ($allReady) {
         $lblFooterStatus.Text = "${vWarnPrefix}Ready  |  Preset: $presetFriendly  |  Shaders: $pipeFriendly"
         $lblFooterStatus.ForeColor = if ($vWarnPrefix) { $colErrFg } else { $colOkFg }
     } else {
@@ -14314,13 +14533,14 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
 function Show-DiagnosticsHubDialog {
     param(
         [ValidateSet("diag", "fixes", "logs")][string]$InitialTab = "diag",
-        [string]$CaptureTo = ""
+        [string]$CaptureTo = "",
+        $MockSafeModeStatus = $null
     )
     $hdlg = New-Object System.Windows.Forms.Form
     $hdlg.Text = "ButterCreme Diagnostics, Common Fixes & Bug Reporter"
     $hdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $hdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $hdlg.ClientSize = New-Object System.Drawing.Size(800, 682)
+    $hdlg.ClientSize = New-Object System.Drawing.Size(800, 746)
     $hdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $hdlg.MaximizeBox = $false
     $hdlg.MinimizeBox = $false
@@ -14413,14 +14633,108 @@ function Show-DiagnosticsHubDialog {
     # ------------------------------------------------------------------
     $pDiag = New-Object System.Windows.Forms.Panel
     $pDiag.Location = New-Object System.Drawing.Point(20, 58)
-    $pDiag.Size = New-Object System.Drawing.Size(760, 550)
+    $pDiag.Size = New-Object System.Drawing.Size(760, 610)
     $pDiag.BackColor = $colBg
     Set-DoubleBuffered $pDiag
     $hdlg.Controls.Add($pDiag)
 
+    # Safe Mode status & 1-click clear strip
+    $pSafeMode = New-Object System.Windows.Forms.Panel
+    $pSafeMode.Location = New-Object System.Drawing.Point(0, 0)
+    $pSafeMode.Size = New-Object System.Drawing.Size(760, 56)
+    $pSafeMode.BackColor = $colCard
+    $pSafeMode.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pDiag.Controls.Add($pSafeMode)
+
+    $lblSafeHead = New-Object System.Windows.Forms.Label
+    $lblSafeHead.UseMnemonic = $false
+    $lblSafeHead.Font = $fontCardTag
+    $lblSafeHead.ForeColor = $colOkFg
+    $lblSafeHead.Location = New-Object System.Drawing.Point(16, 9)
+    $lblSafeHead.Size = New-Object System.Drawing.Size(516, 18)
+    $pSafeMode.Controls.Add($lblSafeHead)
+
+    $lblSafeDesc = New-Object System.Windows.Forms.Label
+    $lblSafeDesc.UseMnemonic = $false
+    $lblSafeDesc.AutoEllipsis = $true
+    $lblSafeDesc.Font = $fontSmall
+    $lblSafeDesc.ForeColor = $colMuted
+    $lblSafeDesc.Location = New-Object System.Drawing.Point(16, 29)
+    $lblSafeDesc.Size = New-Object System.Drawing.Size(516, 18)
+    $pSafeMode.Controls.Add($lblSafeDesc)
+
+    $btnClearSafeMode = New-Object System.Windows.Forms.Button
+    $btnClearSafeMode.UseMnemonic = $false
+    $btnClearSafeMode.Text = "Clear Safe Mode"
+    $btnClearSafeMode.Font = $fontBtn
+    $btnClearSafeMode.Location = New-Object System.Drawing.Point(544, 11)
+    $btnClearSafeMode.Size = New-Object System.Drawing.Size(202, 34)
+    $btnClearSafeMode.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnClearSafeMode.FlatAppearance.BorderColor = $colBorder
+    $btnClearSafeMode.BackColor = $colBtnSec
+    $btnClearSafeMode.ForeColor = $colText
+    $btnClearSafeMode.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pSafeMode.Controls.Add($btnClearSafeMode)
+
+    $refreshSafeModeUi = {
+        $sm = if ($null -ne $MockSafeModeStatus) { $MockSafeModeStatus } else { Get-SafeModeStatus }
+        $lblSafeHead.Text = $sm.Summary.ToUpperInvariant()
+        $lblSafeDesc.Text = $sm.Detail
+        $hasFiles = ($sm.MarkerExists -or $sm.StreakExists)
+        if ($sm.Armed) {
+            $pSafeMode.BackColor = $colWarnCard
+            $lblSafeHead.ForeColor = $colWarnFg
+            $lblSafeDesc.ForeColor = $colText
+            if ($sm.ForcedByEnv -and -not $hasFiles) {
+                $btnClearSafeMode.Text = "Set by Env Var"
+                $btnClearSafeMode.Enabled = $false
+                $btnClearSafeMode.BackColor = $colBtnSec
+                $btnClearSafeMode.ForeColor = $colMuted
+                $btnClearSafeMode.FlatAppearance.BorderColor = $colBorder
+            } else {
+                $btnClearSafeMode.Text = "Clear Safe Mode"
+                $btnClearSafeMode.Enabled = $true
+                $btnClearSafeMode.BackColor = $colLaunch
+                $btnClearSafeMode.ForeColor = $colAccentFg
+                $btnClearSafeMode.FlatAppearance.BorderSize = 0
+            }
+        } elseif ($hasFiles) {
+            $pSafeMode.BackColor = $colCard
+            $lblSafeHead.ForeColor = $colMuted
+            $lblSafeDesc.ForeColor = $colMuted
+            $btnClearSafeMode.Text = "Clear Stale Marker"
+            $btnClearSafeMode.Enabled = $true
+            $btnClearSafeMode.BackColor = $colBtnBlue
+            $btnClearSafeMode.ForeColor = $colText
+            $btnClearSafeMode.FlatAppearance.BorderSize = 1
+            $btnClearSafeMode.FlatAppearance.BorderColor = $colAccent
+        } else {
+            $pSafeMode.BackColor = $colCard
+            $lblSafeHead.ForeColor = $colOkFg
+            $lblSafeDesc.ForeColor = $colMuted
+            $btnClearSafeMode.Text = "Clear Safe Mode"
+            $btnClearSafeMode.Enabled = $false
+            $btnClearSafeMode.BackColor = $colBtnSec
+            $btnClearSafeMode.ForeColor = $colMuted
+            $btnClearSafeMode.FlatAppearance.BorderSize = 1
+            $btnClearSafeMode.FlatAppearance.BorderColor = $colBorder
+        }
+    }
+    $btnClearSafeMode.Add_Click({
+        $clr = Clear-SafeModeState
+        $MockSafeModeStatus = $null
+        & $refreshSafeModeUi
+        Update-SetupReadinessState
+        if (-not $clr.Ok) {
+            [System.Windows.Forms.MessageBox]::Show($hdlg, "Could not clear Safe Mode files: $($clr.Error)", "Safe Mode", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        } elseif ($clr.RemovedCount -gt 0) {
+            [System.Windows.Forms.MessageBox]::Show($hdlg, "Cleared $($clr.RemovedFiles -join ', '). Next launch will start normally.", "Safe Mode Cleared", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        }
+    })
+
     # Section 1: Lite Diagnostics on Normal larp.exe (Zero Download!)
     $pLite = New-Object System.Windows.Forms.Panel
-    $pLite.Location = New-Object System.Drawing.Point(0, 0)
+    $pLite.Location = New-Object System.Drawing.Point(0, 66)
     $pLite.Size = New-Object System.Drawing.Size(760, 224)
     $pLite.BackColor = $colCard
     $pLite.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
@@ -14629,7 +14943,7 @@ function Show-DiagnosticsHubDialog {
 
     # Section 2: Escalation Full Diagnostic Build (side-by-side bin\larp-diag.exe)
     $pAct1 = New-Object System.Windows.Forms.Panel
-    $pAct1.Location = New-Object System.Drawing.Point(0, 238)
+    $pAct1.Location = New-Object System.Drawing.Point(0, 300)
     $pAct1.Size = New-Object System.Drawing.Size(760, 156)
     $pAct1.BackColor = $colCard
     $pAct1.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
@@ -14698,7 +15012,7 @@ function Show-DiagnosticsHubDialog {
 
     # Section 3: 1-Click Performance & Stutter Trace Collector
     $pAct2 = New-Object System.Windows.Forms.Panel
-    $pAct2.Location = New-Object System.Drawing.Point(0, 408)
+    $pAct2.Location = New-Object System.Drawing.Point(0, 466)
     $pAct2.Size = New-Object System.Drawing.Size(760, 140)
     $pAct2.BackColor = $colCard
     $pAct2.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
@@ -14779,7 +15093,7 @@ function Show-DiagnosticsHubDialog {
     # ------------------------------------------------------------------
     $pFix = New-Object System.Windows.Forms.Panel
     $pFix.Location = New-Object System.Drawing.Point(20, 58)
-    $pFix.Size = New-Object System.Drawing.Size(760, 550)
+    $pFix.Size = New-Object System.Drawing.Size(760, 610)
     $pFix.AutoScroll = $true
     $pFix.BackColor = $colBg
     $pFix.Visible = $false
@@ -14851,7 +15165,7 @@ function Show-DiagnosticsHubDialog {
     # ------------------------------------------------------------------
     $pLogs = New-Object System.Windows.Forms.Panel
     $pLogs.Location = New-Object System.Drawing.Point(20, 58)
-    $pLogs.Size = New-Object System.Drawing.Size(760, 550)
+    $pLogs.Size = New-Object System.Drawing.Size(760, 610)
     $pLogs.BackColor = $colBg
     $pLogs.Visible = $false
     $hdlg.Controls.Add($pLogs)
@@ -14870,7 +15184,7 @@ function Show-DiagnosticsHubDialog {
     $pLogs.Controls.Add($chkAutoTail)
 
     $txtLogTail = New-Object System.Windows.Forms.TextBox
-    $txtLogTail.Location = New-Object System.Drawing.Point(0, 28); $txtLogTail.Size = New-Object System.Drawing.Size(760, 476)
+    $txtLogTail.Location = New-Object System.Drawing.Point(0, 28); $txtLogTail.Size = New-Object System.Drawing.Size(760, 536)
     $txtLogTail.Multiline = $true; $txtLogTail.ReadOnly = $true; $txtLogTail.WordWrap = $false
     $txtLogTail.ScrollBars = [System.Windows.Forms.ScrollBars]::Both
     $txtLogTail.Font = New-Object System.Drawing.Font("Consolas", 8.5)
@@ -14880,14 +15194,14 @@ function Show-DiagnosticsHubDialog {
 
     $btnLogRefresh = New-Object System.Windows.Forms.Button
     $btnLogRefresh.Text = "Refresh Now"; $btnLogRefresh.Font = $fontSmall
-    $btnLogRefresh.Location = New-Object System.Drawing.Point(0, 512); $btnLogRefresh.Size = New-Object System.Drawing.Size(124, 32)
+    $btnLogRefresh.Location = New-Object System.Drawing.Point(0, 572); $btnLogRefresh.Size = New-Object System.Drawing.Size(124, 32)
     $btnLogRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnLogRefresh.FlatAppearance.BorderColor = $colBorder
     $btnLogRefresh.BackColor = $colBtnSec; $btnLogRefresh.ForeColor = $colText
     $pLogs.Controls.Add($btnLogRefresh)
 
     $btnLogCopy = New-Object System.Windows.Forms.Button
     $btnLogCopy.Text = "Copy Log Tail"; $btnLogCopy.Font = $fontSmall
-    $btnLogCopy.Location = New-Object System.Drawing.Point(134, 512); $btnLogCopy.Size = New-Object System.Drawing.Size(128, 32)
+    $btnLogCopy.Location = New-Object System.Drawing.Point(134, 572); $btnLogCopy.Size = New-Object System.Drawing.Size(128, 32)
     $btnLogCopy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnLogCopy.FlatAppearance.BorderColor = $colAccent
     $btnLogCopy.BackColor = $colBtnBlue; $btnLogCopy.ForeColor = $colText
     $pLogs.Controls.Add($btnLogCopy)
@@ -14950,7 +15264,7 @@ function Show-DiagnosticsHubDialog {
     $btnReportBug.UseMnemonic = $false
     $btnReportBug.Text = "Report Bug (.zip + GitHub)"
     $btnReportBug.Font = $fontBtn
-    $btnReportBug.Location = New-Object System.Drawing.Point(20, 626)
+    $btnReportBug.Location = New-Object System.Drawing.Point(20, 688)
     $btnReportBug.Size = New-Object System.Drawing.Size(234, 36)
     $btnReportBug.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnReportBug.FlatAppearance.BorderSize = 0
@@ -14970,7 +15284,7 @@ function Show-DiagnosticsHubDialog {
     $btnPlayReportHub.UseMnemonic = $false
     $btnPlayReportHub.Text = "Play Report (No Zip)"
     $btnPlayReportHub.Font = $fontBtn
-    $btnPlayReportHub.Location = New-Object System.Drawing.Point(264, 626)
+    $btnPlayReportHub.Location = New-Object System.Drawing.Point(264, 688)
     $btnPlayReportHub.Size = New-Object System.Drawing.Size(210, 36)
     $btnPlayReportHub.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnPlayReportHub.FlatAppearance.BorderSize = 1
@@ -14990,7 +15304,7 @@ function Show-DiagnosticsHubDialog {
     $btnLogOpenDir = New-Object System.Windows.Forms.Button
     $btnLogOpenDir.Text = "Open Logs Folder"
     $btnLogOpenDir.Font = $fontBtn
-    $btnLogOpenDir.Location = New-Object System.Drawing.Point(484, 626)
+    $btnLogOpenDir.Location = New-Object System.Drawing.Point(484, 688)
     $btnLogOpenDir.Size = New-Object System.Drawing.Size(166, 36)
     $btnLogOpenDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnLogOpenDir.FlatAppearance.BorderColor = $colBorder
@@ -15007,7 +15321,7 @@ function Show-DiagnosticsHubDialog {
     $btnDClose = New-Object System.Windows.Forms.Button
     $btnDClose.Text = "Close"
     $btnDClose.Font = $fontBtn
-    $btnDClose.Location = New-Object System.Drawing.Point(670, 626)
+    $btnDClose.Location = New-Object System.Drawing.Point(670, 688)
     $btnDClose.Size = New-Object System.Drawing.Size(110, 36)
     $btnDClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnDClose.FlatAppearance.BorderColor = $colBorder
@@ -15128,6 +15442,7 @@ function Show-DiagnosticsHubDialog {
     })
 
     $hdlg.Add_FormClosed({ $logTimer.Stop(); $logTimer.Dispose() })
+    & $refreshSafeModeUi
     & $refreshDiagUi
     & $selectHubTab $InitialTab
     if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
@@ -24595,6 +24910,30 @@ function Invoke-MainLaunchFlow {
         if (-not $status.Valid) { return }
     }
 
+    if ($Mode -ne "diag" -and -not $NoLaunch -and -not $SelfTest) {
+        $smPreLaunch = Get-SafeModeStatus -GameExePath (Join-Path $status.Path "game_scarlett_master.exe")
+        if ($smPreLaunch.Armed -and -not $smPreLaunch.ForcedByEnv) {
+            $smWord = if ($smPreLaunch.StrictNext) { "STRICT SAFE MODE" } else { "Safe Mode" }
+            $smEffects = if ($smPreLaunch.StrictNext) {
+                "mods, Frame Gen, RT-SER, DLSS/FSR upscalers, and replacement shaders will be turned OFF"
+            } else {
+                "mods, Frame Gen, and RT-SER will be turned OFF (separate pipeline cache)"
+            }
+            $smAns = [System.Windows.Forms.MessageBox]::Show(
+                $form,
+                "$smWord is armed for this launch because the previous run did not exit cleanly ($smEffects).`r`n`r`n  Yes = Clear Safe Mode & launch normally`r`n  No  = Launch in $smWord`r`n  Cancel = Go back",
+                "$smWord Armed",
+                [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
+                [System.Windows.Forms.MessageBoxIcon]::Warning
+            )
+            if ($smAns -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
+            if ($smAns -eq [System.Windows.Forms.DialogResult]::Yes) {
+                [void](Clear-SafeModeState)
+                Update-SetupReadinessState
+            }
+        }
+    }
+
     if (-not (Confirm-PreLaunchGameChecks -OwnerForm $form -GamePath $status.Path)) { return }
 
     $dllStateNow = Update-DllStatus
@@ -24830,6 +25169,7 @@ $form.AcceptButton = $btnLaunch
 $form.Add_Activated({
     if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir)) {
         [void](Import-F10SyncChanges)
+        Update-SetupReadinessState
     }
 })
 
@@ -25028,6 +25368,13 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         }
         Show-CrashHelperDialog -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "09-crash-helper.png")
         Show-DiagnosticsDialog -CaptureTo (Join-Path $CaptureDir "19-diagnostics-dialog.png")
+        $mockSmArmed = [PSCustomObject]@{
+            Armed = $true; StrictNext = $false; ForcedByEnv = $false; DisabledByEnv = $false
+            StreakCount = 1; MarkerExists = $true; StreakExists = $true; HasStaleFiles = $false
+            Summary = "Next launch: SAFE MODE"
+            Detail = "Previous run did not exit cleanly: mods, Frame Gen, RT-SER & separate cache active for 1 launch."
+        }
+        Show-DiagnosticsHubDialog -InitialTab "diag" -MockSafeModeStatus $mockSmArmed -CaptureTo (Join-Path $CaptureDir "19b-diagnostics-safemode-armed.png")
         $mockCacheTargets = @(
             [PSCustomObject]@{ Id = "bc_nv_dxcache"; Name = "ButterCreme Isolated NVIDIA DXCache"; Path = "C:\ButterCreme\cache\nv-dxcache"; Scope = "buttercreme"; Note = "ButterCreme only - does not affect other games."; Bytes = [int64]6442450944; FileCount = 48; IsReparsePoint = $false },
             [PSCustomObject]@{ Id = "nv_dxcache"; Name = "NVIDIA DXCache"; Path = "C:\Users\<USER>\AppData\Local\NVIDIA\DXCache"; Scope = "system"; Note = "Shared across all DirectX/Vulkan games."; Bytes = [int64]23986176000; FileCount = 194; IsReparsePoint = $false },
