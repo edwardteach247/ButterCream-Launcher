@@ -27,20 +27,17 @@ ButterCream-Launcher\
   Package-ButterCream-Release.bat      # Unified full game + launcher packager (CRLF)
   Package-Launcher-Update.bat          # Fast local-only standalone launcher packager (CRLF)
   Package-ButterCream-Release.ps1      # Builds GitHub Release upload folders (full or -LauncherOnly)
-  launcher\                            # Modular tiny portable launcher (~90 KB zipped)
-    ButterCreme-Launcher.bat
-    Fix-NvidiaShaderHeap.cmd
+  launcher\                            # Modular tiny portable launcher
+    ButterCream-Launcher.bat           # Entry point (old ButterCreme-Launcher.bat shim retired; in-place updates still work)
     README-QUICKSTART.txt
     bin\
-      launcher.bat                     # Launches WinForms GUI cleanly
-      launcher.ps1                     # Dark-theme GUI (Version picker, Normal/Diag, Self-Update, System Check, Save Manager, Fix/Logs, DLLs)
+      launcher.bat                     # Launches splash + WinForms GUI cleanly
+      launcher.ps1                     # Dark-theme 4-tab GUI (Setup, Play, Advanced, Mods, Saves & Import, Diag & Fixes, Profiles)
       launcher-config.json             # Launcher version, gameRepo, launcherRepo (edwardteach247/ButterCream-Launcher), optional manifestPublicKey
       get-build.ps1                    # Zero-rate-limit GitHub Atom + manifest.json downloader, rollback & self-updater
       apply-launcher-update.ps1        # Unlocked %TEMP% atomic self-update helper with rollback
       get-dlls.ps1                     # Official Microsoft/NVIDIA/AMD SDK DLL downloader + local DLSS importer
-      run-game.ps1                     # Launches Normal (bin\larp.exe) or Diagnostic (bin\larp-diag.exe)
-    scripts\
-      fix-nvidia-shader-heap.ps1
+      run-game.ps1                     # Launches Normal (bin\larp.exe), Lite Diag, or Deep Diag (bin\larp-diag.exe)
 ```
 
 ## Packaging a Release (1 Command)

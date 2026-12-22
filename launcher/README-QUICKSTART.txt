@@ -2,94 +2,142 @@
   ButterCream - Portable Launcher Quick Start
 ======================================================================
 
-This tiny portable launcher downloads ButterCream releases
-directly from GitHub, lets you pick between release versions, fetches
-required official SDK DLLs on demand, and optionally installs the full
-Diagnostic & Trace package when helping us debug.
+This tiny portable launcher downloads ButterCream builds directly from
+GitHub, manages versions and rollback, fetches official SDK DLLs on
+demand, handles player profiles and saves, runs optional mods via
+VIper, and packages diagnostics when troubleshooting.
 
 FIRST-TIME SETUP (FRESH PC)
 ----------------------------------------------------------------------
 1. Unzip this folder anywhere on your PC (avoid C:\Program Files).
 2. Double-click:
-     ButterCreme-Launcher.bat
-3. Step 1 - Download Game Build:
-     Click "Download / Change Version...", choose a release (Latest is
-     recommended), and click "Install Normal Build".
-4. Step 2 - Point to Your Game Files:
-     Click "Browse Folder..." and select your unpacked v1.0.2.1 game files
-     containing:
-       - game_scarlett_master.exe
-       - data\ttdb\graphics\ttdb_graphics.ttpf
-5. Step 3 - Runtime DLLs:
-     Click "Download DLLs..." to download D3D12 Agility SDK, DXC,
-     NVIDIA DLSS, and AMD FSR directly from official Microsoft,
-     NVIDIA, and AMD public sources (or place them in bin\ and click
-     "Check Again").
-6. NVIDIA GPUs ONLY (first time on a PC):
-     Click "Fix NVIDIA Shader Heap" in the launcher (or right-click
-     Fix-NvidiaShaderHeap.cmd -> Run as Administrator) to avoid
-     0x887A0005 crashes.
-7. Pick a Graphics Preset & Shader Mode and click LAUNCH GAME!
+     ButterCream-Launcher.bat
+   (Existing installs updating in-place keep working automatically;
+   use the green "Update" button or Desktop shortcut to stay current.)
+3. Tab 1 - Setup & Req:
+     - Step 1 (Game Build): Click "Versions & Download...", choose a
+       release (Latest recommended), and click "Install Normal Build".
+       ("Prewarm pipelines after update?" is ON by default.)
+     - Step 2 (Game Files): Click "Browse Folder..." and point to your
+       unpacked v1.0.2.1 game files containing:
+         - game_scarlett_master.exe
+         - data\ttdb\graphics\ttdb_graphics.ttpf
+     - Step 3 (Runtime DLLs): Click "Download / Manage DLLs..." to
+       fetch D3D12 Agility SDK, DXC, NVIDIA DLSS, and AMD FSR/XeSS from
+       official public sources (or place them in bin\ and click
+       "Check Again").
+     - System Checks & Boosts: Click "System Check & 1-Click Fixes..."
+       for Resizable BAR/SAM, Developer Mode, HAGS, Pagefile, TDR,
+       Xbox Game Bar, and "Restore PC Defaults" (returns PC settings
+       changed by the launcher back to your saved baseline / defaults).
+     - NVIDIA GPUs (first time): Click "Fix NVIDIA Heap" in the
+       launcher to raise the shader heap and isolate DXCache (helps
+       prevent 0x887A0005 crashes).
+4. Optional: Check "Always open directly to Play & Settings" at the
+   bottom of Tab 1 once setup is complete.
+5. Go to Tab 2 (Play & Settings), pick a preset + shader mode, and
+   click LAUNCH GAME!
 
-DIAGNOSTIC / DEBUGGING PACKAGE (ONLY WHEN INSTRUCTED)
+LAUNCHER LAYOUT (4 TABS + TOP BAR + FOOTER)
 ----------------------------------------------------------------------
-If a developer asks for a debug log or performance trace:
-  1. Click "Diagnostics / Debug..." in Step 1.
-  2. Click "Download Diagnostic Package" for the requested release.
-     (Installs bin\larp-diag.exe side-by-side without overwriting your
-     Normal build or re-downloading SDK DLLs.)
-  3. Either click "Launch Diagnostic Build" or "Collect Perf Trace"
-     to generate a single sanitized .zip report ready to share.
-  Note: Diagnostic builds have ~35-45% extra CPU instrumentation
-  overhead - always use Normal mode for regular play & FPS benchmarks.
+  Top Bar:
+    - Support Us (Ko-fi) : Optional donation link.
+    - Play Report        : Quick no-zip GitHub report (FPS / frame times).
+    - Saves & Import     : Active saves folder, automatic backups,
+                           named save sets, and cross-repo / prior-
+                           install save importer.
+    - Diag & Fixes       : Unified Diagnostics Hub (Lite Diag flags,
+                           Deep Diag install/launch, Safe Mode status
+                           & Clear Safe Mode, Common Fixes, Live Logs,
+                           and GitHub Bug Reporter with auto-zipping).
+    - Get Game Build...  : Install, switch, rollback game builds, and
+                           set post-update prewarm / auto-boot options.
+    - Launcher Update... : Self-update in place while keeping your
+                           game path, builds, DLLs, saves, and prefs.
 
-GRAPHICS PRESETS (SCROLLABLE IN STEP 4)
+  Tabs:
+    1. Setup & Req        : Build, game files, DLLs, system checks,
+                            and first-time save migration card.
+    2. Play & Settings    : Scrollable preset picker, live VRAM meter,
+                            shader pipeline mode & precompile scope,
+                            overlay / GPU / auto-minimize toggles.
+    3. Advanced & In-Game : Pre-boot editor for F10 settings.ini,
+                            controls editor, HDR calibrator, cache
+                            folder & shader cleaner, user.env, and
+                            engine-switches.txt.
+    4. Mods               : Optional VIper mod manager (privacy ON by
+                            default), mod store/local drag-and-drop,
+                            and Hotkeys... viewer.
+
+  Footer:
+    - PLAYER PROFILE dropdown + Profiles... : Separate saves, keybinds,
+      and launcher settings per player (existing saves stay in Default).
+    - LAUNCH GAME | v split button          : Launch Normal, Diag Lite,
+      or Deep Diag (greyed out when larp-diag.exe is not installed).
+      Note: Launcher warns before launching on battery power and shows
+      a Safe Mode notice when a previous run exited uncleanly.
+
+GRAPHICS PRESETS (TAB 2 - USER-DEFINED FIRST, LOWEST -> HIGHEST VRAM)
 ----------------------------------------------------------------------
-  1. Max FPS
-       Series S profile, 1280x720, 0.333x upscaling, 144 FPS cap.
-  2. Balanced (1440p)
-       Series X profile, 2560x1440, 0.58x Balanced DLSS/FSR, 60 FPS cap.
-  3. Standard Series S
-       Standard Xbox Series S profile (lighter RT/GI/shadows, Auto DLSS/FSR).
-  4. Standard Series X
-       Standard Xbox Series X defaults with automatic DLSS / FSR.
-  5. Max Settings (1440p Upscaled to 4K)
-       Renders internally at 2560x1440 and upscales to 3840x2160 4K
-       (0.6667x Quality DLSS/FSR) with Full Ray Tracing & Ultra assets.
-  6. Use In-Game Menu Selections (Unlocked F10)
-       Launches with NO --console lock and NO preset graphics env locks!
-       Every F10 option (including Console Profile Series X / Series S,
-       resolution, upscaler, RT, and themes) is editable inside F10 and
-       remembered automatically across F10 -> System -> Restart and
-       future Launcher sessions via data\7952987A\settings.ini.
+  1. User-Defined (In-Game Menu Selections)
+       No --console or preset graphics env locks; edit every F10 option
+       pre-boot in Tab 3 or live in-game via F10 (all choices persist).
+  2. UMA Auto Mode (APU / Handheld ONLY)
+       For Strix Halo / ROG Ally / Legion Go - not for discrete GPUs.
+  3. Max FPS
+       Series S, 1280x720, 0.333x Ultra-Perf upscaling, 144 FPS cap.
+  4. Standard Series S
+       Series S 1080p console profile, Auto DLSS / FSR (great for 8-10 GB).
+  5. Balanced (1440p)
+       Series X, 2560x1440, 0.58x Balanced DLSS / FSR, 60 FPS cap.
+  6. Standard Series X
+       Series X default profile, Auto DLSS / FSR (12 GB+ baseline).
+  7. PS5 Pro Look (50-Option Profile)
+       Curated 50-option quality profile (4K Quality on 10+ GB; auto
+       1440p + Tex Drop 1 on 8 GB) with unlocked F10 scale.
+  8. PC Max Settings (1440p -> 4K)
+       2560x1440 -> 3840x2160 Quality DLSS / FSR, Full RT & Ultra.
+
+SHADER PIPELINE MODES & OFFLINE PRECOMPILE
+----------------------------------------------------------------------
+  - Pre-compile at boot (Recommended) : Warms drawn graphics + compute
+    so gameplay stays smooth (wait for the top bar to reach 100%).
+  - Fast Mode                         : Faster boot, stutters in-game.
+  - Scope (Used Only ~7k vs Full Catalog ~94k) & "Precompile Shaders..."
+    warm pipelines offline before playing.
+
+DIAGNOSTICS & DEBUGGING (ONLY WHEN NEEDED)
+----------------------------------------------------------------------
+  - Diag Lite (recommended first): Uses the normal build with optional
+    stutter / GPU crash / hang toggles saved in Diag & Fixes.
+  - Deep Diag (only if requested): Install bin\larp-diag.exe from
+    Get Game Build... / Diag & Fixes (~35-45% extra CPU overhead;
+    always switch back to Normal for regular play & FPS benchmarks).
+  - Every Lite/Deep Diag run auto-zips logs in the background (split
+    under 25 MB if large, with your Windows username scrubbed) and can
+    open a pre-filled GitHub issue directly from the Bug Reporter.
 
 IN-GAME HOTKEYS
 ----------------------------------------------------------------------
   F9   Toggle Performance / VRAM / Upscaler Overlay
-  F10  Open live Settings Menu (Upscaler, Frame Gen, Ray Tracing, FPS, Population)
+  F10  Open live Settings Menu (also Xbox/PS/Home or LB+RB+Select)
   F7   Toggle First-Person Mode
+  Start+Select (View+Menu)  VIper Mod Menu (when VIper is enabled)
 
-CUSTOM ENVIRONMENT OVERRIDES (UPDATE-SAFE)
+UPDATE-SAFE CUSTOM OVERRIDES
 ----------------------------------------------------------------------
-Create either file in the launcher root folder (next to this readme)
-to apply custom tweaks that survive all launcher and build updates:
-  - user.env  : KEY=VALUE lines (put # or ; comments on their own line;
-                leave value empty like LARP_REFLEX= to unset a preset var)
-  - user.ps1  : PowerShell script dot-sourced right before launching larp
-
-OFFLINE SHADER PRECOMPILATION & PRIOR-INSTALL CARRY-OVER
-----------------------------------------------------------------------
-  - Use "Precompile Shaders..." in Step 5 to warm used pipelines offline
-    before launching (`larp.exe precompile --used-only --progress`).
-  - Use "Advanced / Tuning..." -> "Carry Over Prior Install..." to
-    migrate saves, shader cache, controls, and user overrides from an
-    older ButterCream folder without losing anything.
+  - user.env                : KEY=VALUE overrides in launcher root
+                              (# comments; empty value unsets a var).
+  - bin\engine-switches.txt : Persistent KEY=VALUE / KEY=0 switches
+                              for Play, Precompile, GPU pin & Diag.
+  - user.ps1                : Optional PowerShell hook dot-sourced
+                              right before launching larp.
 
 COMMAND-LINE USAGE
 ----------------------------------------------------------------------
-  ButterCreme-Launcher.bat -Preset seriesx
-  ButterCreme-Launcher.bat -Preset maxfps -PipelineMode fast
-  ButterCreme-Launcher.bat -Text
+  ButterCream-Launcher.bat -Preset seriesx
+  ButterCream-Launcher.bat -Preset maxfps -PipelineMode fast
+  ButterCream-Launcher.bat -Text
   powershell -File bin\get-build.ps1 -Action list
   powershell -File bin\get-build.ps1 -Action install -Channel release -Tag latest
   powershell -File bin\get-dlls.ps1 -Packs auto

@@ -167,7 +167,7 @@ function Build-LauncherReleaseNotesMarkdown(
     [void]$sb.AppendLine('## Quickest Way to Get Started / Update')
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine(('- **Already have the launcher?** Open it and click the green **`Update {0}!`** button (or **Launcher Update...**) to auto-update in place while keeping your game path, builds, DLLs, and settings.' -f $ReleaseTag))
-    [void]$sb.AppendLine(('- **Fresh install:** Download **`ButterCreme-Launcher.zip`** from the assets below (or [Latest Launcher Release](https://github.com/{0}/releases/latest)), extract anywhere, run **`ButterCreme-Launcher.bat`**, install the latest game build from [{1}](https://github.com/{1}/releases/latest), point to your v1.0.2.1 game files, click **Download DLLs**, and hit **Launch**.' -f $LauncherRepoSlug, $GameRepoSlug))
+    [void]$sb.AppendLine(('- **Fresh install:** Download **`ButterCreme-Launcher.zip`** from the assets below (or [Latest Launcher Release](https://github.com/{0}/releases/latest)), extract anywhere, run **`ButterCream-Launcher.bat`**, install the latest game build from [{1}](https://github.com/{1}/releases/latest), point to your v1.0.2.1 game files, click **Download DLLs**, and hit **Launch**.' -f $LauncherRepoSlug, $GameRepoSlug))
     [void]$sb.AppendLine('')
 
     if ($CreditList -and $CreditList.Count -gt 0) {
@@ -224,7 +224,7 @@ function Test-LauncherBatchEntry([string]$LauncherRoot, [string]$Label = "launch
     $probeOut = Join-Path $probeRoot "probe.txt"
     try {
         New-Item -ItemType Directory -Path $probeBin -Force | Out-Null
-        foreach ($rel in @("ButterCreme-Launcher.bat", "ButterCream-Launcher.bat", "bin\launcher.bat")) {
+        foreach ($rel in @("ButterCream-Launcher.bat", "bin\launcher.bat")) {
             $src = Join-Path $LauncherRoot $rel
             if (Test-Path -LiteralPath $src -PathType Leaf) {
                 Copy-Item -LiteralPath $src -Destination (Join-Path $probeRoot $rel) -Force
@@ -249,35 +249,31 @@ function Test-LauncherBatchEntry([string]$LauncherRoot, [string]$Label = "launch
             throw "Batch entry smoke test ($Label) did not produce '$ExpectPrefix' within 6s (got: $got)"
         }
 
-        # Case A: ButterCreme-Launcher.bat (no args, splash.ps1 present)
-        $p1 = Start-Process -FilePath (Join-Path $probeRoot "ButterCreme-Launcher.bat") -WorkingDirectory $env:SystemRoot -PassThru -WindowStyle Hidden
-        if (-not $p1.WaitForExit(6000)) { try { Stop-Process -Id $p1.Id -Force -ErrorAction SilentlyContinue } catch {}; throw "ButterCreme-Launcher.bat no-arg timed out after 6s" }
-        if ($p1.ExitCode -ne 0) { throw "ButterCreme-Launcher.bat no-arg exited $($p1.ExitCode)" }
+        # Case A: ButterCream-Launcher.bat (no args, splash.ps1 present)
+        $entryBat = Join-Path $probeRoot "ButterCream-Launcher.bat"
+        $p1 = Start-Process -FilePath $entryBat -WorkingDirectory $env:SystemRoot -PassThru -WindowStyle Hidden
+        if (-not $p1.WaitForExit(6000)) { try { Stop-Process -Id $p1.Id -Force -ErrorAction SilentlyContinue } catch {}; throw "ButterCream-Launcher.bat no-arg timed out after 6s" }
+        if ($p1.ExitCode -ne 0) { throw "ButterCream-Launcher.bat no-arg exited $($p1.ExitCode)" }
         $r1 = & $waitProbe "SPLASH_OK Launch=True"
         if ($r1 -notmatch [regex]::Escape("CWD=$probeRoot")) {
-            throw "ButterCreme-Launcher.bat did not set CWD to launcher root ($r1)"
+            throw "ButterCream-Launcher.bat did not set CWD to launcher root ($r1)"
         }
         Remove-Item -LiteralPath $probeOut -Force -ErrorAction SilentlyContinue
 
         # Case B: ButterCream-Launcher.bat (no args, splash.ps1 absent -> direct launcher.ps1 fallback)
         Remove-Item -LiteralPath (Join-Path $probeBin "splash.ps1") -Force
-        $entryB = if (Test-Path -LiteralPath (Join-Path $probeRoot "ButterCream-Launcher.bat") -PathType Leaf) {
-            Join-Path $probeRoot "ButterCream-Launcher.bat"
-        } else {
-            Join-Path $probeRoot "ButterCreme-Launcher.bat"
-        }
-        $p2 = Start-Process -FilePath $entryB -WorkingDirectory $env:SystemRoot -PassThru -WindowStyle Hidden
-        if (-not $p2.WaitForExit(6000)) { try { Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue } catch {}; throw "Launcher bat fallback timed out after 6s" }
-        if ($p2.ExitCode -ne 0) { throw "Launcher bat fallback exited $($p2.ExitCode)" }
+        $p2 = Start-Process -FilePath $entryBat -WorkingDirectory $env:SystemRoot -PassThru -WindowStyle Hidden
+        if (-not $p2.WaitForExit(6000)) { try { Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue } catch {}; throw "ButterCream-Launcher.bat fallback timed out after 6s" }
+        if ($p2.ExitCode -ne 0) { throw "ButterCream-Launcher.bat fallback exited $($p2.ExitCode)" }
         $r2 = & $waitProbe "LAUNCHER_OK"
         if ($r2 -notmatch [regex]::Escape("CWD=$probeRoot")) {
-            throw "Launcher bat fallback did not set CWD to launcher root ($r2)"
+            throw "ButterCream-Launcher.bat fallback did not set CWD to launcher root ($r2)"
         }
 
         # Case C: Argument pass-through (-SelfTest)
-        $r3 = (& (Join-Path $probeRoot "ButterCreme-Launcher.bat") -SelfTest 2>&1 | Out-String).Trim()
+        $r3 = (& $entryBat -SelfTest 2>&1 | Out-String).Trim()
         if ($LASTEXITCODE -ne 0 -or $r3 -notmatch 'ARGS_OK') {
-            throw "ButterCreme-Launcher.bat -SelfTest arg pass-through failed (exit $LASTEXITCODE): $r3"
+            throw "ButterCream-Launcher.bat -SelfTest arg pass-through failed (exit $LASTEXITCODE): $r3"
         }
     } finally {
         if (Test-Path -LiteralPath $probeRoot) {

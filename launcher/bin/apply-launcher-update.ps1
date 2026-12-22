@@ -174,7 +174,6 @@ try {
         "ButterCream-Launcher.bat",
         "ButterCreme-Launcher.bat",
         "ButterCreme-FullNative-Launcher.bat",
-        "Fix-NvidiaShaderHeap.cmd",
         "README-QUICKSTART.txt",
         "bin\launcher.bat",
         "bin\splash.ps1",
@@ -194,8 +193,7 @@ try {
         "bin\launcher-config.json",
         "bin\vram-estimates.json",
         "bin\buttercream.ico",
-        "bin\buttercreme.ico",
-        "scripts\fix-nvidia-shader-heap.ps1"
+        "bin\buttercreme.ico"
     )
 
     function Copy-FileWithRetry([string]$SrcPath, [string]$DstPath) {

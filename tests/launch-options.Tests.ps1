@@ -2007,15 +2007,7 @@ size = 14702080
     Assert-Equal $LASTEXITCODE 0 "run-game.ps1 -NoLaunch exits 0 with explicit LARP_XMEM_AWE=1"
     Assert-True (($aweOvrOut -join "`n") -match 'LARP_XMEM_AWE=1') "Explicit LARP_XMEM_AWE=1 override is respected"
 
-    Write-Host "`n[32] Standalone fix-nvidia-shader-heap, Pagefile & Secedit Single-Privilege Hardening" -ForegroundColor Cyan
-    $fixHeapScriptPath = Join-Path $repoRoot "launcher\scripts\fix-nvidia-shader-heap.ps1"
-    $fhToks = $null; $fhErrs = $null
-    $fhAst = [System.Management.Automation.Language.Parser]::ParseFile($fixHeapScriptPath, [ref]$fhToks, [ref]$fhErrs)
-    Assert-Equal $fhErrs.Count 0 "fix-nvidia-shader-heap.ps1 parses with 0 PS 5.1 AST errors"
-    $fhText = $fhAst.Extent.Text
-    Assert-Match $fhText '-EncodedCommand\s+\$enc' "fix-nvidia-shader-heap.ps1 uses -EncodedCommand for elevated nv-profile apply"
-    Assert-Match $fhText '-EncodedCommand\s+\$rmEnc' "fix-nvidia-shader-heap.ps1 uses -EncodedCommand for elevated -Remove"
-    Assert-True ($fhText -notmatch '-Command\s+"') "fix-nvidia-shader-heap.ps1 has no fragile nested -Command quoting"
+    Write-Host "`n[32] Pagefile & Secedit Single-Privilege Hardening" -ForegroundColor Cyan
 
     $pfFnBody = ($nvAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Invoke-SetPagefileSystemManaged" }, $true)).Extent.Text
     Assert-Match $pfFnBody '-EncodedCommand\s+\$enc' "Invoke-SetPagefileSystemManaged uses -EncodedCommand"
@@ -2246,9 +2238,10 @@ size = 14702080
 
     $newBat = Join-Path $repoRoot "launcher\ButterCream-Launcher.bat"
     $oldBat = Join-Path $repoRoot "launcher\ButterCreme-Launcher.bat"
-    Assert-True (Test-Path -LiteralPath $newBat -PathType Leaf) "ButterCream-Launcher.bat bridge shim exists"
-    Assert-True (Test-Path -LiteralPath $oldBat -PathType Leaf) "Legacy ButterCreme-Launcher.bat shim retained"
-    Assert-Equal ([System.IO.File]::ReadAllText($newBat).Replace("`r`n", "`n")) ([System.IO.File]::ReadAllText($oldBat).Replace("`r`n", "`n")) "New and legacy launcher .bat shims match identically"
+    Assert-True (Test-Path -LiteralPath $newBat -PathType Leaf) "ButterCream-Launcher.bat entry shim exists"
+    Assert-True (-not (Test-Path -LiteralPath $oldBat -PathType Leaf)) "Legacy ButterCreme-Launcher.bat shim removed from new releases"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $repoRoot "launcher\Fix-NvidiaShaderHeap.cmd") -PathType Leaf)) "Deprecated Fix-NvidiaShaderHeap.cmd removed"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $repoRoot "launcher\scripts\fix-nvidia-shader-heap.ps1") -PathType Leaf)) "Deprecated fix-nvidia-shader-heap.ps1 removed"
 
     $newBatBytes = [System.IO.File]::ReadAllBytes($newBat)
     $newBatLfOnly = 0
