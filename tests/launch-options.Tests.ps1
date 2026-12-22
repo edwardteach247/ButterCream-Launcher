@@ -2304,6 +2304,26 @@ size = 14702080
     Assert-True (Test-Path -LiteralPath (Join-Path $updInst "bin\buttercream.ico") -PathType Leaf) "Updater installs bin\buttercream.ico"
     Assert-True (Test-Path -LiteralPath (Join-Path $updInst "bin\buttercreme.ico") -PathType Leaf) "Updater retains bin\buttercreme.ico"
 
+    Write-Host "=== Battery Power Warning Tests ===" -ForegroundColor Cyan
+    $batSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Get-BatteryPowerStatus", "Test-ShouldShowBatteryWarning")
+    . ([scriptblock]::Create($batSb.Block))
+    Assert-True (Test-ShouldShowBatteryWarning -OnBattery $true) "Test-ShouldShowBatteryWarning returns true when unplugged"
+    Assert-True (-not (Test-ShouldShowBatteryWarning -OnBattery $false)) "Test-ShouldShowBatteryWarning returns false on AC / desktop"
+    $batNow = Get-BatteryPowerStatus
+    Assert-True ($null -ne $batNow -and ($batNow.OnBattery -is [bool])) "Get-BatteryPowerStatus returns boolean OnBattery"
+    Assert-True ($batNow.Status -in @("OK", "TIP")) "Get-BatteryPowerStatus returns OK or TIP status"
+    Assert-True (-not [string]::IsNullOrWhiteSpace([string]$batNow.Value)) "Get-BatteryPowerStatus returns non-empty Value"
+    Assert-True (-not [string]::IsNullOrWhiteSpace([string]$batNow.Note)) "Get-BatteryPowerStatus returns non-empty Note"
+
+    $lnSrc = [System.IO.File]::ReadAllText($launcherPath)
+    Assert-Match $lnSrc 'function Show-BatteryWarningDialog' "launcher.ps1 defines Show-BatteryWarningDialog"
+    Assert-Match $lnSrc 'function Show-BatteryWarningIfNeeded' "launcher.ps1 defines Show-BatteryWarningIfNeeded"
+    Assert-Match $lnSrc 'Invoke-LaunchWithAutoMinimize[\s\S]{0,500}Show-BatteryWarningIfNeeded' "Invoke-LaunchWithAutoMinimize gates every launch path on Show-BatteryWarningIfNeeded"
+    Assert-Match $lnSrc '22-battery-warning\.png' "SelfTest CaptureDir exports 22-battery-warning.png"
+
+    $rgSrc = [System.IO.File]::ReadAllText($runGamePath)
+    Assert-Match $rgSrc 'Running on battery power' "run-game.ps1 adds startup warning when launching on battery power"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

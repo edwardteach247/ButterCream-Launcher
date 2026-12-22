@@ -352,7 +352,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.38.0"
+        launcherVersion     = "2.39.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -4663,19 +4663,46 @@ function Register-GameConfigStoreExes {
 
 function Get-BatteryPowerStatus {
     $onBattery = $false
-    $pct = 100
+    $pct = -1
+    $probed = $false
     try {
-        $bat = @(Get-CimInstance -ClassName "Win32_Battery" -ErrorAction SilentlyContinue)
-        if ($bat.Count -gt 0) {
-            if ($bat[0].BatteryStatus -eq 1) { $onBattery = $true }
-            if ($null -ne $bat[0].EstimatedChargeRemaining) { $pct = [int]$bat[0].EstimatedChargeRemaining }
+        if ("System.Windows.Forms.SystemInformation" -as [type]) {
+            $ps = [System.Windows.Forms.SystemInformation]::PowerStatus
+            if ($null -ne $ps) {
+                $noBat = ([int]$ps.BatteryChargeStatus -band [int][System.Windows.Forms.BatteryChargeStatus]::NoSystemBattery) -ne 0
+                if ($noBat) {
+                    $onBattery = $false
+                    $pct = 100
+                    $probed = $true
+                } elseif ($ps.PowerLineStatus -eq [System.Windows.Forms.PowerLineStatus]::Offline) {
+                    $onBattery = $true
+                    if ($ps.BatteryLifePercent -ge 0.0 -and $ps.BatteryLifePercent -le 1.0) {
+                        $pct = [int][Math]::Round($ps.BatteryLifePercent * 100.0)
+                    }
+                    $probed = $true
+                } elseif ($ps.PowerLineStatus -eq [System.Windows.Forms.PowerLineStatus]::Online) {
+                    $onBattery = $false
+                    $pct = if ($ps.BatteryLifePercent -ge 0.0 -and $ps.BatteryLifePercent -le 1.0) { [int][Math]::Round($ps.BatteryLifePercent * 100.0) } else { 100 }
+                    $probed = $true
+                }
+            }
         }
     } catch {}
+    if (-not $probed) {
+        try {
+            $bat = @(Get-CimInstance -ClassName "Win32_Battery" -ErrorAction SilentlyContinue)
+            if ($bat.Count -gt 0) {
+                if (@($bat | Where-Object { $_.BatteryStatus -eq 1 }).Count -gt 0) { $onBattery = $true }
+                if ($null -ne $bat[0].EstimatedChargeRemaining) { $pct = [int]$bat[0].EstimatedChargeRemaining }
+            }
+        } catch {}
+    }
+    $pctLabel = if ($pct -ge 0 -and $pct -le 100) { "$pct%" } else { "unknown %" }
     return [PSCustomObject]@{
         OnBattery = $onBattery
-        Percent   = $pct
+        Percent   = if ($pct -ge 0) { $pct } else { 100 }
         Status    = if ($onBattery) { "TIP" } else { "OK" }
-        Value     = if ($onBattery) { "Running on Battery ($pct%)" } else { "AC Power / Desktop" }
+        Value     = if ($onBattery) { "Running on Battery ($pctLabel)" } else { "AC Power / Desktop" }
         Note      = if ($onBattery) { "Plug in AC power! Gaming laptops heavily throttle GPU/CPU TDP on battery." } else { "No battery throttling detected." }
     }
 }
@@ -20600,6 +20627,165 @@ function Show-RebarWarningIfNeeded {
     return $true
 }
 
+function Test-ShouldShowBatteryWarning {
+    param([bool]$OnBattery = $false)
+    return $OnBattery
+}
+
+function Show-BatteryWarningDialog {
+    param(
+        $OwnerForm = $form,
+        $BatteryStatus = $null,
+        [string]$CaptureTo = ""
+    )
+    if ($null -eq $BatteryStatus) { $BatteryStatus = Get-BatteryPowerStatus }
+    $pctTxt = if ($BatteryStatus -and $null -ne $BatteryStatus.Percent -and [int]$BatteryStatus.Percent -ge 0 -and [int]$BatteryStatus.Percent -le 100) {
+        " ($([int]$BatteryStatus.Percent)% remaining)"
+    } else {
+        ""
+    }
+    $bdlg = New-Object System.Windows.Forms.Form
+    $bdlg.Text = "ButterCream - Running on Battery Power"
+    $bdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $bdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $bdlg.ClientSize = New-Object System.Drawing.Size(590, 342)
+    $bdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $bdlg.MaximizeBox = $false
+    $bdlg.MinimizeBox = $false
+    $bdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $bdlg.BackColor = $colBg
+    $bdlg.ForeColor = $colText
+    try { if ($form.Icon) { $bdlg.Icon = $form.Icon } } catch {}
+    Enable-DarkTitleBar $bdlg
+    Set-DoubleBuffered $bdlg
+
+    $bdlg.Add_Paint({
+        param($s, $ev)
+        $barRect = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $barBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            $barRect, $colAccent, $colAccent2, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal
+        )
+        try { $ev.Graphics.FillRectangle($barBrush, $barRect) } finally { $barBrush.Dispose() }
+    })
+
+    $bHdr = New-Object System.Windows.Forms.Panel
+    $bHdr.Location = New-Object System.Drawing.Point(20, 16)
+    $bHdr.Size = New-Object System.Drawing.Size(550, 62)
+    $bHdr.BackColor = $colWarnCard
+    $bHdr.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $bdlg.Controls.Add($bHdr)
+
+    $bTitle = New-Object System.Windows.Forms.Label
+    $bTitle.UseMnemonic = $false
+    $bTitle.Text = "Warning: Running on Battery Power"
+    $bTitle.Font = $fontCardTit
+    $bTitle.ForeColor = $colWarnFg
+    $bTitle.Location = New-Object System.Drawing.Point(14, 9)
+    $bTitle.Size = New-Object System.Drawing.Size(522, 22)
+    $bHdr.Controls.Add($bTitle)
+
+    $bSub = New-Object System.Windows.Forms.Label
+    $bSub.UseMnemonic = $false
+    $bSub.AutoEllipsis = $true
+    $bSub.Text = "Detected state: Unplugged$pctTxt - AC power is strongly recommended"
+    $bSub.Font = $fontSmall
+    $bSub.ForeColor = $colText
+    $bSub.Location = New-Object System.Drawing.Point(14, 34)
+    $bSub.Size = New-Object System.Drawing.Size(522, 18)
+    $bHdr.Controls.Add($bSub)
+
+    $bBodyCard = New-Object System.Windows.Forms.Panel
+    $bBodyCard.Location = New-Object System.Drawing.Point(20, 88)
+    $bBodyCard.Size = New-Object System.Drawing.Size(550, 184)
+    $bBodyCard.BackColor = $colCard
+    $bBodyCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $bdlg.Controls.Add($bBodyCard)
+
+    $bSecHdr = New-Object System.Windows.Forms.Label
+    $bSecHdr.UseMnemonic = $false
+    $bSecHdr.Text = "SYSTEM PERFORMANCE CAN BE HEAVILY AFFECTED"
+    $bSecHdr.Font = $fontSecTitle
+    $bSecHdr.ForeColor = $colWarnFg
+    $bSecHdr.Location = New-Object System.Drawing.Point(14, 10)
+    $bSecHdr.AutoSize = $true
+    $bBodyCard.Controls.Add($bSecHdr)
+
+    $bBody = New-Object System.Windows.Forms.Label
+    $bBody.UseMnemonic = $false
+    $bBody.UseCompatibleTextRendering = $false
+    $bBody.Text = (
+        "Gaming laptops and handhelds heavily throttle GPU and CPU power limits when unplugged. Launching ButterCream on battery can cause:`r`n`r`n" +
+        "  - Much lower FPS and heavier frame-time stutter`r`n" +
+        "  - Slower boot, shader loading, and black-screen pauses`r`n" +
+        "  - Forced 30 / 60 Hz frame pacing even when set to uncapped`r`n`r`n" +
+        "Plug in your AC charger (and disable Battery Saver / WhisperMode) for full performance. Do you want to continue on battery anyway?"
+    )
+    $bBody.Font = $fontBody
+    $bBody.ForeColor = $colText
+    $bBody.Location = New-Object System.Drawing.Point(14, 34)
+    $bBody.Size = New-Object System.Drawing.Size(522, 140)
+    $bBodyCard.Controls.Add($bBody)
+
+    $script:batteryDlgChoice = "cancel"
+
+    $btnBatOk = New-Object System.Windows.Forms.Button
+    $btnBatOk.UseMnemonic = $false
+    $btnBatOk.Text = "Continue on Battery"
+    $btnBatOk.Font = $fontBtn
+    $btnBatOk.Location = New-Object System.Drawing.Point(20, 288)
+    $btnBatOk.Size = New-Object System.Drawing.Size(196, 36)
+    $btnBatOk.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnBatOk.FlatAppearance.BorderSize = 0
+    $btnBatOk.BackColor = $colLaunch
+    $btnBatOk.ForeColor = $colAccentFg
+    $btnBatOk.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnBatOk.Add_Click({ $script:batteryDlgChoice = "continue"; $bdlg.Close() })
+    $bdlg.Controls.Add($btnBatOk)
+
+    $btnBatCancel = New-Object System.Windows.Forms.Button
+    $btnBatCancel.UseMnemonic = $false
+    $btnBatCancel.Text = "Cancel"
+    $btnBatCancel.Font = $fontBtn
+    $btnBatCancel.Location = New-Object System.Drawing.Point(466, 288)
+    $btnBatCancel.Size = New-Object System.Drawing.Size(104, 36)
+    $btnBatCancel.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnBatCancel.FlatAppearance.BorderColor = $colBorder
+    $btnBatCancel.BackColor = $colBtnSec
+    $btnBatCancel.ForeColor = $colText
+    $btnBatCancel.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnBatCancel.Add_Click({ $script:batteryDlgChoice = "cancel"; $bdlg.Close() })
+    $bdlg.Controls.Add($btnBatCancel)
+
+    $bdlg.AcceptButton = $btnBatOk
+    $bdlg.CancelButton = $btnBatCancel
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $bdlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($bdlg.Width, $bdlg.Height)
+            $bdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $bdlg.Width, $bdlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $bdlg.Close()
+        })
+    }
+    [void]$bdlg.ShowDialog($OwnerForm)
+    $bdlg.Dispose()
+    return $script:batteryDlgChoice
+}
+
+function Show-BatteryWarningIfNeeded {
+    param(
+        $OwnerForm = $form
+    )
+    if ($NoLaunch -or $SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { return $true }
+    $batNow = Get-BatteryPowerStatus
+    if (-not (Test-ShouldShowBatteryWarning -OnBattery ([bool]$batNow.OnBattery))) { return $true }
+    $choice = Show-BatteryWarningDialog -OwnerForm $OwnerForm -BatteryStatus $batNow
+    return ($choice -eq "continue")
+}
+
 function Confirm-PreLaunchGpuWarning($OwnerForm, $GpuInfo) {
     if ($NoLaunch -or $SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { return $true }
     if ($GpuInfo -and $GpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and $GpuInfo.IsUnsupportedGtx) {
@@ -21685,7 +21871,9 @@ $script:gameWatchTimer.Add_Tick({
     }
 })
 
-function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePath, [bool]$OverlayFlag, [string]$DiagProfile = "none", [switch]$DiagHeavyD3d12Debug, [switch]$DiagCardTimesAll, [switch]$DisableMods) {
+function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePath, [bool]$OverlayFlag, [string]$DiagProfile = "none", [switch]$DiagHeavyD3d12Debug, [switch]$DiagCardTimesAll, [switch]$DisableMods, $OwnerForm = $null) {
+    $effOwner = if ($null -ne $OwnerForm -and -not $OwnerForm.IsDisposed) { $OwnerForm } elseif ([System.Windows.Forms.Form]::ActiveForm) { [System.Windows.Forms.Form]::ActiveForm } else { $form }
+    if (-not (Show-BatteryWarningIfNeeded -OwnerForm $effOwner)) { return }
     if (-not $NoLaunch -and -not $DisableMods -and (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue)) {
         try {
             $vstLaunch = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
@@ -25397,6 +25585,8 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         $mockLegacyInfo = Get-LegacyGpuCompatInfo -Name "NVIDIA GeForce GTX 1080" -ForceMockLegacy
         [void](Show-LegacyGpuCompatDialog -OwnerForm $form -LegacyInfo $mockLegacyInfo -CaptureTo (Join-Path $CaptureDir "18b-legacy-gpu-options.png"))
         [void](Show-RebarWarningDialog -OwnerForm $form -Context "launch" -CaptureTo (Join-Path $CaptureDir "21-rebar-warning.png"))
+        $mockBat = [PSCustomObject]@{ OnBattery = $true; Percent = 64 }
+        [void](Show-BatteryWarningDialog -OwnerForm $form -BatteryStatus $mockBat -CaptureTo (Join-Path $CaptureDir "22-battery-warning.png"))
         $savedAuditCap = $script:sysAudit
         try {
             $mockPerfOff = @($savedAuditCap.PerfItems | ForEach-Object {

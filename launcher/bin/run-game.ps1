@@ -233,6 +233,17 @@ try {
     }
 } catch {}
 
+# Battery power warning (laptops/handhelds heavily throttle GPU/CPU TDP unplugged)
+if (-not $NoLaunch) {
+    try {
+        $batList = @(Get-CimInstance -ClassName "Win32_Battery" -ErrorAction SilentlyContinue)
+        if ($batList.Count -gt 0 -and @($batList | Where-Object { $_.BatteryStatus -eq 1 }).Count -gt 0) {
+            $batPct = if ($null -ne $batList[0].EstimatedChargeRemaining) { "$($batList[0].EstimatedChargeRemaining)%" } else { "unknown %" }
+            $startupWarnings.Add("Running on battery power ($batPct): plug in AC power! Gaming laptops heavily throttle GPU/CPU performance on battery, which can cause low FPS, stutter, slow boots, or 30/60 Hz pacing.")
+        }
+    } catch {}
+}
+
 $dataDir = if (-not [string]::IsNullOrWhiteSpace($DataDir)) {
     $DataDir.Trim().Trim('"').TrimEnd('\', '/')
 } else {
