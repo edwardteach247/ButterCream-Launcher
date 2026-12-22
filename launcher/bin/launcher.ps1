@@ -352,7 +352,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.40.2"
+        launcherVersion     = "2.41.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -756,7 +756,7 @@ function Load-Prefs {
         legacyBaryMode               = "fast"
         legacySkipFarShadows         = $false
         legacyNanScrub               = $false
-        prewarmAfterUpdate           = $false
+        prewarmAfterUpdate           = $true
         bootAfterUpdatePrecompile    = $false
         precompileScope              = "used"
         precompileHandledScope       = ""
@@ -886,7 +886,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curLegacyBary = if ($p.PSObject.Properties['legacyBaryMode'] -and ($p.legacyBaryMode -in @("fast", "exact"))) { [string]$p.legacyBaryMode } else { "fast" }
         $curLegacyFarShd = if ($p.PSObject.Properties['legacySkipFarShadows']) { [bool]$p.legacySkipFarShadows } else { $false }
         $curLegacyNan = if ($p.PSObject.Properties['legacyNanScrub']) { [bool]$p.legacyNanScrub } else { $false }
-        $curPrewarmUpd = if ($p.PSObject.Properties['prewarmAfterUpdate']) { [bool]$p.prewarmAfterUpdate } else { $false }
+        $curPrewarmUpd = if ($p.PSObject.Properties['prewarmAfterUpdate']) { [bool]$p.prewarmAfterUpdate } else { $true }
         $curBootAfterPre = if ($p.PSObject.Properties['bootAfterUpdatePrecompile']) { [bool]$p.bootAfterUpdatePrecompile } else { $false }
         $curPcScope = if ($p.PSObject.Properties['precompileScope'] -and ($p.precompileScope -in @("used", "all"))) { [string]$p.precompileScope } else { "used" }
         $curPcHandledScope = if ($p.PSObject.Properties['precompileHandledScope'] -and ($p.precompileHandledScope -in @("", "used", "all"))) { [string]$p.precompileHandledScope } else { "" }
@@ -9026,26 +9026,15 @@ $lblSub.Text = "Launcher v$($script:launcherCfg.launcherVersion)  |  GPU: $gpuTe
 $lblSub.Font = $fontSubHdr
 $lblSub.ForeColor = $colMuted
 $lblSub.Location = New-Object System.Drawing.Point(82, 45)
-$lblSub.Size = New-Object System.Drawing.Size(446, 20)
+$lblSub.Size = New-Object System.Drawing.Size(520, 20)
 $form.Controls.Add($lblSub)
 
-$btnImportTop = New-Object System.Windows.Forms.Button
-$btnImportTop.Text = "Import Saves"
-$btnImportTop.Font = $fontSmall
-$btnImportTop.Location = New-Object System.Drawing.Point(550, 20)
-$btnImportTop.Size = New-Object System.Drawing.Size(114, 36)
-$btnImportTop.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnImportTop.FlatAppearance.BorderColor = $colBorder
-$btnImportTop.BackColor = $colBtnSec
-$btnImportTop.ForeColor = $colText
-$btnImportTop.Cursor = [System.Windows.Forms.Cursors]::Hand
-$form.Controls.Add($btnImportTop)
-
 $btnSaves = New-Object System.Windows.Forms.Button
-$btnSaves.Text = "Saves"
+$btnSaves.UseMnemonic = $false
+$btnSaves.Text = "Saves & Import"
 $btnSaves.Font = $fontSmall
-$btnSaves.Location = New-Object System.Drawing.Point(674, 20)
-$btnSaves.Size = New-Object System.Drawing.Size(74, 36)
+$btnSaves.Location = New-Object System.Drawing.Point(618, 20)
+$btnSaves.Size = New-Object System.Drawing.Size(130, 36)
 $btnSaves.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSaves.FlatAppearance.BorderColor = $colBorder
 $btnSaves.BackColor = $colBtnSec
@@ -17250,7 +17239,7 @@ function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
 
 function Show-SaveManagerDialog([string]$CaptureTo = "") {
     $svdlg = New-Object System.Windows.Forms.Form
-    $svdlg.Text = "ButterCream Save Manager & Backups"
+    $svdlg.Text = "ButterCream Save Manager, Backups & Import"
     $svdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $svdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $svdlg.ClientSize = New-Object System.Drawing.Size(700, 560)
@@ -17260,7 +17249,15 @@ function Show-SaveManagerDialog([string]$CaptureTo = "") {
     $svdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
     $svdlg.BackColor = $colBg
     $svdlg.ForeColor = $colText
+    if ($form.Icon) { $svdlg.Icon = $form.Icon }
     Enable-DarkTitleBar $svdlg
+
+    $svdlg.Add_Paint({
+        param($s, $ev)
+        $r = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $b = New-Object System.Drawing.Drawing2D.LinearGradientBrush($r, $colAccent, $colAccent2, 0.0)
+        try { $ev.Graphics.FillRectangle($b, $r) } finally { $b.Dispose() }
+    })
 
     $defaultSavesDir = (Get-ActiveProfilePaths).SavesDir
     $saveSetsRoot = Join-Path $rootDir "save-sets"
@@ -17287,10 +17284,10 @@ function Show-SaveManagerDialog([string]$CaptureTo = "") {
 
     $svTitle = New-Object System.Windows.Forms.Label
     $svTitle.UseMnemonic = $false
-    $svTitle.Text = "Save Manager, Automatic Backups & Named Save Sets"
+    $svTitle.Text = "Save Manager, Backups, Save Sets & Import"
     $svTitle.Font = $fontCardTit
     $svTitle.ForeColor = $colText
-    $svTitle.Location = New-Object System.Drawing.Point(20, 12)
+    $svTitle.Location = New-Object System.Drawing.Point(20, 14)
     $svTitle.AutoSize = $true
     $svdlg.Controls.Add($svTitle)
 
@@ -17452,10 +17449,11 @@ function Show-SaveManagerDialog([string]$CaptureTo = "") {
     $svdlg.Controls.Add($btnOpenSavesDir)
 
     $btnImportOtherRepo = New-Object System.Windows.Forms.Button
+    $btnImportOtherRepo.UseMnemonic = $false
     $btnImportOtherRepo.Text = "Import From Other Repo / Folder..."
     $btnImportOtherRepo.Font = $fontSmall
     $btnImportOtherRepo.Location = New-Object System.Drawing.Point(298, 504)
-    $btnImportOtherRepo.Size = New-Object System.Drawing.Size(222, 34)
+    $btnImportOtherRepo.Size = New-Object System.Drawing.Size(250, 34)
     $btnImportOtherRepo.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnImportOtherRepo.FlatAppearance.BorderColor = $colAccent
     $btnImportOtherRepo.BackColor = $colBtnBlue
@@ -24275,7 +24273,6 @@ foreach ($dropCtl in @($pnlViperModsCard, $pnlViperModsList, $pnlNativeModsCard,
     $dropCtl.Add_DragDrop($onModsDragDrop)
 }
 
-$btnImportTop.Add_Click({ Show-CarryOverDialog })
 $btnSetupCarry.Add_Click({ Show-CarryOverDialog })
 $btnMigImport.Add_Click({ Show-CarryOverDialog })
 $btnMigSaves.Add_Click({ Show-SaveManagerDialog })
@@ -25436,6 +25433,7 @@ $btnSysCheck.Add_Click({ Show-SystemCheckDialog })
 $btnSaves.Add_Click({ Show-SaveManagerDialog })
 $btnFixLogs.Add_Click({ Show-DiagnosticsHubDialog -InitialTab "diag" })
 if ($script:advToolTip) {
+    $script:advToolTip.SetToolTip($btnSaves, "Manage current saves, automatic backups, named save sets, and import saves from other repos or prior installs.")
     $script:advToolTip.SetToolTip($btnFixLogs, "Open unified Diagnostics, Lite/Full Traces, Common Fixes, Live Logs & GitHub Bug Reporter.")
 }
 $btnLauncherUpd.Add_Click({ Show-LauncherUpdateDialog })

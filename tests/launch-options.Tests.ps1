@@ -2133,7 +2133,8 @@ size = 14702080
 
     Write-Host "`n[35] Build update modal post-update prewarm, auto-boot & auto-close" -ForegroundColor Cyan
     $lpUpdText = [System.IO.File]::ReadAllText($launcherPath)
-    Assert-Match $lpUpdText 'prewarmAfterUpdate\s*=\s*\$false' "Load-Prefs defaults prewarmAfterUpdate to false"
+    Assert-Match $lpUpdText 'prewarmAfterUpdate\s*=\s*\$true' "Load-Prefs defaults prewarmAfterUpdate to true"
+    Assert-Match $lpUpdText '\$curPrewarmUpd\s*=\s*if\s*\(\$p\.PSObject\.Properties\[''prewarmAfterUpdate''\]\)\s*\{\s*\[bool\]\$p\.prewarmAfterUpdate\s*\}\s*else\s*\{\s*\$true\s*\}' "Save-Prefs fallback defaults prewarmAfterUpdate to true"
     Assert-Match $lpUpdText 'bootAfterUpdatePrecompile\s*=\s*\$false' "Load-Prefs defaults bootAfterUpdatePrecompile to false"
     Assert-Match $lpUpdText 'prewarmAfterUpdate\s*=\s*\$curPrewarmUpd' "Save-Prefs persists prewarmAfterUpdate"
     Assert-Match $lpUpdText 'bootAfterUpdatePrecompile\s*=\s*\$curBootAfterPre' "Save-Prefs persists bootAfterUpdatePrecompile"
@@ -2323,6 +2324,23 @@ size = 14702080
 
     $rgSrc = [System.IO.File]::ReadAllText($runGamePath)
     Assert-Match $rgSrc 'Running on battery power' "run-game.ps1 adds startup warning when launching on battery power"
+
+    Write-Host "`n[39] Prewarm-after-update default ON & Import Saves merged into Save Manager" -ForegroundColor Cyan
+    $ln38Ast = [System.Management.Automation.Language.Parser]::ParseFile($launcherPath, [ref]$null, [ref]$null)
+    $loadPrefsFn = ($ln38Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Load-Prefs" }, $true)).Extent.Text
+    $savePrefsFn = ($ln38Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Save-Prefs" }, $true)).Extent.Text
+    $saveMgrFn = ($ln38Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Show-SaveManagerDialog" }, $true)).Extent.Text
+    $profMgrFn = ($ln38Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Show-ProfilesManagerDialog" }, $true)).Extent.Text
+    Assert-Match $loadPrefsFn 'prewarmAfterUpdate\s*=\s*\$true' "Load-Prefs sets prewarmAfterUpdate default to true"
+    Assert-Match $loadPrefsFn 'bootAfterUpdatePrecompile\s*=\s*\$false' "Load-Prefs keeps bootAfterUpdatePrecompile default false"
+    Assert-Match $savePrefsFn '\$curPrewarmUpd\s*=\s*if\s*\(\$p\.PSObject\.Properties\[''prewarmAfterUpdate''\]\)\s*\{\s*\[bool\]\$p\.prewarmAfterUpdate\s*\}\s*else\s*\{\s*\$true\s*\}' "Save-Prefs fallback keeps prewarmAfterUpdate true"
+    Assert-True ($lnSrc -notmatch '\$btnImportTop\b') "Duplicate Import Saves header button removed"
+    Assert-Match $lnSrc '\$btnSaves\.UseMnemonic\s*=\s*\$false' "Saves & Import header button disables mnemonic parsing"
+    Assert-Match $lnSrc '\$btnSaves\.Text\s*=\s*"Saves & Import"' "Header button renamed to Saves & Import"
+    Assert-Match $lnSrc '\$btnSaves\.Add_Click\(\{\s*Show-SaveManagerDialog\s*\}\)' "Saves & Import header button opens Save Manager"
+    Assert-Match $saveMgrFn '\$btnImportOtherRepo\.Add_Click\(\{\s*Show-CarryOverDialog\s*&\s*\$refreshSavesUi' "Save Manager embeds Import From Other Repo calling Show-CarryOverDialog and refreshing list"
+    Assert-True ($profMgrFn -notmatch 'Show-CarryOverDialog|btnImportOtherRepo') "Profiles Manager stays focused on player profiles without save-import clutter"
+    Assert-Match $lnSrc 'Show-CarryOverDialog\s+-DiscoveredSources\s+\$script:startupPriorInstalls\s+-FirstStartPrompt' "v2.40.2 deferred first-start CarryOver prompt preserved"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
