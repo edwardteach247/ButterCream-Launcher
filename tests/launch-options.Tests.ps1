@@ -1653,7 +1653,7 @@ size = 14702080
     Assert-True ($fMods -contains "MFGUnlocker.dll") "Detects MFGUnlocker.dll"
     Assert-True ($fMods -contains "CoolMod.asi") "Detects CoolMod.asi in plugins subfolder"
     Assert-True ($fMods -contains "my_mod.asi") "Detects my_mod.asi in plugins subfolder"
-    Assert-True (($fMods -join ", ") -notmatch 'amd_fidelityfx_loader_xbox|amd_fidelityfx_upscaler_xbox|Bink2Scarlett|libHttpClient\.GDK|vcomp140|XboxBvhBuilder|XCurl|SDL3|dstorage|sl\.dlss_d|amd_fidelityfx_loader_dx12|amd_fidelityfx_denoiser_dx12|libxell') "No stock the v1.0.2.1 game Xbox or ButterCream runtime DLLs reported"
+    Assert-True (($fMods -join ", ") -notmatch 'amd_fidelityfx_loader_xbox|amd_fidelityfx_upscaler_xbox|Bink2Scarlett|libHttpClient\.GDK|vcomp140|XboxBvhBuilder|XCurl|SDL3|dstorage|sl\.dlss_d|amd_fidelityfx_loader_dx12|amd_fidelityfx_denoiser_dx12|libxell') "No stock v1.0.2.1 game Xbox or ButterCream runtime DLLs reported"
     Assert-True (($fMods -join ", ") -notmatch 'SecretUser') "No username/path leaked from folder DLL scan"
     Assert-Equal (@(Get-FolderThirdPartyModules -SearchDirs @($modBinDir, $modGameDir) -MaxModules 2).Count) 2 "Respects MaxModules cap"
 

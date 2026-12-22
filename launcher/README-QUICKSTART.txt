@@ -16,7 +16,7 @@ FIRST-TIME SETUP (FRESH PC)
      Click "Download / Change Version...", choose a release (Latest is
      recommended), and click "Install Normal Build".
 4. Step 2 - Point to Your Game Files:
-     Click "Browse Folder..." and select your unpacked the v1.0.2.1 game folder
+     Click "Browse Folder..." and select your unpacked v1.0.2.1 game files
      containing:
        - game_scarlett_master.exe
        - data\ttdb\graphics\ttdb_graphics.ttpf

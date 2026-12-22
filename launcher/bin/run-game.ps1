@@ -90,7 +90,7 @@ if (-not $NoLaunch -and -not (Test-Path -LiteralPath $larpExe -PathType Leaf)) {
 
 if (-not (Test-Path -LiteralPath $gameExe -PathType Leaf)) {
     Write-Host "[ERROR] Missing game executable: $gameExe" -ForegroundColor Red
-    Write-Host "        Point the launcher to your v1.0.2.1 game files folder containing game_scarlett_master.exe." -ForegroundColor Yellow
+    Write-Host "        Point the launcher to your v1.0.2.1 game files containing game_scarlett_master.exe." -ForegroundColor Yellow
     if (-not $NoPauseOnError) { Read-Host "Press Enter to close" }
     exit 2
 }

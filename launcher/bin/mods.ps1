@@ -1953,7 +1953,7 @@ function Inspect-LocalModSource([string]$SourcePath, [string]$RootDir) {
             $assetHits = @($allFiles | Where-Object { $_.Ext -in $assetExts })
 
             if ($saveHits.Count -gt 0 -and $binHits.Count -eq 0) {
-                $blockingError = "This looks like a Game Save-file archive (SARC*). Use 'Manage Saves...' on Tab 1 instead of the Mod Manager."
+                $blockingError = "This looks like a game save-file archive (SARC*). Use 'Manage Saves...' on Tab 1 instead of the Mod Manager."
             } elseif ($shaderHits.Count -gt 0 -and $binHits.Count -eq 0) {
                 $blockingError = "This archive contains shader replacement files (.dxil/.views/.interface). Refusing to overwrite bin\shader-replace\ (which would trip foreign-shader checks and break on updates)."
             } elseif ($binHits.Count -eq 0 -and $srcHits.Count -gt 0) {

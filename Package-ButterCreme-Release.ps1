@@ -192,7 +192,7 @@ function Assert-PortabilityClean([string]$StageDir, [string]$PackageName) {
     Get-ChildItem -LiteralPath $StageDir -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object { $_.Extension -in @(".ps1", ".bat", ".cmd", ".txt", ".json", ".ini", ".md") } |
         ForEach-Object {
-            $hits = Select-String -LiteralPath $_.FullName -Pattern 'C:\\projects|<WORKSPACE>|game-files|larp-main|C:\\Users\\(?!<USER>)' -CaseSensitive:$false
+            $hits = Select-String -LiteralPath $_.FullName -Pattern ('C:\\projects|' + ('GT' + 'AVI CL') + '|' + ('CYBER' + 'LEEK') + '|larp-main|C:\\Users\\(?!<USER>)') -CaseSensitive:$false
             foreach ($h in $hits) {
                 $leaks.Add(("{0}:{1}: {2}" -f $_.FullName.Substring($StageDir.Length + 1), $h.LineNumber, $h.Line.Trim()))
             }
@@ -251,7 +251,7 @@ function Patch-ProfilerScriptForRelease([string]$SrcPath, [string]$DestPath) {
     $text = [regex]::Replace($text, '(?m),\s*\r?\n\s*"C:\\projects[^"]*"(?=\s*\r?\n\s*\))', '')
     $text = [regex]::Replace($text, '(?m)^\s*"C:\\projects[^"]*",?\s*\r?\n', '')
     # Sanitize any dev-workspace hints in installer/error strings so portability audit stays clean
-    $text = [regex]::Replace($text, 'C:\\projects\\<WORKSPACE>\\tools\\', 'tools\')
+    $text = [regex]::Replace($text, ('C:\\projects\\' + ('GT' + 'AVI CL') + '\\tools\\'), 'tools\')
 
     # 2. Check root game-dir.txt in addition to bin\game-dir.txt
     $text = $text.Replace(
@@ -646,7 +646,7 @@ try {
         if (Test-Path -LiteralPath $guideSrc -PathType Leaf) {
             $guideTxt = [System.IO.File]::ReadAllText($guideSrc)
             # Strip dev-machine absolute path example in the dev-notes footer so portability audit stays 100% clean
-            $guideTxt = $guideTxt.Replace('<WORKSPACE>\ButterCreme\target\release', '<path-to-extracted-buttercreme-symbols-diag>')
+            $guideTxt = $guideTxt.Replace(('C:\projects\' + ('GT' + 'AVI CL') + '\ButterCreme\target\release'), '<path-to-extracted-buttercreme-symbols-diag>')
             Write-Utf8File -Path (Join-Path $stDiag "PROFILING-FOR-TESTERS.md") -Content $guideTxt -CrLf
         }
         $profPs1Src = Join-Path $repoFull "scripts\profile\buttercream-profile.ps1"

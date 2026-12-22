@@ -465,7 +465,7 @@ function Test-GameFolder([string]$FolderPath) {
             State   = "Empty"
             Valid   = $false
             Path    = ""
-            Message = "REQUIRED: point to your v1.0.2.1 game files (containing game_scarlett_master.exe)."
+            Message = "REQUIRED: Point to your v1.0.2.1 game files (containing game_scarlett_master.exe)."
         }
     }
     if (-not (Test-Path -LiteralPath $p -PathType Container)) {
@@ -8342,10 +8342,10 @@ if (-not [string]::IsNullOrWhiteSpace($Preset)) {
     if (-not $chk.Valid) {
         Write-Host "======================================================================" -ForegroundColor Yellow
         Write-Host "  Game files folder is not configured yet!" -ForegroundColor Yellow
-        Write-Host "  point to your v1.0.2.1 game files containing game_scarlett_master.exe." -ForegroundColor Yellow
+        Write-Host "  Point to your v1.0.2.1 game files containing game_scarlett_master.exe." -ForegroundColor Yellow
         Write-Host "======================================================================" -ForegroundColor Yellow
         while (-not $chk.Valid) {
-            $entered = Read-Host "Enter path to your v1.0.2.1 game files folder"
+            $entered = Read-Host "Enter path to your v1.0.2.1 game files"
             $chk = Test-GameFolder $entered
             if (-not $chk.Valid) { Write-Host ("  [!] " + $chk.Message) -ForegroundColor Red }
         }
@@ -9269,7 +9269,7 @@ $tabSetup.Controls.Add($pnlGame)
 
 $lblGameHeader = New-Object System.Windows.Forms.Label
 $lblGameHeader.UseMnemonic = $false
-$lblGameHeader.Text = "STEP 2: v1.0.2.1 game files (REQUIRED)"
+$lblGameHeader.Text = "STEP 2: GAME FILES (REQUIRED)"
 $lblGameHeader.Font = $fontSecTitle
 $lblGameHeader.ForeColor = $colAccent
 $lblGameHeader.Location = New-Object System.Drawing.Point(20, 14)
@@ -9278,7 +9278,7 @@ $pnlGame.Controls.Add($lblGameHeader)
 
 $lblGameHint = New-Object System.Windows.Forms.Label
 $lblGameHint.UseMnemonic = $false
-$lblGameHint.Text = "Select your unpacked the v1.0.2.1 game folder containing game_scarlett_master.exe & data\ttdb\graphics\ttdb_graphics.ttpf."
+$lblGameHint.Text = "Select your unpacked v1.0.2.1 game files containing game_scarlett_master.exe & data\ttdb\graphics\ttdb_graphics.ttpf."
 $lblGameHint.Font = $fontSmall
 $lblGameHint.ForeColor = $colMuted
 $lblGameHint.Location = New-Object System.Drawing.Point(20, 36)
@@ -14660,7 +14660,7 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
     if ($postAct -and $postAct.Prewarm -and [string]::IsNullOrWhiteSpace($CaptureTo)) {
         $gPost = Update-GameFolderStatus
         if (-not $gPost.Valid) {
-            [System.Windows.Forms.MessageBox]::Show($form, "Game update ($($postAct.Tag)) finished, but no valid v1.0.2.1 game files is selected yet. Point to your game folder in Setup to prewarm pipelines.", "Prewarm Skipped", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            [System.Windows.Forms.MessageBox]::Show($form, "Game update ($($postAct.Tag)) finished, but no valid v1.0.2.1 game files folder is selected yet. Point to your game folder in Setup to prewarm pipelines.", "Prewarm Skipped", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
             return
         }
         $postAfterCb = $null
@@ -14763,7 +14763,7 @@ function Show-DiagnosticsHubDialog {
     $checkDiagLaunchReady = {
         $gStatus = Update-GameFolderStatus
         if (-not $gStatus.Valid) {
-            [System.Windows.Forms.MessageBox]::Show($hdlg, "Please select your v1.0.2.1 game files folder in Tab 1 first.", "Game Folder Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            [System.Windows.Forms.MessageBox]::Show($hdlg, "Please select your v1.0.2.1 game files in Tab 1 first.", "Game Folder Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
             return $null
         }
         $dState = Update-DllStatus
@@ -16016,7 +16016,7 @@ function Find-SaveSourcesInFolder(
         $dPath = $cur.Path
         $depth = $cur.Depth
 
-        # Never treat the unpacked v1.0.2.1 game files root as a launcher install (still check <game_dir>\data\7952987A\saves)
+        # Never treat the unpacked game files root as a launcher install (still check <game_dir>\data\7952987A\saves)
         $isGameDir = [System.IO.File]::Exists((Join-Path $dPath "game_scarlett_master.exe")) -or
                      [System.IO.File]::Exists((Join-Path $dPath "shaders.rpf"))
 
@@ -16363,7 +16363,7 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
 
     $cTitle = New-Object System.Windows.Forms.Label
     $cTitle.UseMnemonic = $false
-    $cTitle.Text = "Import game saves & Carry Over Prior Install"
+    $cTitle.Text = "Import Game Saves & Carry Over Prior Install"
     $cTitle.Font = $fontCardTit
     $cTitle.ForeColor = $colAccent
     $cTitle.Location = New-Object System.Drawing.Point(20, 12)
@@ -16560,7 +16560,7 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
 
         if (-not $entry) {
             $btnApplyCarry.Enabled = $false
-            $chkSaves.Text = "game saves (saves\ + storage\)  -  select a detected source or Browse & Scan a folder" ; $chkSaves.Checked = $false ; $chkSaves.Enabled = $false
+            $chkSaves.Text = "Game Saves (saves\ + storage\)  -  select a detected source or Browse & Scan a folder" ; $chkSaves.Checked = $false ; $chkSaves.Enabled = $false
             $chkSkipSettingsSlot.Enabled = $false
             $chkCache.Text = "Shader & pipeline cache (cache\)" ; $chkCache.Checked = $false ; $chkCache.Enabled = $false
             $chkControls.Text = "Controls mapping (controls.ini)" ; $chkControls.Checked = $false ; $chkControls.Enabled = $false
@@ -16574,7 +16574,7 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
         $chkSaves.Enabled = $hasSaves
         $chkSaves.Checked = $hasSaves
         $stPart = if ($entry.StorageDir) { " + storage\" } else { "" }
-        $chkSaves.Text = "game saves (7952987A\saves\$stPart)  -  " + $(if ($hasSaves) { $entry.Summary } else { "no save files found" })
+        $chkSaves.Text = "Game Saves (7952987A\saves\$stPart)  -  " + $(if ($hasSaves) { $entry.Summary } else { "no save files found" })
         $chkSkipSettingsSlot.Enabled = $hasSaves
 
         $instRoot = [string]$entry.InstallRoot
@@ -16632,7 +16632,7 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
             $picked = $fbd.SelectedPath
             $scanned = @(Find-SaveSourcesInFolder -FolderPath $picked -SourceHint (Split-Path -Leaf $picked) -MaxDepth 4 -IncludeEmptyInstalls)
             if ($scanned.Count -eq 0) {
-                [System.Windows.Forms.MessageBox]::Show($cdlg, "No Game Save folders (7952987A\saves, XGameSave slots, or ButterCream launcher installs) were found inside:`r`n$picked`r`n(scanned up to 4 subfolder levels).", "No Saves Found", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                [System.Windows.Forms.MessageBox]::Show($cdlg, "No game save folders (7952987A\saves, XGameSave slots, or ButterCream launcher installs) were found inside:`r`n$picked`r`n(scanned up to 4 subfolder levels).", "No Saves Found", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
             } else {
                 $firstAddedIdx = -1
                 foreach ($sc in $scanned) {
@@ -16691,7 +16691,7 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
             $pickedSource = $ofd.FileName
         } else {
             $fbdZip = New-Object System.Windows.Forms.FolderBrowserDialog
-            $fbdZip.Description = "Select a Game Save folder (7952987A, saves\, or another fork's root folder)"
+            $fbdZip.Description = "Select a game save folder (7952987A, saves\, or another fork's root folder)"
             $fbdZip.ShowNewFolderButton = $false
             if ($fbdZip.ShowDialog($cdlg) -eq [System.Windows.Forms.DialogResult]::OK) {
                 $pickedSource = $fbdZip.SelectedPath
@@ -20045,7 +20045,7 @@ function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
         "retry_no_mods" {
             $gNow = Update-GameFolderStatus
             if (-not $gNow.Valid) {
-                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Select a valid v1.0.2.1 game files in Tab 1 first.", "Game Folder Missing", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Select your v1.0.2.1 game files in Tab 1 first.", "Game Folder Missing", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
                 return
             }
             if ($OwnerForm -and $OwnerForm -ne $form) {
@@ -20110,7 +20110,7 @@ function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
         "verify_game" {
             $gDir = Normalize-FolderPath $txtGameDir.Text
             if ([string]::IsNullOrWhiteSpace($gDir) -or -not (Test-Path -LiteralPath $gDir -PathType Container)) {
-                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "No valid v1.0.2.1 game files is selected yet. Open Tab 1 (Setup) and click 'Browse Folder...'.", "Game Folder Missing", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "No valid v1.0.2.1 game files folder is selected yet. Open Tab 1 (Setup) and click 'Browse Folder...'.", "Game Folder Missing", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
                 return
             }
             $exeOk = Test-Path -LiteralPath (Join-Path $gDir "game_scarlett_master.exe") -PathType Leaf
@@ -21207,7 +21207,7 @@ function Show-CrashHelperDialog($CrashReport, [string]$CaptureTo = "") {
     $btnCrashLite.Add_Click({
         $gNow = Update-GameFolderStatus
         if (-not $gNow.Valid) {
-            [System.Windows.Forms.MessageBox]::Show($cdlg, "Select a valid v1.0.2.1 game files in Tab 1 first.", "Game Folder Missing", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            [System.Windows.Forms.MessageBox]::Show($cdlg, "Select your v1.0.2.1 game files in Tab 1 first.", "Game Folder Missing", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
             return
         }
         if ($script:prefs) {
@@ -22160,7 +22160,7 @@ function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePa
 
 function Open-GameFolderBrowser {
     $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-    $dlg.Description = "Select your v1.0.2.1 game files folder (the folder containing game_scarlett_master.exe)"
+    $dlg.Description = "Select your v1.0.2.1 game files (the folder containing game_scarlett_master.exe)"
     $dlg.ShowNewFolderButton = $false
     $cur = Normalize-FolderPath $txtGameDir.Text
     if ($cur -and (Test-Path -LiteralPath $cur -PathType Container)) {
@@ -22584,7 +22584,7 @@ function Invoke-InstallOrUpdateViperUi([switch]$SilentConfirm) {
         $verb = if ($curSt.Installed) { "Update / Reinstall" } else { "Install" }
         $msg = "$verb VIper Framework (official GPL-3.0 release from github.com/viper-community/viper)?`r`n`r`n" +
                "- Downloads & SHA-256 verifies viper_core.dll, viper_asi.dll, viper_hotload.dll, and the F4 VIper Trainer.`r`n" +
-               "- Installs 100% portably inside .\viper\ (your v1.0.2.1 game files is NEVER modified).`r`n" +
+               "- Installs 100% portably inside .\viper\ (your game files are NEVER modified).`r`n" +
                "- Privacy stays ON by default (VIPER_OFFLINE=1, zero background log uploads).`r`n" +
                "- Automatically keeps F7/F9/F10/F11 free for ButterCream and applies ButterCream compatibility settings."
         $ans = [System.Windows.Forms.MessageBox]::Show($form, $msg, "$verb VIper Framework", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
@@ -23617,7 +23617,7 @@ function Show-ViperManagerDialog {
     $lblGB = New-Object System.Windows.Forms.Label
     $lblGB.UseMnemonic = $false
     $lblGB.Text = @(
-        "- Never touches your v1.0.2.1 game files or %LOCALAPPDATA%\VIper."
+        "- Never touches your game files or %LOCALAPPDATA%\VIper."
         "- Pre-seeds share_saves = false (no HKCU\Environment edits) and overlay_hotkey = ""none"" (F10 stays free)."
         "- Inherits ButterCream Privacy (VIPER_OFFLINE=1 and upload_logs = false whenever Privacy is ON)."
     ) -join "`r`n"
@@ -23924,7 +23924,7 @@ function Invoke-InstallStoreModUi([object]$ModEntry) {
     $st = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
     if (-not $st.StoreConsentSeen) {
         $cMsg = "Community mods in the VIper Store are built by third-party authors and verified by VIper's Ed25519-signed manifest (SHA-256 checked before install).`r`n`r`n" +
-                "- Mods install 100% portably inside .\viper\ (your v1.0.2.1 game files is never modified).`r`n" +
+                "- Mods install 100% portably inside .\viper\ (your game files are never modified).`r`n" +
                 "- If a mod causes a crash, toggle it off on Tab 4 or use 'Retry Without Mods' in the crash dialog.`r`n`r`nContinue installing '$($ModEntry.name)'?"
         $ansC = [System.Windows.Forms.MessageBox]::Show($form, $cMsg, "Install Verified Community Mod", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Information)
         if ($ansC -ne [System.Windows.Forms.DialogResult]::Yes) { return }
@@ -25497,7 +25497,7 @@ $btnPrecompile.Add_Click({
     }
     $gNow = Update-GameFolderStatus
     if (-not $gNow.Valid) {
-        [System.Windows.Forms.MessageBox]::Show($form, "Select your v1.0.2.1 game files folder in Step 2 first.", "Game Folder Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        [System.Windows.Forms.MessageBox]::Show($form, "Select your v1.0.2.1 game files in Step 2 first.", "Game Folder Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         return
     }
     $initScope = if ($script:prefs -and $script:prefs.PSObject.Properties['precompileScope'] -and $script:prefs.precompileScope -eq "all") { "all" } else { "used" }
@@ -26224,7 +26224,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         # Capture Store Browser sub-view (offline mock verified index so capture is deterministic)
         $origStoreCache = $script:viperStoreCache
         $mockStoreMods = New-Object System.Collections.Generic.List[object]
-        $mockStoreMods.Add([PSCustomObject]@{ id = "viper-trainer"; name = "VIper Trainer (Start+Select / F4)"; version = "0.3.12"; author = "viper-community"; description = "In-memory the v1.0.2.1 game trainer: vehicle spawner, weather/time, teleport, weapons, god mode, camera tools."; file = "viper_trainer.dll"; url = "https://viper-mods.com/mods/viper_trainer.dll"; sha256 = ("a" * 64); size = 188240; abi = 2; framework = "viper"; source = "https://github.com/viper-community/viper"; license = "GPL-3.0" })
+        $mockStoreMods.Add([PSCustomObject]@{ id = "viper-trainer"; name = "VIper Trainer (Start+Select / F4)"; version = "0.3.12"; author = "viper-community"; description = "In-memory v1.0.2.1 game trainer: vehicle spawner, weather/time, teleport, weapons, god mode, camera tools."; file = "viper_trainer.dll"; url = "https://viper-mods.com/mods/viper_trainer.dll"; sha256 = ("a" * 64); size = 188240; abi = 2; framework = "viper"; source = "https://github.com/viper-community/viper"; license = "GPL-3.0" })
         $mockStoreMods.Add([PSCustomObject]@{ id = "model-replacer"; name = "Model Replacement Studio"; version = "1.4.2"; author = "ViceModder"; description = "Swap player and NPC ped models on the fly with persistent presets and hot-reload support."; file = "viper_model_replacement.dll"; url = "https://viper-mods.com/mods/viper_model_replacement.dll"; sha256 = ("b" * 64); size = 2327040; abi = 2; framework = "viper"; source = "https://github.com/viper-community/viper"; license = "MIT" })
         $mockStoreMods.Add([PSCustomObject]@{ id = "vise-neon-vice"; name = "Neon Vice Weather & VFS Pack"; version = "2.1.0"; author = "letilav0"; description = "VISE VFS & Luau atmospheric lighting overhaul with live timecycle presets and zero game-folder writes."; file = "neon_vice.zip"; url = "https://viper-mods.com/vise/neon_vice.zip"; sha256 = ("c" * 64); size = 4718592; abi = 0; framework = "vise"; source = "https://github.com/letilav0/VISE"; license = "MIT" })
         $mockStoreMods.Add([PSCustomObject]@{ id = "vise-speedometer"; name = "Digital HUD Speedometer (Luau)"; version = "1.0.5"; author = "ViceScripts"; description = "Lightweight VISE Luau vehicle speedometer and gear indicator with MPH/KMH toggle."; file = "speedometer.luau"; url = "https://viper-mods.com/vise/speedometer.luau"; sha256 = ("d" * 64); size = 18432; abi = 0; framework = "vise"; source = "https://github.com/letilav0/VISE"; license = "MIT" })
