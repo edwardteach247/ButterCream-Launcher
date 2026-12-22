@@ -10,6 +10,9 @@ param(
     [ValidateSet("precompile", "fast")]
     [string]$PipelineMode = "precompile",
 
+    [ValidateSet("", "auto", "used_only", "all")]
+    [string]$WarmMode = "",
+
     [ValidateSet("release", "diag")]
     [string]$Channel = "release",
 
@@ -1387,13 +1390,31 @@ if ($SetHighPerfGpu) {
     }
 }
 
-# Reflect effective LARP_FAST_PLAY state if overridden by engine-switches.txt / user.env / user.ps1
+# Reflect effective LARP_FAST_PLAY and LARP_WARM state after engine-switches.txt / user.env / user.ps1
 $effFastPlay = ($env:LARP_FAST_PLAY -eq "1")
+if ([string]::IsNullOrWhiteSpace($env:LARP_WARM)) {
+    $usedPipeFile = Join-Path $cacheDir "pipelines\used-pipelines.txt"
+    $hasUsedPipes = (Test-Path -LiteralPath $usedPipeFile -PathType Leaf) -and ((Get-Item -LiteralPath $usedPipeFile -ErrorAction SilentlyContinue).Length -gt 0)
+    if ($WarmMode -eq "used_only" -and $hasUsedPipes) {
+        $env:LARP_WARM = "used_only"
+    } elseif ($WarmMode -eq "all") {
+        $env:LARP_WARM = "all"
+    } elseif ($WarmMode -eq "auto") {
+        $env:LARP_WARM = "auto"
+    }
+}
+$effWarmLabel = if (-not [string]::IsNullOrWhiteSpace($env:LARP_WARM)) { $env:LARP_WARM } else { "all (default)" }
 if ($PipelineMode -eq "fast" -and -not $effFastPlay) {
     $fpDisp = if ($null -ne $env:LARP_FAST_PLAY) { $env:LARP_FAST_PLAY } else { "<unset>" }
-    $pipelineSummary = "Pre-compile at boot (Fast Mode disabled via override: LARP_FAST_PLAY=$fpDisp)"
+    $pipelineSummary = "Pre-compile at boot (Fast Mode disabled via override: LARP_FAST_PLAY=$fpDisp; LARP_WARM=$effWarmLabel)"
 } elseif ($PipelineMode -ne "fast" -and $effFastPlay) {
-    $pipelineSummary = "Fast Mode (enabled via override: LARP_FAST_PLAY=1)"
+    $pipelineSummary = "Fast Mode (enabled via override: LARP_FAST_PLAY=1; LARP_WARM=$effWarmLabel)"
+} elseif (-not $effFastPlay) {
+    if ($env:LARP_WARM -eq "used_only") {
+        $pipelineSummary = "Pre-compile at boot - Used Only (LARP_WARM=used_only, matches --used-only precompile)"
+    } else {
+        $pipelineSummary = "Pre-compile at boot - Full Catalog (LARP_WARM=$effWarmLabel)"
+    }
 }
 
 # Read installed build metadata for traceable logs / PDB lookup

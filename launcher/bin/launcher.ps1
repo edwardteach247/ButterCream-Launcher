@@ -351,7 +351,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.33.0"
+        launcherVersion     = "2.34.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -754,6 +754,8 @@ function Load-Prefs {
         legacyNanScrub               = $false
         prewarmAfterUpdate           = $false
         bootAfterUpdatePrecompile    = $false
+        precompileScope              = "used"
+        precompileHandledScope       = ""
     }
     $activeProf = Get-ActiveProfilePaths
     $activePrefsPath = $activeProf.PrefsFile
@@ -813,6 +815,8 @@ function Load-Prefs {
             if ($null -ne $parsed.legacyNanScrub) { $defaults.legacyNanScrub = [bool]$parsed.legacyNanScrub }
             if ($null -ne $parsed.prewarmAfterUpdate) { $defaults.prewarmAfterUpdate = [bool]$parsed.prewarmAfterUpdate }
             if ($null -ne $parsed.bootAfterUpdatePrecompile) { $defaults.bootAfterUpdatePrecompile = [bool]$parsed.bootAfterUpdatePrecompile }
+            if ($parsed.precompileScope -in @("used", "all")) { $defaults.precompileScope = [string]$parsed.precompileScope }
+            if ($parsed.precompileHandledScope -in @("", "used", "all")) { $defaults.precompileHandledScope = [string]$parsed.precompileHandledScope }
         } catch {}
     }
     if ($migratedVodkaCache -and (Test-Path -LiteralPath $activePrefsPath -PathType Leaf)) {
@@ -832,7 +836,8 @@ function Load-Prefs {
                 "ignoredDiagMismatchPair", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
                 "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
                 "autoOpenBugReportAfterDiag", "carryOverAsk",
-                "prewarmAfterUpdate", "bootAfterUpdatePrecompile"
+                "prewarmAfterUpdate", "bootAfterUpdatePrecompile",
+                "precompileScope", "precompileHandledScope"
             )) {
                 if ($gp.PSObject.Properties[$gk] -and $null -ne $gp.$gk) {
                     $defaults.$gk = $gp.$gk
@@ -872,6 +877,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curLegacyNan = if ($p.PSObject.Properties['legacyNanScrub']) { [bool]$p.legacyNanScrub } else { $false }
         $curPrewarmUpd = if ($p.PSObject.Properties['prewarmAfterUpdate']) { [bool]$p.prewarmAfterUpdate } else { $false }
         $curBootAfterPre = if ($p.PSObject.Properties['bootAfterUpdatePrecompile']) { [bool]$p.bootAfterUpdatePrecompile } else { $false }
+        $curPcScope = if ($p.PSObject.Properties['precompileScope'] -and ($p.precompileScope -in @("used", "all"))) { [string]$p.precompileScope } else { "used" }
+        $curPcHandledScope = if ($p.PSObject.Properties['precompileHandledScope'] -and ($p.precompileHandledScope -in @("", "used", "all"))) { [string]$p.precompileHandledScope } else { "" }
         $obj = [PSCustomObject]@{
             preset               = $SelectedPreset
             pipelineMode         = $SelectedPipelineMode
@@ -917,6 +924,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             legacyNanScrub               = $curLegacyNan
             prewarmAfterUpdate           = $curPrewarmUpd
             bootAfterUpdatePrecompile    = $curBootAfterPre
+            precompileScope              = $curPcScope
+            precompileHandledScope       = $curPcHandledScope
         }
         $json = $obj | ConvertTo-Json -Depth 3
         $activeProf = Get-ActiveProfilePaths
@@ -936,7 +945,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
                     "ignoredDiagMismatchPair", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
                     "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
                     "autoOpenBugReportAfterDiag", "carryOverAsk",
-                    "prewarmAfterUpdate", "bootAfterUpdatePrecompile"
+                    "prewarmAfterUpdate", "bootAfterUpdatePrecompile",
+                    "precompileScope", "precompileHandledScope"
                 )) {
                     if ($obj.PSObject.Properties[$gk]) {
                         $gObj | Add-Member -NotePropertyName $gk -NotePropertyValue $obj.$gk -Force
@@ -5422,26 +5432,33 @@ function Get-ShaderCacheFreshness {
     }
 }
 
-function Test-PipelineRebuildNeeded([string]$SelectedGameDir, [string]$BuildLabel = "") {
+function Test-PipelineRebuildNeeded([string]$SelectedGameDir, [string]$BuildLabel = "", [string]$Scope = "") {
+    $effScope = if ($Scope -in @("used", "all")) {
+        $Scope
+    } elseif ($script:prefs -and $script:prefs.PSObject.Properties['precompileScope'] -and ($script:prefs.precompileScope -in @("used", "all"))) {
+        [string]$script:prefs.precompileScope
+    } else {
+        "used"
+    }
     $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
     if (-not $toolExe) {
-        return [PSCustomObject]@{ HasCatalog = $false; Exact = $false; NeedsRebuild = $false; Listed = 0; Selected = 0; Cached = 0; ToCompile = 0; Unresolved = 0; Reason = "no_exe" }
+        return [PSCustomObject]@{ HasCatalog = $false; Exact = $false; NeedsRebuild = $false; Listed = 0; Selected = 0; Cached = 0; ToCompile = 0; Unresolved = 0; Scope = $effScope; Reason = "no_exe" }
     }
     $cacheDir = Get-ActiveCacheDir
     $cat1 = Join-Path $cacheDir "pipelines\created-pipelines.bin"
     $cat2 = Join-Path $cacheDir "created-pipelines.bin"
     if (-not (Test-Path -LiteralPath $cat1 -PathType Leaf) -and -not (Test-Path -LiteralPath $cat2 -PathType Leaf)) {
-        return [PSCustomObject]@{ HasCatalog = $false; Exact = $false; NeedsRebuild = $false; Listed = 0; Selected = 0; Cached = 0; ToCompile = 0; Unresolved = 0; Reason = "no_catalog" }
+        return [PSCustomObject]@{ HasCatalog = $false; Exact = $false; NeedsRebuild = $false; Listed = 0; Selected = 0; Cached = 0; ToCompile = 0; Unresolved = 0; Scope = $effScope; Reason = "no_catalog" }
     }
 
-    # Try exact read-only ground-truth check (`larp precompile --used-only --check`)
+    # Try exact read-only ground-truth check (`larp precompile [--used-only] --check`)
     $cleanGame = Normalize-FolderPath $SelectedGameDir
     $dataDir = Join-Path $rootDir "data"
     $srDir = Join-Path $binDir "shader-replace"
     $dxcPath = Join-Path $binDir "dxcompiler.dll"
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $toolExe
-    $psi.Arguments = "precompile --used-only --check"
+    $psi.Arguments = if ($effScope -eq "all") { "precompile --check" } else { "precompile --used-only --check" }
     $psi.WorkingDirectory = $binDir
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
@@ -5530,6 +5547,7 @@ function Test-PipelineRebuildNeeded([string]$SelectedGameDir, [string]$BuildLabe
                     Cached       = $cached
                     ToCompile    = $toCompile
                     Unresolved   = $unresolved
+                    Scope        = $effScope
                     Reason       = if ($listed -eq 0) { "empty_catalog" } elseif ($needs) { "exact_rebuild" } else { "exact_warm" }
                 }
             }
@@ -5562,13 +5580,156 @@ function Test-PipelineRebuildNeeded([string]$SelectedGameDir, [string]$BuildLabe
     }
 }
 
+function Show-PrecompileScopeDialog([string]$InitialScope = "used", [bool]$PrecompileDisabledEnv = $false, [string]$CaptureTo = "") {
+    $effInit = if ($InitialScope -eq "all") { "all" } else { "used" }
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "Offline Shader Precompilation"
+    $dlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $dlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $dlg.ClientSize = New-Object System.Drawing.Size(548, 256)
+    $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $dlg.BackColor = $colBg
+    $dlg.ForeColor = $colText
+    try { if ($form.Icon) { $dlg.Icon = $form.Icon } } catch {}
+    Enable-DarkTitleBar $dlg
+    Set-DoubleBuffered $dlg
+
+    $dlg.Add_Paint({
+        param($s, $ev)
+        $barRect = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $barBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            $barRect, $colAccent, $colAccent2, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal
+        )
+        try { $ev.Graphics.FillRectangle($barBrush, $barRect) } finally { $barBrush.Dispose() }
+    })
+
+    $hdr = New-Object System.Windows.Forms.Label
+    $hdr.UseMnemonic = $false
+    $hdr.Text = "Choose Offline Precompile Scope"
+    $hdr.Font = $fontCardTit
+    $hdr.ForeColor = $colAccent
+    $hdr.Location = New-Object System.Drawing.Point(20, 16)
+    $hdr.Size = New-Object System.Drawing.Size(508, 22)
+    $dlg.Controls.Add($hdr)
+
+    $sub = New-Object System.Windows.Forms.Label
+    $sub.UseMnemonic = $false
+    $sub.Text = "Your choice also sets the launcher's boot warm mode (LARP_WARM) so game startup matches what you precompiled."
+    $sub.Font = $fontSmall
+    $sub.ForeColor = $colMuted
+    $sub.Location = New-Object System.Drawing.Point(20, 40)
+    $sub.Size = New-Object System.Drawing.Size(508, 32)
+    $dlg.Controls.Add($sub)
+
+    $radUsed = New-Object System.Windows.Forms.RadioButton
+    $radUsed.UseMnemonic = $false
+    $radUsed.Text = "Used Only (Fast, Recommended)  -  drawn graphics + all compute (~7k)"
+    $radUsed.Font = $fontBtn
+    $radUsed.ForeColor = $colText
+    $radUsed.Location = New-Object System.Drawing.Point(22, 82)
+    $radUsed.Size = New-Object System.Drawing.Size(504, 24)
+    $radUsed.Checked = ($effInit -ne "all")
+    $dlg.Controls.Add($radUsed)
+
+    $lblUsedNote = New-Object System.Windows.Forms.Label
+    $lblUsedNote.UseMnemonic = $false
+    $lblUsedNote.Text = "Quickest precompile and boot; launches with LARP_WARM=used_only so unseen pipelines aren't scanned at the menu."
+    $lblUsedNote.Font = $fontSmall
+    $lblUsedNote.ForeColor = $colMuted
+    $lblUsedNote.Location = New-Object System.Drawing.Point(42, 106)
+    $lblUsedNote.Size = New-Object System.Drawing.Size(484, 30)
+    $dlg.Controls.Add($lblUsedNote)
+
+    $radAll = New-Object System.Windows.Forms.RadioButton
+    $radAll.UseMnemonic = $false
+    $radAll.Text = "Full Catalog  -  every recorded pipeline (~94k)"
+    $radAll.Font = $fontBtn
+    $radAll.ForeColor = $colText
+    $radAll.Location = New-Object System.Drawing.Point(22, 142)
+    $radAll.Size = New-Object System.Drawing.Size(504, 24)
+    $radAll.Checked = ($effInit -eq "all")
+    $dlg.Controls.Add($radAll)
+
+    $lblAllNote = New-Object System.Windows.Forms.Label
+    $lblAllNote.UseMnemonic = $false
+    $lblAllNote.Text = if ($PrecompileDisabledEnv) {
+        "Note: LARP_PIPELINE_PRECOMPILE=0 is active and will be passed to the precompiler."
+    } else {
+        "Takes much longer & more disk space, but populates warm-manifest-v2 for every pipeline across the whole world."
+    }
+    $lblAllNote.Font = $fontSmall
+    $lblAllNote.ForeColor = if ($PrecompileDisabledEnv) { $colWarnFg } else { $colMuted }
+    $lblAllNote.Location = New-Object System.Drawing.Point(42, 166)
+    $lblAllNote.Size = New-Object System.Drawing.Size(484, 30)
+    $dlg.Controls.Add($lblAllNote)
+
+    $script:pcScopeResult = $null
+    $btnGo = New-Object System.Windows.Forms.Button
+    $btnGo.UseMnemonic = $false
+    $btnGo.Text = "Start Precompile"
+    $btnGo.Font = $fontBtn
+    $btnGo.Location = New-Object System.Drawing.Point(20, 206)
+    $btnGo.Size = New-Object System.Drawing.Size(176, 34)
+    $btnGo.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnGo.FlatAppearance.BorderSize = 0
+    $btnGo.BackColor = $colLaunch
+    $btnGo.ForeColor = $colAccentFg
+    $btnGo.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnGo.Add_Click({
+        $script:pcScopeResult = if ($radAll.Checked) { "all" } else { "used" }
+        $dlg.Close()
+    })
+    $dlg.Controls.Add($btnGo)
+
+    $btnCancelSc = New-Object System.Windows.Forms.Button
+    $btnCancelSc.Text = "Cancel"
+    $btnCancelSc.Font = $fontBtn
+    $btnCancelSc.Location = New-Object System.Drawing.Point(208, 206)
+    $btnCancelSc.Size = New-Object System.Drawing.Size(104, 34)
+    $btnCancelSc.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnCancelSc.FlatAppearance.BorderColor = $colBorder
+    $btnCancelSc.BackColor = $colBtnSec
+    $btnCancelSc.ForeColor = $colText
+    $btnCancelSc.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnCancelSc.Add_Click({ $script:pcScopeResult = $null; $dlg.Close() })
+    $dlg.Controls.Add($btnCancelSc)
+    $dlg.AcceptButton = $btnGo
+    $dlg.CancelButton = $btnCancelSc
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $dlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($dlg.Width, $dlg.Height)
+            $dlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $dlg.Width, $dlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $dlg.Close()
+        })
+    }
+    [void]$dlg.ShowDialog($form)
+    $res = $script:pcScopeResult
+    $dlg.Dispose()
+    return $res
+}
+
 function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [string]$CaptureTo = "") {
     $isNoCatalog = ($CheckResult -and $CheckResult.Reason -eq "no_catalog")
+    $initScope = if ($CheckResult -and $CheckResult.PSObject.Properties['Scope'] -and $CheckResult.Scope -eq "all") {
+        "all"
+    } elseif ($script:prefs -and $script:prefs.PSObject.Properties['precompileScope'] -and $script:prefs.precompileScope -eq "all") {
+        "all"
+    } else {
+        "used"
+    }
     $dlg = New-Object System.Windows.Forms.Form
     $dlg.Text = if ($isNoCatalog) { "First Launch - Shader Precompilation" } else { "New Build - Precompile Shaders?" }
     $dlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $dlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $dlg.ClientSize = New-Object System.Drawing.Size(556, 268)
+    $dlg.ClientSize = New-Object System.Drawing.Size(556, $(if ($isNoCatalog) { 268 } else { 324 }))
     $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $dlg.MaximizeBox = $false
     $dlg.MinimizeBox = $false
@@ -5600,7 +5761,8 @@ function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [strin
     $bodyTxt = if ($isNoCatalog) {
         "Build '$BuildLabel' is launching for the first time (no recorded shader pipeline catalog yet).`r`n`r`nOn a brand-new install, ButterCreme records your shader pipeline catalog automatically during your first play session (expect brief one-time stutters in-game).`r`n`r`nStarting on your next launch, ButterCreme will offer offline 'Precompile Shaders (Recommended)' with live progress so future launches stay smooth."
     } elseif ($CheckResult -and $CheckResult.Exact) {
-        "Build '$BuildLabel' is ready for its first launch.`r`n`r`nSmart cache check: {0:N0} of {1:N0} active pipelines need rebuilding ({2:N0} already cached).`r`n`r`nPrecompiling offline now shows live progress and prevents heavy stutter in-game. You can also skip and boot right away." -f $CheckResult.ToCompile, $CheckResult.Selected, $CheckResult.Cached
+        $scopeLbl = if ($initScope -eq "all") { "full catalog" } else { "used-only" }
+        "Build '$BuildLabel' is ready for its first launch.`r`n`r`nSmart cache check ($scopeLbl): {0:N0} of {1:N0} selected pipelines need rebuilding ({2:N0} already cached).`r`n`r`nPrecompiling offline now shows live progress and keeps game startup fast." -f $CheckResult.ToCompile, $CheckResult.Selected, $CheckResult.Cached
     } else {
         "Build '$BuildLabel' is ready for its first launch.`r`n`r`nWould you like to precompile shaders offline now instead of compiling in-game? Already-cached pipelines are skipped automatically, and you can skip this step anytime."
     }
@@ -5611,15 +5773,37 @@ function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [strin
     $lblBody.Font = $fontBody
     $lblBody.ForeColor = $colText
     $lblBody.Location = New-Object System.Drawing.Point(20, 48)
-    $lblBody.Size = New-Object System.Drawing.Size(516, 108)
+    $lblBody.Size = New-Object System.Drawing.Size(516, $(if ($isNoCatalog) { 108 } else { 96 }))
     $dlg.Controls.Add($lblBody)
+
+    $radPcUsed = New-Object System.Windows.Forms.RadioButton
+    $radPcUsed.UseMnemonic = $false
+    $radPcUsed.Text = "Used Only (Fast, Recommended) - drawn graphics + all compute"
+    $radPcUsed.Font = $fontSmall
+    $radPcUsed.ForeColor = $colText
+    $radPcUsed.Location = New-Object System.Drawing.Point(22, 152)
+    $radPcUsed.Size = New-Object System.Drawing.Size(510, 22)
+    $radPcUsed.Checked = ($initScope -ne "all")
+    $radPcUsed.Visible = (-not $isNoCatalog)
+    $dlg.Controls.Add($radPcUsed)
+
+    $radPcAll = New-Object System.Windows.Forms.RadioButton
+    $radPcAll.UseMnemonic = $false
+    $radPcAll.Text = "Full Catalog - all recorded pipelines (~94k; longer, whole world)"
+    $radPcAll.Font = $fontSmall
+    $radPcAll.ForeColor = $colText
+    $radPcAll.Location = New-Object System.Drawing.Point(22, 176)
+    $radPcAll.Size = New-Object System.Drawing.Size(510, 22)
+    $radPcAll.Checked = ($initScope -eq "all")
+    $radPcAll.Visible = (-not $isNoCatalog)
+    $dlg.Controls.Add($radPcAll)
 
     $chkLaunchAfter = New-Object System.Windows.Forms.CheckBox
     $chkLaunchAfter.UseMnemonic = $false
     $chkLaunchAfter.Text = "Launch game automatically when precompilation finishes"
     $chkLaunchAfter.Font = $fontSmall
     $chkLaunchAfter.ForeColor = $colText
-    $chkLaunchAfter.Location = New-Object System.Drawing.Point(20, 164)
+    $chkLaunchAfter.Location = New-Object System.Drawing.Point(20, 212)
     $chkLaunchAfter.AutoSize = $true
     $chkLaunchAfter.Checked = $true
     $chkLaunchAfter.Visible = (-not $isNoCatalog)
@@ -5630,18 +5814,19 @@ function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [strin
     $chkDontAsk.Text = if ($isNoCatalog) { "Don't ask about offline precompiling on future builds" } else { "Don't ask again on future builds (always boot directly)" }
     $chkDontAsk.Font = $fontSmall
     $chkDontAsk.ForeColor = $colMuted
-    $chkDontAsk.Location = New-Object System.Drawing.Point(20, $(if ($isNoCatalog) { 180 } else { 187 }))
+    $chkDontAsk.Location = New-Object System.Drawing.Point(20, $(if ($isNoCatalog) { 180 } else { 236 }))
     $chkDontAsk.AutoSize = $true
     $chkDontAsk.Checked = $false
     $dlg.Controls.Add($chkDontAsk)
 
     $script:pcPromptChoice = "cancel"
+    $btnY = if ($isNoCatalog) { 218 } else { 272 }
 
     $btnPcNow = New-Object System.Windows.Forms.Button
     $btnPcNow.UseMnemonic = $false
     $btnPcNow.Text = if ($isNoCatalog) { "Launch First Session" } else { "Precompile Now (Recommended)" }
     $btnPcNow.Font = $fontBtn
-    $btnPcNow.Location = New-Object System.Drawing.Point(20, 218)
+    $btnPcNow.Location = New-Object System.Drawing.Point(20, $btnY)
     $btnPcNow.Size = New-Object System.Drawing.Size(230, 34)
     $btnPcNow.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnPcNow.FlatAppearance.BorderSize = 0
@@ -5655,7 +5840,7 @@ function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [strin
     $btnSkip.UseMnemonic = $false
     $btnSkip.Text = "Skip & Boot Game"
     $btnSkip.Font = $fontBtn
-    $btnSkip.Location = New-Object System.Drawing.Point(260, 218)
+    $btnSkip.Location = New-Object System.Drawing.Point(260, $btnY)
     $btnSkip.Size = New-Object System.Drawing.Size(162, 34)
     $btnSkip.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnSkip.FlatAppearance.BorderColor = $colAccent
@@ -5669,7 +5854,7 @@ function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [strin
     $btnCancel = New-Object System.Windows.Forms.Button
     $btnCancel.Text = "Cancel"
     $btnCancel.Font = $fontBtn
-    $btnCancel.Location = New-Object System.Drawing.Point($(if ($isNoCatalog) { 260 } else { 432 }), 218)
+    $btnCancel.Location = New-Object System.Drawing.Point($(if ($isNoCatalog) { 260 } else { 432 }), $btnY)
     $btnCancel.Size = New-Object System.Drawing.Size(104, 34)
     $btnCancel.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnCancel.FlatAppearance.BorderColor = $colBorder
@@ -5697,6 +5882,7 @@ function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [strin
         Action       = $script:pcPromptChoice
         LaunchAfter  = [bool]$chkLaunchAfter.Checked
         DontAskAgain = [bool]$chkDontAsk.Checked
+        Scope        = if ($radPcAll.Checked) { "all" } else { "used" }
     }
     $dlg.Dispose()
     return $res
@@ -5771,6 +5957,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
             $script:precompileProc = $proc
             $script:precompileProgFile = $progFile
             $script:precompileAfterComplete = $AfterComplete
+            $script:precompileActiveScope = if ($AllPipelines) { "all" } else { "used" }
             Show-BuildView -Parent $OwnerForm -ProgressFile $progFile -LogFile $outLog -LinePump $pump -RootDir $rootDir `
                 -IsAlive {
                     return ($null -ne $script:precompileProc -and -not $script:precompileProc.HasExited)
@@ -5795,7 +5982,10 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                     $bk = Get-InstalledNormalBuildKey
                     if ($bk -and $script:prefs) {
                         $script:prefs.precompileHandledBuild = $bk
+                        $script:prefs.precompileHandledScope = $(if ($script:precompileActiveScope -eq "all") { "all" } else { "used" })
+                        $script:prefs.precompileScope = $script:prefs.precompileHandledScope
                         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                        if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
                     }
                     try {
                         $abiNow = Invoke-LarpShaderAbi -LarpExePath $toolExe -ShaderReplaceDir $srDir -TimeoutMs 2500 -ApplyEngineSwitches
@@ -5832,7 +6022,10 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                         $bk = Get-InstalledNormalBuildKey
                         if ($bk -and $script:prefs) {
                             $script:prefs.precompileHandledBuild = $bk
+                            $script:prefs.precompileHandledScope = $(if ($script:precompileActiveScope -eq "all") { "all" } else { "used" })
+                            $script:prefs.precompileScope = $script:prefs.precompileHandledScope
                             Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                            if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
                         }
                         try {
                             $abiNow = Invoke-LarpShaderAbi -LarpExePath $toolExe -ShaderReplaceDir $srDir -TimeoutMs 2500 -ApplyEngineSwitches
@@ -7629,6 +7822,7 @@ function Start-SelectedGame(
         Write-Host "NO-LAUNCH DRY RUN: Channel=$SelectedChannel | DiagProfile=$effDiagProfile | Preset=$SelectedPreset | PipelineMode=$SelectedPipelineMode | GameDir=$SelectedGameDir | PerfOverlay=$PerfOverlay | HighPerfGpu=$effHighPerfGpu | Theme=$themeChoice | Res=$($p.resolution) | KeptMips=$($p.keptMipsMb) | Draw=$($p.drawScale) | Crowd=$($p.crowdDensity) | Traffic=$($p.trafficDensity) | FOV=$($p.fov) | Ultimate=$($p.ultimateEdition) | ViceCity=$wantViceCity | WideHud=$wantWideHud | DisableMods=$DisableMods$legacySuffix"
         return $null
     }
+    $effWarmMode = if ($p.PSObject.Properties['precompileScope'] -and $p.precompileScope -eq "all") { "all" } else { "used_only" }
     $argList = @(
         "-NoProfile",
         "-ExecutionPolicy", "Bypass",
@@ -7636,6 +7830,7 @@ function Start-SelectedGame(
         "-Channel", $SelectedChannel,
         "-Preset", $SelectedPreset,
         "-PipelineMode", $SelectedPipelineMode,
+        "-WarmMode", $effWarmMode,
         "-GameDir", "`"$SelectedGameDir`"",
         "-PerfOverlay", $(if ($PerfOverlay) { "1" } else { "0" })
     )
@@ -7882,7 +8077,8 @@ if ($Text) {
                 continue
             }
             Save-Prefs $chosenPreset $textPipe $prefs.perfOverlay $prefs.setHighPerfGpu
-            & $runGameScript -Preset $chosenPreset -PipelineMode $textPipe -GameDir $chk.Path -PerfOverlay $(if ($prefs.perfOverlay) { 1 } else { 0 }) -SetHighPerfGpu:$prefs.setHighPerfGpu -OverlayTheme $prefs.overlayTheme -UltimateEdition:$prefs.ultimateEdition -ViceCityPack:$prefs.viceCityPack -UltrawideEdgeHud:$prefs.ultrawideEdgeHud
+            $textWarmMode = if ($prefs.PSObject.Properties['precompileScope'] -and $prefs.precompileScope -eq "all") { "all" } else { "used_only" }
+            & $runGameScript -Preset $chosenPreset -PipelineMode $textPipe -WarmMode $textWarmMode -GameDir $chk.Path -PerfOverlay $(if ($prefs.perfOverlay) { 1 } else { 0 }) -SetHighPerfGpu:$prefs.setHighPerfGpu -OverlayTheme $prefs.overlayTheme -UltimateEdition:$prefs.ultimateEdition -ViceCityPack:$prefs.viceCityPack -UltrawideEdgeHud:$prefs.ultrawideEdgeHud
             exit $LASTEXITCODE
         }
     }
@@ -9204,6 +9400,35 @@ $lblPipeFreshness.Location = New-Object System.Drawing.Point(272, 9)
 $lblPipeFreshness.Size = New-Object System.Drawing.Size(136, 20)
 $lblPipeFreshness.Visible = $false
 $pnlPipe.Controls.Add($lblPipeFreshness)
+
+$lblPipeScope = New-Object System.Windows.Forms.Label
+$lblPipeScope.UseMnemonic = $false
+$lblPipeScope.Text = "Scope:"
+$lblPipeScope.Font = $fontSmall
+$lblPipeScope.ForeColor = $colMuted
+$lblPipeScope.Location = New-Object System.Drawing.Point(562, 13)
+$lblPipeScope.AutoSize = $true
+$pnlPipe.Controls.Add($lblPipeScope)
+
+$btnScopeUsed = New-Object System.Windows.Forms.Button
+$btnScopeUsed.UseMnemonic = $false
+$btnScopeUsed.Text = "Used Only (~7k)"
+$btnScopeUsed.Font = $fontCardTag
+$btnScopeUsed.Location = New-Object System.Drawing.Point(614, 8)
+$btnScopeUsed.Size = New-Object System.Drawing.Size(150, 26)
+$btnScopeUsed.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnScopeUsed.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlPipe.Controls.Add($btnScopeUsed)
+
+$btnScopeFull = New-Object System.Windows.Forms.Button
+$btnScopeFull.UseMnemonic = $false
+$btnScopeFull.Text = "Full Catalog (~94k)"
+$btnScopeFull.Font = $fontCardTag
+$btnScopeFull.Location = New-Object System.Drawing.Point(770, 8)
+$btnScopeFull.Size = New-Object System.Drawing.Size(192, 26)
+$btnScopeFull.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnScopeFull.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlPipe.Controls.Add($btnScopeFull)
 
 $btnPrecompile = New-Object System.Windows.Forms.Button
 $btnPrecompile.Text = "Precompile Shaders..."
@@ -11044,6 +11269,7 @@ function Update-VramBudgetUi {
     $lblVramMeta.BackColor = $pnlVramBar.BackColor
     $lblVramStatus.BackColor = $pnlVramBar.BackColor
     if ($picVramMeter) { $picVramMeter.Invalidate() }
+    if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
     if (Get-Command Update-SetupReadinessState -ErrorAction SilentlyContinue) { Update-SetupReadinessState }
 }
 
@@ -11440,6 +11666,7 @@ function Update-PresetCards([string]$ChosenId) {
     }
     if (Get-Command Update-Rx9000StatusHint -ErrorAction SilentlyContinue) { Update-Rx9000StatusHint }
     if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
+    if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
     if (Get-Command Update-SetupReadinessState -ErrorAction SilentlyContinue) { Update-SetupReadinessState }
 }
 
@@ -11474,6 +11701,32 @@ function Update-ShaderFreshnessBadge([int]$TimeoutMs = 1500) {
     if ($script:advToolTip) { $script:advToolTip.SetToolTip($lblPipeFreshness, $fresh.DetailLine) }
 }
 
+function Update-PrecompileScopeButtons {
+    $scope = if ($script:prefs -and $script:prefs.PSObject.Properties['precompileScope'] -and $script:prefs.precompileScope -eq "all") { "all" } else { "used" }
+    $isAll = ($scope -eq "all")
+    if ($btnScopeUsed) {
+        $btnScopeUsed.BackColor = if (-not $isAll) { $colLaunch } else { $colInputBg }
+        $btnScopeUsed.ForeColor = if (-not $isAll) { $colAccentFg } else { $colMuted }
+        $btnScopeUsed.FlatAppearance.BorderColor = if (-not $isAll) { $colAccent } else { $colBorder }
+    }
+    if ($btnScopeFull) {
+        $btnScopeFull.BackColor = if ($isAll) { $colLaunch } else { $colInputBg }
+        $btnScopeFull.ForeColor = if ($isAll) { $colAccentFg } else { $colMuted }
+        $btnScopeFull.FlatAppearance.BorderColor = if ($isAll) { $colAccent } else { $colBorder }
+    }
+    if ($script:pipeMap -and $script:pipeMap.ContainsKey("precompile")) {
+        $script:pipeMap["precompile"].Desc.Text = if ($isAll) {
+            "Warms the full recorded catalog (~94k) with LARP_WARM=all (manifest skips cached entries)."
+        } else {
+            "Warms drawn graphics + all compute (LARP_WARM=used_only, matching Used Only precompile)."
+        }
+    }
+    if ($script:advToolTip) {
+        if ($btnScopeUsed) { $script:advToolTip.SetToolTip($btnScopeUsed, "Fastest precompile & boot: warms drawn graphics + all compute pipelines and launches with LARP_WARM=used_only.") }
+        if ($btnScopeFull) { $script:advToolTip.SetToolTip($btnScopeFull, "Explicit Full Precompile: warms all ~94k recorded pipelines into warm-manifest-v2 and launches with LARP_WARM=all.") }
+    }
+}
+
 function Update-PipelineCards([string]$ChosenMode) {
     $script:selectedPipelineMode = $ChosenMode
     Invoke-LockedRedraw $pnlPipe {
@@ -11501,6 +11754,7 @@ function Update-PipelineCards([string]$ChosenMode) {
     } else {
         $lblKeys.Text = "In-Game Keys:  F9 = Perf Overlay   |   F10 = Settings Menu   |   F7 = First Person`r`nPre-compile: Wait for the top shader bar to hit 100% before pressing inputs."
     }
+    if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
     if (Get-Command Update-SetupReadinessState -ErrorAction SilentlyContinue) { Update-SetupReadinessState }
 }
 
@@ -13908,7 +14162,8 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
                 Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $script:postBuildsBootGame -OverlayFlag $script:postBuildsBootOverlay
             }
         }
-        [void](Invoke-PrecompileShaders -SelectedGameDir $gPost.Path -OwnerForm $form -AfterComplete $postAfterCb)
+        $useFullPost = ($script:prefs -and $script:prefs.PSObject.Properties['precompileScope'] -and $script:prefs.precompileScope -eq "all")
+        [void](Invoke-PrecompileShaders -SelectedGameDir $gPost.Path -AllPipelines:$useFullPost -OwnerForm $form -AfterComplete $postAfterCb)
     }
 }
 
@@ -23759,6 +24014,20 @@ $btnGameUpd.Add_Click($onOpenBuildsDialog)
 $btnVersions.Add_Click($onOpenBuildsDialog)
 $btnDiag.Add_Click({ Show-DiagnosticsDialog })
 $btnAdvanced.Add_Click({ Select-LauncherTab "advanced" -UserClicked })
+$btnScopeUsed.Add_Click({
+    if ($script:prefs) {
+        $script:prefs.precompileScope = "used"
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    }
+    Update-PrecompileScopeButtons
+})
+$btnScopeFull.Add_Click({
+    if ($script:prefs) {
+        $script:prefs.precompileScope = "all"
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    }
+    Update-PrecompileScopeButtons
+})
 $btnPrecompile.Add_Click({
     if (Test-LarpProcessRunning) {
         [System.Windows.Forms.MessageBox]::Show($form, "Close running larp.exe / larp-diag.exe before precompiling shaders.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
@@ -23774,13 +24043,16 @@ $btnPrecompile.Add_Click({
         [System.Windows.Forms.MessageBox]::Show($form, "Select your v1.0.2.1 game files folder in Step 2 first.", "Game Folder Required", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         return
     }
-    $preMsg = "Precompile shaders offline using larp precompile --used-only --progress?`r`n`r`nYes = Fast warm (drawn graphics + all compute pipelines, recommended)`r`nNo  = Full warm (all recorded pipelines)`r`nCancel = Abort"
-    if ((Get-EffectiveEngineSwitchValue -Key "LARP_PIPELINE_PRECOMPILE") -eq "0") {
-        $preMsg += "`r`n`r`nNote: LARP_PIPELINE_PRECOMPILE=0 is active (via process env or bin\engine-switches.txt) and will be passed to the precompiler."
+    $initScope = if ($script:prefs -and $script:prefs.PSObject.Properties['precompileScope'] -and $script:prefs.precompileScope -eq "all") { "all" } else { "used" }
+    $pcDisabled = ((Get-EffectiveEngineSwitchValue -Key "LARP_PIPELINE_PRECOMPILE") -eq "0")
+    $chosenScope = Show-PrecompileScopeDialog -InitialScope $initScope -PrecompileDisabledEnv $pcDisabled
+    if ([string]::IsNullOrWhiteSpace($chosenScope)) { return }
+    if ($script:prefs) {
+        $script:prefs.precompileScope = $chosenScope
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        Update-PrecompileScopeButtons
     }
-    $ans = [System.Windows.Forms.MessageBox]::Show($form, $preMsg, "Offline Shader Precompilation", [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Question)
-    if ($ans -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
-    [void](Invoke-PrecompileShaders -SelectedGameDir $gNow.Path -AllPipelines:($ans -eq [System.Windows.Forms.DialogResult]::No) -OwnerForm $form)
+    [void](Invoke-PrecompileShaders -SelectedGameDir $gNow.Path -AllPipelines:($chosenScope -eq "all") -OwnerForm $form)
 })
 $btnBrowse.Add_Click({ Open-GameFolderBrowser })
 $txtGameDir.Add_TextChanged({ [void](Update-GameFolderStatus -Persist) })
@@ -24197,7 +24469,10 @@ $btnLaunch.Add_Click({
     # or offers offline Precompile Shaders whenever a recorded catalog needs rebuilding)
     if (-not $NoLaunch -and -not $SelfTest -and -not $script:prefs.skipNewBuildPrecompilePrompt) {
         $curBuildKey = Get-InstalledNormalBuildKey
-        if (-not [string]::IsNullOrWhiteSpace($curBuildKey) -and $curBuildKey -ne [string]$script:prefs.precompileHandledBuild) {
+        $effScope = if ($script:prefs.PSObject.Properties['precompileScope'] -and $script:prefs.precompileScope -eq "all") { "all" } else { "used" }
+        $handledScope = if ($script:prefs.PSObject.Properties['precompileHandledScope']) { [string]$script:prefs.precompileHandledScope } else { "" }
+        $scopeNeedsCheck = ($effScope -eq "all" -and $handledScope -ne "all") -or ($handledScope -eq "")
+        if (-not [string]::IsNullOrWhiteSpace($curBuildKey) -and ($curBuildKey -ne [string]$script:prefs.precompileHandledBuild -or $scopeNeedsCheck)) {
             $prevCursor = $form.Cursor
             $prevStatusTxt = $lblFooterStatus.Text
             $prevStatusCol = $lblFooterStatus.ForeColor
@@ -24208,7 +24483,7 @@ $btnLaunch.Add_Click({
             [System.Windows.Forms.Application]::DoEvents()
             $pcCheck = $null
             try {
-                $pcCheck = Test-PipelineRebuildNeeded -SelectedGameDir $status.Path -BuildLabel $bStateNow.NormalLabel
+                $pcCheck = Test-PipelineRebuildNeeded -SelectedGameDir $status.Path -BuildLabel $bStateNow.NormalLabel -Scope $effScope
             } finally {
                 $form.Cursor = $prevCursor
                 $btnLaunch.Enabled = $true
@@ -24227,22 +24502,27 @@ $btnLaunch.Add_Click({
                 if ($pcChoice.Action -eq "cancel") { return }
                 if ($pcChoice.DontAskAgain) { $script:prefs.skipNewBuildPrecompilePrompt = $true }
                 if ($pcChoice.Action -eq "precompile") {
+                    $chosenScope = if ($pcChoice.Scope -eq "all") { "all" } else { "used" }
+                    $script:prefs.precompileScope = $chosenScope
                     Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                    Update-PrecompileScopeButtons
                     $script:pendingLaunchGamePath = $status.Path
                     $script:pendingLaunchOverlay = [bool]$chkOverlay.Checked
                     $afterBlock = if ($pcChoice.LaunchAfter) {
                         { Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $script:pendingLaunchGamePath -OverlayFlag $script:pendingLaunchOverlay }
                     } else { $null }
-                    [void](Invoke-PrecompileShaders -SelectedGameDir $status.Path -OwnerForm $form -AfterComplete $afterBlock)
+                    [void](Invoke-PrecompileShaders -SelectedGameDir $status.Path -AllPipelines:($chosenScope -eq "all") -OwnerForm $form -AfterComplete $afterBlock)
                     return
                 }
                 # User chose Skip & Boot Game: remember this build so we don't nag again
                 $script:prefs.precompileHandledBuild = $curBuildKey
+                $script:prefs.precompileHandledScope = $effScope
                 $script:prefs.setupSeen = $true
                 Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
             } elseif ($pcCheck -and $pcCheck.HasCatalog) {
                 # Confirmed already warm (or stamp matched) - remember so next launches of this build are instant
                 $script:prefs.precompileHandledBuild = $curBuildKey
+                $script:prefs.precompileHandledScope = $effScope
                 Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
                 if ($pcCheck.Reason -eq "exact_warm") {
                     try {
@@ -24530,10 +24810,11 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         if (Get-Command Show-HdrCalibratorDialog -ErrorAction SilentlyContinue) {
             Show-HdrCalibratorDialog -OwnerForm $form -RootDir $rootDir -CaptureTo (Join-Path $CaptureDir "11-hdr-calibrator.png")
         }
-        $mockPcCheck = [PSCustomObject]@{ HasCatalog = $true; Exact = $true; NeedsRebuild = $true; Listed = 93868; Selected = 6985; Cached = 6643; ToCompile = 342; Unresolved = 0; Reason = "exact_rebuild" }
+        $mockPcCheck = [PSCustomObject]@{ HasCatalog = $true; Exact = $true; NeedsRebuild = $true; Listed = 93868; Selected = 6985; Cached = 6643; ToCompile = 342; Unresolved = 0; Scope = "used"; Reason = "exact_rebuild" }
         [void](Show-NewBuildPrecompileDialog -BuildLabel "2.5.0 (772276c)" -CheckResult $mockPcCheck -CaptureTo (Join-Path $CaptureDir "12-precompile-prompt.png"))
-        $mockNoCat = [PSCustomObject]@{ HasCatalog = $false; Exact = $false; NeedsRebuild = $false; Listed = 0; Selected = 0; Cached = 0; ToCompile = 0; Unresolved = 0; Reason = "no_catalog" }
+        $mockNoCat = [PSCustomObject]@{ HasCatalog = $false; Exact = $false; NeedsRebuild = $false; Listed = 0; Selected = 0; Cached = 0; ToCompile = 0; Unresolved = 0; Scope = "used"; Reason = "no_catalog" }
         [void](Show-NewBuildPrecompileDialog -BuildLabel "2.5.0 (772276c)" -CheckResult $mockNoCat -CaptureTo (Join-Path $CaptureDir "12b-precompile-first-launch-nocatalog.png"))
+        [void](Show-PrecompileScopeDialog -InitialScope "used" -CaptureTo (Join-Path $CaptureDir "12c-precompile-scope-dialog.png"))
         $mockBsOldDiag = [PSCustomObject]@{
             HasNormal = $true; HasDiag = $true; HasProfiler = $true
             NormalMeta = [PSCustomObject]@{ tag = "3.6.0"; commit = "ff129b2" }
