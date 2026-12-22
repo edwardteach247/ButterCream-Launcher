@@ -351,7 +351,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.34.0"
+        launcherVersion     = "2.35.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -748,6 +748,9 @@ function Load-Prefs {
         liteDiagStutter              = $true
         liteDiagGpuCrash             = $true
         liteDiagHang                 = $true
+        liteDiagCardTimesAll         = $false
+        liteDiagHeavyD3d12           = $false
+        diagTraceAdminEtw            = $false
         autoOpenBugReportAfterDiag   = $true
         legacyBaryMode               = "fast"
         legacySkipFarShadows         = $false
@@ -809,6 +812,9 @@ function Load-Prefs {
             if ($null -ne $parsed.liteDiagStutter) { $defaults.liteDiagStutter = [bool]$parsed.liteDiagStutter }
             if ($null -ne $parsed.liteDiagGpuCrash) { $defaults.liteDiagGpuCrash = [bool]$parsed.liteDiagGpuCrash }
             if ($null -ne $parsed.liteDiagHang) { $defaults.liteDiagHang = [bool]$parsed.liteDiagHang }
+            if ($null -ne $parsed.liteDiagCardTimesAll) { $defaults.liteDiagCardTimesAll = [bool]$parsed.liteDiagCardTimesAll }
+            if ($null -ne $parsed.liteDiagHeavyD3d12) { $defaults.liteDiagHeavyD3d12 = [bool]$parsed.liteDiagHeavyD3d12 }
+            if ($null -ne $parsed.diagTraceAdminEtw) { $defaults.diagTraceAdminEtw = [bool]$parsed.diagTraceAdminEtw }
             if ($null -ne $parsed.autoOpenBugReportAfterDiag) { $defaults.autoOpenBugReportAfterDiag = [bool]$parsed.autoOpenBugReportAfterDiag }
             if ($parsed.legacyBaryMode -in @("fast", "exact")) { $defaults.legacyBaryMode = [string]$parsed.legacyBaryMode }
             if ($null -ne $parsed.legacySkipFarShadows) { $defaults.legacySkipFarShadows = [bool]$parsed.legacySkipFarShadows }
@@ -835,6 +841,7 @@ function Load-Prefs {
                 "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
                 "ignoredDiagMismatchPair", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
                 "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
+                "liteDiagCardTimesAll", "liteDiagHeavyD3d12", "diagTraceAdminEtw",
                 "autoOpenBugReportAfterDiag", "carryOverAsk",
                 "prewarmAfterUpdate", "bootAfterUpdatePrecompile",
                 "precompileScope", "precompileHandledScope"
@@ -868,6 +875,9 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curLdStutter = if ($p.PSObject.Properties['liteDiagStutter']) { [bool]$p.liteDiagStutter } else { $true }
         $curLdGpu = if ($p.PSObject.Properties['liteDiagGpuCrash']) { [bool]$p.liteDiagGpuCrash } else { $true }
         $curLdHang = if ($p.PSObject.Properties['liteDiagHang']) { [bool]$p.liteDiagHang } else { $true }
+        $curLdCardAll = if ($p.PSObject.Properties['liteDiagCardTimesAll']) { [bool]$p.liteDiagCardTimesAll } else { $false }
+        $curLdHeavyD3d = if ($p.PSObject.Properties['liteDiagHeavyD3d12']) { [bool]$p.liteDiagHeavyD3d12 } else { $false }
+        $curDiagEtw = if ($p.PSObject.Properties['diagTraceAdminEtw']) { [bool]$p.diagTraceAdminEtw } else { $false }
         $curAutoBugDiag = if ($p.PSObject.Properties['autoOpenBugReportAfterDiag']) { [bool]$p.autoOpenBugReportAfterDiag } else { $true }
         $curCacheDir = if ($p.PSObject.Properties['cacheDir']) { [string]$p.cacheDir } else { "" }
         $curViceCity = if ($p.PSObject.Properties['viceCityPack']) { [bool]$p.viceCityPack } else { $false }
@@ -918,6 +928,9 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             liteDiagStutter              = $curLdStutter
             liteDiagGpuCrash             = $curLdGpu
             liteDiagHang                 = $curLdHang
+            liteDiagCardTimesAll         = $curLdCardAll
+            liteDiagHeavyD3d12           = $curLdHeavyD3d
+            diagTraceAdminEtw            = $curDiagEtw
             autoOpenBugReportAfterDiag   = $curAutoBugDiag
             legacyBaryMode               = $curLegacyBary
             legacySkipFarShadows         = $curLegacyFarShd
@@ -944,6 +957,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
                     "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
                     "ignoredDiagMismatchPair", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
                     "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
+                    "liteDiagCardTimesAll", "liteDiagHeavyD3d12", "diagTraceAdminEtw",
                     "autoOpenBugReportAfterDiag", "carryOverAsk",
                     "prewarmAfterUpdate", "bootAfterUpdatePrecompile",
                     "precompileScope", "precompileHandledScope"
@@ -7767,6 +7781,58 @@ function Test-ShouldAutoOpenBugReportAfterRun {
     return $isCustomDiag
 }
 
+function Test-IsDiagnosticsRun {
+    param(
+        [string]$Channel = "release",
+        [string]$DiagProfile = "none"
+    )
+    return (($Channel -eq "diag") -or (-not [string]::IsNullOrWhiteSpace($DiagProfile) -and $DiagProfile -ne "none"))
+}
+
+function Get-LaunchDropMenuState {
+    param(
+        $BuildState,
+        $Prefs
+    )
+    $hasNorm = [bool]($BuildState -and $BuildState.HasNormal)
+    $hasDiag = [bool]($BuildState -and $BuildState.HasDiag)
+    $sStut = if ($Prefs -and $Prefs.PSObject.Properties['liteDiagStutter']) { [bool]$Prefs.liteDiagStutter } else { $true }
+    $sGpu  = if ($Prefs -and $Prefs.PSObject.Properties['liteDiagGpuCrash']) { [bool]$Prefs.liteDiagGpuCrash } else { $true }
+    $sHang = if ($Prefs -and $Prefs.PSObject.Properties['liteDiagHang']) { [bool]$Prefs.liteDiagHang } else { $true }
+    $toks = New-Object System.Collections.Generic.List[string]
+    if ($sStut) { $toks.Add("stutter") }
+    if ($sGpu)  { $toks.Add("gpucrash") }
+    if ($sHang) { $toks.Add("hang") }
+    $lp = if ($toks.Count -eq 3) { "all" } elseif ($toks.Count -gt 0) { ($toks -join "+") } else { "none" }
+    $liteEnabled = ($hasNorm -and $lp -ne "none")
+    $liteLbl = if (-not $hasNorm) {
+        "Launch Diag Lite (normal build missing)"
+    } elseif ($lp -eq "none") {
+        "Launch Diag Lite (no checks selected)"
+    } else {
+        "Launch Diag Lite ($lp)"
+    }
+    $diagLbl = if ($hasDiag) {
+        "Launch Deep Diag (bin\larp-diag.exe)"
+    } else {
+        "Launch Deep Diag (not installed)"
+    }
+    return [PSCustomObject]@{
+        NormalEnabled = $hasNorm
+        NormalLabel   = if ($hasNorm) { "Launch Normal Game (bin\larp.exe)" } else { "Launch Normal Game (not installed)" }
+        LiteEnabled   = $liteEnabled
+        LiteProfile   = $lp
+        LiteLabel     = $liteLbl
+        LiteStutter   = $sStut
+        LiteGpu       = $sGpu
+        LiteHang      = $sHang
+        LiteCardAll   = [bool]($Prefs -and $Prefs.PSObject.Properties['liteDiagCardTimesAll'] -and $Prefs.liteDiagCardTimesAll)
+        LiteHeavyD3d  = [bool]($Prefs -and $Prefs.PSObject.Properties['liteDiagHeavyD3d12'] -and $Prefs.liteDiagHeavyD3d12)
+        DiagEnabled   = $hasDiag
+        DiagLabel     = $diagLbl
+    }
+}
+
 function Get-SuggestedLiteDiagProfile($CrashReport = $null) {
     if (-not $CrashReport) { return "stutter" }
     $parts = New-Object System.Collections.Generic.List[string]
@@ -11000,13 +11066,91 @@ $btnLaunch = New-Object System.Windows.Forms.Button
 $btnLaunch.Text = "LAUNCH GAME"
 $btnLaunch.Font = $fontLaunch
 $btnLaunch.Location = New-Object System.Drawing.Point(968, 788)
-$btnLaunch.Size = New-Object System.Drawing.Size(248, 54)
+$btnLaunch.Size = New-Object System.Drawing.Size(208, 54)
 $btnLaunch.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnLaunch.FlatAppearance.BorderSize = 0
 $btnLaunch.BackColor = $colLaunch
 $btnLaunch.ForeColor = $colAccentFg
 $btnLaunch.Cursor = [System.Windows.Forms.Cursors]::Hand
 $form.Controls.Add($btnLaunch)
+
+$btnLaunchDrop = New-Object System.Windows.Forms.Button
+$btnLaunchDrop.UseMnemonic = $false
+$btnLaunchDrop.Text = ""
+$btnLaunchDrop.AccessibleName = "Launch mode options"
+$btnLaunchDrop.Location = New-Object System.Drawing.Point(1177, 788)
+$btnLaunchDrop.Size = New-Object System.Drawing.Size(39, 54)
+$btnLaunchDrop.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnLaunchDrop.FlatAppearance.BorderSize = 0
+$btnLaunchDrop.BackColor = $colLaunch
+$btnLaunchDrop.ForeColor = $colAccentFg
+$btnLaunchDrop.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnLaunchDrop.Add_Paint({
+    param($s, $ev)
+    $g = $ev.Graphics
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $cx = [int]($s.Width / 2)
+    $cy = [int]($s.Height / 2) + 1
+    $tri = [System.Drawing.Point[]]@(
+        (New-Object System.Drawing.Point(($cx - 6), ($cy - 3))),
+        (New-Object System.Drawing.Point(($cx + 6), ($cy - 3))),
+        (New-Object System.Drawing.Point($cx, ($cy + 4)))
+    )
+    $brushCol = if ($s.Enabled) { $colAccentFg } else { $colMuted }
+    $br = New-Object System.Drawing.SolidBrush($brushCol)
+    try { $g.FillPolygon($br, $tri) } finally { $br.Dispose() }
+})
+$form.Controls.Add($btnLaunchDrop)
+
+$mnuLaunchModes = New-Object System.Windows.Forms.ContextMenuStrip
+$mnuLaunchModes.ShowImageMargin = $false
+$mnuLaunchModes.BackColor = $colCard
+$mnuLaunchModes.ForeColor = $colText
+$mnuLaunchModes.Font = $fontSmall
+$mnuLaunchModes.Add_Paint({
+    param($s, $ev)
+    $pen = New-Object System.Drawing.Pen($colAccent, 1)
+    try { $ev.Graphics.DrawRectangle($pen, 0, 0, ($s.Width - 1), ($s.Height - 1)) } finally { $pen.Dispose() }
+})
+$miLaunchNormal = New-Object System.Windows.Forms.ToolStripMenuItem("Launch Normal Game (bin\larp.exe)")
+$miLaunchLite   = New-Object System.Windows.Forms.ToolStripMenuItem("Launch Diag Lite")
+$miLaunchDeep   = New-Object System.Windows.Forms.ToolStripMenuItem("Launch Deep Diag (bin\larp-diag.exe)")
+$miLaunchSep    = New-Object System.Windows.Forms.ToolStripSeparator
+$miLaunchCfg    = New-Object System.Windows.Forms.ToolStripMenuItem("Diagnostics Settings...")
+foreach ($mi in @($miLaunchNormal, $miLaunchLite, $miLaunchDeep, $miLaunchCfg)) {
+    $mi.BackColor = $colCard
+    $mi.ForeColor = $colText
+    $mi.Padding = New-Object System.Windows.Forms.Padding(8, 5, 10, 5)
+}
+[void]$mnuLaunchModes.Items.Add($miLaunchNormal)
+[void]$mnuLaunchModes.Items.Add($miLaunchLite)
+[void]$mnuLaunchModes.Items.Add($miLaunchDeep)
+[void]$mnuLaunchModes.Items.Add($miLaunchSep)
+[void]$mnuLaunchModes.Items.Add($miLaunchCfg)
+
+$syncLaunchDropMenu = {
+    $bsM = Update-BuildStatus
+    $stM = Get-LaunchDropMenuState -BuildState $bsM -Prefs $script:prefs
+    $miLaunchNormal.Text    = $stM.NormalLabel
+    $miLaunchNormal.Enabled = $stM.NormalEnabled
+    $miLaunchNormal.ForeColor = if ($stM.NormalEnabled) { $colText } else { $colMuted }
+    $miLaunchLite.Text      = $stM.LiteLabel
+    $miLaunchLite.Enabled   = $stM.LiteEnabled
+    $miLaunchLite.ForeColor = if ($stM.LiteEnabled) { $colText } else { $colMuted }
+    $miLaunchDeep.Text      = $stM.DiagLabel
+    $miLaunchDeep.Enabled   = $stM.DiagEnabled
+    $miLaunchDeep.ForeColor = if ($stM.DiagEnabled) { $colWarnFg } else { $colMuted }
+    return $stM
+}
+$btnLaunchDrop.Add_Click({
+    if ($script:watchedGameProc -and -not $script:watchedGameProc.HasExited) { return }
+    [void](& $syncLaunchDropMenu)
+    $mnuLaunchModes.Show($btnLaunch, (New-Object System.Drawing.Point(0, -$mnuLaunchModes.PreferredSize.Height)))
+})
+$miLaunchNormal.Add_Click({ Invoke-MainLaunchFlow -Mode "normal" })
+$miLaunchLite.Add_Click({ Invoke-MainLaunchFlow -Mode "lite" })
+$miLaunchDeep.Add_Click({ Invoke-MainLaunchFlow -Mode "diag" })
+$miLaunchCfg.Add_Click({ Show-DiagnosticsHubDialog -InitialTab "diag" })
 
 # ==============================================================================
 # Tab Switching, Readiness Sync & Pre-Boot In-Game Settings Helpers
@@ -14344,6 +14488,7 @@ function Show-DiagnosticsHubDialog {
     $chkLiteCardAll.Text = "Full pass list (CARD_TIMES=all)"
     $chkLiteCardAll.Font = $fontSmall
     $chkLiteCardAll.ForeColor = $colText
+    $chkLiteCardAll.Checked = [bool]($script:prefs -and $script:prefs.PSObject.Properties['liteDiagCardTimesAll'] -and $script:prefs.liteDiagCardTimesAll)
     $chkLiteCardAll.Location = New-Object System.Drawing.Point(16, 122)
     $chkLiteCardAll.Size = New-Object System.Drawing.Size(222, 22)
     $pLite.Controls.Add($chkLiteCardAll)
@@ -14353,6 +14498,7 @@ function Show-DiagnosticsHubDialog {
     $chkLiteHeavyD3d.Text = "Heavy D3D12 Debug (slow)"
     $chkLiteHeavyD3d.Font = $fontSmall
     $chkLiteHeavyD3d.ForeColor = $colWarnFg
+    $chkLiteHeavyD3d.Checked = [bool]($script:prefs -and $script:prefs.PSObject.Properties['liteDiagHeavyD3d12'] -and $script:prefs.liteDiagHeavyD3d12)
     $chkLiteHeavyD3d.Location = New-Object System.Drawing.Point(248, 122)
     $chkLiteHeavyD3d.Size = New-Object System.Drawing.Size(214, 22)
     $pLite.Controls.Add($chkLiteHeavyD3d)
@@ -14408,13 +14554,19 @@ function Show-DiagnosticsHubDialog {
         if ($toks.Count -gt 0) { return ($toks -join "+") }
         return "none"
     }
+    $script:diagHubInitializing = $true
     $syncLiteUi = {
         $lp = & $getSelLiteProfile
         if ($script:prefs) {
             $script:prefs.liteDiagStutter = [bool]$chkLiteStutter.Checked
             $script:prefs.liteDiagGpuCrash = [bool]$chkLiteGpu.Checked
             $script:prefs.liteDiagHang = [bool]$chkLiteHang.Checked
+            $script:prefs.liteDiagCardTimesAll = [bool]$chkLiteCardAll.Checked
+            $script:prefs.liteDiagHeavyD3d12 = [bool]$chkLiteHeavyD3d.Checked
             if ($lp -ne "none") { $script:prefs.lastLiteDiagProfile = $lp }
+            if (-not $script:diagHubInitializing) {
+                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+            }
         }
         $chkLiteCardAll.Enabled = [bool]$chkLiteStutter.Checked
         $chkLiteHeavyD3d.Enabled = [bool]$chkLiteGpu.Checked
@@ -14473,6 +14625,7 @@ function Show-DiagnosticsHubDialog {
         }
     })
     & $syncLiteUi
+    $script:diagHubInitializing = $false
 
     # Section 2: Escalation Full Diagnostic Build (side-by-side bin\larp-diag.exe)
     $pAct1 = New-Object System.Windows.Forms.Panel
@@ -14574,8 +14727,15 @@ function Show-DiagnosticsHubDialog {
     $chkAdminEtw.Text = "Run as Administrator (also capture 20s Windows ETW CPU+GPU trace.etl)"
     $chkAdminEtw.Font = $fontSmall
     $chkAdminEtw.ForeColor = $colText
+    $chkAdminEtw.Checked = [bool]($script:prefs -and $script:prefs.PSObject.Properties['diagTraceAdminEtw'] -and $script:prefs.diagTraceAdminEtw)
     $chkAdminEtw.Location = New-Object System.Drawing.Point(16, 66)
     $chkAdminEtw.AutoSize = $true
+    $chkAdminEtw.Add_CheckedChanged({
+        if ($script:prefs -and -not $script:diagHubInitializing) {
+            $script:prefs.diagTraceAdminEtw = [bool]$chkAdminEtw.Checked
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        }
+    })
     $pAct2.Controls.Add($chkAdminEtw)
 
     $btnTrace = New-Object System.Windows.Forms.Button
@@ -14897,6 +15057,9 @@ function Show-DiagnosticsHubDialog {
             $script:prefs.liteDiagStutter = [bool]$chkLiteStutter.Checked
             $script:prefs.liteDiagGpuCrash = [bool]$chkLiteGpu.Checked
             $script:prefs.liteDiagHang = [bool]$chkLiteHang.Checked
+            $script:prefs.liteDiagCardTimesAll = [bool]$chkLiteCardAll.Checked
+            $script:prefs.liteDiagHeavyD3d12 = [bool]$chkLiteHeavyD3d.Checked
+            $script:prefs.diagTraceAdminEtw = [bool]$chkAdminEtw.Checked
             $script:prefs.autoOpenBugReportAfterDiag = [bool]$chkAutoBugAfterDiag.Checked
             Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
         }
@@ -21019,6 +21182,78 @@ $script:watchedGameProc = $null
 $script:userStoppedGame = $false
 $script:watchedLaunchChannel = "release"
 $script:watchedDiagProfile = "none"
+$script:autoDiagZipPs = $null
+$script:autoDiagZipHandle = $null
+$script:autoDiagZipTimer = $null
+$script:lastAutoDiagZipPath = ""
+
+function Start-AutoDiagZipBackground {
+    if ($NoLaunch -or $SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { return }
+    if (-not (Initialize-BugReportPacker)) { return }
+    if ($script:autoDiagZipPs) { return }
+    try {
+        $inp = Get-BugReportInputs -CrashReport $null
+        if (-not $inp -or -not $inp.ZipPath) { return }
+        if ($lblFooterStatus) {
+            $lblFooterStatus.Text = "Auto-zipping diagnostics log in background..."
+            $lblFooterStatus.ForeColor = $colAccent
+        }
+        $ps = [powershell]::Create()
+        [void]$ps.AddScript({
+            param($ZipPath, $SummaryText, $SrcPaths, $EntryNames, $UserName, $UserProfile)
+            $p = New-Object BcBugReportPacker
+            $p.Run($ZipPath, $SummaryText, $SrcPaths, $EntryNames, $UserName, $UserProfile, $false)
+            return [PSCustomObject]@{
+                Ok       = [bool]$p.Ok
+                ZipPath  = if ($p.Ok) { $z = @($p.GetZipPaths()); if ($z.Count -gt 0) { [string]$z[0] } else { [string]$ZipPath } } else { "" }
+                ZipCount = if ($p.Ok) { @($p.GetZipPaths()).Count } else { 0 }
+                ZipBytes = [long]$p.ZipBytes
+                Error    = [string]$p.Error
+            }
+        }).AddArgument($inp.ZipPath).AddArgument($inp.SummaryText).AddArgument($inp.SrcPaths).AddArgument($inp.EntryNames).AddArgument([string]$env:USERNAME).AddArgument([string]$env:USERPROFILE)
+        $script:autoDiagZipPs = $ps
+        $script:autoDiagZipHandle = $ps.BeginInvoke()
+        if (-not $script:autoDiagZipTimer) {
+            $script:autoDiagZipTimer = New-Object System.Windows.Forms.Timer
+            $script:autoDiagZipTimer.Interval = 350
+            $script:autoDiagZipTimer.Add_Tick({
+                try {
+                    if ($null -eq $script:autoDiagZipHandle -or $script:autoDiagZipHandle.IsCompleted) {
+                        $script:autoDiagZipTimer.Stop()
+                        $zRes = $null
+                        if ($script:autoDiagZipPs) {
+                            try { $zRes = @($script:autoDiagZipPs.EndInvoke($script:autoDiagZipHandle))[0] } catch {}
+                            try { $script:autoDiagZipPs.Dispose() } catch {}
+                        }
+                        $script:autoDiagZipPs = $null
+                        $script:autoDiagZipHandle = $null
+                        if ($zRes -and $zRes.Ok) {
+                            $script:lastAutoDiagZipPath = [string]$zRes.ZipPath
+                            if ($lblFooterStatus -and -not $form.IsDisposed) {
+                                $leaf = [System.IO.Path]::GetFileName([string]$zRes.ZipPath)
+                                $partTxt = if ([int]$zRes.ZipCount -gt 1) { " ($($zRes.ZipCount) parts)" } else { "" }
+                                $lblFooterStatus.Text = "Auto-zipped diag report: logs\$leaf$partTxt"
+                                $lblFooterStatus.ForeColor = $colOkFg
+                            }
+                        } elseif ($lblFooterStatus -and -not $form.IsDisposed -and $zRes -and $zRes.Error) {
+                            $lblFooterStatus.Text = "Auto-zip warning: $($zRes.Error)"
+                            $lblFooterStatus.ForeColor = $colWarnFg
+                        }
+                    }
+                } catch {
+                    if ($script:autoDiagZipTimer) { $script:autoDiagZipTimer.Stop() }
+                    $script:autoDiagZipPs = $null
+                    $script:autoDiagZipHandle = $null
+                }
+            })
+        }
+        $script:autoDiagZipTimer.Start()
+    } catch {
+        $script:autoDiagZipPs = $null
+        $script:autoDiagZipHandle = $null
+    }
+}
+
 $script:gameWatchTimer = New-Object System.Windows.Forms.Timer
 $script:gameWatchTimer.Interval = 500
 $script:gameWatchTimer.Add_Tick({
@@ -21036,6 +21271,11 @@ $script:gameWatchTimer.Add_Tick({
             $btnLaunch.Text = "LAUNCH GAME"
             $btnLaunch.BackColor = $colLaunch
             $btnLaunch.ForeColor = $colAccentFg
+            if ($btnLaunchDrop) {
+                $btnLaunchDrop.Enabled = $true
+                $btnLaunchDrop.BackColor = $colLaunch
+                $btnLaunchDrop.Invalidate()
+            }
             if ($form.WindowState -eq [System.Windows.Forms.FormWindowState]::Minimized) {
                 $form.WindowState = [System.Windows.Forms.FormWindowState]::Normal
             }
@@ -21091,10 +21331,17 @@ $script:gameWatchTimer.Add_Tick({
                 }
             }
 
-            # Auto-open GitHub Issue / Bug Report Composer after any custom Lite or Full diagnostics run
+            # Auto-open GitHub Issue / Bug Report Composer after any custom Lite or Full diagnostics run,
+            # and always auto-zip diagnostics runs in the background if not already zipped by the composer.
+            $isDiagSession = (Test-IsDiagnosticsRun -Channel $launchChan -DiagProfile $launchDiagProfile)
             $autoBugOpt = if ($script:prefs -and $script:prefs.PSObject.Properties['autoOpenBugReportAfterDiag']) { [bool]$script:prefs.autoOpenBugReportAfterDiag } else { $true }
+            $didZipAlready = $false
             if (-not $NoLaunch -and -not $SelfTest -and (Test-ShouldAutoOpenBugReportAfterRun -Channel $launchChan -DiagProfile $launchDiagProfile -AutoOpenEnabled $autoBugOpt -HadCrashDialog $openedCrashDialog)) {
-                [void](Invoke-ReportBugHelper -OwnerForm $form -CrashReport $null)
+                $brRes = Invoke-ReportBugHelper -OwnerForm $form -CrashReport $null
+                if ($brRes -and $brRes.Ok) { $didZipAlready = $true }
+            }
+            if (-not $NoLaunch -and -not $SelfTest -and $isDiagSession -and -not $didZipAlready) {
+                Start-AutoDiagZipBackground
             }
         }
     } catch {
@@ -21106,6 +21353,11 @@ $script:gameWatchTimer.Add_Tick({
         $btnLaunch.Text = "LAUNCH GAME"
         $btnLaunch.BackColor = $colLaunch
         $btnLaunch.ForeColor = $colAccentFg
+        if ($btnLaunchDrop) {
+            $btnLaunchDrop.Enabled = $true
+            $btnLaunchDrop.BackColor = $colLaunch
+            $btnLaunchDrop.Invalidate()
+        }
     }
 })
 
@@ -21146,6 +21398,11 @@ function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePa
             $btnLaunch.Text = "CLOSE GAME"
             $btnLaunch.BackColor = [System.Drawing.Color]::FromArgb(153, 27, 27)
             $btnLaunch.ForeColor = $colText
+            if ($btnLaunchDrop) {
+                $btnLaunchDrop.Enabled = $false
+                $btnLaunchDrop.BackColor = [System.Drawing.Color]::FromArgb(110, 22, 22)
+                $btnLaunchDrop.Invalidate()
+            }
             $skipMinBySwitch = ((Get-EffectiveEngineSwitchValue -Key "LARP_LAUNCHER_MINIMIZE") -eq "0")
             if ($script:prefs.autoMinimize -and -not $skipMinBySwitch) {
                 $form.WindowState = [System.Windows.Forms.FormWindowState]::Minimized
@@ -24254,7 +24511,11 @@ $btnLaunch.Add_MouseLeave({
     }
 })
 
-$btnLaunch.Add_Click({
+function Invoke-MainLaunchFlow {
+    param(
+        [ValidateSet("normal", "lite", "diag")]
+        [string]$Mode = "normal"
+    )
     # Live CLOSE GAME toggle while the game is running
     if ($script:watchedGameProc -and -not $script:watchedGameProc.HasExited) {
         $stopAns = [System.Windows.Forms.MessageBox]::Show(
@@ -24274,20 +24535,33 @@ $btnLaunch.Add_Click({
         return
     }
     $bStateNow = Update-BuildStatus
-    if (-not $bStateNow.HasNormal) {
-        $dlAns = [System.Windows.Forms.MessageBox]::Show(
-            $form,
-            "The Normal game build (bin\larp.exe) is not downloaded yet.`r`n`r`nOpen the Releases & Version Manager now to download it?",
-            "Download Game Build",
-            [System.Windows.Forms.MessageBoxButtons]::YesNo,
-            [System.Windows.Forms.MessageBoxIcon]::Information
-        )
-        if ($dlAns -eq [System.Windows.Forms.DialogResult]::Yes) {
-            Show-BuildsDialog
-            Update-NvidiaBadge
-            $bStateNow = Update-BuildStatus
+    $menuStateNow = Get-LaunchDropMenuState -BuildState $bStateNow -Prefs $script:prefs
+    if ($Mode -eq "diag") {
+        if (-not $bStateNow.HasDiag) {
+            [System.Windows.Forms.MessageBox]::Show($form, "Deep Diagnostic build (bin\larp-diag.exe) is not installed. Download it from Diag & Fixes first.", "Diagnostic Build Missing", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            return
         }
-        if (-not $bStateNow.HasNormal) { return }
+        if (-not (Confirm-DiagLaunchVersion -Owner $form -ActionVerb "Launch")) { return }
+    } else {
+        if (-not $bStateNow.HasNormal) {
+            $dlAns = [System.Windows.Forms.MessageBox]::Show(
+                $form,
+                "The Normal game build (bin\larp.exe) is not downloaded yet.`r`n`r`nOpen the Releases & Version Manager now to download it?",
+                "Download Game Build",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Information
+            )
+            if ($dlAns -eq [System.Windows.Forms.DialogResult]::Yes) {
+                Show-BuildsDialog
+                Update-NvidiaBadge
+                $bStateNow = Update-BuildStatus
+            }
+            if (-not $bStateNow.HasNormal) { return }
+        }
+        if ($Mode -eq "lite" -and $menuStateNow.LiteProfile -eq "none") {
+            [System.Windows.Forms.MessageBox]::Show($form, "No Lite Diagnostics checks are selected. Open Diag & Fixes to check at least one option.", "Select Diagnostics", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            return
+        }
     }
 
     if ($script:sysAudit -and -not $script:sysAudit.CpuIsaOk) {
@@ -24467,7 +24741,7 @@ $btnLaunch.Add_Click({
 
     # Pre-launch Guard 5: Smart new-build pipeline rebuild check (shows first-launch info when no catalog exists yet,
     # or offers offline Precompile Shaders whenever a recorded catalog needs rebuilding)
-    if (-not $NoLaunch -and -not $SelfTest -and -not $script:prefs.skipNewBuildPrecompilePrompt) {
+    if ($Mode -eq "normal" -and -not $NoLaunch -and -not $SelfTest -and -not $script:prefs.skipNewBuildPrecompilePrompt) {
         $curBuildKey = Get-InstalledNormalBuildKey
         $effScope = if ($script:prefs.PSObject.Properties['precompileScope'] -and $script:prefs.precompileScope -eq "all") { "all" } else { "used" }
         $handledScope = if ($script:prefs.PSObject.Properties['precompileHandledScope']) { [string]$script:prefs.precompileHandledScope } else { "" }
@@ -24538,8 +24812,17 @@ $btnLaunch.Add_Click({
 
     $script:prefs.setupSeen = $true
     Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-    Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $status.Path -OverlayFlag $chkOverlay.Checked
-})
+    if ($Mode -eq "diag") {
+        Invoke-LaunchWithAutoMinimize -SelectedChannel "diag" -GamePath $status.Path -OverlayFlag $true
+    } elseif ($Mode -eq "lite") {
+        $ovLite = if ($menuStateNow.LiteStutter) { $true } else { [bool]$chkOverlay.Checked }
+        Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $status.Path -OverlayFlag $ovLite -DiagProfile $menuStateNow.LiteProfile -DiagHeavyD3d12Debug:($menuStateNow.LiteGpu -and $menuStateNow.LiteHeavyD3d) -DiagCardTimesAll:($menuStateNow.LiteStutter -and $menuStateNow.LiteCardAll)
+    } else {
+        Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $status.Path -OverlayFlag $chkOverlay.Checked
+    }
+}
+
+$btnLaunch.Add_Click({ Invoke-MainLaunchFlow -Mode "normal" })
 
 $form.AcceptButton = $btnLaunch
 
@@ -24934,6 +25217,14 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         [void](Show-RestorePcDefaultsDialog -OwnerForm $form -MockPlan $mockRestorePlan -CaptureTo (Join-Path $CaptureDir "26-restore-pc-defaults.png"))
         Show-DiagnosticsHubDialog -InitialTab "fixes" -CaptureTo (Join-Path $CaptureDir "26b-diag-common-fixes.png")
         Show-BuildsDialog -CaptureTo (Join-Path $CaptureDir "27-builds-update-modal.png")
+        Select-LauncherTab "play"
+        [void](& $syncLaunchDropMenu)
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 120
+        $bmpSplit = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+        $form.DrawToBitmap($bmpSplit, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+        $bmpSplit.Save((Join-Path $CaptureDir "28-footer-launch-split.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmpSplit.Dispose()
         $savedBsCap = $script:buildState
         try {
             $script:buildState = $mockBsOldDiag

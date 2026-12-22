@@ -2133,7 +2133,7 @@ size = 14702080
     Assert-Match $lpUpdText 'Boot game after precompile' "Show-BuildsDialog displays boot-after-precompile checkbox"
     Assert-Match $lpUpdText '\$chkBootAfterPrecomp\.Checked\s+-and\s+-not\s+\$chkPrewarmAfterUpd\.Checked' "Checking boot-after-precompile auto-enables prewarm checkbox"
     Assert-Match $lpUpdText '\$didCloseOnSuccess\s*=\s*\$true\s+\$bdlg\.Close\(\)' "Show-BuildsDialog auto-closes after successful Normal build update"
-    Assert-Match $lpUpdText 'Invoke-PrecompileShaders\s+-SelectedGameDir\s+\$gPost\.Path\s+-OwnerForm\s+\$form\s+-AfterComplete\s+\$postAfterCb' "Post-update action invokes precompile with optional auto-boot callback"
+    Assert-Match $lpUpdText 'Invoke-PrecompileShaders\s+-SelectedGameDir\s+\$gPost\.Path\s+(?:-AllPipelines:\$useFullPost\s+)?-OwnerForm\s+\$form\s+-AfterComplete\s+\$postAfterCb' "Post-update action invokes precompile with optional auto-boot callback"
     Assert-True ($lpUpdText -notmatch '"Normal build \(\$t\) installed and SHA-256 verified!", "Install Complete"') "No blocking Install Complete popup before auto-closing update modal"
 
     # Functional round-trip of Load-Prefs/Save-Prefs via sandboxed root
@@ -2143,6 +2143,42 @@ size = 14702080
     [System.IO.File]::WriteAllText($p35File, '{"preset":"seriesx","prewarmAfterUpdate":true,"bootAfterUpdatePrecompile":true}', [System.Text.UTF8Encoding]::new($false))
     $p35Json = (Get-Content -LiteralPath $p35File -Raw) | ConvertFrom-Json
     Assert-True ([bool]$p35Json.prewarmAfterUpdate -and [bool]$p35Json.bootAfterUpdatePrecompile) "launcher-prefs.json schema round-trips both update checkboxes"
+
+    Write-Host "`n[36] Persistent Diag Hub settings, Launch split dropdown & background auto-zip" -ForegroundColor Cyan
+    foreach ($fnName in @("Test-IsDiagnosticsRun", "Get-LaunchDropMenuState")) {
+        $fnAstD = $nvAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName }, $true)
+        Assert-True ($null -ne $fnAstD) "Function $fnName exists in launcher.ps1"
+        if ($fnAstD) { Invoke-Expression $fnAstD.Extent.Text }
+    }
+    Assert-True (-not (Test-IsDiagnosticsRun -Channel "release" -DiagProfile "none")) "Normal release run is not a diagnostics run"
+    Assert-True (Test-IsDiagnosticsRun -Channel "release" -DiagProfile "all") "Lite Diag run counts as a diagnostics run"
+    Assert-True (Test-IsDiagnosticsRun -Channel "diag" -DiagProfile "none") "Deep Diag (larp-diag.exe) counts as a diagnostics run"
+
+    $dm1 = Get-LaunchDropMenuState -BuildState ([PSCustomObject]@{ HasNormal = $true; HasDiag = $false }) -Prefs ([PSCustomObject]@{ liteDiagStutter = $true; liteDiagGpuCrash = $true; liteDiagHang = $true; liteDiagCardTimesAll = $false; liteDiagHeavyD3d12 = $false })
+    Assert-True $dm1.NormalEnabled "Normal enabled when larp.exe exists"
+    Assert-True ($dm1.LiteEnabled -and $dm1.LiteProfile -eq "all") "Lite enabled with all checks saved"
+    Assert-True (-not $dm1.DiagEnabled) "Deep Diag greyed out when larp-diag.exe is missing"
+    Assert-Match $dm1.DiagLabel 'not installed' "Deep Diag label clearly notes when exe is missing"
+
+    $dm2 = Get-LaunchDropMenuState -BuildState ([PSCustomObject]@{ HasNormal = $true; HasDiag = $true }) -Prefs ([PSCustomObject]@{ liteDiagStutter = $true; liteDiagGpuCrash = $false; liteDiagHang = $true; liteDiagCardTimesAll = $true; liteDiagHeavyD3d12 = $true })
+    Assert-Equal $dm2.LiteProfile "stutter+hang" "Lite profile reflects saved Diagnostics page toggles"
+    Assert-True ($dm2.LiteCardAll -and $dm2.LiteHeavyD3d) "Lite remembers CARD_TIMES=all and Heavy D3D12 toggles"
+    Assert-True $dm2.DiagEnabled "Deep Diag enabled when larp-diag.exe is installed"
+
+    $dm3 = Get-LaunchDropMenuState -BuildState ([PSCustomObject]@{ HasNormal = $true; HasDiag = $false }) -Prefs ([PSCustomObject]@{ liteDiagStutter = $false; liteDiagGpuCrash = $false; liteDiagHang = $false })
+    Assert-True (-not $dm3.LiteEnabled) "Lite disabled when all 3 Diag checkboxes are unchecked"
+
+    $dm4 = Get-LaunchDropMenuState -BuildState ([PSCustomObject]@{ HasNormal = $false; HasDiag = $true }) -Prefs ([PSCustomObject]@{ liteDiagStutter = $true; liteDiagGpuCrash = $true; liteDiagHang = $true })
+    Assert-True ((-not $dm4.NormalEnabled) -and (-not $dm4.LiteEnabled) -and $dm4.DiagEnabled) "Missing larp.exe disables Normal/Lite while keeping Deep Diag enabled"
+
+    foreach ($pk in @("liteDiagCardTimesAll", "liteDiagHeavyD3d12", "diagTraceAdminEtw")) {
+        $cnt = ([regex]::Matches($lpUpdText, [regex]::Escape($pk))).Count
+        Assert-True ($cnt -ge 6) "Pref key $pk persisted in defaults, Load, Save, mirror & UI (count=$cnt)"
+    }
+    Assert-Match $lpUpdText 'if \(-not \$script:diagHubInitializing\)\s*\{\s*Save-Prefs' "syncLiteUi saves Diagnostics checkboxes immediately on toggle"
+    Assert-Match $lpUpdText '\$btnLaunchDrop\s*=\s*New-Object' "Footer LAUNCH GAME split-button arrow exists"
+    Assert-Match $lpUpdText 'function Invoke-MainLaunchFlow' "Shared launch flow supports normal, lite, and diag modes"
+    Assert-Match $lpUpdText 'Start-AutoDiagZipBackground' "Background auto-zip wired after diagnostics runs"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
