@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet("", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")]
+    [ValidateSet("", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
     [string]$Preset = "",
     [ValidateSet("", "precompile", "fast")]
     [string]$PipelineMode = "",
@@ -352,7 +352,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.42.1"
+        launcherVersion     = "2.43.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -755,6 +755,7 @@ function Load-Prefs {
         autoOpenBugReportAfterDiag   = $true
         legacyBaryMode               = "fast"
         legacySkipFarShadows         = $false
+        legacySkipGrass              = $false
         legacyNanScrub               = $false
         prewarmAfterUpdate           = $true
         bootAfterUpdatePrecompile    = $false
@@ -767,7 +768,7 @@ function Load-Prefs {
     if (Test-Path -LiteralPath $activePrefsPath -PathType Leaf) {
         try {
             $parsed = (Read-TextFileWithRetry -FilePath $activePrefsPath -MaxWaitMs 2000) | ConvertFrom-Json
-            if ($parsed.preset -in @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")) { $defaults.preset = $parsed.preset }
+            if ($parsed.preset -in @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")) { $defaults.preset = $parsed.preset }
             if ($parsed.pipelineMode -in @("precompile", "fast")) { $defaults.pipelineMode = $parsed.pipelineMode }
             if ($null -ne $parsed.perfOverlay) { $defaults.perfOverlay = [bool]$parsed.perfOverlay }
             if ($null -ne $parsed.setHighPerfGpu) { $defaults.setHighPerfGpu = [bool]$parsed.setHighPerfGpu }
@@ -819,6 +820,7 @@ function Load-Prefs {
             if ($null -ne $parsed.autoOpenBugReportAfterDiag) { $defaults.autoOpenBugReportAfterDiag = [bool]$parsed.autoOpenBugReportAfterDiag }
             if ($parsed.legacyBaryMode -in @("fast", "exact")) { $defaults.legacyBaryMode = [string]$parsed.legacyBaryMode }
             if ($null -ne $parsed.legacySkipFarShadows) { $defaults.legacySkipFarShadows = [bool]$parsed.legacySkipFarShadows }
+            if ($null -ne $parsed.legacySkipGrass) { $defaults.legacySkipGrass = [bool]$parsed.legacySkipGrass }
             if ($null -ne $parsed.legacyNanScrub) { $defaults.legacyNanScrub = [bool]$parsed.legacyNanScrub }
             if ($null -ne $parsed.prewarmAfterUpdate) { $defaults.prewarmAfterUpdate = [bool]$parsed.prewarmAfterUpdate }
             if ($null -ne $parsed.bootAfterUpdatePrecompile) { $defaults.bootAfterUpdatePrecompile = [bool]$parsed.bootAfterUpdatePrecompile }
@@ -885,6 +887,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curWideHud = if ($p.PSObject.Properties['ultrawideEdgeHud']) { [bool]$p.ultrawideEdgeHud } else { $false }
         $curLegacyBary = if ($p.PSObject.Properties['legacyBaryMode'] -and ($p.legacyBaryMode -in @("fast", "exact"))) { [string]$p.legacyBaryMode } else { "fast" }
         $curLegacyFarShd = if ($p.PSObject.Properties['legacySkipFarShadows']) { [bool]$p.legacySkipFarShadows } else { $false }
+        $curLegacySkipGrass = if ($p.PSObject.Properties['legacySkipGrass']) { [bool]$p.legacySkipGrass } else { $false }
         $curLegacyNan = if ($p.PSObject.Properties['legacyNanScrub']) { [bool]$p.legacyNanScrub } else { $false }
         $curPrewarmUpd = if ($p.PSObject.Properties['prewarmAfterUpdate']) { [bool]$p.prewarmAfterUpdate } else { $true }
         $curBootAfterPre = if ($p.PSObject.Properties['bootAfterUpdatePrecompile']) { [bool]$p.bootAfterUpdatePrecompile } else { $false }
@@ -935,6 +938,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             autoOpenBugReportAfterDiag   = $curAutoBugDiag
             legacyBaryMode               = $curLegacyBary
             legacySkipFarShadows         = $curLegacyFarShd
+            legacySkipGrass              = $curLegacySkipGrass
             legacyNanScrub               = $curLegacyNan
             prewarmAfterUpdate           = $curPrewarmUpd
             bootAfterUpdatePrecompile    = $curBootAfterPre
@@ -989,7 +993,7 @@ function Export-LauncherProfileCode($PrefsObj) {
         if ($Obj.PSObject.Properties[$Name] -and $null -ne $Obj.$Name) { return $Obj.$Name }
         return $Fallback
     }
-    $validPresets = @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")
+    $validPresets = @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
@@ -1052,7 +1056,7 @@ function Import-LauncherProfileCode([string]$Code) {
         return (& $fail "Profile payload is empty or contains invalid control characters.")
     }
 
-    $validPresets = @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")
+    $validPresets = @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
@@ -7172,6 +7176,7 @@ function Get-FriendlyPresetName([string]$PresetId) {
         "maxsettings" { return "PC Max Settings (1440p->4K)" }
         "ps5pro"      { return "PS5 Pro Look (50-Option)" }
         "uma"         { return "UMA Auto Mode (APU/iGPU)" }
+        "gtx1080"     { return "GTX 1080 / Legacy (30 FPS Ultra Perf)" }
         "ingame"      { return "User-Defined (In-Game Menu)" }
         default       { return $PresetId }
     }
@@ -7301,6 +7306,19 @@ function Get-PresetVramEstimate {
             $texDetail = "1"
             $compact6 = $true
         }
+        "gtx1080" {
+            $console = "series-s"
+            $resStr = "1280x720"
+            $upscaler = "fsr"
+            $scale = 0.5
+            $rtMode = "off"
+            $texDetail = "full"
+            $keptMips = "1024"
+            $drawPct = 30
+            $crowdPct = 25
+            $trafficPct = 25
+            $untestedDeltaMb = -120.0
+        }
         "ingame" {
             $console = if ($ig.ContainsKey("console") -and $ig["console"] -eq "series-s") { "series-s" } else { "series-x" }
             $defRes = if ($console -eq "series-s") { [string]$m.defaultResolution.'series-s' } else { [string]$m.defaultResolution.'series-x' }
@@ -7338,10 +7356,10 @@ function Get-PresetVramEstimate {
         if (-not [string]::IsNullOrWhiteSpace($ov.resolution) -and $ov.resolution.ToLowerInvariant() -ne "default") {
             $resStr = $ov.resolution
         }
-        if (-not [string]::IsNullOrWhiteSpace($ov.keptMipsMb)) { $keptMips = $ov.keptMipsMb }
-        $drawPct = [int]$ov.drawScale
-        $crowdPct = [int]$ov.crowdDensity
-        $trafficPct = [int]$ov.trafficDensity
+        if (-not [string]::IsNullOrWhiteSpace($ov.keptMipsMb) -and $ov.keptMipsMb.ToLowerInvariant() -ne "auto") { $keptMips = $ov.keptMipsMb }
+        if ([int]$ov.drawScale -ne 100) { $drawPct = [int]$ov.drawScale }
+        if ([int]$ov.crowdDensity -ne 100) { $crowdPct = [int]$ov.crowdDensity }
+        if ([int]$ov.trafficDensity -ne 100) { $trafficPct = [int]$ov.trafficDensity }
         $streamBudgetMb = [int]$ov.streamBudgetMb
         if ($ov.compact8GbAmd) {
             $resStr = "1920x1080"
@@ -8230,10 +8248,11 @@ function Start-SelectedGame(
     $legacyApplies = ($script:gpuInfo -and $script:gpuInfo.PSObject.Properties['LegacyCompat'] -and $script:gpuInfo.LegacyCompat.Applies) -or ($env:LARP_PRETEND_GPU -match '(?i)^(pascal|nomesh|legacy|polaris|rdna1)$')
     $wantLegacyBary = if ($legacyApplies -and $p.PSObject.Properties['legacyBaryMode'] -and $p.legacyBaryMode -eq "exact") { "exact" } else { "" }
     $wantLegacyFarShd = ($legacyApplies -and $p.PSObject.Properties['legacySkipFarShadows'] -and [bool]$p.legacySkipFarShadows)
+    $wantLegacySkipGrass = ($legacyApplies -and $p.PSObject.Properties['legacySkipGrass'] -and [bool]$p.legacySkipGrass)
     $wantLegacyNan = ($legacyApplies -and $p.PSObject.Properties['legacyNanScrub'] -and [bool]$p.legacyNanScrub)
     if ($NoLaunch) {
         $effHighPerfGpu = $SetHighPerfGpu -and -not (Test-EngineSwitchDisablesDedicatedGpu)
-        $legacySuffix = if ($legacyApplies) { " | LegacyBary=$(if ($wantLegacyBary) { $wantLegacyBary } else { 'fast' }) | LegacyFarShd=$wantLegacyFarShd | LegacyNan=$wantLegacyNan" } else { "" }
+        $legacySuffix = if ($legacyApplies) { " | LegacyBary=$(if ($wantLegacyBary) { $wantLegacyBary } else { 'fast' }) | LegacyFarShd=$wantLegacyFarShd | LegacySkipGrass=$wantLegacySkipGrass | LegacyNan=$wantLegacyNan" } else { "" }
         Write-Host "NO-LAUNCH DRY RUN: Channel=$SelectedChannel | DiagProfile=$effDiagProfile | Preset=$SelectedPreset | PipelineMode=$SelectedPipelineMode | GameDir=$SelectedGameDir | PerfOverlay=$PerfOverlay | HighPerfGpu=$effHighPerfGpu | Theme=$themeChoice | Res=$($p.resolution) | KeptMips=$($p.keptMipsMb) | Draw=$($p.drawScale) | Crowd=$($p.crowdDensity) | Traffic=$($p.trafficDensity) | FOV=$($p.fov) | Ultimate=$($p.ultimateEdition) | ViceCity=$wantViceCity | WideHud=$wantWideHud | DisableMods=$DisableMods$legacySuffix"
         return $null
     }
@@ -8280,6 +8299,7 @@ function Start-SelectedGame(
     if ($p.enableMfgUnlocker) { $argList += "-EnableMfgUnlocker" }
     if ($wantLegacyBary -eq "exact") { $argList += @("-LegacyBaryMode", "exact") }
     if ($wantLegacyFarShd) { $argList += "-LegacySkipFarShadows" }
+    if ($wantLegacySkipGrass) { $argList += "-LegacySkipGrass" }
     if ($wantLegacyNan) { $argList += "-LegacyNanScrub" }
     $apLaunch = Get-ActiveProfilePaths
     if (-not [string]::IsNullOrWhiteSpace($apLaunch.DataDir)) {
@@ -8372,6 +8392,7 @@ if (-not [string]::IsNullOrWhiteSpace($Preset)) {
     if ($cliLegacyApplies) {
         if ($prefs.PSObject.Properties['legacyBaryMode'] -and $prefs.legacyBaryMode -eq "exact") { $cliRunArgs["LegacyBaryMode"] = "exact" }
         if ($prefs.PSObject.Properties['legacySkipFarShadows'] -and [bool]$prefs.legacySkipFarShadows) { $cliRunArgs["LegacySkipFarShadows"] = $true }
+        if ($prefs.PSObject.Properties['legacySkipGrass'] -and [bool]$prefs.legacySkipGrass) { $cliRunArgs["LegacySkipGrass"] = $true }
         if ($prefs.PSObject.Properties['legacyNanScrub'] -and [bool]$prefs.legacyNanScrub) { $cliRunArgs["LegacyNanScrub"] = $true }
     }
     & $runGameScript @cliRunArgs
@@ -8410,6 +8431,7 @@ if ($Text) {
         Write-Host "    [6] Standard Series X         (Series X | Standard console defaults | Auto DLSS/FSR)"
         Write-Host "    [7] PS5 Pro Look (50-Option)  (Series X | Curated 50-option 4K Quality profile)"
         Write-Host "    [8] PC Max Settings (1440p->4K) (Series X | 1440p upscaled to 4K | Full RT & Ultra)"
+        Write-Host "    [9] GTX 1080 / Legacy (30 FPS)  (Opt-in | 720p FSR Perf | High Tex | Low Geo/Shadows)"
         Write-Host ""
         Write-Host "    [S] View Full System Requirements & Performance Boosts Report"
         Write-Host "    [P] Toggle Pipelines (Pre-compile at boot [Recommended] / Fast Mode)"
@@ -8478,6 +8500,7 @@ if ($Text) {
             "6" { "seriesx" }
             "7" { "ps5pro" }
             "8" { "maxsettings" }
+            "9" { "gtx1080" }
             default { "" }
         }
         if ($chosenPreset) {
@@ -9570,7 +9593,7 @@ $tabPlay.Controls.Add($lblPresetHeader)
 
 $lblPresetScrollHint = New-Object System.Windows.Forms.Label
 $lblPresetScrollHint.UseMnemonic = $false
-$lblPresetScrollHint.Text = "Scroll: User-Defined first, lowest -> highest VRAM (8 presets)"
+$lblPresetScrollHint.Text = "Scroll: User-Defined first, lowest -> highest VRAM (9 presets)"
 $lblPresetScrollHint.Font = $fontSmall
 $lblPresetScrollHint.ForeColor = $colMuted
 $lblPresetScrollHint.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
@@ -9624,6 +9647,12 @@ $presetDefs = @(
         Title = "UMA Auto Mode (APU / Handheld ONLY)"
         Tag   = "APU/HANDHELD ONLY  |  SERIES S 720p  |  REDUCED RT + RT MIN-MEM"
         Desc  = "APU/Handheld ONLY (Strix Halo, ROG Ally, Legion Go) - not for discrete GPUs (use Standard Series S or Max FPS on 8 GB discrete GPUs). Enables UMA path, Reduced RT & Texture Drop 1."
+    },
+    [PSCustomObject]@{
+        Id    = "gtx1080"
+        Title = "GTX 1080 / Legacy (30 FPS Ultra Performance)"
+        Tag   = "OPT-IN LEGACY  |  SERIES S 720p FSR PERF  |  HIGH TEX (8 GB)  |  30 FPS CAP"
+        Desc  = "Optional opt-in GTX 1060/1070/1080 preset: keeps textures high for 8 GB VRAM, cuts geo/shadows/foliage/crowds/traffic, and skips far shadow cascades. Use Series S or User-Defined for full rendering."
     },
     [PSCustomObject]@{
         Id    = "maxfps"
@@ -10062,7 +10091,7 @@ $lblBasePreset.Location = New-Object System.Drawing.Point(14, 57)
 $lblBasePreset.Size = New-Object System.Drawing.Size(76, 20)
 $pnlInGame.Controls.Add($lblBasePreset)
 
-$script:basePresetIds = @("maxfps", "balanced", "seriess", "seriesx", "ps5pro", "maxsettings", "uma")
+$script:basePresetIds = @("maxfps", "balanced", "seriess", "seriesx", "ps5pro", "maxsettings", "uma", "gtx1080")
 $script:basePresetLabels = @(
     "Max FPS (Series S / 720p)",
     "Balanced (Series X / 1440p)",
@@ -10070,7 +10099,8 @@ $script:basePresetLabels = @(
     "Standard Series X (1440p)",
     "PS5 Pro (4K Balanced)",
     "Max Settings (1440p -> 4K)",
-    "UMA Auto (APU / iGPU)"
+    "UMA Auto (APU / iGPU)",
+    "GTX 1080 / Legacy (30 FPS Ultra Perf)"
 )
 $cmbBasePreset = New-Object System.Windows.Forms.ComboBox
 $cmbBasePreset.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
@@ -15568,7 +15598,7 @@ function Show-DiagnosticsHubDialog {
             return
         }
         if (-not (Confirm-DiagLaunchVersion -Owner $hdlg -ActionVerb "Run Trace")) { & $refreshDiagUi; return }
-        $modeArg = switch ($script:selectedPreset) { "maxfps" { "maxfps" } "seriess" { "maxfps" } default { "1440p" } }
+        $modeArg = switch ($script:selectedPreset) { "maxfps" { "maxfps" } "seriess" { "maxfps" } "gtx1080" { "maxfps" } default { "1440p" } }
         $cmdArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$profPs1`" -Tool tester -Mode $modeArg -Label tester -GameDir `"$($gStatus.Path)`""
         try {
             if ($chkAdminEtw.Checked) {
@@ -20216,13 +20246,14 @@ function Show-LegacyGpuCompatDialog {
     $curP = if ($script:prefs) { $script:prefs } else { Load-Prefs }
     $initBary = if ($curP.PSObject.Properties['legacyBaryMode'] -and $curP.legacyBaryMode -eq "exact") { "exact" } else { "fast" }
     $initFarShd = [bool]($curP.PSObject.Properties['legacySkipFarShadows'] -and $curP.legacySkipFarShadows)
+    $initSkipGrass = [bool]($curP.PSObject.Properties['legacySkipGrass'] -and $curP.legacySkipGrass)
     $initNan = [bool]($curP.PSObject.Properties['legacyNanScrub'] -and $curP.legacyNanScrub)
 
     $ldlg = New-Object System.Windows.Forms.Form
     $ldlg.Text = "ButterCream - Legacy / NoMesh GPU Options"
     $ldlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $ldlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $ldlg.ClientSize = New-Object System.Drawing.Size(616, 498)
+    $ldlg.ClientSize = New-Object System.Drawing.Size(616, 526)
     $ldlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $ldlg.MaximizeBox = $false
     $ldlg.MinimizeBox = $false
@@ -20342,7 +20373,7 @@ function Show-LegacyGpuCompatDialog {
     # Card 2: Optional Switches
     $lSwCard = New-Object System.Windows.Forms.Panel
     $lSwCard.Location = New-Object System.Drawing.Point(20, 242)
-    $lSwCard.Size = New-Object System.Drawing.Size(576, 96)
+    $lSwCard.Size = New-Object System.Drawing.Size(576, 124)
     $lSwCard.BackColor = $colCard
     $lSwCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $ldlg.Controls.Add($lSwCard)
@@ -20366,19 +20397,29 @@ function Show-LegacyGpuCompatDialog {
     $chkLegacyFarShd.Checked = $initFarShd
     $lSwCard.Controls.Add($chkLegacyFarShd)
 
+    $chkLegacySkipGrass = New-Object System.Windows.Forms.CheckBox
+    $chkLegacySkipGrass.UseMnemonic = $false
+    $chkLegacySkipGrass.Text = "Skip grass mesh draws (LARP_LEGACY_SKIP_GRASS=1) - extra FPS, hides grass"
+    $chkLegacySkipGrass.Font = $fontSmall
+    $chkLegacySkipGrass.ForeColor = $colText
+    $chkLegacySkipGrass.Location = New-Object System.Drawing.Point(14, 62)
+    $chkLegacySkipGrass.Size = New-Object System.Drawing.Size(548, 22)
+    $chkLegacySkipGrass.Checked = $initSkipGrass
+    $lSwCard.Controls.Add($chkLegacySkipGrass)
+
     $chkLegacyNan = New-Object System.Windows.Forms.CheckBox
     $chkLegacyNan.UseMnemonic = $false
     $chkLegacyNan.Text = "Enable NaN / Inf pixel scrub pass (LARP_NAN_SCRUB=1) - fixes firefly / black-box glitches"
     $chkLegacyNan.Font = $fontSmall
     $chkLegacyNan.ForeColor = $colText
-    $chkLegacyNan.Location = New-Object System.Drawing.Point(14, 62)
+    $chkLegacyNan.Location = New-Object System.Drawing.Point(14, 90)
     $chkLegacyNan.Size = New-Object System.Drawing.Size(548, 22)
     $chkLegacyNan.Checked = $initNan
     $lSwCard.Controls.Add($chkLegacyNan)
 
     # Card 3: Optional 1-Click Starter Profile
     $lProfCard = New-Object System.Windows.Forms.Panel
-    $lProfCard.Location = New-Object System.Drawing.Point(20, 348)
+    $lProfCard.Location = New-Object System.Drawing.Point(20, 376)
     $lProfCard.Size = New-Object System.Drawing.Size(576, 86)
     $lProfCard.BackColor = $colWarnCard
     $lProfCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
@@ -20442,7 +20483,7 @@ function Show-LegacyGpuCompatDialog {
     $btnLegacySave.UseMnemonic = $false
     $btnLegacySave.Text = "Save Settings"
     $btnLegacySave.Font = $fontBtn
-    $btnLegacySave.Location = New-Object System.Drawing.Point(20, 448)
+    $btnLegacySave.Location = New-Object System.Drawing.Point(20, 476)
     $btnLegacySave.Size = New-Object System.Drawing.Size(172, 36)
     $btnLegacySave.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnLegacySave.FlatAppearance.BorderSize = 0
@@ -20453,6 +20494,7 @@ function Show-LegacyGpuCompatDialog {
         if (-not $script:prefs) { $script:prefs = Load-Prefs }
         $script:prefs.legacyBaryMode = if ($cmbLegacyBary.SelectedIndex -eq 1) { "exact" } else { "fast" }
         $script:prefs.legacySkipFarShadows = [bool]$chkLegacyFarShd.Checked
+        $script:prefs.legacySkipGrass = [bool]$chkLegacySkipGrass.Checked
         $script:prefs.legacyNanScrub = [bool]$chkLegacyNan.Checked
         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
         $ldlg.DialogResult = [System.Windows.Forms.DialogResult]::OK
@@ -20464,7 +20506,7 @@ function Show-LegacyGpuCompatDialog {
     $btnLegacyReset.UseMnemonic = $false
     $btnLegacyReset.Text = "Reset to Fastest Defaults"
     $btnLegacyReset.Font = $fontBtn
-    $btnLegacyReset.Location = New-Object System.Drawing.Point(204, 448)
+    $btnLegacyReset.Location = New-Object System.Drawing.Point(204, 476)
     $btnLegacyReset.Size = New-Object System.Drawing.Size(196, 36)
     $btnLegacyReset.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnLegacyReset.FlatAppearance.BorderColor = $colBorderHi
@@ -20474,6 +20516,7 @@ function Show-LegacyGpuCompatDialog {
     $btnLegacyReset.Add_Click({
         $cmbLegacyBary.SelectedIndex = 0
         $chkLegacyFarShd.Checked = $false
+        $chkLegacySkipGrass.Checked = $false
         $chkLegacyNan.Checked = $false
         & $updateBaryNote
     })
@@ -20483,7 +20526,7 @@ function Show-LegacyGpuCompatDialog {
     $btnLegacyClose.UseMnemonic = $false
     $btnLegacyClose.Text = "Close"
     $btnLegacyClose.Font = $fontBtn
-    $btnLegacyClose.Location = New-Object System.Drawing.Point(476, 448)
+    $btnLegacyClose.Location = New-Object System.Drawing.Point(476, 476)
     $btnLegacyClose.Size = New-Object System.Drawing.Size(120, 36)
     $btnLegacyClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnLegacyClose.FlatAppearance.BorderColor = $colBorder
@@ -25852,12 +25895,12 @@ function Invoke-MainLaunchFlow {
     }
 
     # Pre-launch Guard 1: Series S >1080p warning (maxfps/seriess use Series S 1080p memory targets)
-    if ($script:selectedPreset -in @("maxfps", "seriess") -and $script:prefs.resolution -match '^(\d+)x(\d+)$') {
+    if ($script:selectedPreset -in @("maxfps", "seriess", "gtx1080") -and $script:prefs.resolution -match '^(\d+)x(\d+)$') {
         $resH = [int]$Matches[2]
         if ($resH -gt 1080) {
             $ssAns = [System.Windows.Forms.MessageBox]::Show(
                 $form,
-                "Series S Resolution Guard: You selected Max FPS (Series S) with a custom resolution of $($script:prefs.resolution) (>1080p).`r`n`r`nSeries S pools are tuned for <=1080p; running above 1080p can cause UI/render target issues.`r`n  Yes = Switch resolution to 1920x1080 and launch`r`n  No  = Keep $($script:prefs.resolution) and launch anyway`r`n  Cancel = Go back",
+                "Series S Resolution Guard: You selected $(Get-FriendlyPresetName $script:selectedPreset) (Series S) with a custom resolution of $($script:prefs.resolution) (>1080p).`r`n`r`nSeries S pools are tuned for <=1080p; running above 1080p can cause UI/render target issues.`r`n  Yes = Switch resolution to 1920x1080 and launch`r`n  No  = Keep $($script:prefs.resolution) and launch anyway`r`n  Cancel = Go back",
                 "Series S >1080p Guard",
                 [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
                 [System.Windows.Forms.MessageBoxIcon]::Warning

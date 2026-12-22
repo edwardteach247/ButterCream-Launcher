@@ -358,7 +358,7 @@ function Remove-LauncherProfile {
 function Get-InGameBasePresetValues {
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet("maxfps", "balanced", "seriess", "seriesx", "ps5pro", "maxsettings", "uma")]
+        [ValidateSet("maxfps", "balanced", "seriess", "seriesx", "ps5pro", "maxsettings", "uma", "gtx1080")]
         [string]$PresetId
     )
     $pic = @{
@@ -467,6 +467,32 @@ function Get-InGameBasePresetValues {
             $ov.resolution = "1280x720"
             $ov.keptMipsMb = "512"
             $ov.compact6Gb = $true
+        }
+        "gtx1080" {
+            $menu.console = "series-s"
+            $pic.resolution = "1280x720"
+            $pic.upscaler = "fsr"
+            $pic.upscaler_mode = "performance"
+            $pic.frame_rate = "30"
+            $pic.ray_tracing = "off"
+            $pic.texture_detail = "full"
+            $pic.texture_cache = "1gb"
+            $pic.draw_scale = "30%"
+            $pic.crowd_density = "25%"
+            $pic.traffic_density = "25%"
+            $unt.directional_shadow_quality = "low"
+            $unt.global_illumination_quality = "low"
+            $unt.reflection_quality = "low"
+            $unt.volumetrics_quality = "low"
+            $unt.ambient_lighting_quality = "low"
+            $unt.particle_lighting_quality = "low"
+            $unt.volumetrics_raymarch_quality = "low"
+            $unt.volumetrics_raymarch_resolution_unclamped = "off"
+            $ov.resolution = "1280x720"
+            $ov.keptMipsMb = "1024"
+            $ov.drawScale = 50
+            $ov.crowdDensity = 25
+            $ov.trafficDensity = 25
         }
     }
 

@@ -84,18 +84,23 @@ GRAPHICS PRESETS (TAB 2 - USER-DEFINED FIRST, LOWEST -> HIGHEST VRAM)
        pre-boot in Tab 3 or live in-game via F10 (all choices persist).
   2. UMA Auto Mode (APU / Handheld ONLY)
        For Strix Halo / ROG Ally / Legion Go - not for discrete GPUs.
-  3. Max FPS
+  3. GTX 1080 / Legacy (30 FPS Ultra Performance)
+       Opt-in GTX 1060/1070/1080 preset: keeps textures high for 8 GB
+       VRAM, cuts geometry/shadows/foliage/crowds/traffic, and skips
+       far shadow cascades (use Series S or User-Defined for full
+       rendering).
+  4. Max FPS
        Series S, 1280x720, 0.333x Ultra-Perf upscaling, 144 FPS cap.
-  4. Standard Series S
+  5. Standard Series S
        Series S 1080p console profile, Auto DLSS / FSR (great for 8-10 GB).
-  5. Balanced (1440p)
+  6. Balanced (1440p)
        Series X, 2560x1440, 0.58x Balanced DLSS / FSR, 60 FPS cap.
-  6. Standard Series X
+  7. Standard Series X
        Series X default profile, Auto DLSS / FSR (12 GB+ baseline).
-  7. PS5 Pro Look (50-Option Profile)
+  8. PS5 Pro Look (50-Option Profile)
        Curated 50-option quality profile (4K Quality on 10+ GB; auto
        1440p + Tex Drop 1 on 8 GB) with unlocked F10 scale.
-  8. PC Max Settings (1440p -> 4K)
+  9. PC Max Settings (1440p -> 4K)
        2560x1440 -> 3840x2160 Quality DLSS / FSR, Full RT & Ultra.
 
 SHADER PIPELINE MODES & OFFLINE PRECOMPILE

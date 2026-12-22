@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")]
+    [ValidateSet("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
     [string]$Preset,
 
     [Parameter(Mandatory = $true)]
@@ -53,6 +53,7 @@ param(
     [ValidateSet("", "fast", "exact")]
     [string]$LegacyBaryMode = "",
     [switch]$LegacySkipFarShadows,
+    [switch]$LegacySkipGrass,
     [switch]$LegacyNanScrub,
     [switch]$LauncherManaged,
     [switch]$NoLaunch,
@@ -660,7 +661,9 @@ foreach ($varName in @(
     "LARP_HUD_SCALE",
     "LARP_LEGACY_BARY",
     "LARP_SKIP_SHADOW_MESH",
-    "LARP_NAN_SCRUB"
+    "LARP_LEGACY_SKIP_GRASS",
+    "LARP_NAN_SCRUB",
+    "LARP_FRAME_CAP"
 )) {
     [Environment]::SetEnvironmentVariable($varName, $null, "Process")
 }
@@ -921,6 +924,97 @@ switch ($Preset) {
         $presetUntestedIni["water_reflection_res_y"] = "256"
         $presetTitle = "UMA Auto Mode (APU / Handheld / Shared-RAM iGPU)"
         $presetSummary = "--console series-s | 1280x720 | upscaler_mode=performance (F10 unlocked) | RT=reduced + MinMem | Tex=-1 | 60 FPS"
+    }
+    "gtx1080" {
+        # Opt-in GTX 1060/1070/1080 / legacy 30 FPS ultra performance preset.
+        # Keeps textures high for 8 GB VRAM while cutting rendering/geometry/shadows/foliage/crowds/traffic
+        # and skipping far shadow-cascade mesh draws. Standard Series S / User-Defined stay full-fidelity.
+        $consoleArg = "series-s"
+        $env:LARP_RESOLUTION = "1280x720"
+        $env:LARP_FRAME_RATE = "30"
+        $env:LARP_FRAME_CAP = "30"
+        $env:LARP_RAY_TRACING = "off"
+        $env:LARP_SKIP_SHADOW_MESH = "far"
+        $presetPictureIni["upscaler"] = "fsr"
+        $presetPictureIni["upscaler_mode"] = "performance"
+        $presetPictureIni["upscaler_sharpening"] = "0.3"
+        $presetPictureIni["sync_interval"] = "1"
+        $presetPictureIni["reflex"] = "on"
+        $presetPictureIni["distant_rt_shadows"] = "off"
+        $presetPictureIni["reflection_resolution"] = "half"
+        $presetPictureIni["full_size_reflections"] = "off"
+        $presetPictureIni["texture_detail"] = "full"
+        $presetPictureIni["texture_cache"] = "1gb"
+        $presetPictureIni["draw_scale"] = "30%"
+        $presetPictureIni["crowd_density"] = "25%"
+        $presetPictureIni["traffic_density"] = "25%"
+        $presetPictureIni["heat_haze"] = "off"
+        $presetPictureIni["motion_blur"] = "off"
+        $gtx1080Untested = @{
+            # High textures for 8 GB VRAM headroom
+            ped_max_texture_quality                 = "high"
+            ped_prop_max_texture_quality            = "high"
+            vehicle_max_texture_quality             = "high"
+            weapon_max_texture_quality              = "high"
+            terrain_virtual_texture_quality         = "medium"
+            # Lowered shadows, geometry, foliage, lighting, water, volumetrics & effects
+            directional_shadow_quality              = "low"
+            local_shadow_quality                    = "low"
+            shadow_grass_shadows                    = "low"
+            shadow_long_shadows                     = "off"
+            shadow_particle_shadows                 = "off"
+            shadow_alpha_shadow_quality             = "low"
+            shadow_alpha_tinted_shadows             = "off"
+            shadow_soft_shadows                     = "low"
+            directional_screen_space_shadow_quality = "0"
+            world_height_shadow_quality             = "0"
+            tree_quality                            = "low"
+            tree_tessellation_enabled               = "off"
+            imposter_quality                        = "low"
+            tessellation                            = "low"
+            water_tessellation_quality              = "low"
+            vehicle_hd_count                        = "0"
+            vehicle_lod_bias                        = "1"
+            grass_lod                               = "0.25"
+            lod_scale                               = "0.25"
+            small_cull_threshold                    = "2"
+            ambient_lighting_quality                = "low"
+            global_illumination_quality             = "low"
+            lighting_quality                        = "low"
+            reflection_quality                      = "low"
+            mirror_quality                          = "low"
+            volumetrics_quality                     = "low"
+            volumetrics_lighting_quality            = "low"
+            volumetrics_raymarch_quality            = "low"
+            volumetrics_raymarch_resolution_unclamped = "off"
+            water_quality                           = "low"
+            water_lighting_quality                  = "low"
+            water_simulation_quality                = "low"
+            water_surface_wave_sim_quality          = "low"
+            water_reflection_res_x                  = "256"
+            water_reflection_res_y                  = "128"
+            water_reflection_ssr                    = "off"
+            particle_quality                        = "low"
+            particle_lighting_quality               = "low"
+            subsurface_scatter_quality              = "low"
+            alpha_transmission                      = "low"
+            decal_quality                           = "low"
+            deepsurface_quality                     = "low"
+            damage_models_enabled                   = "off"
+            fur_display_quality                     = "low"
+            hair_display_quality                    = "low"
+            hair_simulation_quality                 = "low"
+            hair_gpu_memory_budget                  = "low"
+            pom_quality                             = "low"
+            ssro_sample_count                       = "1"
+            decoration_resolution_shift             = "3"
+            lens_flares_screen_res_div_exponent     = "4"
+            timecycle_quality                       = "low"
+            map_msaa                                = "off"
+        }
+        foreach ($gk in $gtx1080Untested.Keys) { $presetUntestedIni[$gk] = $gtx1080Untested[$gk] }
+        $presetTitle = "GTX 1080 / Legacy (30 FPS Ultra Performance)"
+        $presetSummary = "--console series-s | 1280x720 FSR Perf (F10 unlocked) | High Tex (8 GB) | Low Geo/Shadows | SkipFarShadows | 30 FPS cap"
     }
     "ingame" {
         $consoleArg = ""
@@ -1222,6 +1316,10 @@ if ($LegacyBaryMode -eq "exact") {
 if ($LegacySkipFarShadows) {
     $env:LARP_SKIP_SHADOW_MESH = "far"
     $tuningNotes.Add("SkipFarShadows=ON")
+}
+if ($LegacySkipGrass) {
+    $env:LARP_LEGACY_SKIP_GRASS = "1"
+    $tuningNotes.Add("SkipGrass=ON")
 }
 if ($LegacyNanScrub) {
     $env:LARP_NAN_SCRUB = "1"
