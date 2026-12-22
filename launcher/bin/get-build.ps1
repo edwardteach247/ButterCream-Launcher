@@ -35,7 +35,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $defaultFallbackGameRepos = @("https://git.gtahub.st/edwearteach247/ButterCream")
 $defaultFallbackLauncherRepos = @("https://git.gtahub.st/edwearteach247/ButterCream_Launcher")
 $cfg = [PSCustomObject]@{
-    launcherVersion       = "2.44.0"
+    launcherVersion       = "2.44.1"
     gameRepo              = "edwardteach247/ButterCream"
     launcherRepo          = "edwardteach247/ButterCream-Launcher"
     fallbackGameRepos     = $defaultFallbackGameRepos
@@ -628,7 +628,12 @@ function Find-ForgejoAssetUrl($Endpoint, [string]$RequestedTag, [string]$AssetNa
             if ($rel -and $rel.assets) {
                 $hit = @($rel.assets) | Where-Object { [string]$_.name -eq $AssetName } | Select-Object -First 1
                 if ($hit -and $hit.browser_download_url) {
-                    return [PSCustomObject]@{ Url = [string]$hit.browser_download_url; Tag = [string]$rel.tag_name; HtmlUrl = [string]$rel.html_url }
+                    return [PSCustomObject]@{
+                        Url     = [string]$hit.browser_download_url
+                        Tag     = [string]$rel.tag_name
+                        HtmlUrl = [string]$rel.html_url
+                        Assets  = @($rel.assets)
+                    }
                 }
             }
         } catch {}
@@ -739,16 +744,33 @@ function Get-ReleaseManifest([string]$RequestedTag) {
             "$($ep.WebBase)/releases/download/$esc/manifest.json"
         }
         $sigUrl = $manifestUrl + ".sig"
-        $res = Invoke-HttpText -Url $manifestUrl -TimeoutSec 15
+        $res = $null
 
-        if (($res.StatusCode -ne 200 -or [string]::IsNullOrWhiteSpace($res.Content)) -and $ep.Kind -eq "forgejo") {
-            $fjHit = Find-ForgejoAssetUrl -Endpoint $ep -RequestedTag $RequestedTag -AssetName "manifest.json"
-            if ($fjHit -and $fjHit.Url) {
-                $manifestUrl = $fjHit.Url
-                $fjSig = Find-ForgejoAssetUrl -Endpoint $ep -RequestedTag $RequestedTag -AssetName "manifest.json.sig"
-                $sigUrl = if ($fjSig -and $fjSig.Url) { $fjSig.Url } else { "" }
+        if ($ep.Kind -eq "forgejo") {
+            if ($isLatest) {
+                $fjHit = Find-ForgejoAssetUrl -Endpoint $ep -RequestedTag "latest" -AssetName "manifest.json"
+                if ($fjHit -and $fjHit.Url) {
+                    $manifestUrl = $fjHit.Url
+                    $sigAsset = @($fjHit.Assets) | Where-Object { [string]$_.name -eq "manifest.json.sig" } | Select-Object -First 1
+                    $sigUrl = if ($sigAsset -and $sigAsset.browser_download_url) { [string]$sigAsset.browser_download_url } else { "" }
+                    $res = Invoke-HttpText -Url $manifestUrl -TimeoutSec 15
+                } else {
+                    $res = [PSCustomObject]@{ StatusCode = 404; FinalUri = $manifestUrl; Content = ""; Error = "No latest release with manifest.json on $($ep.Label)" }
+                }
+            } else {
                 $res = Invoke-HttpText -Url $manifestUrl -TimeoutSec 15
+                if ($res.StatusCode -ne 200 -or [string]::IsNullOrWhiteSpace($res.Content)) {
+                    $fjHit = Find-ForgejoAssetUrl -Endpoint $ep -RequestedTag $RequestedTag -AssetName "manifest.json"
+                    if ($fjHit -and $fjHit.Url) {
+                        $manifestUrl = $fjHit.Url
+                        $sigAsset = @($fjHit.Assets) | Where-Object { [string]$_.name -eq "manifest.json.sig" } | Select-Object -First 1
+                        $sigUrl = if ($sigAsset -and $sigAsset.browser_download_url) { [string]$sigAsset.browser_download_url } else { "" }
+                        $res = Invoke-HttpText -Url $manifestUrl -TimeoutSec 15
+                    }
+                }
             }
+        } else {
+            $res = Invoke-HttpText -Url $manifestUrl -TimeoutSec 15
         }
 
         if ($res.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($res.Content)) {
@@ -896,19 +918,21 @@ function Check-GameUpdateInfo {
         }
     }
 
-    # 2. Primary + backup mirror check via /releases/latest/download/manifest.json (zero API rate limit!)
+    # 2. Primary + backup mirror check via /releases/latest/download/manifest.json (zero API rate limit on GitHub!)
     if ([string]::IsNullOrWhiteSpace($latTag)) {
         $endpoints = Get-RepoEndpoints $cfg.gameRepo $cfg.fallbackGameRepos
         foreach ($ep in $endpoints) {
-            $mfUrl = "$($ep.WebBase)/releases/latest/download/manifest.json"
-            $res = Invoke-HttpText -Url $mfUrl -TimeoutSec 10
-            if (($res.StatusCode -ne 200 -or [string]::IsNullOrWhiteSpace($res.Content)) -and $ep.Kind -eq "forgejo") {
+            $res = $null
+            if ($ep.Kind -eq "forgejo") {
                 $fjHit = Find-ForgejoAssetUrl -Endpoint $ep -RequestedTag "latest" -AssetName "manifest.json"
                 if ($fjHit -and $fjHit.Url) {
                     $res = Invoke-HttpText -Url $fjHit.Url -TimeoutSec 10
                 }
+            } else {
+                $mfUrl = "$($ep.WebBase)/releases/latest/download/manifest.json"
+                $res = Invoke-HttpText -Url $mfUrl -TimeoutSec 10
             }
-            if ($res.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($res.Content)) {
+            if ($res -and $res.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($res.Content)) {
                 try {
                     $mf = $res.Content | ConvertFrom-Json
                     if ($mf.tag) { $latTag = [string]$mf.tag } elseif ($mf.version) { $latTag = [string]$mf.version }
@@ -1059,16 +1083,25 @@ function Check-LauncherUpdateInfo {
         $manifestUrl = $cand.ManifestUrl
         $sigUrl = $cand.SigUrl
         $baseDl = $cand.BaseDl
-        $res = Invoke-HttpText -Url $manifestUrl -TimeoutSec 12
+        $fjAssets = @()
+        $fjTag = ""
+        $res = $null
 
-        if (($res.StatusCode -ne 200 -or [string]::IsNullOrWhiteSpace($res.Content)) -and $cand.Kind -eq "forgejo" -and $cand.Endpoint) {
+        if ($cand.Kind -eq "forgejo" -and $cand.Endpoint) {
             $fjHit = Find-ForgejoAssetUrl -Endpoint $cand.Endpoint -RequestedTag "latest" -AssetName "launcher-manifest.json"
             if ($fjHit -and $fjHit.Url) {
                 $manifestUrl = $fjHit.Url
-                $fjSig = Find-ForgejoAssetUrl -Endpoint $cand.Endpoint -RequestedTag "latest" -AssetName "launcher-manifest.json.sig"
-                $sigUrl = if ($fjSig -and $fjSig.Url) { $fjSig.Url } else { "" }
+                $fjTag = $fjHit.Tag
+                $fjAssets = @($fjHit.Assets)
+                $baseDl = "$($cand.Endpoint.WebBase)/releases/download/$([System.Uri]::EscapeDataString($fjTag))/"
+                $sigAsset = $fjAssets | Where-Object { [string]$_.name -eq "launcher-manifest.json.sig" } | Select-Object -First 1
+                $sigUrl = if ($sigAsset -and $sigAsset.browser_download_url) { [string]$sigAsset.browser_download_url } else { "" }
                 $res = Invoke-HttpText -Url $manifestUrl -TimeoutSec 12
+            } else {
+                $res = [PSCustomObject]@{ StatusCode = 404; FinalUri = $manifestUrl; Content = ""; Error = "No latest release with launcher-manifest.json on $($cand.Label)" }
             }
+        } else {
+            $res = Invoke-HttpText -Url $manifestUrl -TimeoutSec 12
         }
 
         if ($res.StatusCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($res.Content)) {
@@ -1102,11 +1135,24 @@ function Check-LauncherUpdateInfo {
                 $lm = $res.Content | ConvertFrom-Json
                 $latVer = [string]$lm.launcherVersion
                 $fileName = [string]$lm.file
-                $dl = if ($lm.url) { [string]$lm.url } else { $baseDl + $fileName }
+                $exactFjAsset = if ($fjAssets -and $fjAssets.Count -gt 0 -and $fileName) {
+                    $fjAssets | Where-Object { [string]$_.name -eq $fileName } | Select-Object -First 1
+                } else { $null }
+                $dl = if ($lm.url) {
+                    [string]$lm.url
+                } elseif ($exactFjAsset -and $exactFjAsset.browser_download_url) {
+                    [string]$exactFjAsset.browser_download_url
+                } else {
+                    $baseDl + $fileName
+                }
                 $fbDl = New-Object System.Collections.Generic.List[string]
                 foreach ($other in $launcherCandidates) {
-                    if ($other.BaseDl -and $fileName) {
+                    if ($other.Kind -ne "forgejo" -and $other.BaseDl -and $fileName) {
                         $candZipUrl = $other.BaseDl + $fileName
+                        if ($candZipUrl -ne $dl) { [void]$fbDl.Add($candZipUrl) }
+                    } elseif ($other.Kind -eq "forgejo" -and $other.Endpoint -and $fileName) {
+                        $tagCand = if ($fjTag) { $fjTag } else { "v$latVer" }
+                        $candZipUrl = "$($other.Endpoint.WebBase)/releases/download/$([System.Uri]::EscapeDataString($tagCand))/$fileName"
                         if ($candZipUrl -ne $dl) { [void]$fbDl.Add($candZipUrl) }
                     }
                 }

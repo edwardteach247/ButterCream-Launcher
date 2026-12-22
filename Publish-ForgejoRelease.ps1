@@ -307,7 +307,17 @@ try {
     if ($VerifyLatestDownload -and -not $Prerelease -and $resolvedAssets.Count -gt 0) {
         $probeLeaf = ($resolvedAssets | ForEach-Object { Split-Path -Leaf $_ } | Where-Object { $_ -in @("launcher-manifest.json", "manifest.json") } | Select-Object -First 1)
         if (-not $probeLeaf) { $probeLeaf = Split-Path -Leaf $resolvedAssets[0] }
-        $latestVerifyUrl = "$($ep.WebBase)/releases/latest/download/$([System.Uri]::EscapeDataString($probeLeaf))"
+        # Forgejo 17.x serves release assets at /releases/download/<tag>/<file> (not /releases/latest/download/).
+        $latestApi = Invoke-ForgejoApiJson -Method "GET" -Url "$($ep.ApiBase)/releases/latest" -Token ""
+        if ($latestApi.StatusCode -eq 200 -and $latestApi.Data -and $latestApi.Data.assets) {
+            $probeAsset = @($latestApi.Data.assets) | Where-Object { [string]$_.name -eq $probeLeaf } | Select-Object -First 1
+            if ($probeAsset -and $probeAsset.browser_download_url) {
+                $latestVerifyUrl = [string]$probeAsset.browser_download_url
+            }
+        }
+        if (-not $latestVerifyUrl) {
+            $latestVerifyUrl = "$($ep.WebBase)/releases/download/$escTag/$([System.Uri]::EscapeDataString($probeLeaf))"
+        }
         try {
             $probeReq = [System.Net.HttpWebRequest]::Create($latestVerifyUrl)
             $probeReq.Method = "GET"
