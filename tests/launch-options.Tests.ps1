@@ -2405,6 +2405,7 @@ size = 14702080
     $gbSrc = [System.IO.File]::ReadAllText($gbPath)
     Assert-Match $gbSrc 'NONRETRYABLE_HTTP:' "get-build.ps1 fails immediately on 404/410/451 without burning 12 retries"
     Assert-Match $gbSrc 'NEVER fall over past a tampered manifest' "get-build.ps1 fails closed on signature failure"
+    Assert-Match $gbSrc '\$items = @\(if \(\$ep\.Kind -eq "forgejo"\)' "Get-RemoteReleaseEntries wraps single-item PS 5.1 return in array"
     $dryFj = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fjPubPath -RepoUrl "https://git.gtahub.st/edwearteach247/ButterCream_Launcher" -Tag "v9.9.9" -AssetPaths @($cfgTestPath) -DryRun -Json | Out-String) | ConvertFrom-Json
     Assert-True ($dryFj.ok -and $dryFj.dryRun -and $dryFj.repo -eq "edwearteach247/ButterCream_Launcher") "Publish-ForgejoRelease.ps1 -DryRun -Json works cleanly"
 

@@ -35,7 +35,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $defaultFallbackGameRepos = @("https://git.gtahub.st/edwearteach247/ButterCream")
 $defaultFallbackLauncherRepos = @("https://git.gtahub.st/edwearteach247/ButterCream_Launcher")
 $cfg = [PSCustomObject]@{
-    launcherVersion       = "2.44.1"
+    launcherVersion       = "2.44.2"
     gameRepo              = "edwardteach247/ButterCream"
     launcherRepo          = "edwardteach247/ButterCream-Launcher"
     fallbackGameRepos     = $defaultFallbackGameRepos
@@ -592,11 +592,11 @@ function Get-RemoteReleaseEntries([string]$PrimarySpec, [string[]]$FallbackSpecs
     $lastLabel = $PrimarySpec
     foreach ($ep in $endpoints) {
         $lastLabel = $ep.Label
-        $items = if ($ep.Kind -eq "forgejo") {
+        $items = @(if ($ep.Kind -eq "forgejo") {
             Get-ForgejoReleaseEntries $ep
         } else {
             Get-GitHubReleaseEntries $ep.Slug
-        }
+        })
         if ($items.Count -gt 0) {
             return [PSCustomObject]@{
                 Source   = if ($ep.Kind -eq "github") { "github" } else { $ep.Label }
