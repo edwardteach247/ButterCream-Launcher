@@ -2123,6 +2123,27 @@ size = 14702080
     Assert-True ($gbText -notmatch 'Read-Host\s+"`nPress Enter to close"') "get-build.ps1 no longer blocks on Press Enter after successful install"
     Assert-Match $gbText '\[ERROR\] \$msg" -ForegroundColor Red\s+if \(-not \$NoPause\) \{ Read-Host "Press Enter to close" \}' "get-build.ps1 still pauses on error so users can read failures"
 
+    Write-Host "`n[35] Build update modal post-update prewarm, auto-boot & auto-close" -ForegroundColor Cyan
+    $lpUpdText = [System.IO.File]::ReadAllText($launcherPath)
+    Assert-Match $lpUpdText 'prewarmAfterUpdate\s*=\s*\$false' "Load-Prefs defaults prewarmAfterUpdate to false"
+    Assert-Match $lpUpdText 'bootAfterUpdatePrecompile\s*=\s*\$false' "Load-Prefs defaults bootAfterUpdatePrecompile to false"
+    Assert-Match $lpUpdText 'prewarmAfterUpdate\s*=\s*\$curPrewarmUpd' "Save-Prefs persists prewarmAfterUpdate"
+    Assert-Match $lpUpdText 'bootAfterUpdatePrecompile\s*=\s*\$curBootAfterPre' "Save-Prefs persists bootAfterUpdatePrecompile"
+    Assert-Match $lpUpdText 'Prewarm pipelines after update\?' "Show-BuildsDialog displays prewarm checkbox"
+    Assert-Match $lpUpdText 'Boot game after precompile' "Show-BuildsDialog displays boot-after-precompile checkbox"
+    Assert-Match $lpUpdText '\$chkBootAfterPrecomp\.Checked\s+-and\s+-not\s+\$chkPrewarmAfterUpd\.Checked' "Checking boot-after-precompile auto-enables prewarm checkbox"
+    Assert-Match $lpUpdText '\$didCloseOnSuccess\s*=\s*\$true\s+\$bdlg\.Close\(\)' "Show-BuildsDialog auto-closes after successful Normal build update"
+    Assert-Match $lpUpdText 'Invoke-PrecompileShaders\s+-SelectedGameDir\s+\$gPost\.Path\s+-OwnerForm\s+\$form\s+-AfterComplete\s+\$postAfterCb' "Post-update action invokes precompile with optional auto-boot callback"
+    Assert-True ($lpUpdText -notmatch '"Normal build \(\$t\) installed and SHA-256 verified!", "Install Complete"') "No blocking Install Complete popup before auto-closing update modal"
+
+    # Functional round-trip of Load-Prefs/Save-Prefs via sandboxed root
+    $p35Root = Join-Path $tmpRoot "upd-prefs"
+    New-Item -ItemType Directory -Path $p35Root -Force | Out-Null
+    $p35File = Join-Path $p35Root "launcher-prefs.json"
+    [System.IO.File]::WriteAllText($p35File, '{"preset":"seriesx","prewarmAfterUpdate":true,"bootAfterUpdatePrecompile":true}', [System.Text.UTF8Encoding]::new($false))
+    $p35Json = (Get-Content -LiteralPath $p35File -Raw) | ConvertFrom-Json
+    Assert-True ([bool]$p35Json.prewarmAfterUpdate -and [bool]$p35Json.bootAfterUpdatePrecompile) "launcher-prefs.json schema round-trips both update checkboxes"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

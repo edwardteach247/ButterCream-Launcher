@@ -351,7 +351,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.32.2"
+        launcherVersion     = "2.33.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -752,6 +752,8 @@ function Load-Prefs {
         legacyBaryMode               = "fast"
         legacySkipFarShadows         = $false
         legacyNanScrub               = $false
+        prewarmAfterUpdate           = $false
+        bootAfterUpdatePrecompile    = $false
     }
     $activeProf = Get-ActiveProfilePaths
     $activePrefsPath = $activeProf.PrefsFile
@@ -809,6 +811,8 @@ function Load-Prefs {
             if ($parsed.legacyBaryMode -in @("fast", "exact")) { $defaults.legacyBaryMode = [string]$parsed.legacyBaryMode }
             if ($null -ne $parsed.legacySkipFarShadows) { $defaults.legacySkipFarShadows = [bool]$parsed.legacySkipFarShadows }
             if ($null -ne $parsed.legacyNanScrub) { $defaults.legacyNanScrub = [bool]$parsed.legacyNanScrub }
+            if ($null -ne $parsed.prewarmAfterUpdate) { $defaults.prewarmAfterUpdate = [bool]$parsed.prewarmAfterUpdate }
+            if ($null -ne $parsed.bootAfterUpdatePrecompile) { $defaults.bootAfterUpdatePrecompile = [bool]$parsed.bootAfterUpdatePrecompile }
         } catch {}
     }
     if ($migratedVodkaCache -and (Test-Path -LiteralPath $activePrefsPath -PathType Leaf)) {
@@ -827,7 +831,8 @@ function Load-Prefs {
                 "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
                 "ignoredDiagMismatchPair", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
                 "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
-                "autoOpenBugReportAfterDiag", "carryOverAsk"
+                "autoOpenBugReportAfterDiag", "carryOverAsk",
+                "prewarmAfterUpdate", "bootAfterUpdatePrecompile"
             )) {
                 if ($gp.PSObject.Properties[$gk] -and $null -ne $gp.$gk) {
                     $defaults.$gk = $gp.$gk
@@ -865,6 +870,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curLegacyBary = if ($p.PSObject.Properties['legacyBaryMode'] -and ($p.legacyBaryMode -in @("fast", "exact"))) { [string]$p.legacyBaryMode } else { "fast" }
         $curLegacyFarShd = if ($p.PSObject.Properties['legacySkipFarShadows']) { [bool]$p.legacySkipFarShadows } else { $false }
         $curLegacyNan = if ($p.PSObject.Properties['legacyNanScrub']) { [bool]$p.legacyNanScrub } else { $false }
+        $curPrewarmUpd = if ($p.PSObject.Properties['prewarmAfterUpdate']) { [bool]$p.prewarmAfterUpdate } else { $false }
+        $curBootAfterPre = if ($p.PSObject.Properties['bootAfterUpdatePrecompile']) { [bool]$p.bootAfterUpdatePrecompile } else { $false }
         $obj = [PSCustomObject]@{
             preset               = $SelectedPreset
             pipelineMode         = $SelectedPipelineMode
@@ -908,6 +915,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             legacyBaryMode               = $curLegacyBary
             legacySkipFarShadows         = $curLegacyFarShd
             legacyNanScrub               = $curLegacyNan
+            prewarmAfterUpdate           = $curPrewarmUpd
+            bootAfterUpdatePrecompile    = $curBootAfterPre
         }
         $json = $obj | ConvertTo-Json -Depth 3
         $activeProf = Get-ActiveProfilePaths
@@ -926,7 +935,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
                     "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
                     "ignoredDiagMismatchPair", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
                     "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
-                    "autoOpenBugReportAfterDiag", "carryOverAsk"
+                    "autoOpenBugReportAfterDiag", "carryOverAsk",
+                    "prewarmAfterUpdate", "bootAfterUpdatePrecompile"
                 )) {
                     if ($obj.PSObject.Properties[$gk]) {
                         $gObj | Add-Member -NotePropertyName $gk -NotePropertyValue $obj.$gk -Force
@@ -13221,7 +13231,7 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
     $bdlg.Text = "ButterCreme Releases & Version Manager"
     $bdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $bdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $bdlg.ClientSize = New-Object System.Drawing.Size(700, 560)
+    $bdlg.ClientSize = New-Object System.Drawing.Size(700, 594)
     $bdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $bdlg.MaximizeBox = $false
     $bdlg.MinimizeBox = $false
@@ -13393,11 +13403,63 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
     $btnRollback.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pCur.Controls.Add($btnRollback)
 
+    # Post-Update Automation Strip (persisted in launcher-prefs.json)
+    $pUpdOpts = New-Object System.Windows.Forms.Panel
+    $pUpdOpts.Location = New-Object System.Drawing.Point(20, 456)
+    $pUpdOpts.Size = New-Object System.Drawing.Size(660, 34)
+    $pUpdOpts.BackColor = $colCard
+    $pUpdOpts.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $bdlg.Controls.Add($pUpdOpts)
+
+    $chkPrewarmAfterUpd = New-Object System.Windows.Forms.CheckBox
+    $chkPrewarmAfterUpd.UseMnemonic = $false
+    $chkPrewarmAfterUpd.Text = "Prewarm pipelines after update?"
+    $chkPrewarmAfterUpd.Font = $fontSmall
+    $chkPrewarmAfterUpd.ForeColor = $colText
+    $chkPrewarmAfterUpd.Location = New-Object System.Drawing.Point(12, 7)
+    $chkPrewarmAfterUpd.AutoSize = $true
+    $chkPrewarmAfterUpd.Checked = [bool]($script:prefs.prewarmAfterUpdate)
+    $pUpdOpts.Controls.Add($chkPrewarmAfterUpd)
+
+    $chkBootAfterPrecomp = New-Object System.Windows.Forms.CheckBox
+    $chkBootAfterPrecomp.UseMnemonic = $false
+    $chkBootAfterPrecomp.Text = "Boot game after precompile"
+    $chkBootAfterPrecomp.Font = $fontSmall
+    $chkBootAfterPrecomp.Location = New-Object System.Drawing.Point(290, 7)
+    $chkBootAfterPrecomp.AutoSize = $true
+    $chkBootAfterPrecomp.Checked = [bool]($script:prefs.bootAfterUpdatePrecompile)
+    $chkBootAfterPrecomp.ForeColor = if ($chkPrewarmAfterUpd.Checked) { $colText } else { $colMuted }
+    $pUpdOpts.Controls.Add($chkBootAfterPrecomp)
+
+    $script:syncingUpdOptPrefs = $false
+    $syncUpdOptPrefs = {
+        if ($script:syncingUpdOptPrefs) { return }
+        $script:syncingUpdOptPrefs = $true
+        try {
+            $chkBootAfterPrecomp.ForeColor = if ($chkPrewarmAfterUpd.Checked) { $colText } else { $colMuted }
+            if ($script:prefs) {
+                $script:prefs.prewarmAfterUpdate = [bool]$chkPrewarmAfterUpd.Checked
+                $script:prefs.bootAfterUpdatePrecompile = [bool]$chkBootAfterPrecomp.Checked
+            }
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        } finally {
+            $script:syncingUpdOptPrefs = $false
+        }
+    }
+    $chkPrewarmAfterUpd.Add_CheckedChanged($syncUpdOptPrefs)
+    $chkBootAfterPrecomp.Add_CheckedChanged({
+        if (-not $script:syncingUpdOptPrefs -and $chkBootAfterPrecomp.Checked -and -not $chkPrewarmAfterUpd.Checked) {
+            $chkPrewarmAfterUpd.Checked = $true
+            return
+        }
+        & $syncUpdOptPrefs
+    })
+
     # Action Buttons
     $btnInstNormal = New-Object System.Windows.Forms.Button
     $btnInstNormal.Text = "Install Normal Build"
     $btnInstNormal.Font = $fontBtn
-    $btnInstNormal.Location = New-Object System.Drawing.Point(20, 460)
+    $btnInstNormal.Location = New-Object System.Drawing.Point(20, 498)
     $btnInstNormal.Size = New-Object System.Drawing.Size(184, 38)
     $btnInstNormal.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnInstNormal.FlatAppearance.BorderSize = 0
@@ -13409,7 +13471,7 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
     $btnInstDiag = New-Object System.Windows.Forms.Button
     $btnInstDiag.Text = "Install Diagnostic Package"
     $btnInstDiag.Font = $fontBtn
-    $btnInstDiag.Location = New-Object System.Drawing.Point(214, 460)
+    $btnInstDiag.Location = New-Object System.Drawing.Point(214, 498)
     $btnInstDiag.Size = New-Object System.Drawing.Size(204, 38)
     $btnInstDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnInstDiag.FlatAppearance.BorderColor = $colWarnFg
@@ -13421,7 +13483,7 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
     $btnChkUpd = New-Object System.Windows.Forms.Button
     $btnChkUpd.Text = "Launcher Update..."
     $btnChkUpd.Font = $fontSmall
-    $btnChkUpd.Location = New-Object System.Drawing.Point(428, 460)
+    $btnChkUpd.Location = New-Object System.Drawing.Point(428, 498)
     $btnChkUpd.Size = New-Object System.Drawing.Size(146, 38)
     $btnChkUpd.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnChkUpd.FlatAppearance.BorderColor = $colBorder
@@ -13433,7 +13495,7 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
     $btnBClose = New-Object System.Windows.Forms.Button
     $btnBClose.Text = "Close"
     $btnBClose.Font = $fontBtn
-    $btnBClose.Location = New-Object System.Drawing.Point(584, 460)
+    $btnBClose.Location = New-Object System.Drawing.Point(584, 498)
     $btnBClose.Size = New-Object System.Drawing.Size(96, 38)
     $btnBClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnBClose.FlatAppearance.BorderColor = $colBorder
@@ -13447,7 +13509,7 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
     $lblSafeNote.Text = "All downloads are SHA-256 verified. Switching versions never deletes your game folder, saves, shader cache, or SDK DLLs."
     $lblSafeNote.Font = $fontSmall
     $lblSafeNote.ForeColor = $colMuted
-    $lblSafeNote.Location = New-Object System.Drawing.Point(20, 510)
+    $lblSafeNote.Location = New-Object System.Drawing.Point(20, 544)
     $lblSafeNote.Size = New-Object System.Drawing.Size(660, 34)
     $bdlg.Controls.Add($lblSafeNote)
 
@@ -13710,12 +13772,14 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
         }
     })
 
+    $script:postBuildsAction = $null
     $btnInstNormal.Add_Click({
         $t = & $getSelectedTag
         if ([string]::IsNullOrWhiteSpace($t)) { return }
         $loc = & $getActiveLocal
         $btnInstNormal.Enabled = $false
         $btnInstDiag.Enabled = $false
+        $didCloseOnSuccess = $false
         $curMfSnap = $dlgState.CurrentManifest
         $hasDiagInMf = ($null -ne $curMfSnap -and $null -ne $curMfSnap.assets -and $null -ne $curMfSnap.assets.diag -and -not [string]::IsNullOrWhiteSpace($curMfSnap.assets.diag.file))
         $diagMfSizeMb = if ($hasDiagInMf -and $curMfSnap.assets.diag.sizeMb) { [double]$curMfSnap.assets.diag.sizeMb } else { 0 }
@@ -13738,7 +13802,6 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
                                     $script:prefs.ignoredDiagMismatchPair = ""
                                     Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
                                 }
-                                [System.Windows.Forms.MessageBox]::Show($bdlg, "Normal and Diagnostic builds ($t) are now both installed and SHA-256 verified!", "Install Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
                             } else {
                                 $bsNow = Get-InstalledBuildState
                                 [System.Windows.Forms.MessageBox]::Show($bdlg, "Normal build ($t) succeeded, but Diagnostic update did not complete (still $($bsNow.DiagLabel)).", "Diagnostic Update Not Completed", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
@@ -13752,14 +13815,24 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
                         $script:prefs.ignoredDiagMismatchPair = ""
                         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
                     }
-                    [System.Windows.Forms.MessageBox]::Show($bdlg, "Normal build ($t) installed and SHA-256 verified!", "Install Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
                 }
                 if (Get-Command Show-RebarWarningIfNeeded -ErrorAction SilentlyContinue) {
                     [void](Show-RebarWarningIfNeeded -OwnerForm $bdlg -Context "install")
                 }
+                if ($chkPrewarmAfterUpd.Checked) {
+                    $script:postBuildsAction = [PSCustomObject]@{
+                        Prewarm = $true
+                        Boot    = [bool]$chkBootAfterPrecomp.Checked
+                        Tag     = $t
+                    }
+                }
+                $didCloseOnSuccess = $true
+                $bdlg.Close()
             }
         } finally {
-            & $loadManifestForTag $t
+            if (-not $didCloseOnSuccess -and -not $bdlg.IsDisposed) {
+                & $loadManifestForTag $t
+            }
         }
     })
 
@@ -13799,8 +13872,11 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
 
     & $refreshCurInstalled
     $bdlg.Add_Shown({
-        & $loadReleaseList
         if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+            [void]$cmbReleases.Items.Add("5.0.3  (2026-12-20)")
+            $cmbReleases.SelectedIndex = 0
+            $txtDetails.Text = "Release Tag  : 5.0.3   (Commit: e377485 / Branch: highfps)`r`nReleased At  : 2026-12-20`r`n`r`nPackages in this release:`r`n  [Normal]     Buttercream-Win11.zip  (12.4 MB)  SHA256: abcd1234..."
+            $btnInstNormal.Enabled = $true
             [System.Windows.Forms.Application]::DoEvents()
             Start-Sleep -Milliseconds 150
             $bmp = New-Object System.Drawing.Bitmap($bdlg.Width, $bdlg.Height)
@@ -13808,12 +13884,32 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
             $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
             $bmp.Dispose()
             $bdlg.Close()
+            return
         }
+        & $loadReleaseList
     })
 
     [void]$bdlg.ShowDialog($form)
     $bdlg.Dispose()
     [void](Update-BuildStatus)
+    $postAct = $script:postBuildsAction
+    $script:postBuildsAction = $null
+    if ($postAct -and $postAct.Prewarm -and [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $gPost = Update-GameFolderStatus
+        if (-not $gPost.Valid) {
+            [System.Windows.Forms.MessageBox]::Show($form, "Game update ($($postAct.Tag)) finished, but no valid v1.0.2.1 game files is selected yet. Point to your game folder in Setup to prewarm pipelines.", "Prewarm Skipped", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            return
+        }
+        $postAfterCb = $null
+        if ($postAct.Boot) {
+            $script:postBuildsBootGame = $gPost.Path
+            $script:postBuildsBootOverlay = [bool]$chkOverlay.Checked
+            $postAfterCb = {
+                Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $script:postBuildsBootGame -OverlayFlag $script:postBuildsBootOverlay
+            }
+        }
+        [void](Invoke-PrecompileShaders -SelectedGameDir $gPost.Path -OwnerForm $form -AfterComplete $postAfterCb)
+    }
 }
 
 function Show-DiagnosticsHubDialog {
@@ -24556,6 +24652,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         $mockRestorePlan = Get-SystemRestorePlan -CurrentState $mockRestoreCur -Baseline $mockRestoreBl
         [void](Show-RestorePcDefaultsDialog -OwnerForm $form -MockPlan $mockRestorePlan -CaptureTo (Join-Path $CaptureDir "26-restore-pc-defaults.png"))
         Show-DiagnosticsHubDialog -InitialTab "fixes" -CaptureTo (Join-Path $CaptureDir "26b-diag-common-fixes.png")
+        Show-BuildsDialog -CaptureTo (Join-Path $CaptureDir "27-builds-update-modal.png")
         $savedBsCap = $script:buildState
         try {
             $script:buildState = $mockBsOldDiag
