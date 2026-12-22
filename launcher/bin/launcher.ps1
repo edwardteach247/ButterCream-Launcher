@@ -352,7 +352,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.39.0"
+        launcherVersion     = "2.40.0"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -4583,6 +4583,104 @@ function Set-HighPerfGpuBothExes {
     } catch { return $false }
 }
 
+function Get-XboxGameBarStatus {
+    # Read-only check of per-user Xbox Game Bar overlay & Game DVR keys (HKCU, no Admin needed).
+    # Intentionally leaves AutoGameModeEnabled (Windows Game Mode) untouched for X3D scheduling.
+    $appCapture = 1
+    $dvrEnabled = 1
+    $useNexus = 1
+    $showStartup = 1
+    try {
+        $p = Get-ItemProperty -LiteralPath "HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR" -Name "AppCaptureEnabled" -ErrorAction SilentlyContinue
+        if ($null -ne $p -and $null -ne $p.AppCaptureEnabled) { $appCapture = [int]$p.AppCaptureEnabled }
+    } catch {}
+    try {
+        $p = Get-ItemProperty -LiteralPath "HKCU:\System\GameConfigStore" -Name "GameDVR_Enabled" -ErrorAction SilentlyContinue
+        if ($null -ne $p -and $null -ne $p.GameDVR_Enabled) { $dvrEnabled = [int]$p.GameDVR_Enabled }
+    } catch {}
+    try {
+        $p = Get-ItemProperty -LiteralPath "HKCU:\Software\Microsoft\GameBar" -ErrorAction SilentlyContinue
+        if ($null -ne $p) {
+            if ($null -ne $p.PSObject.Properties['UseNexusForGameBarEnabled'] -and $null -ne $p.UseNexusForGameBarEnabled) {
+                $useNexus = [int]$p.UseNexusForGameBarEnabled
+            }
+            if ($null -ne $p.PSObject.Properties['ShowStartupPanel'] -and $null -ne $p.ShowStartupPanel) {
+                $showStartup = [int]$p.ShowStartupPanel
+            }
+        }
+    } catch {}
+    $captureOff = ($appCapture -eq 0 -and $dvrEnabled -eq 0)
+    $overlayOff = ($useNexus -eq 0)
+    $allOff = ($captureOff -and $overlayOff)
+    $valText = if ($allOff) {
+        "Disabled (Xbox button free for F10)"
+    } elseif ($overlayOff) {
+        "Button free, background Game DVR ON"
+    } elseif ($captureOff) {
+        "DVR OFF, Xbox button opens Game Bar"
+    } else {
+        "Enabled (intercepts Xbox button + DVR)"
+    }
+    $noteText = if ($allOff) {
+        "Per-user Game Bar overlay and background Game DVR are OFF. Windows Game Mode stays untouched for scheduling/X3D parking. Reversible anytime."
+    } else {
+        "Optional (HKCU, no Admin): disables Xbox Game Bar popups, background Game DVR capture, and lets the Xbox button open ButterCream F10 directly. Does NOT turn off Windows Game Mode or uninstall packages."
+    }
+    return [PSCustomObject]@{
+        Disabled       = $allOff
+        OverlayEnabled = (-not $overlayOff)
+        CaptureEnabled = (-not $captureOff)
+        Status         = if ($allOff) { "OK" } else { "TIP" }
+        Value          = $valText
+        Note           = $noteText
+    }
+}
+
+function Set-XboxGameBarDisabled([bool]$Disable) {
+    # Per-user HKCU toggle only (no Admin UAC, no package removal, preserves AutoGameModeEnabled).
+    $val = if ($Disable) { 0 } else { 1 }
+    try {
+        foreach ($pair in @(
+            @{ Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR"; Name = "AppCaptureEnabled" },
+            @{ Path = "HKCU:\System\GameConfigStore"; Name = "GameDVR_Enabled" },
+            @{ Path = "HKCU:\Software\Microsoft\GameBar"; Name = "UseNexusForGameBarEnabled" },
+            @{ Path = "HKCU:\Software\Microsoft\GameBar"; Name = "ShowStartupPanel" }
+        )) {
+            if (-not (Test-Path -LiteralPath $pair.Path)) {
+                New-Item -Path $pair.Path -Force | Out-Null
+            }
+            Set-ItemProperty -LiteralPath $pair.Path -Name $pair.Name -Type DWord -Value $val -Force | Out-Null
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Invoke-PromptToggleXboxGameBar([System.Windows.Forms.Form]$OwnerForm = $null) {
+    $st = Get-XboxGameBarStatus
+    if ($st.Disabled) {
+        $msg = "Re-enable Xbox Game Bar overlay, Xbox button shortcut, and background Game DVR for your Windows user?`r`n`r`n(Strictly per-user HKCU, no Admin UAC required.)"
+        $ans = [System.Windows.Forms.MessageBox]::Show($OwnerForm, $msg, "Enable Xbox Game Bar", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return $false }
+        if (Set-XboxGameBarDisabled -Disable $false) {
+            [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Xbox Game Bar & Game DVR re-enabled.", "Game Bar Updated", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            return $true
+        }
+        [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Could not update Xbox Game Bar registry settings.", "Game Bar Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        return $false
+    }
+    $msg = "Disable Xbox Game Bar overlay, startup banner, background Game DVR, and Xbox-button capture for your Windows user?`r`n`r`n- Frees the Xbox button so it opens ButterCream F10 Settings directly.`r`n- Keeps Windows Game Mode ON (safe for Ryzen X3D scheduling).`r`n- Strictly per-user HKCU (no Admin UAC, no uninstall), reversible anytime."
+    $ans = [System.Windows.Forms.MessageBox]::Show($OwnerForm, $msg, "Disable Xbox Game Bar", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return $false }
+    if (Set-XboxGameBarDisabled -Disable $true) {
+        [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Xbox Game Bar & background Game DVR disabled! Your Xbox button can now open ButterCream F10 Settings directly (Windows Game Mode stays ON).", "Game Bar Disabled", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        return $true
+    }
+    [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Could not update Xbox Game Bar registry settings.", "Game Bar Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+    return $false
+}
+
 function Get-GameConfigStoreStatus {
     # Read-only status of opt-in HKCU\System\GameConfigStore\Children ("Remember this is a game")
     # registration for Game Mode / dual-CCD X3D parking (`12-funk-larp 47b0184` / `larp-frontier`).
@@ -6438,6 +6536,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     $devMode = Get-WinDevModeStatus
     $highPerfGpu = Get-HighPerfGpuStatus
     $gameConfigStore = Get-GameConfigStoreStatus
+    $xboxGameBar = Get-XboxGameBarStatus
     $batPower = Get-BatteryPowerStatus
     $hdrActive = $false
     try {
@@ -6529,6 +6628,15 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             ActionId    = if ($gameConfigStore.HasTargets -and $gameConfigStore.StoreExists -and -not $gameConfigStore.AllSet) { "gameconfigstore" } else { "" }
             ActionLabel = "Register Game Mode"
             ActionStyle = "enable"
+        },
+        [PSCustomObject]@{
+            Name        = "Xbox Game Bar Overlay & DVR"
+            Status      = $xboxGameBar.Status
+            Value       = $xboxGameBar.Value
+            Note        = $xboxGameBar.Note
+            ActionId    = "gamebar_toggle"
+            ActionLabel = if ($xboxGameBar.Disabled) { "Enable Game Bar" } else { "Disable Game Bar" }
+            ActionStyle = if ($xboxGameBar.Disabled) { "disable" } else { "enable" }
         },
         [PSCustomObject]@{
             Name        = "NVIDIA Shader Heap (0x001ABC0F)"
@@ -10679,10 +10787,10 @@ $pnlModsTop.Controls.Add($lblViperStatus)
 
 $btnViperInstall = New-Object System.Windows.Forms.Button
 $btnViperInstall.UseMnemonic = $false
-$btnViperInstall.Text = "Install VIper + F4 Trainer"
+$btnViperInstall.Text = "Install VIper + Trainer"
 $btnViperInstall.Font = $fontBtn
 $btnViperInstall.Location = New-Object System.Drawing.Point(20, 56)
-$btnViperInstall.Size = New-Object System.Drawing.Size(228, 34)
+$btnViperInstall.Size = New-Object System.Drawing.Size(204, 34)
 $btnViperInstall.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnViperInstall.FlatAppearance.BorderColor = $colLaunch
 $btnViperInstall.BackColor = $colLaunch
@@ -10694,8 +10802,8 @@ $btnViperToggle = New-Object System.Windows.Forms.Button
 $btnViperToggle.UseMnemonic = $false
 $btnViperToggle.Text = "VIper: OFF"
 $btnViperToggle.Font = $fontBtn
-$btnViperToggle.Location = New-Object System.Drawing.Point(260, 56)
-$btnViperToggle.Size = New-Object System.Drawing.Size(132, 34)
+$btnViperToggle.Location = New-Object System.Drawing.Point(232, 56)
+$btnViperToggle.Size = New-Object System.Drawing.Size(118, 34)
 $btnViperToggle.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnViperToggle.FlatAppearance.BorderColor = $colBorder
 $btnViperToggle.BackColor = $colBtnSec
@@ -10707,8 +10815,8 @@ $btnViperPrivacy = New-Object System.Windows.Forms.Button
 $btnViperPrivacy.UseMnemonic = $false
 $btnViperPrivacy.Text = "Privacy: OFFLINE (Safe)"
 $btnViperPrivacy.Font = $fontSmall
-$btnViperPrivacy.Location = New-Object System.Drawing.Point(404, 56)
-$btnViperPrivacy.Size = New-Object System.Drawing.Size(230, 34)
+$btnViperPrivacy.Location = New-Object System.Drawing.Point(358, 56)
+$btnViperPrivacy.Size = New-Object System.Drawing.Size(204, 34)
 $btnViperPrivacy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnViperPrivacy.FlatAppearance.BorderColor = $colOkFg
 $btnViperPrivacy.BackColor = $colOkBg
@@ -10720,8 +10828,8 @@ $btnModAddFile = New-Object System.Windows.Forms.Button
 $btnModAddFile.UseMnemonic = $false
 $btnModAddFile.Text = "+ Add Mod / ZIP..."
 $btnModAddFile.Font = $fontSmall
-$btnModAddFile.Location = New-Object System.Drawing.Point(646, 56)
-$btnModAddFile.Size = New-Object System.Drawing.Size(164, 34)
+$btnModAddFile.Location = New-Object System.Drawing.Point(570, 56)
+$btnModAddFile.Size = New-Object System.Drawing.Size(154, 34)
 $btnModAddFile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModAddFile.FlatAppearance.BorderColor = $colAccent2
 $btnModAddFile.BackColor = $colBtnSec
@@ -10729,12 +10837,26 @@ $btnModAddFile.ForeColor = $colText
 $btnModAddFile.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlModsTop.Controls.Add($btnModAddFile)
 
+$btnModHotkeys = New-Object System.Windows.Forms.Button
+$btnModHotkeys.UseMnemonic = $false
+$btnModHotkeys.Text = "Hotkeys..."
+$btnModHotkeys.Font = $fontSmall
+$btnModHotkeys.Location = New-Object System.Drawing.Point(732, 56)
+$btnModHotkeys.Size = New-Object System.Drawing.Size(138, 34)
+$btnModHotkeys.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnModHotkeys.FlatAppearance.BorderColor = $colAccent
+$btnModHotkeys.BackColor = $colBtnBlue
+$btnModHotkeys.ForeColor = $colAccent
+$btnModHotkeys.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlModsTop.Controls.Add($btnModHotkeys)
+$script:advToolTip.SetToolTip($btnModHotkeys, "View all ButterCream & installed mod hotkeys (F10 Settings, F9 Overlay, Start+Select VIper menu, custom .toml/.ini bindings) and disable Xbox Game Bar.")
+
 $btnModEditToml = New-Object System.Windows.Forms.Button
 $btnModEditToml.UseMnemonic = $false
-$btnModEditToml.Text = "Edit Keys (viper.toml)"
+$btnModEditToml.Text = "Edit viper.toml"
 $btnModEditToml.Font = $fontSmall
-$btnModEditToml.Location = New-Object System.Drawing.Point(822, 56)
-$btnModEditToml.Size = New-Object System.Drawing.Size(184, 34)
+$btnModEditToml.Location = New-Object System.Drawing.Point(878, 56)
+$btnModEditToml.Size = New-Object System.Drawing.Size(144, 34)
 $btnModEditToml.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModEditToml.FlatAppearance.BorderColor = $colBorder
 $btnModEditToml.BackColor = $colBtnSec
@@ -10746,8 +10868,8 @@ $btnModOpenDir = New-Object System.Windows.Forms.Button
 $btnModOpenDir.UseMnemonic = $false
 $btnModOpenDir.Text = "Open Mods Folder"
 $btnModOpenDir.Font = $fontSmall
-$btnModOpenDir.Location = New-Object System.Drawing.Point(1018, 56)
-$btnModOpenDir.Size = New-Object System.Drawing.Size(154, 34)
+$btnModOpenDir.Location = New-Object System.Drawing.Point(1030, 56)
+$btnModOpenDir.Size = New-Object System.Drawing.Size(142, 34)
 $btnModOpenDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModOpenDir.FlatAppearance.BorderColor = $colBorder
 $btnModOpenDir.BackColor = $colBtnSec
@@ -10862,7 +10984,7 @@ $pnlViperModsCard.Controls.Add($lblViperModsHead)
 
 $lblViperModsSub = New-Object System.Windows.Forms.Label
 $lblViperModsSub.UseMnemonic = $false
-$lblViperModsSub.Text = "Drag & drop VIper .dll / .zip or .luau scripts here. Press F4 or M in-game for Trainer."
+$lblViperModsSub.Text = "Drag & drop VIper .dll / .zip or .luau scripts. Start+Select (or F4 / M) opens Trainer. Click Hotkeys... for all binds."
 $lblViperModsSub.Font = $fontSmall
 $lblViperModsSub.ForeColor = $colMuted
 $lblViperModsSub.Location = New-Object System.Drawing.Point(20, 30)
@@ -12287,6 +12409,11 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
                     } else {
                         [System.Windows.Forms.MessageBox]::Show($sdlg, "Could not register under HKCU\System\GameConfigStore\Children (store unavailable or no game binary installed).", "Game Mode Registration", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
                     }
+                }
+            }
+            "gamebar_toggle" {
+                if (Invoke-PromptToggleXboxGameBar -OwnerForm $sdlg) {
+                    $changed = $true
                 }
             }
             "optimus_fix" {
@@ -22373,7 +22500,7 @@ function Invoke-InstallOrUpdateViperUi([switch]$SilentConfirm) {
         })
         $newSt = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
         $lblViperBanner.ForeColor = $colOkFg
-        $lblViperBanner.Text = "VIper Framework v$($newSt.Version) installed & enabled! Press F4 or M in-game for VIper Trainer."
+        $lblViperBanner.Text = "VIper Framework v$($newSt.Version) installed & enabled! Press Start + Select (or F4 / M) in-game for VIper Trainer."
         Refresh-ModsTabUi
         return $true
     } catch {
@@ -22466,9 +22593,9 @@ function Refresh-ModsTabUi {
     if (-not $st.Installed) {
         $lblViperVerBadge.Text = "Not Installed (Opt-In)"
         $lblViperVerBadge.ForeColor = $colMuted
-        $lblViperStatus.Text = "Opt-in in-memory mod loader (github.com/viper-community/viper, GPL-3.0). Click 'Install VIper + F4 Trainer' for 1-click portable setup."
+        $lblViperStatus.Text = "Opt-in in-memory mod loader (github.com/viper-community/viper, GPL-3.0). Click 'Install VIper + Trainer' for 1-click portable setup."
         $lblViperStatus.ForeColor = $colText
-        $btnViperInstall.Text = "Install VIper + F4 Trainer"
+        $btnViperInstall.Text = "Install VIper + Trainer"
         $btnViperInstall.BackColor = $colLaunch; $btnViperInstall.ForeColor = $colAccentFg; $btnViperInstall.FlatAppearance.BorderColor = $colLaunch
         $btnViperToggle.Text = "VIper: OFF"; $btnViperToggle.Enabled = $true
         $btnViperToggle.BackColor = $colBtnSec; $btnViperToggle.ForeColor = $colMuted; $btnViperToggle.FlatAppearance.BorderColor = $colBorder
@@ -22587,7 +22714,7 @@ function Refresh-ModsTabUi {
         if ($vMods.Count -eq 0 -and $viseMods.Count -eq 0) {
             $lblEmptyV = New-Object System.Windows.Forms.Label
             $lblEmptyV.UseMnemonic = $false
-            $lblEmptyV.Text = "No VIper or VISE mods installed yet.`r`n`r`nClick 'Install VIper + F4 Trainer' above, open 'Browse Verified Store (140+)' to install verified mods, or drag & drop any .dll / .zip / .luau file here."
+            $lblEmptyV.Text = "No VIper or VISE mods installed yet.`r`n`r`nClick 'Install VIper + Trainer' above, open 'Browse Verified Store (140+)' to install verified mods, or drag & drop any .dll / .zip / .luau file here."
             $lblEmptyV.Font = $fontSmall
             $lblEmptyV.ForeColor = $colMuted
             $lblEmptyV.Location = New-Object System.Drawing.Point(18, 20)
@@ -22885,6 +23012,460 @@ function Refresh-ModsTabUi {
     if ($script:modsSubTab -eq "store" -and $script:viperStoreCache -and $script:viperStoreCache.Ok) {
         Render-ViperStoreList
     }
+}
+
+function Show-HotkeysDialog {
+    param(
+        [System.Windows.Forms.Form]$OwnerForm = $null,
+        [object]$MockSummary = $null,
+        [object]$MockGameBar = $null,
+        [string]$CaptureTo = ""
+    )
+    $hdlg = New-Object System.Windows.Forms.Form
+    $hdlg.Text = "ButterCream & Mod Hotkeys"
+    $hdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $hdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $hdlg.ClientSize = New-Object System.Drawing.Size(780, 700)
+    $hdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $hdlg.MaximizeBox = $false; $hdlg.MinimizeBox = $false
+    $hdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $hdlg.BackColor = $colBg; $hdlg.ForeColor = $colText
+    if ($appIcon) { $hdlg.Icon = $appIcon }
+    Enable-DarkTitleBar $hdlg
+    Set-DoubleBuffered $hdlg
+
+    # Signature 3 px ButterCream Gold -> Berry Frosting Rose top accent stripe
+    $stripe = New-Object System.Windows.Forms.Panel
+    $stripe.Location = New-Object System.Drawing.Point(0, 0)
+    $stripe.Size = New-Object System.Drawing.Size(780, 3)
+    $stripe.Add_Paint({
+        param($s, $e)
+        $r = New-Object System.Drawing.Rectangle(0, 0, $s.Width, $s.Height)
+        $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush($r, $colAccent, $colAccent2, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal)
+        $e.Graphics.FillRectangle($br, $r)
+        $br.Dispose()
+    })
+    $hdlg.Controls.Add($stripe)
+
+    $hTitle = New-Object System.Windows.Forms.Label
+    $hTitle.UseMnemonic = $false
+    $hTitle.Text = "ButterCream & Installed Mod Hotkeys"
+    $hTitle.Font = $fontCardTit; $hTitle.ForeColor = $colText
+    $hTitle.Location = New-Object System.Drawing.Point(20, 14)
+    $hTitle.AutoSize = $true
+    $hdlg.Controls.Add($hTitle)
+
+    $hSub = New-Object System.Windows.Forms.Label
+    $hSub.UseMnemonic = $false
+    $hSub.Text = "Controller chords, Settings/Overlay keys, and custom hotkeys read from every installed mod's config file (.toml / .ini)."
+    $hSub.Font = $fontSmall; $hSub.ForeColor = $colMuted
+    $hSub.Location = New-Object System.Drawing.Point(20, 42)
+    $hSub.Size = New-Object System.Drawing.Size(740, 22)
+    $hdlg.Controls.Add($hSub)
+
+    $scroll = New-Object System.Windows.Forms.Panel
+    $scroll.Location = New-Object System.Drawing.Point(20, 72)
+    $scroll.Size = New-Object System.Drawing.Size(740, 562)
+    $scroll.AutoScroll = $true
+    $scroll.BackColor = $colBg
+    Set-DoubleBuffered $scroll
+    $hdlg.Controls.Add($scroll)
+
+    $colDisBg = [System.Drawing.Color]::FromArgb(62, 26, 40)
+    $colPillTrainer = [System.Drawing.Color]::FromArgb(56, 30, 44)
+    $colSubtle = [System.Drawing.Color]::FromArgb(140, 120, 104) # #8C7868 Cinnamon Mist
+    $wrapFlags = [System.Windows.Forms.TextFormatFlags]::WordBreak
+
+    $populateHotkeys = {
+        $scroll.SuspendLayout()
+        $scroll.Controls.Clear()
+        $sum = if ($null -ne $MockSummary) {
+            $MockSummary
+        } elseif (Get-Command Get-BcInstalledHotkeySummary -ErrorAction SilentlyContinue) {
+            Get-BcInstalledHotkeySummary -RootDir $rootDir
+        } else {
+            [PSCustomObject]@{
+                ViperTomlPath = ""; ViperTomlExists = $false; ViperPadMenu = $true; ViperPadChord = "View+Menu"
+                ViperPadChordDisplay = "Start + Select (View+Menu)"; ViperPadHoldMs = 0; IsStartSelectChord = $true
+                OverlayHotkey = "none"; HasTrainer = $false; GlobalBindings = @(); Mods = @()
+            }
+        }
+        $gb = if ($null -ne $MockGameBar) { $MockGameBar } else { Get-XboxGameBarStatus }
+
+        $cardW = 712
+        $y = 4
+
+        # --- Section 1: ButterCream Built-In Controls ---
+        $hdr1 = New-Object System.Windows.Forms.Label
+        $hdr1.UseMnemonic = $false
+        $hdr1.Text = "BUTTERCREAM SETTINGS & OVERLAYS (BUILT-IN)"
+        $hdr1.Font = $fontSecTitle; $hdr1.ForeColor = $colAccent
+        $hdr1.Location = New-Object System.Drawing.Point(2, $y)
+        $hdr1.AutoSize = $true
+        $scroll.Controls.Add($hdr1)
+        $y += 24
+
+        $coreRows = @(
+            @{ Key = "Xbox / PS / Home  or  LB + RB + Select  or  F10"; Desc = "Open / Close Settings Menu (graphics, upscaler, RT, controls, themes)" },
+            @{ Key = "Start + Select  (or F4 / M with Trainer)"; Desc = "Open / Close VIper Mod Menu (blocks Pause/Map when active)" },
+            @{ Key = "F9  (Arrows: corner | +/-: scale | R: reset)"; Desc = "Cycle Performance Overlay (Off / Sleek / Full)" },
+            @{ Key = "F7"; Desc = "Toggle First-Person / Third-Person Camera" },
+            @{ Key = "F12  /  Shift + 2"; Desc = "Save Screenshot (.png / .jxr)  /  Copy Screenshot to Clipboard" },
+            @{ Key = "F2  /  F11 (Shift+F11 with trainer)  /  Ctrl+F12"; Desc = "Bottleneck Advisor  /  10 s Profile Capture  /  Bug Bundle" }
+        )
+        $coreCard = New-Object System.Windows.Forms.Panel
+        $coreCard.Location = New-Object System.Drawing.Point(2, $y)
+        $coreCard.BackColor = $colCard
+        $coreCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+        $ry = 10
+        foreach ($cr in $coreRows) {
+            $lk = New-Object System.Windows.Forms.Label
+            $lk.UseMnemonic = $false
+            $lk.Text = $cr.Key; $lk.Font = $fontCardTag; $lk.ForeColor = $colAccent
+            $lk.Location = New-Object System.Drawing.Point(14, $ry)
+            $lk.Size = New-Object System.Drawing.Size(316, 20)
+            $coreCard.Controls.Add($lk)
+
+            $ld = New-Object System.Windows.Forms.Label
+            $ld.UseMnemonic = $false
+            $ld.Text = $cr.Desc; $ld.Font = $fontSmall; $ld.ForeColor = $colText
+            $ld.Location = New-Object System.Drawing.Point(338, $ry)
+            $ld.Size = New-Object System.Drawing.Size(360, 20)
+            $coreCard.Controls.Add($ld)
+            $ry += 25
+        }
+        $coreCard.Size = New-Object System.Drawing.Size($cardW, ($ry + 8))
+        $scroll.Controls.Add($coreCard)
+        $y += $coreCard.Height + 12
+
+        # --- Section 2: Xbox Game Bar Toggle Card ---
+        $gbCard = New-Object System.Windows.Forms.Panel
+        $gbCard.Location = New-Object System.Drawing.Point(2, $y)
+        $gbCard.Size = New-Object System.Drawing.Size($cardW, 68)
+        $gbCard.BackColor = if ($gb.Disabled) { $colCard } else { $colWarnCard }
+        $gbCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+
+        $gbBadge = New-Object System.Windows.Forms.Label
+        $gbBadge.UseMnemonic = $false
+        $gbBadge.Text = if ($gb.Disabled) { "[OK]" } else { "[TIP]" }
+        $gbBadge.Font = $fontCardTag
+        $gbBadge.ForeColor = if ($gb.Disabled) { $colOkFg } else { $colWarnFg }
+        $gbBadge.Location = New-Object System.Drawing.Point(12, 12)
+        $gbBadge.Size = New-Object System.Drawing.Size(52, 20)
+        $gbCard.Controls.Add($gbBadge)
+
+        $gbTitle = New-Object System.Windows.Forms.Label
+        $gbTitle.UseMnemonic = $false
+        $gbTitle.Text = "Xbox Game Bar  -  $($gb.Value)"
+        $gbTitle.Font = $fontBtn; $gbTitle.ForeColor = $colText
+        $gbTitle.Location = New-Object System.Drawing.Point(64, 10)
+        $gbTitle.Size = New-Object System.Drawing.Size(470, 20)
+        $gbCard.Controls.Add($gbTitle)
+
+        $gbDesc = New-Object System.Windows.Forms.Label
+        $gbDesc.UseMnemonic = $false
+        $gbDesc.Text = "Free up the Xbox button for F10 Settings without Game Bar popping over it. Keeps Windows Game Mode ON (HKCU, no Admin)."
+        $gbDesc.Font = $fontSmall; $gbDesc.ForeColor = if ($gb.Disabled) { $colMuted } else { $colWarnFg }
+        $gbDesc.Location = New-Object System.Drawing.Point(64, 32)
+        $gbDesc.Size = New-Object System.Drawing.Size(470, 28)
+        $gbCard.Controls.Add($gbDesc)
+
+        $btnGb = New-Object System.Windows.Forms.Button
+        $btnGb.UseMnemonic = $false
+        $btnGb.Text = if ($gb.Disabled) { "Enable Game Bar" } else { "Disable Game Bar" }
+        $btnGb.Font = $fontCardTag
+        $btnGb.Location = New-Object System.Drawing.Point(($cardW - 166), 19)
+        $btnGb.Size = New-Object System.Drawing.Size(152, 30)
+        $btnGb.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        if ($gb.Disabled) {
+            $btnGb.BackColor = $colDisBg; $btnGb.ForeColor = $colAccent2; $btnGb.FlatAppearance.BorderColor = $colAccent2
+        } else {
+            $btnGb.BackColor = $colLaunch; $btnGb.ForeColor = $colAccentFg; $btnGb.FlatAppearance.BorderSize = 0
+        }
+        $btnGb.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnGb.Add_Click({
+            if (Invoke-PromptToggleXboxGameBar -OwnerForm $hdlg) {
+                & $populateHotkeys
+            }
+        })
+        $gbCard.Controls.Add($btnGb)
+        $scroll.Controls.Add($gbCard)
+        $y += $gbCard.Height + 12
+
+        # --- Section 3: VIper Controller Chord Card ---
+        $vChordTxt = if (-not $sum.ViperPadMenu) {
+            "Disabled (pad_menu = false)"
+        } else {
+            $holdLabel = if ($sum.ViperPadHoldMs -le 0) { "instant" } else { "$($sum.ViperPadHoldMs) ms hold" }
+            "$($sum.ViperPadChordDisplay)  [$holdLabel]"
+        }
+        $vCard = New-Object System.Windows.Forms.Panel
+        $vCard.Location = New-Object System.Drawing.Point(2, $y)
+        $vCard.Size = New-Object System.Drawing.Size($cardW, 76)
+        $vCard.BackColor = $colCard
+        $vCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+
+        $vTitle = New-Object System.Windows.Forms.Label
+        $vTitle.UseMnemonic = $false
+        $vTitle.Text = "VIper Mod Menu Chord:  $vChordTxt"
+        $vTitle.Font = $fontBtn; $vTitle.ForeColor = $colText
+        $vTitle.Location = New-Object System.Drawing.Point(14, 10)
+        $vTitle.Size = New-Object System.Drawing.Size(514, 20)
+        $vCard.Controls.Add($vTitle)
+
+        $vDesc = New-Object System.Windows.Forms.Label
+        $vDesc.UseMnemonic = $false
+        $vDesc.Text = "Applies to all VIper mod menus (single menu opens directly; multiple show a picker). Overlay hotkey: $($sum.OverlayHotkey)."
+        $vDesc.Font = $fontSmall; $vDesc.ForeColor = $colMuted
+        $vDesc.Location = New-Object System.Drawing.Point(14, 32)
+        $vDesc.Size = New-Object System.Drawing.Size(514, 34)
+        $vCard.Controls.Add($vDesc)
+
+        if ($sum.IsStartSelectChord) {
+            $lblChordActive = New-Object System.Windows.Forms.Label
+            $lblChordActive.UseMnemonic = $false
+            $lblChordActive.Text = "Start+Select Active"
+            $lblChordActive.Font = $fontCardTag
+            $lblChordActive.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+            $lblChordActive.Location = New-Object System.Drawing.Point(($cardW - 166), 23)
+            $lblChordActive.Size = New-Object System.Drawing.Size(152, 30)
+            $lblChordActive.BackColor = $colOkBg
+            $lblChordActive.ForeColor = $colOkFg
+            $lblChordActive.BorderStyle = [System.Windows.Forms.BorderStyle]::None
+            $lblChordActive.Add_Paint({
+                param($s, $e)
+                $pen = New-Object System.Drawing.Pen($colOkFg, 1)
+                $e.Graphics.DrawRectangle($pen, 0, 0, ($s.Width - 1), ($s.Height - 1))
+                $pen.Dispose()
+            })
+            $vCard.Controls.Add($lblChordActive)
+        } else {
+            $btnSetChord = New-Object System.Windows.Forms.Button
+            $btnSetChord.UseMnemonic = $false
+            $btnSetChord.Text = "Use Start + Select"
+            $btnSetChord.Font = $fontCardTag
+            $btnSetChord.Location = New-Object System.Drawing.Point(($cardW - 166), 23)
+            $btnSetChord.Size = New-Object System.Drawing.Size(152, 30)
+            $btnSetChord.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+            $btnSetChord.BackColor = $colBtnBlue; $btnSetChord.ForeColor = $colAccent; $btnSetChord.FlatAppearance.BorderColor = $colAccent
+            $btnSetChord.Cursor = [System.Windows.Forms.Cursors]::Hand
+            $btnSetChord.Add_Click({
+                try {
+                    Set-BcViperPadChord -RootDir $rootDir -Chord "View+Menu" -HoldMs 0
+                    & $populateHotkeys
+                } catch {
+                    [System.Windows.Forms.MessageBox]::Show($hdlg, "Could not update viper.toml: $($_.Exception.Message)", "VIper Config Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                }
+            })
+            $vCard.Controls.Add($btnSetChord)
+        }
+        $scroll.Controls.Add($vCard)
+        $y += $vCard.Height + 14
+
+        # --- Section 4: Installed Mods & Custom Hotkeys ---
+        $hdr2 = New-Object System.Windows.Forms.Label
+        $hdr2.UseMnemonic = $false
+        $hdr2.Text = "INSTALLED MODS & CUSTOM HOTKEYS ($($sum.Mods.Count))"
+        $hdr2.Font = $fontSecTitle; $hdr2.ForeColor = $colAccent2
+        $hdr2.Location = New-Object System.Drawing.Point(2, $y)
+        $hdr2.AutoSize = $true
+        $scroll.Controls.Add($hdr2)
+        $y += 24
+
+        if ($sum.Mods.Count -eq 0) {
+            $emptyCard = New-Object System.Windows.Forms.Panel
+            $emptyCard.Location = New-Object System.Drawing.Point(2, $y)
+            $emptyCard.Size = New-Object System.Drawing.Size($cardW, 64)
+            $emptyCard.BackColor = $colCard
+            $emptyCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+            $el = New-Object System.Windows.Forms.Label
+            $el.UseMnemonic = $false
+            $el.Text = "No mods installed yet. Install VIper + Trainer in Tab 4 (Mods) or drop a .dll / .zip / .luau mod to see its custom hotkeys here."
+            $el.Font = $fontSmall; $el.ForeColor = $colMuted
+            $el.Location = New-Object System.Drawing.Point(14, 18)
+            $el.Size = New-Object System.Drawing.Size(($cardW - 28), 32)
+            $emptyCard.Controls.Add($el)
+            $scroll.Controls.Add($emptyCard)
+            $y += 72
+        } else {
+            foreach ($mod in $sum.Mods) {
+                $binds = @($mod.Bindings)
+                $activeBinds = @($binds | Where-Object { -not $_.IsUnbound })
+                $unboundBinds = @($binds | Where-Object { $_.IsUnbound })
+                $ordered = @($activeBinds + $unboundBinds)
+                $hasCfg = (-not [string]::IsNullOrWhiteSpace([string]$mod.ConfigPath))
+
+                $mc = New-Object System.Windows.Forms.Panel
+                $mc.Location = New-Object System.Drawing.Point(2, $y)
+                $mc.BackColor = $colCard
+                $mc.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+
+                $roleBadge = New-Object System.Windows.Forms.Label
+                $roleBadge.UseMnemonic = $false
+                $roleBadge.Text = ([string]$mod.Role).ToUpperInvariant()
+                $roleBadge.Font = $fontCardTag
+                $roleBadge.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+                $roleBadge.Location = New-Object System.Drawing.Point(12, 10)
+                $roleBadge.Size = New-Object System.Drawing.Size(68, 20)
+                if ($mod.Role -eq "Trainer") {
+                    $roleBadge.BackColor = $colPillTrainer; $roleBadge.ForeColor = $colAccent2
+                } elseif ($mod.Role -eq "VISE") {
+                    $roleBadge.BackColor = $colBtnBlue; $roleBadge.ForeColor = $colAccent2
+                } else {
+                    $roleBadge.BackColor = $colBtnSec; $roleBadge.ForeColor = $colAccent
+                }
+                $mc.Controls.Add($roleBadge)
+
+                $stTag = if ($mod.Enabled) { "ON" } else { "OFF" }
+                $ml = New-Object System.Windows.Forms.Label
+                $ml.UseMnemonic = $false
+                $ml.AutoEllipsis = $true
+                $ml.Text = "$($mod.DisplayName)  [$stTag]"
+                $ml.Font = $fontBtn
+                $ml.ForeColor = if ($mod.Enabled) { $colText } else { $colMuted }
+                $ml.Location = New-Object System.Drawing.Point(88, 10)
+                $mlW = if ($hasCfg) { 496 } else { 606 }
+                $ml.Size = New-Object System.Drawing.Size($mlW, 20)
+                $mc.Controls.Add($ml)
+
+                if ($hasCfg) {
+                    $btnCfg = New-Object System.Windows.Forms.Button
+                    $btnCfg.UseMnemonic = $false
+                    $btnCfg.Text = "Edit Config"
+                    $btnCfg.Font = $fontCardTag
+                    $btnCfg.Tag = [string]$mod.ConfigPath
+                    $btnCfg.Location = New-Object System.Drawing.Point(($cardW - 114), 8)
+                    $btnCfg.Size = New-Object System.Drawing.Size(102, 24)
+                    $btnCfg.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+                    $btnCfg.FlatAppearance.BorderColor = $colBorder
+                    $btnCfg.BackColor = $colBtnSec; $btnCfg.ForeColor = $colText
+                    $btnCfg.Cursor = [System.Windows.Forms.Cursors]::Hand
+                    $btnCfg.Add_Click({
+                        param($s, $e)
+                        $cp = [string]$s.Tag
+                        if ($cp -and (Test-Path -LiteralPath $cp -PathType Leaf)) {
+                            try { Start-Process notepad.exe -ArgumentList "`"$cp`"" } catch {}
+                        }
+                    })
+                    $mc.Controls.Add($btnCfg)
+                }
+
+                $my = 36
+                if ($ordered.Count -gt 0) {
+                    for ($bi = 0; $bi -lt $ordered.Count; $bi += 2) {
+                        for ($col = 0; $col -lt 2; $col++) {
+                            $idx = $bi + $col
+                            if ($idx -ge $ordered.Count) { break }
+                            $b = $ordered[$idx]
+                            $bx = if ($col -eq 0) { 14 } else { 362 }
+                            $lblAct = New-Object System.Windows.Forms.Label
+                            $lblAct.UseMnemonic = $false
+                            $lblAct.AutoEllipsis = $true
+                            $lblAct.Text = "$($b.Label):"
+                            $lblAct.Font = $fontSmall
+                            $lblAct.ForeColor = if ($b.IsUnbound) { $colMuted } else { $colText }
+                            $lblAct.Location = New-Object System.Drawing.Point($bx, $my)
+                            $lblAct.Size = New-Object System.Drawing.Size(166, 18)
+                            $mc.Controls.Add($lblAct)
+
+                            $lblKey = New-Object System.Windows.Forms.Label
+                            $lblKey.UseMnemonic = $false
+                            $lblKey.AutoEllipsis = $true
+                            $lblKey.Text = [string]$b.Keys
+                            $lblKey.Font = $fontCardTag
+                            $lblKey.ForeColor = if ($b.IsUnbound) { $colSubtle } else { $colAccent }
+                            $lblKey.Location = New-Object System.Drawing.Point(($bx + 170), $my)
+                            $lblKey.Size = New-Object System.Drawing.Size(166, 18)
+                            $mc.Controls.Add($lblKey)
+                        }
+                        $my += 21
+                    }
+                }
+                if (-not [string]::IsNullOrWhiteSpace([string]$mod.Note)) {
+                    $ntSz = [System.Windows.Forms.TextRenderer]::MeasureText([string]$mod.Note, $fontSmall, (New-Object System.Drawing.Size(($cardW - 36), 0)), $wrapFlags)
+                    $ntH = [Math]::Max(18, ($ntSz.Height + 4))
+                    $nl = New-Object System.Windows.Forms.Label
+                    $nl.UseMnemonic = $false; $nl.UseCompatibleTextRendering = $false
+                    $nl.Text = [string]$mod.Note
+                    $nl.Font = $fontSmall; $nl.ForeColor = $colMuted
+                    $nl.Location = New-Object System.Drawing.Point(14, ($my + 2))
+                    $nl.Size = New-Object System.Drawing.Size(($cardW - 28), $ntH)
+                    $mc.Controls.Add($nl)
+                    $my += $ntH + 4
+                }
+                $mc.Size = New-Object System.Drawing.Size($cardW, ($my + 8))
+                $scroll.Controls.Add($mc)
+                $y += $mc.Height + 8
+            }
+        }
+        $scroll.ResumeLayout($true)
+    }
+
+    & $populateHotkeys
+
+    # Footer buttons
+    $btnRef = New-Object System.Windows.Forms.Button
+    $btnRef.UseMnemonic = $false; $btnRef.Text = "Refresh"; $btnRef.Font = $fontSmall
+    $btnRef.Location = New-Object System.Drawing.Point(20, 648); $btnRef.Size = New-Object System.Drawing.Size(110, 34)
+    $btnRef.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnRef.FlatAppearance.BorderColor = $colBorder
+    $btnRef.BackColor = $colBtnSec; $btnRef.ForeColor = $colText; $btnRef.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnRef.Add_Click({ & $populateHotkeys })
+    $hdlg.Controls.Add($btnRef)
+
+    $btnToml = New-Object System.Windows.Forms.Button
+    $btnToml.UseMnemonic = $false; $btnToml.Text = "Edit viper.toml"; $btnToml.Font = $fontSmall
+    $btnToml.Location = New-Object System.Drawing.Point(140, 648); $btnToml.Size = New-Object System.Drawing.Size(148, 34)
+    $btnToml.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnToml.FlatAppearance.BorderColor = $colAccent
+    $btnToml.BackColor = $colBtnBlue; $btnToml.ForeColor = $colAccent; $btnToml.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnToml.Add_Click({
+        if (-not (Get-Command Ensure-ViperSafeDefaults -ErrorAction SilentlyContinue)) { return }
+        Ensure-ViperSafeDefaults $rootDir
+        $vp = Get-ViperPaths $rootDir
+        try { Start-Process notepad.exe -ArgumentList "`"$($vp.ViperToml)`"" } catch {}
+    })
+    $hdlg.Controls.Add($btnToml)
+
+    $btnDir = New-Object System.Windows.Forms.Button
+    $btnDir.UseMnemonic = $false; $btnDir.Text = "Open Mods Folder"; $btnDir.Font = $fontSmall
+    $btnDir.Location = New-Object System.Drawing.Point(298, 648); $btnDir.Size = New-Object System.Drawing.Size(160, 34)
+    $btnDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnDir.FlatAppearance.BorderColor = $colBorder
+    $btnDir.BackColor = $colBtnSec; $btnDir.ForeColor = $colText; $btnDir.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnDir.Add_Click({
+        if (-not (Get-Command Get-ViperPaths -ErrorAction SilentlyContinue)) { return }
+        $vp = Get-ViperPaths $rootDir
+        $td = if (Test-Path -LiteralPath $vp.ViperModsDir -PathType Container) { $vp.ViperModsDir } else {
+            New-Item -ItemType Directory -Path $vp.NativeModsDir -Force | Out-Null
+            $vp.NativeModsDir
+        }
+        Show-InExplorer -FolderPath $td
+    })
+    $hdlg.Controls.Add($btnDir)
+
+    $btnClose = New-Object System.Windows.Forms.Button
+    $btnClose.UseMnemonic = $false; $btnClose.Text = "Close"; $btnClose.Font = $fontBtn
+    $btnClose.Location = New-Object System.Drawing.Point(640, 648); $btnClose.Size = New-Object System.Drawing.Size(120, 34)
+    $btnClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnClose.FlatAppearance.BorderSize = 0
+    $btnClose.BackColor = $colLaunch; $btnClose.ForeColor = $colAccentFg; $btnClose.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnClose.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $hdlg.Controls.Add($btnClose)
+    $hdlg.CancelButton = $btnClose
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $hdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+        $hdlg.Location = New-Object System.Drawing.Point(-32000, -32000)
+        $hdlg.Show()
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 120
+        $bmp = New-Object System.Drawing.Bitmap($hdlg.Width, $hdlg.Height)
+        $hdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $hdlg.Width, $hdlg.Height)))
+        $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp.Dispose()
+        $hdlg.Close()
+        $hdlg.Dispose()
+        return
+    }
+    if ($OwnerForm) { [void]$hdlg.ShowDialog($OwnerForm) } else { [void]$hdlg.ShowDialog() }
+    $hdlg.Dispose()
 }
 
 function Show-ViperManagerDialog {
@@ -23492,6 +24073,9 @@ $btnModAddFile.Add_Click({
         Invoke-AddLocalModUi -Paths $ofd.FileNames
     }
     $ofd.Dispose()
+})
+$btnModHotkeys.Add_Click({
+    Show-HotkeysDialog -OwnerForm $form
 })
 $btnModEditToml.Add_Click({
     if (-not (Get-Command Ensure-ViperSafeDefaults -ErrorAction SilentlyContinue)) { return }
@@ -25515,7 +26099,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         # Capture Store Browser sub-view (offline mock verified index so capture is deterministic)
         $origStoreCache = $script:viperStoreCache
         $mockStoreMods = New-Object System.Collections.Generic.List[object]
-        $mockStoreMods.Add([PSCustomObject]@{ id = "viper-trainer"; name = "VIper Trainer (F4 / M)"; version = "0.3.12"; author = "viper-community"; description = "In-memory the v1.0.2.1 game trainer: vehicle spawner, weather/time, teleport, weapons, god mode, camera tools."; file = "viper_trainer.dll"; url = "https://viper-mods.com/mods/viper_trainer.dll"; sha256 = ("a" * 64); size = 188240; abi = 2; framework = "viper"; source = "https://github.com/viper-community/viper"; license = "GPL-3.0" })
+        $mockStoreMods.Add([PSCustomObject]@{ id = "viper-trainer"; name = "VIper Trainer (Start+Select / F4)"; version = "0.3.12"; author = "viper-community"; description = "In-memory the v1.0.2.1 game trainer: vehicle spawner, weather/time, teleport, weapons, god mode, camera tools."; file = "viper_trainer.dll"; url = "https://viper-mods.com/mods/viper_trainer.dll"; sha256 = ("a" * 64); size = 188240; abi = 2; framework = "viper"; source = "https://github.com/viper-community/viper"; license = "GPL-3.0" })
         $mockStoreMods.Add([PSCustomObject]@{ id = "model-replacer"; name = "Model Replacement Studio"; version = "1.4.2"; author = "ViceModder"; description = "Swap player and NPC ped models on the fly with persistent presets and hot-reload support."; file = "viper_model_replacement.dll"; url = "https://viper-mods.com/mods/viper_model_replacement.dll"; sha256 = ("b" * 64); size = 2327040; abi = 2; framework = "viper"; source = "https://github.com/viper-community/viper"; license = "MIT" })
         $mockStoreMods.Add([PSCustomObject]@{ id = "vise-neon-vice"; name = "Neon Vice Weather & VFS Pack"; version = "2.1.0"; author = "letilav0"; description = "VISE VFS & Luau atmospheric lighting overhaul with live timecycle presets and zero game-folder writes."; file = "neon_vice.zip"; url = "https://viper-mods.com/vise/neon_vice.zip"; sha256 = ("c" * 64); size = 4718592; abi = 0; framework = "vise"; source = "https://github.com/letilav0/VISE"; license = "MIT" })
         $mockStoreMods.Add([PSCustomObject]@{ id = "vise-speedometer"; name = "Digital HUD Speedometer (Luau)"; version = "1.0.5"; author = "ViceScripts"; description = "Lightweight VISE Luau vehicle speedometer and gear indicator with MPH/KMH toggle."; file = "speedometer.luau"; url = "https://viper-mods.com/vise/speedometer.luau"; sha256 = ("d" * 64); size = 18432; abi = 0; framework = "vise"; source = "https://github.com/letilav0/VISE"; license = "MIT" })
@@ -25537,6 +26121,61 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         Select-ModsSubTab "installed"
 
         [void](Show-ViperManagerDialog -OwnerForm $form -CaptureTo (Join-Path $CaptureDir "17e-viper-manager-modal.png"))
+
+        $mockHotkeySum = [PSCustomObject]@{
+            ViperTomlPath = "C:\ButterCream\viper\viper.toml"
+            ViperTomlExists = $true
+            ViperPadMenu = $true
+            ViperPadChord = "View+Menu"
+            ViperPadChordDisplay = "Start + Select (View+Menu)"
+            ViperPadHoldMs = 0
+            IsStartSelectChord = $true
+            OverlayHotkey = "none"
+            HasTrainer = $true
+            GlobalBindings = @()
+            Mods = @(
+                [PSCustomObject]@{
+                    DisplayName = "VIper Trainer (Start+Select / F4)"
+                    FileName = "viper_trainer.dll"
+                    Role = "Trainer"
+                    Enabled = $true
+                    ConfigPath = "C:\ButterCream\viper\viper.toml"
+                    Bindings = @(
+                        [PSCustomObject]@{ Section = "keys"; Action = "menu"; Label = "Menu"; Keys = "F4, M"; IsUnbound = $false },
+                        [PSCustomObject]@{ Section = "keys"; Action = "spawn_vehicle"; Label = "Spawn Vehicle"; Keys = "Unbound"; IsUnbound = $true },
+                        [PSCustomObject]@{ Section = "keys"; Action = "invincible"; Label = "Invincible"; Keys = "Unbound"; IsUnbound = $true }
+                    )
+                    Note = "Also opens with Start + Select on controller (no Pause/Map leak behind menu)."
+                },
+                [PSCustomObject]@{
+                    DisplayName = "FreeCam Studio"
+                    FileName = "viper_freecam.dll"
+                    Role = "VIper"
+                    Enabled = $true
+                    ConfigPath = "C:\ButterCream\viper\mods\viper_freecam.toml"
+                    Bindings = @(
+                        [PSCustomObject]@{ Section = "keys"; Action = "toggle_cam"; Label = "Toggle Cam"; Keys = "F8"; IsUnbound = $false },
+                        [PSCustomObject]@{ Section = "keys"; Action = "freeze_time"; Label = "Freeze Time"; Keys = "Ctrl+T"; IsUnbound = $false }
+                    )
+                    Note = ""
+                },
+                [PSCustomObject]@{
+                    DisplayName = "Neon Vice Weather & VFS"
+                    FileName = "neon_vice.zip"
+                    Role = "VISE"
+                    Enabled = $false
+                    ConfigPath = ""
+                    Bindings = @()
+                    Note = "VISE script/pack - check the mod's own settings or scripts\ folder if it binds keys."
+                }
+            )
+        }
+        $mockGb = [PSCustomObject]@{
+            Disabled = $false; OverlayEnabled = $true; CaptureEnabled = $true; Status = "TIP"
+            Value = "Enabled (intercepts Xbox button + DVR)"
+            Note = "Optional (HKCU, no Admin): disables Xbox Game Bar popups, background Game DVR capture, and lets the Xbox button open ButterCream F10 directly."
+        }
+        Show-HotkeysDialog -OwnerForm $form -MockSummary $mockHotkeySum -MockGameBar $mockGb -CaptureTo (Join-Path $CaptureDir "25-mod-hotkeys.png")
 
         Update-PresetCards $origPreset
         Show-CarryOverDialog -CaptureTo (Join-Path $CaptureDir "04-import-saves.png")

@@ -501,6 +501,9 @@ function Get-BcSafeViperTomlContent {
         "[viper]"
         "log_file = true"
         "model_wait_ms = 5000"
+        "pad_menu = true"
+        'pad_menu_chord = "View+Menu"'
+        "pad_menu_hold_ms = 0"
         ""
         "[keys]"
         'menu = "F4, M"'
@@ -521,11 +524,389 @@ function Get-BcSafeViperTomlContent {
     ) -join "`r`n"
 }
 
+function Test-BcIsStartSelectChord([string]$Chord) {
+    if ([string]::IsNullOrWhiteSpace($Chord)) { return $false }
+    $parts = @($Chord -split '\+' | ForEach-Object { ($_ -replace '[\s\-_]', '').ToLowerInvariant() } | Where-Object { $_ })
+    if ($parts.Count -ne 2) { return $false }
+    $sawView = $false
+    $sawMenu = $false
+    foreach ($p in $parts) {
+        if ($p -in @("view", "back", "select", "share", "create")) { $sawView = $true }
+        elseif ($p -in @("menu", "start", "options")) { $sawMenu = $true }
+        else { return $false }
+    }
+    return ($sawView -and $sawMenu)
+}
+
+function Format-BcViperPadChord([string]$Chord) {
+    if ([string]::IsNullOrWhiteSpace($Chord)) { return "Select + D-Pad Down (View+DPadDown)" }
+    if (Test-BcIsStartSelectChord $Chord) { return "Start + Select (View+Menu)" }
+    $pretty = @()
+    foreach ($raw in ($Chord -split '\+')) {
+        $t = $raw.Trim()
+        if (-not $t) { continue }
+        $norm = ($t -replace '[\s\-_]', '').ToLowerInvariant()
+        switch ($norm) {
+            "view" { $pretty += "Select/View" }
+            "back" { $pretty += "Select/View" }
+            "select" { $pretty += "Select/View" }
+            "share" { $pretty += "Share/View" }
+            "create" { $pretty += "Create/View" }
+            "menu" { $pretty += "Start/Menu" }
+            "start" { $pretty += "Start/Menu" }
+            "options" { $pretty += "Options/Menu" }
+            "dpaddown" { $pretty += "D-Pad Down" }
+            "dpadup" { $pretty += "D-Pad Up" }
+            "dpadleft" { $pretty += "D-Pad Left" }
+            "dpadright" { $pretty += "D-Pad Right" }
+            "lb" { $pretty += "LB/L1" }
+            "l1" { $pretty += "LB/L1" }
+            "rb" { $pretty += "RB/R1" }
+            "r1" { $pretty += "RB/R1" }
+            default { $pretty += $t }
+        }
+    }
+    return ($pretty -join " + ")
+}
+
+function Add-BcDefaultPadChordToToml([string]$Content) {
+    if ([string]::IsNullOrWhiteSpace($Content)) { return (Get-BcSafeViperTomlContent) }
+    $lines = $Content -split "`r?`n", -1
+    $section = ""
+    $hasChord = $false
+    $hasPadMenu = $false
+    $padMenuOff = $false
+    $hasHoldMs = $false
+    $viperHeaderIdx = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $trim = $lines[$i].Trim().TrimStart([char]0xFEFF)
+        if (-not $trim -or $trim.StartsWith("#")) { continue }
+        if ($trim -match '^\[([^\]]+)\]') {
+            $section = $Matches[1].Trim().ToLowerInvariant()
+            if ($section -eq "viper" -and $viperHeaderIdx -lt 0) { $viperHeaderIdx = $i }
+            continue
+        }
+        if ($section -in @("", "viper") -and $trim -match '^([A-Za-z0-9_.\-]+)\s*=\s*(.*)$') {
+            $k = $Matches[1].Trim().ToLowerInvariant()
+            $v = $Matches[2].Trim()
+            if ($k -eq "pad_menu_chord") { $hasChord = $true }
+            elseif ($k -eq "pad_menu") {
+                $hasPadMenu = $true
+                $valClean = ($v -replace '#.*$', '').Trim().Trim('"').Trim("'").ToLowerInvariant()
+                if ($valClean -in @("0", "false", "no", "off")) { $padMenuOff = $true }
+            }
+            elseif ($k -eq "pad_menu_hold_ms") { $hasHoldMs = $true }
+        }
+    }
+    # Never override a user's existing chord choice or explicit pad_menu = false.
+    if ($hasChord -or $padMenuOff) { return $Content }
+    $insert = New-Object System.Collections.Generic.List[string]
+    if (-not $hasPadMenu) { $insert.Add("pad_menu = true") }
+    $insert.Add('pad_menu_chord = "View+Menu"')
+    if (-not $hasHoldMs) { $insert.Add("pad_menu_hold_ms = 0") }
+    if ($viperHeaderIdx -ge 0) {
+        $out = New-Object System.Collections.Generic.List[string]
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            $out.Add($lines[$i])
+            if ($i -eq $viperHeaderIdx) {
+                foreach ($nl in $insert) { $out.Add($nl) }
+            }
+        }
+        return ($out -join "`r`n")
+    }
+    $head = New-Object System.Collections.Generic.List[string]
+    $head.Add("[viper]")
+    foreach ($nl in $insert) { $head.Add($nl) }
+    $head.Add("")
+    foreach ($l in $lines) { $head.Add($l) }
+    return ($head -join "`r`n")
+}
+
+function Set-BcViperPadChord([string]$RootDir, [string]$Chord = "View+Menu", [int]$HoldMs = 0) {
+    Ensure-ViperSafeDefaults $RootDir
+    $vp = Get-ViperPaths $RootDir
+    $raw = if (Test-Path -LiteralPath $vp.ViperToml -PathType Leaf) { Get-Content -LiteralPath $vp.ViperToml -Raw -ErrorAction SilentlyContinue } else { "" }
+    if ($null -eq $raw) { $raw = "" }
+    $lines = $raw -split "`r?`n", -1
+    $section = ""
+    $viperHeaderIdx = -1
+    $out = New-Object System.Collections.Generic.List[string]
+    $sawMenu = $false; $sawChord = $false; $sawHold = $false
+    foreach ($line in $lines) {
+        $trim = $line.Trim().TrimStart([char]0xFEFF)
+        if ($trim -match '^\[([^\]]+)\]') {
+            if ($section -eq "viper") {
+                if (-not $sawMenu) { $out.Add("pad_menu = true"); $sawMenu = $true }
+                if (-not $sawChord) { $out.Add("pad_menu_chord = `"$Chord`""); $sawChord = $true }
+                if (-not $sawHold) { $out.Add("pad_menu_hold_ms = $HoldMs"); $sawHold = $true }
+            }
+            $section = $Matches[1].Trim().ToLowerInvariant()
+            if ($section -eq "viper" -and $viperHeaderIdx -lt 0) { $viperHeaderIdx = $out.Count }
+            $out.Add($line)
+            continue
+        }
+        if ($section -eq "viper" -and $trim -match '^([A-Za-z0-9_.\-]+)\s*=') {
+            $k = $Matches[1].Trim().ToLowerInvariant()
+            if ($k -eq "pad_menu") { $out.Add("pad_menu = true"); $sawMenu = $true; continue }
+            if ($k -eq "pad_menu_chord") { $out.Add("pad_menu_chord = `"$Chord`""); $sawChord = $true; continue }
+            if ($k -eq "pad_menu_hold_ms") { $out.Add("pad_menu_hold_ms = $HoldMs"); $sawHold = $true; continue }
+        }
+        $out.Add($line)
+    }
+    if ($section -eq "viper") {
+        if (-not $sawMenu) { $out.Add("pad_menu = true"); $sawMenu = $true }
+        if (-not $sawChord) { $out.Add("pad_menu_chord = `"$Chord`""); $sawChord = $true }
+        if (-not $sawHold) { $out.Add("pad_menu_hold_ms = $HoldMs"); $sawHold = $true }
+    }
+    if ($viperHeaderIdx -lt 0) {
+        $prep = New-Object System.Collections.Generic.List[string]
+        $prep.Add("[viper]")
+        $prep.Add("pad_menu = true")
+        $prep.Add("pad_menu_chord = `"$Chord`"")
+        $prep.Add("pad_menu_hold_ms = $HoldMs")
+        $prep.Add("")
+        foreach ($l in $out) { $prep.Add($l) }
+        $out = $prep
+    }
+    Write-BcModFileAtomic -Path $vp.ViperToml -Content ($out -join "`r`n")
+}
+
+function Format-BcHotkeyActionLabel([string]$Action) {
+    $words = ($Action -split '[_\-\.\s]+' | Where-Object { $_ })
+    if ($words.Count -eq 0) { return $Action }
+    $mapped = foreach ($w in $words) {
+        if ($w.Length -eq 1) { $w.ToUpperInvariant() }
+        else { $w.Substring(0, 1).ToUpperInvariant() + $w.Substring(1).ToLowerInvariant() }
+    }
+    return ($mapped -join " ")
+}
+
+function Unwrap-BcConfigHotkeyValue([string]$Raw) {
+    $v = $Raw.Trim()
+    for ($pass = 0; $pass -lt 4; $pass++) {
+        if ($v.StartsWith('"') -and $v.Length -ge 2) {
+            $end = $v.IndexOf('"', 1)
+            if ($end -gt 0) { $v = $v.Substring(1, $end - 1).Trim(); continue }
+        }
+        if ($v.StartsWith("'") -and $v.Length -ge 2) {
+            $end = $v.IndexOf("'", 1)
+            if ($end -gt 0) { $v = $v.Substring(1, $end - 1).Trim(); continue }
+        }
+        $v = ($v -replace '\s*#.*$', '').Trim()
+        break
+    }
+    return $v
+}
+
+function Parse-BcConfigHotkeys([string]$FilePath) {
+    $res = [PSCustomObject]@{
+        ViperPadMenu   = $null
+        ViperPadChord  = ""
+        ViperPadHoldMs = $null
+        Bindings       = (New-Object System.Collections.Generic.List[object])
+    }
+    if ([string]::IsNullOrWhiteSpace($FilePath) -or -not (Test-Path -LiteralPath $FilePath -PathType Leaf)) { return $res }
+    try {
+        $fi = Get-Item -LiteralPath $FilePath -ErrorAction Stop
+        if ($fi.Length -gt 262144) { return $res }
+        $raw = Get-Content -LiteralPath $FilePath -Raw -ErrorAction Stop
+    } catch { return $res }
+    if ([string]::IsNullOrEmpty($raw)) { return $res }
+
+    $keySections = @("keys", "hotkeys", "hotkey", "keybinds", "keybindings", "bindings", "controls", "shortcuts")
+    $seen = @{}
+    $section = ""
+    foreach ($rawLine in ($raw -split "`r?`n")) {
+        $line = $rawLine.Trim().TrimStart([char]0xFEFF)
+        if (-not $line -or $line.StartsWith("#") -or $line.StartsWith(";")) { continue }
+        if ($line -match '^\[([^\]]+)\]') {
+            $section = $Matches[1].Trim().ToLowerInvariant()
+            continue
+        }
+        if ($line -notmatch '^([A-Za-z0-9_.\-]+)\s*=\s*(.*)$') { continue }
+        $k = $Matches[1].Trim()
+        $kLow = $k.ToLowerInvariant()
+        $val = Unwrap-BcConfigHotkeyValue $Matches[2]
+        if ($val -match '^([A-Za-z0-9_+,\-\s]+?)\s*;\s*.*$' -and $kLow -notmatch 'chord') {
+            $val = $Matches[1].Trim()
+        }
+        if ($section -in @("", "viper") -or $kLow.StartsWith("viper.")) {
+            $vk = if ($kLow.StartsWith("viper.")) { $kLow.Substring(6) } else { $kLow }
+            if ($vk -eq "pad_menu") {
+                $vl = $val.ToLowerInvariant()
+                if ($vl -in @("1", "true", "yes", "on")) { $res.ViperPadMenu = $true }
+                elseif ($vl -in @("0", "false", "no", "off")) { $res.ViperPadMenu = $false }
+                continue
+            }
+            if ($vk -eq "pad_menu_chord") { $res.ViperPadChord = $val; continue }
+            if ($vk -eq "pad_menu_hold_ms") {
+                $ms = 0
+                if ([int]::TryParse($val, [ref]$ms) -and $ms -ge 0 -and $ms -le 5000) { $res.ViperPadHoldMs = $ms }
+                continue
+            }
+        }
+        $effSec = $section
+        $effKey = $k
+        if ($kLow -match '^([a-z0-9_]+)\.([a-z0-9_.\-]+)$' -and $Matches[1] -in $keySections) {
+            $effSec = $Matches[1]
+            $effKey = $Matches[2]
+        }
+        $isKeySec = ($effSec -in $keySections)
+        $isModKey = (-not $isKeySec -and $effSec -in @("mod", "settings", "general", "ui", "overlay") -and $kLow -match '(^|_)(key|hotkey|hotkeys|bind|keybind|toggle_key|menu_key|open_key|shortcut)(_|$)')
+        if (-not $isKeySec -and -not $isModKey) { continue }
+        $isUnbound = ([string]::IsNullOrWhiteSpace($val) -or $val.Equals("none", [System.StringComparison]::OrdinalIgnoreCase) -or $val.Equals("unbound", [System.StringComparison]::OrdinalIgnoreCase) -or $val.Equals("off", [System.StringComparison]::OrdinalIgnoreCase))
+        $dispKey = if ($isUnbound) { "Unbound" } else { $val }
+        $dedup = $effKey.ToLowerInvariant()
+        $entry = [PSCustomObject]@{
+            Section   = if ($effSec) { $effSec } else { "keys" }
+            Action    = $effKey
+            Label     = (Format-BcHotkeyActionLabel $effKey)
+            Keys      = $dispKey
+            IsUnbound = $isUnbound
+        }
+        if ($seen.ContainsKey($dedup)) {
+            $res.Bindings[$seen[$dedup]] = $entry
+        } else {
+            $seen[$dedup] = $res.Bindings.Count
+            $res.Bindings.Add($entry)
+        }
+    }
+    return $res
+}
+
+function Get-BcInstalledHotkeySummary([string]$RootDir) {
+    $vp = Get-ViperPaths $RootDir
+    $globalParsed = Parse-BcConfigHotkeys $vp.ViperToml
+    $padMenu = if ($null -ne $globalParsed.ViperPadMenu) { [bool]$globalParsed.ViperPadMenu } else { $true }
+    $padChord = if (-not [string]::IsNullOrWhiteSpace($globalParsed.ViperPadChord)) { $globalParsed.ViperPadChord } else { "View+DPadDown" }
+    $padHold = if ($null -ne $globalParsed.ViperPadHoldMs) { [int]$globalParsed.ViperPadHoldMs } else { 600 }
+    $overlayHk = "none"
+    if (Test-Path -LiteralPath $vp.OverlayHotkeyFile -PathType Leaf) {
+        try {
+            $oh = (Get-Content -LiteralPath $vp.OverlayHotkeyFile -Raw -ErrorAction SilentlyContinue).Trim()
+            if ($oh) { $overlayHk = $oh }
+        } catch {}
+    }
+
+    $modsList = New-Object System.Collections.Generic.List[object]
+    $vMods = @(Get-InstalledViperMods $RootDir)
+    foreach ($vm in $vMods) {
+        $isTrainer = $vm.FileName.Equals("viper_trainer.dll", [System.StringComparison]::OrdinalIgnoreCase)
+        $cfgPath = $vm.ConfigPath
+        $parsed = $null
+        if ($cfgPath) { $parsed = Parse-BcConfigHotkeys $cfgPath }
+        $binds = New-Object System.Collections.Generic.List[object]
+        if ($parsed) {
+            foreach ($b in $parsed.Bindings) { $binds.Add($b) }
+        }
+        if ($vm.IsFramework -and $binds.Count -eq 0) { continue }
+        $note = ""
+        if ($isTrainer) {
+            $note = if ($padMenu -and (Test-BcIsStartSelectChord $padChord)) {
+                "Also opens with Start + Select on controller (no Pause/Map leak behind menu)."
+            } else {
+                "Also opens with controller chord: $(Format-BcViperPadChord $padChord)."
+            }
+        } elseif ($binds.Count -eq 0) {
+            if ($cfgPath) {
+                $note = "No [keys] entries found in $(Split-Path -Leaf $cfgPath). Use controller chord or check the mod's README."
+            } else {
+                $note = "Uses built-in defaults (no per-mod .toml config file). Use Start + Select if it registers a VIper menu."
+            }
+        }
+        $modsList.Add([PSCustomObject]@{
+            DisplayName = $vm.DisplayName
+            FileName    = $vm.FileName
+            Role        = $vm.Role
+            Enabled     = [bool]$vm.Enabled
+            ConfigPath  = [string]$cfgPath
+            Bindings    = @($binds.ToArray())
+            Note        = $note
+        })
+    }
+
+    # VISE mods (Luau scripts / VFS packs)
+    if (Get-Command Get-InstalledViseMods -ErrorAction SilentlyContinue) {
+        foreach ($vs in @(Get-InstalledViseMods $RootDir)) {
+            $cfgCand = ""
+            if ($vs.PSObject.Properties['Path'] -and $vs.Path -and (Test-Path -LiteralPath $vs.Path -PathType Leaf)) {
+                $stem = [System.IO.Path]::GetFileNameWithoutExtension($vs.Path)
+                $dir = Split-Path -Parent $vs.Path
+                foreach ($ext in @(".toml", ".ini")) {
+                    $p = Join-Path $dir ($stem + $ext)
+                    if (Test-Path -LiteralPath $p -PathType Leaf) { $cfgCand = $p; break }
+                }
+            }
+            $binds = @()
+            if ($cfgCand) { $binds = @((Parse-BcConfigHotkeys $cfgCand).Bindings.ToArray()) }
+            $modsList.Add([PSCustomObject]@{
+                DisplayName = if ($vs.PSObject.Properties['DisplayName'] -and $vs.DisplayName) { [string]$vs.DisplayName } elseif ($vs.PSObject.Properties['Name'] -and $vs.Name) { [string]$vs.Name } else { [string]$vs.Id }
+                FileName    = if ($vs.PSObject.Properties['FileName'] -and $vs.FileName) { [string]$vs.FileName } else { [string]$vs.Id }
+                Role        = "VISE"
+                Enabled     = if ($vs.PSObject.Properties['Enabled']) { [bool]$vs.Enabled } else { $true }
+                ConfigPath  = $cfgCand
+                Bindings    = $binds
+                Note        = if ($binds.Count -eq 0) { "VISE script/pack - check the mod's own settings or scripts\ folder if it binds keys." } else { "" }
+            })
+        }
+    }
+
+    # Native mods (.\mods\*.dll / *.asi, excluding viper_asi.dll)
+    $binDirGuess = Join-Path $RootDir "bin"
+    if (Get-Command Get-InstalledNativeMods -ErrorAction SilentlyContinue) {
+        foreach ($nm in @(Get-InstalledNativeMods -RootDir $RootDir -BinDir $binDirGuess)) {
+            $nStem = [System.IO.Path]::GetFileNameWithoutExtension($nm.FileName)
+            $nDir = Split-Path -Parent $nm.FullPath
+            $cfgCand = ""
+            foreach ($ext in @(".ini", ".toml")) {
+                $p = Join-Path $nDir ($nStem + $ext)
+                if (Test-Path -LiteralPath $p -PathType Leaf) { $cfgCand = $p; break }
+            }
+            $binds = @()
+            if ($cfgCand) { $binds = @((Parse-BcConfigHotkeys $cfgCand).Bindings.ToArray()) }
+            $modsList.Add([PSCustomObject]@{
+                DisplayName = $nm.DisplayName
+                FileName    = $nm.FileName
+                Role        = "Native"
+                Enabled     = [bool]$nm.Enabled
+                ConfigPath  = $cfgCand
+                Bindings    = $binds
+                Note        = if ($binds.Count -eq 0) { "No hotkeys found in companion .ini/.toml file." } else { "" }
+            })
+        }
+    }
+
+    $sortedMods = @($modsList.ToArray() | Sort-Object @{ Expression = { if ($_.Enabled) { 0 } else { 1 } } }, @{ Expression = { if ($_.Role -eq "Trainer") { 0 } elseif ($_.Role -eq "VIper") { 1 } elseif ($_.Role -eq "VISE") { 2 } else { 3 } } }, DisplayName)
+    $hasTrainer = @($sortedMods | Where-Object { $_.FileName.Equals("viper_trainer.dll", [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+
+    return [PSCustomObject]@{
+        ViperTomlPath        = $vp.ViperToml
+        ViperTomlExists      = (Test-Path -LiteralPath $vp.ViperToml -PathType Leaf)
+        ViperPadMenu         = $padMenu
+        ViperPadChord        = $padChord
+        ViperPadChordDisplay = (Format-BcViperPadChord $padChord)
+        ViperPadHoldMs       = $padHold
+        IsStartSelectChord   = ($padMenu -and (Test-BcIsStartSelectChord $padChord))
+        OverlayHotkey        = $overlayHk
+        HasTrainer           = $hasTrainer
+        GlobalBindings       = @($globalParsed.Bindings.ToArray())
+        Mods                 = $sortedMods
+    }
+}
+
 function Ensure-ViperSafeDefaults([string]$RootDir) {
     $vp = Get-ViperPaths $RootDir
     New-Item -ItemType Directory -Path $vp.ViperHome, $vp.CoreDir, $vp.ViperModsDir, $vp.LogsDir, $vp.StatusDir -Force | Out-Null
     if (-not (Test-Path -LiteralPath $vp.ViperToml -PathType Leaf)) {
         Write-BcModFileAtomic -Path $vp.ViperToml -Content (Get-BcSafeViperTomlContent)
+    } else {
+        try {
+            $curToml = Get-Content -LiteralPath $vp.ViperToml -Raw -ErrorAction Stop
+            $updToml = Add-BcDefaultPadChordToToml $curToml
+            if ($updToml -ne $curToml) {
+                Write-BcModFileAtomic -Path $vp.ViperToml -Content $updToml
+            }
+        } catch {}
     }
     if (-not (Test-Path -LiteralPath $vp.OverlayHotkeyFile -PathType Leaf)) {
         Write-BcModFileAtomic -Path $vp.OverlayHotkeyFile -Content "none`r`n"
@@ -1169,7 +1550,7 @@ function Get-InstalledViperMods([string]$RootDir) {
         $displayName = if ($baseName.Equals("viper_hotload.dll", [System.StringComparison]::OrdinalIgnoreCase)) {
             "VIper Hot-Reload Host"
         } elseif ($baseName.Equals("viper_trainer.dll", [System.StringComparison]::OrdinalIgnoreCase)) {
-            "VIper Trainer (F4 / M)"
+            "VIper Trainer (Start+Select / F4)"
         } else {
             $stem
         }

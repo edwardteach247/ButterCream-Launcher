@@ -1537,7 +1537,7 @@ if ($isDiag) {
     Write-Both "  Note   : Running Normal release larp.exe with lightweight opt-in diagnostic flags (no extra download)." Yellow
 }
 $keysBanner = "  Keys   : F9 = Perf Overlay | F10 = Settings Menu | F7 = First Person"
-if ($viperTrainerHint) { $keysBanner += " | F4 / M = VIper Trainer" }
+if ($viperTrainerHint) { $keysBanner += " | Start+Select (F4/M) = VIper Trainer" }
 Write-Both $keysBanner Yellow
 if ($effFastPlay) {
     Write-Both "  Note   : Fast Mode active - boots faster, but expect stutters as shaders compile in-game." Yellow

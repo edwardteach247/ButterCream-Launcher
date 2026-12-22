@@ -720,7 +720,8 @@ function Show-ControlsEditorDialog {
                     @("F9",          "Toggle ButterCream Performance Overlay (Off / Sleek / Full)"),
                     @("F10",         "Open / Close ButterCream In-Game Settings Menu"),
                     @("F11",         "Capture Screenshot (+ .lhdr HDR Calibration Capture when HDR active)"),
-                    @("View + Menu", "Controller Chord to Toggle F10 Settings Menu"),
+                    @("Guide / LB+RB+View", "Toggle F10 Settings Menu (Xbox / PS / Switch Home)"),
+                    @("Start + Select", "Toggle VIper Mod Menu (when VIper is active)"),
                     @("Alt + Enter", "Toggle Windowed / Borderless Fullscreen")
                 )
                 $fy = 14
