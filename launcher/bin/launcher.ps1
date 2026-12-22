@@ -352,7 +352,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.40.1"
+        launcherVersion     = "2.40.2"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -15931,18 +15931,22 @@ function Get-SaveFolderStats([string]$SavesDirPath) {
 }
 
 function Test-LooksLikeDirectSavesDir([string]$DirPath) {
-    if (-not (Test-Path -LiteralPath $DirPath -PathType Container)) { return $false }
-    if (Test-Path -LiteralPath (Join-Path $DirPath "0009000000000001") -PathType Container) { return $true }
-    $children = @(Get-ChildItem -LiteralPath $DirPath -ErrorAction SilentlyContinue)
-    foreach ($c in $children) {
-        if ($c.PSIsContainer) {
-            if ($c.Name -match '^[0-9a-fA-F]{16}$' -or $c.Name -match '^SARC\d+~' -or $c.Name -match '^Player~' -or $c.Name -match '^00000000-0000-0000-0000-00007952987a$') {
+    if ([string]::IsNullOrWhiteSpace($DirPath) -or -not [System.IO.Directory]::Exists($DirPath)) { return $false }
+    if ([System.IO.Directory]::Exists((Join-Path $DirPath "0009000000000001"))) { return $true }
+    try {
+        foreach ($d in [System.IO.Directory]::EnumerateDirectories($DirPath)) {
+            $name = [System.IO.Path]::GetFileName($d)
+            if ($name -match '^[0-9a-fA-F]{16}$' -or $name -match '^SARC\d+~' -or $name -match '^Player~' -or $name -match '^00000000-0000-0000-0000-00007952987a$') {
                 return $true
             }
-        } elseif ($c.Name -ieq "manifest" -or $c.Name -ieq ".display") {
-            return $true
         }
-    }
+        foreach ($f in [System.IO.Directory]::EnumerateFiles($DirPath)) {
+            $name = [System.IO.Path]::GetFileName($f)
+            if ($name -ieq "manifest" -or $name -ieq ".display") {
+                return $true
+            }
+        }
+    } catch {}
     return $false
 }
 
@@ -15950,11 +15954,13 @@ function Find-SaveSourcesInFolder(
     [string]$FolderPath,
     [string]$SourceHint = "Folder",
     [int]$MaxDepth = 4,
-    [switch]$IncludeEmptyInstalls
+    [switch]$IncludeEmptyInstalls,
+    [int]$MaxVisitedDirs = 600,
+    [int]$TimeoutMs = 2500
 ) {
     $results = New-Object System.Collections.Generic.List[object]
     $norm = Normalize-FolderPath $FolderPath
-    if ([string]::IsNullOrWhiteSpace($norm) -or -not (Test-Path -LiteralPath $norm -PathType Container)) {
+    if ([string]::IsNullOrWhiteSpace($norm) -or -not [System.IO.Directory]::Exists($norm)) {
         return @()
     }
     $selfRoot = [System.IO.Path]::GetFullPath($rootDir).TrimEnd('\', '/')
@@ -15962,7 +15968,13 @@ function Find-SaveSourcesInFolder(
     $seenKey = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
 
     $skipDirNames = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($sn in @(".git", "target", "node_modules", "cache", "shader-replace", "shaders", "logs", "D3D12", "dlss", "fsr", "mfg", "temp", "tmp", "assets", "locales", "crates", "third-party", "$RECYCLE.BIN", "System Volume Information")) {
+    foreach ($sn in @(
+        ".git", "target", "node_modules", "cache", "shader-replace", "shaders", "logs",
+        "D3D12", "dlss", "fsr", "mfg", "temp", "tmp", "assets", "locales", "crates",
+        "third-party", "runs", "OtherRepos", "git-remotes", "AppData", "OneDrive",
+        "Packages", "Microsoft", "Google", "Windows", "Program Files", "Program Files (x86)",
+        "Steam", "Epic Games", "$RECYCLE.BIN", "System Volume Information"
+    )) {
         [void]$skipDirNames.Add($sn)
     }
 
@@ -15979,7 +15991,7 @@ function Find-SaveSourcesInFolder(
         if (-not $stats.HasSaves -and -not $AllowEmpty) { return }
         [void]$seenKey.Add($dedupKey)
 
-        $cleanStorage = if ($StorageDir -and (Test-Path -LiteralPath $StorageDir -PathType Container)) {
+        $cleanStorage = if ($StorageDir -and [System.IO.Directory]::Exists($StorageDir)) {
             [System.IO.Path]::GetFullPath($StorageDir).TrimEnd('\', '/')
         } else { "" }
         $dispPath = if ($cleanInst -and $Kind -eq "ButterCream/LARP Install") { $cleanInst } elseif ($cleanSaves) { $cleanSaves } else { $cleanInst }
@@ -16000,35 +16012,42 @@ function Find-SaveSourcesInFolder(
         })
     }
 
-    # BFS queue: (Path, Depth)
+    # BFS queue: (Path, Depth) with bounded dir-count & wall-clock budget
+    $swScan = [System.Diagnostics.Stopwatch]::StartNew()
+    $visitedDirs = 0
     $queue = New-Object 'System.Collections.Generic.Queue[object]'
     $queue.Enqueue([PSCustomObject]@{ Path = [System.IO.Path]::GetFullPath($norm).TrimEnd('\', '/'); Depth = 0 })
 
     while ($queue.Count -gt 0) {
+        if ($visitedDirs -ge $MaxVisitedDirs) { break }
+        if (($visitedDirs -band 31) -eq 0 -and $swScan.ElapsedMilliseconds -ge $TimeoutMs) { break }
+        $visitedDirs++
+
         $cur = $queue.Dequeue()
         $dPath = $cur.Path
         $depth = $cur.Depth
 
         # Never treat the unpacked v1.0.2.1 game files root as a launcher install (still check <game_dir>\data\7952987A\saves)
-        $isGameDir = (Test-Path -LiteralPath (Join-Path $dPath "game_scarlett_master.exe") -PathType Leaf) -or
-                     (Test-Path -LiteralPath (Join-Path $dPath "shaders.rpf") -PathType Leaf)
+        $isGameDir = [System.IO.File]::Exists((Join-Path $dPath "game_scarlett_master.exe")) -or
+                     [System.IO.File]::Exists((Join-Path $dPath "shaders.rpf"))
 
         # 1. Check if this folder is a full ButterCream / LARP / Whiskey portable install root
         if (-not $isGameDir -and -not $dPath.Equals($selfRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-            $looksInstall = (Test-Path -LiteralPath (Join-Path $dPath "ButterCream-Launcher.bat") -PathType Leaf) -or
-                            (Test-Path -LiteralPath (Join-Path $dPath "ButterCreme-Launcher.bat") -PathType Leaf) -or
-                            (Test-Path -LiteralPath (Join-Path $dPath "ButterCreme-FullNative-Launcher.bat") -PathType Leaf) -or
-                            (Test-Path -LiteralPath (Join-Path $dPath "bin\larp.exe") -PathType Leaf) -or
-                            (Test-Path -LiteralPath (Join-Path $dPath "larp-launcher.exe") -PathType Leaf)
-            $instSaves = Join-Path $dPath "data\7952987A\saves"
-            $instStorage = Join-Path $dPath "data\7952987A\storage"
+            $looksInstall = [System.IO.File]::Exists((Join-Path $dPath "ButterCream-Launcher.bat")) -or
+                            [System.IO.File]::Exists((Join-Path $dPath "ButterCreme-Launcher.bat")) -or
+                            [System.IO.File]::Exists((Join-Path $dPath "ButterCreme-FullNative-Launcher.bat")) -or
+                            [System.IO.File]::Exists((Join-Path $dPath "bin\larp.exe")) -or
+                            [System.IO.File]::Exists((Join-Path $dPath "larp-launcher.exe"))
             if ($looksInstall) {
-                $hasAnyData = (Test-Path -LiteralPath $instSaves -PathType Container) -or
-                              (Test-Path -LiteralPath (Join-Path $dPath "cache") -PathType Container) -or
-                              (Test-Path -LiteralPath (Join-Path $dPath "game-dir.txt") -PathType Leaf)
+                $instSaves = Join-Path $dPath "data\7952987A\saves"
+                $instStorage = Join-Path $dPath "data\7952987A\storage"
+                $hasSavesDir = [System.IO.Directory]::Exists($instSaves)
+                $hasAnyData = $hasSavesDir -or
+                              [System.IO.Directory]::Exists((Join-Path $dPath "cache")) -or
+                              [System.IO.File]::Exists((Join-Path $dPath "game-dir.txt"))
                 if ($hasAnyData) {
                     $lbl = if ($SourceHint -and $SourceHint -ne "Folder") { $SourceHint } else { "ButterCream / LARP" }
-                    & $addCandidate $lbl "ButterCream/LARP Install" $(if (Test-Path -LiteralPath $instSaves -PathType Container) { $instSaves } else { "" }) $instStorage $dPath ($IncludeEmptyInstalls.IsPresent)
+                    & $addCandidate $lbl "ButterCream/LARP Install" $(if ($hasSavesDir) { $instSaves } else { "" }) $instStorage $dPath ($IncludeEmptyInstalls.IsPresent)
                 }
             }
         }
@@ -16038,41 +16057,46 @@ function Find-SaveSourcesInFolder(
         if ($leafName -ieq "7952987A") {
             $sv = Join-Path $dPath "saves"
             $st = Join-Path $dPath "storage"
-            $parentRoot = Split-Path -Parent (Split-Path -Parent $dPath)
+            $parentDir1 = Split-Path -Parent $dPath
+            $parentRoot = if ($parentDir1) { Split-Path -Parent $parentDir1 } else { $null }
             $parentIsInstall = $parentRoot -and (
-                (Test-Path -LiteralPath (Join-Path $parentRoot "ButterCream-Launcher.bat") -PathType Leaf) -or
-                (Test-Path -LiteralPath (Join-Path $parentRoot "ButterCreme-Launcher.bat") -PathType Leaf) -or
-                (Test-Path -LiteralPath (Join-Path $parentRoot "ButterCreme-FullNative-Launcher.bat") -PathType Leaf) -or
-                (Test-Path -LiteralPath (Join-Path $parentRoot "bin\larp.exe") -PathType Leaf)
+                [System.IO.File]::Exists((Join-Path $parentRoot "ButterCream-Launcher.bat")) -or
+                [System.IO.File]::Exists((Join-Path $parentRoot "ButterCreme-Launcher.bat")) -or
+                [System.IO.File]::Exists((Join-Path $parentRoot "ButterCreme-FullNative-Launcher.bat")) -or
+                [System.IO.File]::Exists((Join-Path $parentRoot "bin\larp.exe"))
             )
             $instR = if ($parentIsInstall) { $parentRoot } else { "" }
-            if (Test-Path -LiteralPath $sv -PathType Container) {
+            if ([System.IO.Directory]::Exists($sv)) {
                 & $addCandidate $SourceHint $(if ($parentIsInstall) { "ButterCream/LARP Install" } else { "XGameSave" }) $sv $st $instR $false
             }
             # ReVIctory multi-profile saves (7952987A\save-profiles\<Name>)
             $profRoot = Join-Path $dPath "save-profiles"
-            if (Test-Path -LiteralPath $profRoot -PathType Container) {
-                foreach ($pd in (Get-ChildItem -LiteralPath $profRoot -Directory -ErrorAction SilentlyContinue)) {
-                    & $addCandidate "$SourceHint ($($pd.Name))" "ReVictory Profile" $pd.FullName $st "" $false
-                }
+            if ([System.IO.Directory]::Exists($profRoot)) {
+                try {
+                    foreach ($pd in [System.IO.Directory]::EnumerateDirectories($profRoot)) {
+                        & $addCandidate "$SourceHint ($([System.IO.Path]::GetFileName($pd)))" "ReVictory Profile" $pd $st "" $false
+                    }
+                } catch {}
             }
             continue
         }
 
         # 3. Check Lowtide-vi Spanish layout (<dir>\escrito\guardados)
         $lowSv = Join-Path $dPath "escrito\guardados"
-        if (Test-Path -LiteralPath $lowSv -PathType Container) {
+        if ([System.IO.Directory]::Exists($lowSv)) {
             & $addCandidate "$SourceHint (Lowtide)" "Lowtide XGameSave" $lowSv (Join-Path $dPath "escrito\almacenamiento") "" $false
             continue
         }
 
         # 4. Check if this folder itself is a direct saves folder (e.g., user picked saves\, a save-set, or a backup folder)
-        if ($depth -eq 0 -or $leafName -ieq "saves" -or $leafName -match '^(auto-|saves-)' -or (Split-Path -Leaf (Split-Path -Parent $dPath)) -ieq "save-sets") {
+        $parentLeaf = ""
+        $pOfCur = Split-Path -Parent $dPath
+        if ($pOfCur) { $parentLeaf = [System.IO.Path]::GetFileName($pOfCur) }
+        if ($depth -eq 0 -or $leafName -ieq "saves" -or $leafName -match '^(auto-|saves-)' -or $parentLeaf -ieq "save-sets") {
             if (Test-LooksLikeDirectSavesDir $dPath) {
-                $parentDir = Split-Path -Parent $dPath
-                $sibStorage = if ($parentDir) { Join-Path $parentDir "storage" } else { "" }
+                $sibStorage = if ($pOfCur) { Join-Path $pOfCur "storage" } else { "" }
                 $lbl2 = if ($leafName -match '^(auto-|saves-)') { "$SourceHint Backup ($leafName)" }
-                        elseif ((Split-Path -Leaf $parentDir) -ieq "save-sets") { "$SourceHint Save Set ($leafName)" }
+                        elseif ($parentLeaf -ieq "save-sets") { "$SourceHint Save Set ($leafName)" }
                         else { $SourceHint }
                 & $addCandidate $lbl2 "XGameSave Folder" $dPath $sibStorage "" $false
                 continue
@@ -16084,27 +16108,48 @@ function Find-SaveSourcesInFolder(
             if ($isGameDir) {
                 # Only peek inside <game_dir>\data if present (never walk giant game archives)
                 $gdData = Join-Path $dPath "data"
-                if (Test-Path -LiteralPath $gdData -PathType Container) {
+                if ([System.IO.Directory]::Exists($gdData)) {
                     $queue.Enqueue([PSCustomObject]@{ Path = $gdData; Depth = $depth + 1 })
                 }
                 continue
             }
-            foreach ($sub in (Get-ChildItem -LiteralPath $dPath -Directory -ErrorAction SilentlyContinue)) {
-                if ($skipDirNames.Contains($sub.Name)) { continue }
-                if ($sub.Name.StartsWith(".")) { continue }
-                if ($sub.FullName.TrimEnd('\', '/').Equals($selfRoot, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-                $queue.Enqueue([PSCustomObject]@{ Path = $sub.FullName.TrimEnd('\', '/'); Depth = $depth + 1 })
-            }
+            try {
+                foreach ($subPath in [System.IO.Directory]::EnumerateDirectories($dPath)) {
+                    $subName = [System.IO.Path]::GetFileName($subPath)
+                    if ([string]::IsNullOrEmpty($subName)) { continue }
+                    if ($skipDirNames.Contains($subName)) { continue }
+                    if ($subName.StartsWith(".")) { continue }
+                    $cleanSub = $subPath.TrimEnd('\', '/')
+                    if ($cleanSub.Equals($selfRoot, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                    $queue.Enqueue([PSCustomObject]@{ Path = $cleanSub; Depth = $depth + 1 })
+                }
+            } catch {}
         }
     }
 
     return @($results | Sort-Object @{ Expression = { if ($_.HasSaves) { 1 } else { 0 } }; Descending = $true }, @{ Expression = { $_.LatestWrite }; Descending = $true })
 }
 
-function Find-CrossRepoSaveSources([string]$CurrentGameDir = "") {
+function Find-CrossRepoSaveSources(
+    [string]$CurrentGameDir = "",
+    [scriptblock]$ProgressCallback = $null,
+    [int]$TotalTimeoutMs = 4000
+) {
     $all = New-Object System.Collections.Generic.List[object]
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $totalSw = [System.Diagnostics.Stopwatch]::StartNew()
 
+    $reportStep = {
+        param([string]$Msg)
+        if ($ProgressCallback) {
+            try { & $ProgressCallback $Msg } catch {}
+        }
+    }
+    $budgetLeftMs = {
+        $rem = $TotalTimeoutMs - [int]$totalSw.ElapsedMilliseconds
+        if ($rem -lt 0) { return 0 }
+        return $rem
+    }
     $mergeFound = {
         param([array]$Items)
         foreach ($it in $Items) {
@@ -16115,13 +16160,27 @@ function Find-CrossRepoSaveSources([string]$CurrentGameDir = "") {
             $all.Add($it)
         }
     }
+    $hasDirectLauncherOrSaveMarker = {
+        param([string]$Dir)
+        return (
+            [System.IO.File]::Exists((Join-Path $Dir "ButterCream-Launcher.bat")) -or
+            [System.IO.File]::Exists((Join-Path $Dir "ButterCreme-Launcher.bat")) -or
+            [System.IO.File]::Exists((Join-Path $Dir "ButterCreme-FullNative-Launcher.bat")) -or
+            [System.IO.File]::Exists((Join-Path $Dir "bin\larp.exe")) -or
+            [System.IO.File]::Exists((Join-Path $Dir "larp-launcher.exe")) -or
+            [System.IO.Directory]::Exists((Join-Path $Dir "data\7952987A\saves")) -or
+            [System.IO.Directory]::Exists((Join-Path $Dir "7952987A\saves"))
+        )
+    }
 
     $localApp = $env:LOCALAPPDATA
     $roamApp = $env:APPDATA
     $userProf = $env:USERPROFILE
     $localLow = if ($userProf) { Join-Path $userProf "AppData\LocalLow" } else { "" }
+    $forkRegex = '(?i)(larp|buttercream|buttercreme|victory|revictory|darner|whiskey|leonida|americas|mangrove|foxhound|lowtide|vodka|oceandrive|tequila|mandy|kestrel|deviant|lumegx|pascalvodka|kittygasm|ravana|clancy|bandaid|vividia|aetos|vcrr|nyxia|jinx|hyperport|blackwall)'
 
     # 1. Known default save locations across ALL ButterCream & OtherRepos forks
+    & $reportStep "Scanning known save locations..."
     $knownRoots = @(
         @{ Label = "LARP / ButterCream AppData";  Path = $(if ($localApp) { Join-Path $localApp "larp\data" } else { "" }); Depth = 2 },
         @{ Label = "Victory AppData";             Path = $(if ($localApp) { Join-Path $localApp "victory\data" } else { "" }); Depth = 2 },
@@ -16146,8 +16205,9 @@ function Find-CrossRepoSaveSources([string]$CurrentGameDir = "") {
         @{ Label = "Cal Launcher";                Path = $(if ($roamApp)  { Join-Path $roamApp  "io.github.jamescicada.cal\data" } else { "" }); Depth = 2 }
     )
     foreach ($kr in $knownRoots) {
-        if ($kr.Path -and (Test-Path -LiteralPath $kr.Path -PathType Container)) {
-            & $mergeFound (Find-SaveSourcesInFolder -FolderPath $kr.Path -SourceHint $kr.Label -MaxDepth $kr.Depth)
+        $rem = & $budgetLeftMs; if ($rem -le 0) { break }
+        if ($kr.Path -and [System.IO.Directory]::Exists($kr.Path)) {
+            & $mergeFound (Find-SaveSourcesInFolder -FolderPath $kr.Path -SourceHint $kr.Label -MaxDepth $kr.Depth -MaxVisitedDirs 250 -TimeoutMs ([Math]::Min(600, $rem)))
         }
     }
 
@@ -16163,60 +16223,106 @@ function Find-CrossRepoSaveSources([string]$CurrentGameDir = "") {
         @{ Label = "Env LEONIDA_DATA_DIR";  Val = $env:LEONIDA_DATA_DIR },
         @{ Label = "Env LOWTIDE_LOCAL";     Val = $env:LOWTIDE_LOCAL }
     )) {
-        if ($evPair.Val -and (Test-Path -LiteralPath $evPair.Val -PathType Container)) {
-            & $mergeFound (Find-SaveSourcesInFolder -FolderPath $evPair.Val -SourceHint $evPair.Label -MaxDepth 3)
+        $rem = & $budgetLeftMs; if ($rem -le 0) { break }
+        if ($evPair.Val -and [System.IO.Directory]::Exists($evPair.Val)) {
+            & $mergeFound (Find-SaveSourcesInFolder -FolderPath $evPair.Val -SourceHint $evPair.Label -MaxDepth 3 -MaxVisitedDirs 250 -TimeoutMs ([Math]::Min(600, $rem)))
         }
     }
 
-    # 3. Dynamic scan of %LOCALAPPDATA% for any fork/launcher folders (larp, buttercream, victory, darner, whiskey, etc.)
-    if ($localApp -and (Test-Path -LiteralPath $localApp -PathType Container)) {
-        $forkRegex = '(?i)(larp|buttercream|buttercream|victory|revictory|darner|whiskey|leonida|americas|mangrove|foxhound|lowtide|vodka|oceandrive|tequila|mandy|kestrel|deviant|lumegx|pascalvodka|kittygasm|ravana|clancy|bandaid|vividia|aetos|vcrr|nyxia|jinx|hyperport|blackwall)'
-        foreach ($d in (Get-ChildItem -LiteralPath $localApp -Directory -ErrorAction SilentlyContinue)) {
-            if ($d.Name -match $forkRegex) {
-                & $mergeFound (Find-SaveSourcesInFolder -FolderPath $d.FullName -SourceHint $d.Name -MaxDepth 3)
+    # 3. Dynamic scan of %LOCALAPPDATA% for any fork/launcher folders (larp, buttercream, buttercreme, victory, darner, whiskey, etc.)
+    if ((& $budgetLeftMs) -gt 0 -and $localApp -and [System.IO.Directory]::Exists($localApp)) {
+        & $reportStep "Checking AppData for prior saves..."
+        try {
+            foreach ($dPath in [System.IO.Directory]::EnumerateDirectories($localApp)) {
+                $rem = & $budgetLeftMs; if ($rem -le 0) { break }
+                $dName = [System.IO.Path]::GetFileName($dPath)
+                if ($dName -match $forkRegex) {
+                    & $mergeFound (Find-SaveSourcesInFolder -FolderPath $dPath -SourceHint $dName -MaxDepth 3 -MaxVisitedDirs 250 -TimeoutMs ([Math]::Min(500, $rem)))
+                }
+            }
+        } catch {}
+    }
+
+    # 4. Sibling & nearby folders (NEVER crawl broad OS/user profile containers like %USERPROFILE%, %LOCALAPPDATA%, %TEMP%, Desktop, Downloads, OneDrive)
+    if ((& $budgetLeftMs) -gt 0) {
+        & $reportStep "Checking nearby installs for saves..."
+        $broadRoots = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($br in @(
+            $userProf, $localApp, $roamApp, $localLow,
+            [System.IO.Path]::GetTempPath(),
+            $env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)},
+            $(if ($userProf) { Join-Path $userProf "AppData" } else { "" }),
+            $(if ($userProf) { Join-Path $userProf "Desktop" } else { "" }),
+            $(if ($userProf) { Join-Path $userProf "Downloads" } else { "" }),
+            $(if ($userProf) { Join-Path $userProf "Documents" } else { "" }),
+            $(if ($userProf) { Join-Path $userProf "OneDrive" } else { "" }),
+            $(if ($userProf) { Split-Path -Parent $userProf } else { "" })
+        )) {
+            if (-not [string]::IsNullOrWhiteSpace($br)) {
+                try { [void]$broadRoots.Add([System.IO.Path]::GetFullPath($br).TrimEnd('\', '/')) } catch {}
             }
         }
-    }
 
-    # 4. Sibling & parent folders near this launcher (checks subfolders for other ButterCream launchers / repos)
-    $selfFull = [System.IO.Path]::GetFullPath($rootDir).TrimEnd('\', '/')
-    $p1 = Split-Path -Parent $selfFull
-    $p2 = if ($p1) { Split-Path -Parent $p1 } else { $null }
-    foreach ($parentRoot in @($p1, $p2)) {
-        if (-not $parentRoot -or -not (Test-Path -LiteralPath $parentRoot -PathType Container)) { continue }
-        # Skip scanning huge root drives (e.g. C:\ directly)
-        if ($parentRoot.TrimEnd('\', '/') -match '^[A-Za-z]:$') { continue }
-        foreach ($sib in (Get-ChildItem -LiteralPath $parentRoot -Directory -ErrorAction SilentlyContinue)) {
-            $sPath = $sib.FullName.TrimEnd('\', '/')
-            if ($sPath.Equals($selfFull, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-            if ((Test-Path -LiteralPath (Join-Path $sPath "game_scarlett_master.exe") -PathType Leaf) -or
-                (Test-Path -LiteralPath (Join-Path $sPath "shaders.rpf") -PathType Leaf)) { continue }
-            $allowEmpty = ($parentRoot -eq $p1)
-            & $mergeFound (Find-SaveSourcesInFolder -FolderPath $sPath -SourceHint $sib.Name -MaxDepth 3 -IncludeEmptyInstalls:$allowEmpty)
+        $selfFull = [System.IO.Path]::GetFullPath($rootDir).TrimEnd('\', '/')
+        $p1 = Split-Path -Parent $selfFull
+        $p2 = if ($p1) { Split-Path -Parent $p1 } else { $null }
+        foreach ($parentRoot in @($p1, $p2)) {
+            $rem = & $budgetLeftMs; if ($rem -le 0) { break }
+            if (-not $parentRoot -or -not [System.IO.Directory]::Exists($parentRoot)) { continue }
+            $normParent = [System.IO.Path]::GetFullPath($parentRoot).TrimEnd('\', '/')
+            if ($normParent -match '^[A-Za-z]:$') { continue }
+            $isBroad = $broadRoots.Contains($normParent)
+            $isGrandparent = ($parentRoot -eq $p2)
+            # Never walk a broad OS/user root as grandparent (e.g. %USERPROFILE% when launcher is in Desktop/Downloads, or %LOCALAPPDATA% when in %TEMP%)
+            if ($isGrandparent -and $isBroad) { continue }
+            $filterSiblings = ($isBroad -or $isGrandparent)
+            try {
+                foreach ($sibPath in [System.IO.Directory]::EnumerateDirectories($normParent)) {
+                    $rem = & $budgetLeftMs; if ($rem -le 0) { break }
+                    $sPath = $sibPath.TrimEnd('\', '/')
+                    if ($sPath.Equals($selfFull, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                    if ($broadRoots.Contains($sPath)) { continue }
+                    $sName = [System.IO.Path]::GetFileName($sPath)
+                    if ([string]::IsNullOrEmpty($sName) -or $sName.StartsWith(".")) { continue }
+                    if ([System.IO.File]::Exists((Join-Path $sPath "game_scarlett_master.exe")) -or
+                        [System.IO.File]::Exists((Join-Path $sPath "shaders.rpf"))) { continue }
+                    if ($filterSiblings) {
+                        if (($sName -notmatch $forkRegex) -and (-not (& $hasDirectLauncherOrSaveMarker $sPath))) {
+                            continue
+                        }
+                    }
+                    $allowEmpty = (-not $isGrandparent)
+                    & $mergeFound (Find-SaveSourcesInFolder -FolderPath $sPath -SourceHint $sName -MaxDepth 2 -IncludeEmptyInstalls:$allowEmpty -MaxVisitedDirs 150 -TimeoutMs ([Math]::Min(450, $rem)))
+                }
+            } catch {}
         }
     }
 
-    # 5. Downloads folder (common place users extract larp-* / ButterCream-* / Victory* zips)
+    # 5. Downloads folder (common place users extract larp-* / ButterCream-* / ButterCreme-* / Victory* zips)
     $dlDir = if ($userProf) { Join-Path $userProf "Downloads" } else { "" }
-    if ($dlDir -and (Test-Path -LiteralPath $dlDir -PathType Container)) {
-        $dlRegex = '(?i)(larp|buttercream|buttercream|victory|revictory|darner|whiskey|leonida|vodka|tequila|mandy|kestrel|deviant|lumegx|pascalvodka|kittygasm|ravana|clancy|bandaid|vividia|aetos|vcrr|nyxia|jinx|hyperport|blackwall)'
-        foreach ($d in (Get-ChildItem -LiteralPath $dlDir -Directory -ErrorAction SilentlyContinue)) {
-            if ($d.Name -match $dlRegex) {
-                & $mergeFound (Find-SaveSourcesInFolder -FolderPath $d.FullName -SourceHint ("Downloads\" + $d.Name) -MaxDepth 3)
+    if ((& $budgetLeftMs) -gt 0 -and $dlDir -and [System.IO.Directory]::Exists($dlDir)) {
+        try {
+            foreach ($dPath in [System.IO.Directory]::EnumerateDirectories($dlDir)) {
+                $rem = & $budgetLeftMs; if ($rem -le 0) { break }
+                $dName = [System.IO.Path]::GetFileName($dPath)
+                if ($dName -match $forkRegex) {
+                    & $mergeFound (Find-SaveSourcesInFolder -FolderPath $dPath -SourceHint ("Downloads\" + $dName) -MaxDepth 2 -MaxVisitedDirs 150 -TimeoutMs ([Math]::Min(450, $rem)))
+                }
             }
-        }
+        } catch {}
     }
 
     # 6. Game directory data folder (used by some Whiskey portable setups)
-    if ($CurrentGameDir -and (Test-Path -LiteralPath (Join-Path $CurrentGameDir "data\7952987A\saves") -PathType Container)) {
-        & $mergeFound (Find-SaveSourcesInFolder -FolderPath (Join-Path $CurrentGameDir "data") -SourceHint "Game Folder" -MaxDepth 2)
+    if ((& $budgetLeftMs) -gt 0 -and $CurrentGameDir -and [System.IO.Directory]::Exists((Join-Path $CurrentGameDir "data\7952987A\saves"))) {
+        $rem = & $budgetLeftMs
+        & $mergeFound (Find-SaveSourcesInFolder -FolderPath (Join-Path $CurrentGameDir "data") -SourceHint "Game Folder" -MaxDepth 2 -MaxVisitedDirs 150 -TimeoutMs ([Math]::Min(500, $rem)))
     }
 
     return @($all | Sort-Object @{ Expression = { if ($_.HasSaves) { 1 } else { 0 } }; Descending = $true }, @{ Expression = { $_.LatestWrite }; Descending = $true })
 }
 
-function Find-PriorInstalls {
-    return @(Find-CrossRepoSaveSources -CurrentGameDir $(if ($txtGameDir) { $txtGameDir.Text } else { $initialDir }))
+function Find-PriorInstalls([scriptblock]$ProgressCallback = $null) {
+    return @(Find-CrossRepoSaveSources -CurrentGameDir $(if ($txtGameDir) { $txtGameDir.Text } else { $initialDir }) -ProgressCallback $ProgressCallback)
 }
 
 function Backup-CarryOverTarget([string]$TargetPath) {
@@ -25997,6 +26103,27 @@ Start-GameUpdateCheckAsync
 if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir)) {
     Update-OwnedDesktopShortcuts
 }
+
+# Run first-start cross-repo save discovery during the reactive loading splash (never on the WinForms Shown UI thread!)
+$script:startupPriorInstalls = @()
+$script:startupShowCarryOver = $false
+if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoLaunch -and $script:prefs.carryOverAsk -ne "never") {
+    $activeSavesPath = if ($script:prefs.savesDir -and (Test-SafeDataDir $script:prefs.savesDir)) { $script:prefs.savesDir } else { Join-Path $rootDir "data\7952987A\saves" }
+    $activeStats = Get-SaveFolderStats $activeSavesPath
+    if (-not $activeStats.HasSaves) {
+        Set-BootSplashStatus "Scanning for existing game saves..."
+        $priors = @(Find-PriorInstalls -ProgressCallback { param($msg) Set-BootSplashStatus $msg })
+        $script:startupPriorInstalls = $priors
+        if ($priors.Count -gt 0) {
+            $saveHits = @($priors | Where-Object { $_.HasSaves }).Count
+            $lblMigStatus.Text = "Detected $($priors.Count) prior source(s) ($saveHits with game saves) - click Import!"
+            $lblMigStatus.ForeColor = $colOkFg
+            $script:startupShowCarryOver = $true
+        }
+        Set-BootSplashStatus "Opening ButterCream Launcher..."
+    }
+}
+
 $form.Add_Shown({
     Close-BootSplash
     if ($script:activeTab -eq "setup") {
@@ -26013,19 +26140,15 @@ $form.Add_Shown({
         [void]$btnLaunch.Focus()
     }
 
-    # Optional first-start cross-repo Save Importer / CarryOver prompt when active saves are empty
-    if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and $script:prefs.carryOverAsk -ne "never") {
-        $activeSavesPath = if ($script:prefs.savesDir -and (Test-SafeDataDir $script:prefs.savesDir)) { $script:prefs.savesDir } else { Join-Path $rootDir "data\7952987A\saves" }
-        $activeStats = Get-SaveFolderStats $activeSavesPath
-        $priors = @(Find-PriorInstalls)
-        if ($priors.Count -gt 0) {
-            $saveHits = @($priors | Where-Object { $_.HasSaves }).Count
-            $lblMigStatus.Text = "Detected $($priors.Count) prior source(s) ($saveHits with game saves) - click Import!"
-            $lblMigStatus.ForeColor = $colOkFg
-        }
-        if (-not $activeStats.HasSaves -and $priors.Count -gt 0) {
-            Show-CarryOverDialog -DiscoveredSources $priors -FirstStartPrompt
-        }
+    # Paint the dark-theme window completely before popping any optional first-start modal (prevents white-screen flash/hang)
+    $form.Refresh()
+    if ($script:startupShowCarryOver -and $script:startupPriorInstalls.Count -gt 0) {
+        $script:startupShowCarryOver = $false
+        $form.BeginInvoke([System.Windows.Forms.MethodInvoker]{
+            try {
+                Show-CarryOverDialog -DiscoveredSources $script:startupPriorInstalls -FirstStartPrompt
+            } catch {}
+        }) | Out-Null
     }
 })
 
