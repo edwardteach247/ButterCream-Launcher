@@ -32,13 +32,18 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 function Start-LauncherProcess {
     if (-not (Test-Path -LiteralPath $LauncherScript -PathType Leaf)) { return $null }
     $rootDir = Split-Path -Parent $binDir
+    $psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+    if (-not (Test-Path -LiteralPath $psExe -PathType Leaf)) { $psExe = "powershell.exe" }
     $conhostExe = Join-Path $env:SystemRoot "System32\conhost.exe"
     if (Test-Path -LiteralPath $conhostExe -PathType Leaf) {
-        $argStr = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "{0}"' -f $LauncherScript
-        return (Start-Process -FilePath $conhostExe -ArgumentList $argStr -WorkingDirectory $rootDir -PassThru)
+        $argStr = '--headless "{0}" -NoProfile -ExecutionPolicy Bypass -STA -File "{1}"' -f $psExe, $LauncherScript
+        try {
+            $proc = Start-Process -FilePath $conhostExe -ArgumentList $argStr -WorkingDirectory $rootDir -PassThru -ErrorAction Stop
+            if ($proc) { return $proc }
+        } catch {}
     }
     $argStr = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File "{0}"' -f $LauncherScript
-    return (Start-Process -FilePath "powershell.exe" -ArgumentList $argStr -WorkingDirectory $rootDir -PassThru)
+    return (Start-Process -FilePath $psExe -ArgumentList $argStr -WorkingDirectory $rootDir -PassThru)
 }
 
 # If main launcher GUI is already running, hand straight off so it shows its focus/already-running dialog.

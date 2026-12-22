@@ -208,6 +208,84 @@ function Set-LauncherVersionInFiles([string]$NewVer) {
     return $changed.ToArray()
 }
 
+function Test-LauncherBatchEntry([string]$LauncherRoot, [string]$Label = "launcher") {
+    # 1. Verify all .bat/.cmd files under $LauncherRoot keep CRLF line endings
+    $batFiles = @(Get-ChildItem -LiteralPath $LauncherRoot -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @(".bat", ".cmd") })
+    foreach ($bf in $batFiles) {
+        $raw = [System.IO.File]::ReadAllText($bf.FullName)
+        if ($raw -match '(?<!\r)\n') {
+            throw "Batch file $($bf.FullName) has bare LF line endings (must be CRLF)."
+        }
+    }
+
+    # 2. Verify no-arg splash/fallback boot & arg pass-through from a hostile path with spaces, parens, &, and !
+    $probeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-bat-test (1) & !v-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+    $probeBin = Join-Path $probeRoot "bin"
+    $probeOut = Join-Path $probeRoot "probe.txt"
+    try {
+        New-Item -ItemType Directory -Path $probeBin -Force | Out-Null
+        foreach ($rel in @("ButterCreme-Launcher.bat", "ButterCream-Launcher.bat", "bin\launcher.bat")) {
+            $src = Join-Path $LauncherRoot $rel
+            if (Test-Path -LiteralPath $src -PathType Leaf) {
+                Copy-Item -LiteralPath $src -Destination (Join-Path $probeRoot $rel) -Force
+            }
+        }
+        $splashStub = 'param([switch]$LaunchLauncher,[string]$InitialStatus=""); [System.IO.File]::WriteAllText((Join-Path (Split-Path -Parent $PSScriptRoot) "probe.txt"), ("SPLASH_OK Launch={0} Status={1} CWD={2}" -f $LaunchLauncher, $InitialStatus, (Get-Location).Path))'
+        $launcherStub = 'param([switch]$SelfTest); if ($SelfTest) { Write-Output "ARGS_OK" } else { [System.IO.File]::WriteAllText((Join-Path (Split-Path -Parent $PSScriptRoot) "probe.txt"), ("LAUNCHER_OK CWD={0}" -f (Get-Location).Path)) }'
+        [System.IO.File]::WriteAllText((Join-Path $probeBin "splash.ps1"), $splashStub, $utf8NoBom)
+        [System.IO.File]::WriteAllText((Join-Path $probeBin "launcher.ps1"), $launcherStub, $utf8NoBom)
+
+        $waitProbe = {
+            param([string]$ExpectPrefix)
+            $deadline = [DateTime]::UtcNow.AddSeconds(6)
+            while ([DateTime]::UtcNow -lt $deadline) {
+                if (Test-Path -LiteralPath $probeOut -PathType Leaf) {
+                    $txt = ([System.IO.File]::ReadAllText($probeOut)).Trim()
+                    if ($txt.StartsWith($ExpectPrefix)) { return $txt }
+                }
+                Start-Sleep -Milliseconds 100
+            }
+            $got = if (Test-Path -LiteralPath $probeOut -PathType Leaf) { ([System.IO.File]::ReadAllText($probeOut)).Trim() } else { "<no output>" }
+            throw "Batch entry smoke test ($Label) did not produce '$ExpectPrefix' within 6s (got: $got)"
+        }
+
+        # Case A: ButterCreme-Launcher.bat (no args, splash.ps1 present)
+        $p1 = Start-Process -FilePath (Join-Path $probeRoot "ButterCreme-Launcher.bat") -WorkingDirectory $env:SystemRoot -PassThru -WindowStyle Hidden
+        if (-not $p1.WaitForExit(6000)) { try { Stop-Process -Id $p1.Id -Force -ErrorAction SilentlyContinue } catch {}; throw "ButterCreme-Launcher.bat no-arg timed out after 6s" }
+        if ($p1.ExitCode -ne 0) { throw "ButterCreme-Launcher.bat no-arg exited $($p1.ExitCode)" }
+        $r1 = & $waitProbe "SPLASH_OK Launch=True"
+        if ($r1 -notmatch [regex]::Escape("CWD=$probeRoot")) {
+            throw "ButterCreme-Launcher.bat did not set CWD to launcher root ($r1)"
+        }
+        Remove-Item -LiteralPath $probeOut -Force -ErrorAction SilentlyContinue
+
+        # Case B: ButterCream-Launcher.bat (no args, splash.ps1 absent -> direct launcher.ps1 fallback)
+        Remove-Item -LiteralPath (Join-Path $probeBin "splash.ps1") -Force
+        $entryB = if (Test-Path -LiteralPath (Join-Path $probeRoot "ButterCream-Launcher.bat") -PathType Leaf) {
+            Join-Path $probeRoot "ButterCream-Launcher.bat"
+        } else {
+            Join-Path $probeRoot "ButterCreme-Launcher.bat"
+        }
+        $p2 = Start-Process -FilePath $entryB -WorkingDirectory $env:SystemRoot -PassThru -WindowStyle Hidden
+        if (-not $p2.WaitForExit(6000)) { try { Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue } catch {}; throw "Launcher bat fallback timed out after 6s" }
+        if ($p2.ExitCode -ne 0) { throw "Launcher bat fallback exited $($p2.ExitCode)" }
+        $r2 = & $waitProbe "LAUNCHER_OK"
+        if ($r2 -notmatch [regex]::Escape("CWD=$probeRoot")) {
+            throw "Launcher bat fallback did not set CWD to launcher root ($r2)"
+        }
+
+        # Case C: Argument pass-through (-SelfTest)
+        $r3 = (& (Join-Path $probeRoot "ButterCreme-Launcher.bat") -SelfTest 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or $r3 -notmatch 'ARGS_OK') {
+            throw "ButterCreme-Launcher.bat -SelfTest arg pass-through failed (exit $LASTEXITCODE): $r3"
+        }
+    } finally {
+        if (Test-Path -LiteralPath $probeRoot) {
+            Remove-Item -LiteralPath $probeRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 Push-Location -LiteralPath $repoRoot
 try {
     if (-not (Test-Path -LiteralPath $cfgPath -PathType Leaf)) {
@@ -351,6 +429,8 @@ try {
             throw "launcher.ps1 -SelfTest failed (exit $stExit): $stText"
         }
         Write-Host "  [OK] $stText" -ForegroundColor Green
+        Test-LauncherBatchEntry -LauncherRoot (Join-Path $repoRoot "launcher") -Label "source"
+        Write-Host "  [OK] Batch entry-point smoke test passed (CRLF, no-arg splash, fallback, special-char path, args)." -ForegroundColor Green
     }
 
     # [3/6] Commit + annotated tag
@@ -416,6 +496,8 @@ try {
             throw "Packaged launcher-unpacked\bin\launcher.ps1 -SelfTest FAILED (exit $upExit): $upText"
         }
         Write-Host "  [OK] Packaged SelfTest: $upText" -ForegroundColor Green
+        Test-LauncherBatchEntry -LauncherRoot (Join-Path $releaseOutDir "launcher-unpacked") -Label "packaged"
+        Write-Host "  [OK] Packaged batch entry-point smoke test passed." -ForegroundColor Green
     }
     Write-Host "  [OK] Local auto-updater manifest check passed for v$targetVer." -ForegroundColor Green
 

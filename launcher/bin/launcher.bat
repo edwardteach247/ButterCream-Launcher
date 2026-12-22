@@ -1,24 +1,29 @@
 @echo off
 setlocal EnableExtensions
 
-if "%~1"=="" (
-  set "_BC_ENTRY=%~dp0launcher.ps1"
-  if exist "%~dp0splash.ps1" set "_BC_ENTRY=%~dp0splash.ps1"
-  if exist "%SystemRoot%\System32\conhost.exe" (
-    if /I "%_BC_ENTRY%"=="%~dp0splash.ps1" (
-      start "" "%SystemRoot%\System32\conhost.exe" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "%_BC_ENTRY%" -LaunchLauncher -InitialStatus "Opening ButterCream Launcher..."
-    ) else (
-      start "" "%SystemRoot%\System32\conhost.exe" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "%_BC_ENTRY%"
-    )
-  ) else (
-    if /I "%_BC_ENTRY%"=="%~dp0splash.ps1" (
-      start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File "%_BC_ENTRY%" -LaunchLauncher -InitialStatus "Opening ButterCream Launcher..."
-    ) else (
-      start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File "%_BC_ENTRY%"
-    )
-  )
-  exit /b 0
-)
+set "_BC_PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if not exist "%_BC_PS%" set "_BC_PS=powershell.exe"
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0launcher.ps1" %*
+if not "%~1"=="" goto :run_args
+
+if exist "%~dp0splash.ps1" goto :launch_splash
+if exist "%SystemRoot%\System32\conhost.exe" goto :launch_launcher_conhost
+start "" /D "%~dp0.." "%_BC_PS%" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File "%~dp0launcher.ps1"
+exit /b 0
+
+:launch_launcher_conhost
+start "" /D "%~dp0.." "%SystemRoot%\System32\conhost.exe" --headless "%_BC_PS%" -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0launcher.ps1"
+exit /b 0
+
+:launch_splash
+if exist "%SystemRoot%\System32\conhost.exe" goto :launch_splash_conhost
+start "" /D "%~dp0.." "%_BC_PS%" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File "%~dp0splash.ps1" -LaunchLauncher -InitialStatus "Opening ButterCream Launcher..."
+exit /b 0
+
+:launch_splash_conhost
+start "" /D "%~dp0.." "%SystemRoot%\System32\conhost.exe" --headless "%_BC_PS%" -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0splash.ps1" -LaunchLauncher -InitialStatus "Opening ButterCream Launcher..."
+exit /b 0
+
+:run_args
+"%_BC_PS%" -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0launcher.ps1" %*
 exit /b %ERRORLEVEL%

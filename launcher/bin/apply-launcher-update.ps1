@@ -189,6 +189,7 @@ try {
         "bin\hdrshots.ps1",
         "bin\controls-editor.ps1",
         "bin\mods.ps1",
+        "bin\play-report.ps1",
         "bin\viper-keys.json",
         "bin\launcher-config.json",
         "bin\vram-estimates.json",

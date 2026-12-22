@@ -352,7 +352,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.40.0"
+        launcherVersion     = "2.40.1"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -25534,7 +25534,11 @@ function Update-OwnedDesktopShortcuts {
         $icoPath = Ensure-ButterCremeIconFile
         $iconLoc = if (-not [string]::IsNullOrWhiteSpace($icoPath) -and (Test-Path -LiteralPath $icoPath -PathType Leaf)) { "$icoPath,0" } else { "" }
         $wsh = New-Object -ComObject WScript.Shell
-        $cands = @(Get-ChildItem -LiteralPath $desktop -Filter "*ButterCream*.lnk" -File -ErrorAction SilentlyContinue)
+        $cands = @(
+            (Get-ChildItem -LiteralPath $desktop -Filter "*ButterCream*.lnk" -File -ErrorAction SilentlyContinue) +
+            (Get-ChildItem -LiteralPath $desktop -Filter "*ButterCreme*.lnk" -File -ErrorAction SilentlyContinue) |
+                Sort-Object FullName -Unique
+        )
         foreach ($f in $cands) {
             try {
                 $sc = $wsh.CreateShortcut($f.FullName)
@@ -25550,7 +25554,7 @@ function Update-OwnedDesktopShortcuts {
                     }
                     continue
                 }
-                if ($tp -match '(?i)(launcher\.bat|ButterCream.*Launcher\.bat)$') {
+                if ($tp -match '(?i)(launcher\.bat|ButterCream.*Launcher\.bat|ButterCreme.*Launcher\.bat)$') {
                     $sc.TargetPath = $conhostExe
                     $sc.Arguments = $entryArgs
                     $sc.WindowStyle = 1
