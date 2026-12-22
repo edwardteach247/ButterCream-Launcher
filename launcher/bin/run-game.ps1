@@ -1731,19 +1731,155 @@ try {
             $global:LASTEXITCODE = $null
             $launchErrMsg = ""
             try {
-                & $larpExe @runArgs 2>&1 | ForEach-Object {
-                    $line = if ($null -eq $_) { "" } else { $_.ToString() }
-                    [Console]::Out.WriteLine($line)
-                    $writer.WriteLine($line)
-                }
-                if ($null -eq $LASTEXITCODE) {
-                    $launchErrMsg = "Process did not start ($exeName returned no exit code)."
-                    Write-Both ("[ERROR] Failed to launch $exeName ($larpExe): $launchErrMsg") Red
-                    Write-Both "        Possible cause: Windows Defender/antivirus quarantined or blocked it, Smart App Control refused it, or the file is missing/corrupted." Yellow
-                    $exitCode = 1
+                if (-not ("ButterCream.PipePump" -as [type])) {
+                    Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Threading;
+
+namespace ButterCream {
+    public static class PipePump {
+        public static string QuoteArg(string arg) {
+            if (arg == null) return "\"\"";
+            if (arg.Length > 0 && arg.IndexOfAny(new char[] { ' ', '\t', '\n', '\v', '"' }) < 0) return arg;
+            var sb = new StringBuilder(arg.Length + 2);
+            sb.Append('"');
+            int backslashes = 0;
+            for (int i = 0; i < arg.Length; i++) {
+                char c = arg[i];
+                if (c == '\\') {
+                    backslashes++;
+                } else if (c == '"') {
+                    sb.Append('\\', backslashes * 2 + 1);
+                    sb.Append('"');
+                    backslashes = 0;
                 } else {
-                    $exitCode = [int]$LASTEXITCODE
+                    if (backslashes > 0) {
+                        sb.Append('\\', backslashes);
+                        backslashes = 0;
+                    }
+                    sb.Append(c);
                 }
+            }
+            if (backslashes > 0) sb.Append('\\', backslashes * 2);
+            sb.Append('"');
+            return sb.ToString();
+        }
+
+        public static string JoinArgs(string[] args) {
+            if (args == null || args.Length == 0) return "";
+            var parts = new string[args.Length];
+            for (int i = 0; i < args.Length; i++) parts[i] = QuoteArg(args[i]);
+            return string.Join(" ", parts);
+        }
+
+        // Pumps stdout/stderr on dedicated .NET threads straight into a buffered log writer
+        // and a bounded console-mirror queue so PowerShell 5.1 GC, per-line AutoFlush, or
+        // Windows Console QuickEdit pauses can never stall larp.exe even with LARP_SYNC_LOG=1.
+        public static int Run(string exePath, string[] args, string workingDir, StreamWriter logWriter) {
+            var psi = new ProcessStartInfo {
+                FileName = exePath,
+                Arguments = JoinArgs(args),
+                WorkingDirectory = string.IsNullOrEmpty(workingDir) ? Environment.CurrentDirectory : workingDir,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+                CreateNoWindow = false
+            };
+
+            var logLock = new object();
+            var consoleQueue = new ConcurrentQueue<string>();
+            int queued = 0;
+            const int MaxConsoleQueue = 4096;
+            bool done = false;
+            var consoleWake = new AutoResetEvent(false);
+
+            Action<StreamReader> pumpReader = delegate(StreamReader reader) {
+                try {
+                    string line;
+                    while ((line = reader.ReadLine()) != null) {
+                        if (logWriter != null) {
+                            lock (logLock) {
+                                logWriter.WriteLine(line);
+                            }
+                        }
+                        if (Interlocked.Increment(ref queued) <= MaxConsoleQueue) {
+                            consoleQueue.Enqueue(line);
+                            consoleWake.Set();
+                        } else {
+                            Interlocked.Decrement(ref queued);
+                        }
+                    }
+                } catch { }
+            };
+
+            bool prevAutoFlush = logWriter != null && logWriter.AutoFlush;
+            if (logWriter != null) {
+                lock (logLock) { logWriter.AutoFlush = false; }
+            }
+
+            Thread consoleThread = new Thread(delegate() {
+                var sw = Stopwatch.StartNew();
+                while (true) {
+                    string line;
+                    int drained = 0;
+                    while (consoleQueue.TryDequeue(out line)) {
+                        Interlocked.Decrement(ref queued);
+                        try { Console.Out.WriteLine(line); } catch { }
+                        if (++drained >= 256) break;
+                    }
+                    if (logWriter != null && sw.ElapsedMilliseconds >= 250) {
+                        lock (logLock) {
+                            try { logWriter.Flush(); } catch { }
+                        }
+                        sw.Restart();
+                    }
+                    if (Volatile.Read(ref done) && consoleQueue.IsEmpty) break;
+                    if (consoleQueue.IsEmpty) consoleWake.WaitOne(100);
+                }
+            });
+            consoleThread.IsBackground = true;
+            consoleThread.Start();
+
+            int code;
+            try {
+                using (var proc = new Process { StartInfo = psi }) {
+                    proc.Start();
+                    var tOut = new Thread(delegate() { pumpReader(proc.StandardOutput); }) { IsBackground = true };
+                    var tErr = new Thread(delegate() { pumpReader(proc.StandardError); }) { IsBackground = true };
+                    tOut.Start();
+                    tErr.Start();
+                    proc.WaitForExit();
+                    tOut.Join();
+                    tErr.Join();
+                    code = proc.ExitCode;
+                }
+            } finally {
+                Volatile.Write(ref done, true);
+                consoleWake.Set();
+                consoleThread.Join(2000);
+                consoleWake.Dispose();
+                if (logWriter != null) {
+                    lock (logLock) {
+                        try { logWriter.Flush(); } catch { }
+                        logWriter.AutoFlush = prevAutoFlush;
+                    }
+                }
+            }
+            return code;
+        }
+    }
+}
+"@
+                }
+                $workDir = (Get-Location).Path
+                $exitCode = [ButterCream.PipePump]::Run($larpExe, [string[]]$runArgs, $workDir, $writer)
+                $global:LASTEXITCODE = $exitCode
             } catch {
                 $launchErrMsg = Format-LaunchExceptionMessage $_.Exception.Message
                 Write-Both ("[ERROR] Failed to launch $exeName ($larpExe): $launchErrMsg") Red
