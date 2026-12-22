@@ -2349,8 +2349,18 @@ size = 14702080
     Assert-Match $siAll.Note 'Full Catalog prewarm' "Full Catalog note describes full prewarm"
     Assert-Match $lnSrc 'Show-BuildView[\s\S]{0,200}-Scope\s+\$script:precompileActiveScope' "Invoke-PrecompileShaders passes active scope to Show-BuildView"
     Assert-Match $lnSrc '\$useFullPost\s*=\s*\(\$script:prefs[\s\S]{0,120}precompileScope\s+-eq\s+"all"\)' "Post-update precompile reads main-menu precompileScope preference"
-    $pcScopeCnt = ([regex]::Matches($loadPrefsFn + $savePrefsFn, 'precompileScope')).Count
+    $pcScopeCnt = ([regex]::Matches($loadPrefsFn + $savePrefsFn, 'precompileScope\b')).Count
     Assert-True ($pcScopeCnt -ge 6) "precompileScope persisted in Load-Prefs, Save-Prefs & cross-profile mirror (count=$pcScopeCnt)"
+
+    Write-Host "`n[41] One-time precompile scope popup & silent Used default after update" -ForegroundColor Cyan
+    Assert-Match $loadPrefsFn 'precompileScopeChosen\s*=\s*\$false' "Load-Prefs defaults precompileScopeChosen to false"
+    Assert-Match $loadPrefsFn 'elseif\s*\(\$parsed\.precompileScope\s*-eq\s*"all"\)\s*\{\s*\$defaults\.precompileScopeChosen\s*=\s*\$true' "Existing saved Full Catalog choice migrates to precompileScopeChosen=true"
+    $pcChosenCnt = ([regex]::Matches($loadPrefsFn + $savePrefsFn, 'precompileScopeChosen')).Count
+    Assert-True ($pcChosenCnt -ge 6) "precompileScopeChosen persisted in Load-Prefs, Save-Prefs & cross-profile mirror (count=$pcChosenCnt)"
+    Assert-Match $lnSrc '\$btnScopeUsed\.Add_Click\(\{[\s\S]{0,200}precompileScopeChosen\s*=\s*\$true' "Clicking Used Only marks precompileScopeChosen=true"
+    Assert-Match $lnSrc '\$btnScopeFull\.Add_Click\(\{[\s\S]{0,200}precompileScopeChosen\s*=\s*\$true' "Clicking Full Catalog marks precompileScopeChosen=true"
+    Assert-Match $lnSrc 'if\s*\(-not\s+\$scopeChosen\s+-or\s+\$pcDisabled\)\s*\{\s*\$chosenScope\s*=\s*Show-PrecompileScopeDialog' "Precompile button only prompts if scope was never chosen or disabled via env"
+    Assert-Match $lnSrc '\$scopeChosenPost\s*=[\s\S]{0,400}\$useFullPost\s*=\s*\$false[\s\S]{0,200}precompileScope\s*=\s*"used"[\s\S]{0,120}precompileScopeChosen\s*=\s*\$true' "Post-update precompile silently chooses used and marks precompileScopeChosen=true when unset"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {

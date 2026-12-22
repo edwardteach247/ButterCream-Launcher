@@ -352,7 +352,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.43.2"
+        launcherVersion     = "2.43.3"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -760,6 +760,7 @@ function Load-Prefs {
         prewarmAfterUpdate           = $true
         bootAfterUpdatePrecompile    = $false
         precompileScope              = "used"
+        precompileScopeChosen        = $false
         precompileHandledScope       = ""
     }
     $activeProf = Get-ActiveProfilePaths
@@ -825,6 +826,11 @@ function Load-Prefs {
             if ($null -ne $parsed.prewarmAfterUpdate) { $defaults.prewarmAfterUpdate = [bool]$parsed.prewarmAfterUpdate }
             if ($null -ne $parsed.bootAfterUpdatePrecompile) { $defaults.bootAfterUpdatePrecompile = [bool]$parsed.bootAfterUpdatePrecompile }
             if ($parsed.precompileScope -in @("used", "all")) { $defaults.precompileScope = [string]$parsed.precompileScope }
+            if ($null -ne $parsed.precompileScopeChosen) {
+                $defaults.precompileScopeChosen = [bool]$parsed.precompileScopeChosen
+            } elseif ($parsed.precompileScope -eq "all") {
+                $defaults.precompileScopeChosen = $true
+            }
             if ($parsed.precompileHandledScope -in @("", "used", "all")) { $defaults.precompileHandledScope = [string]$parsed.precompileHandledScope }
         } catch {}
     }
@@ -847,7 +853,7 @@ function Load-Prefs {
                 "liteDiagCardTimesAll", "liteDiagHeavyD3d12", "diagTraceAdminEtw",
                 "autoOpenBugReportAfterDiag", "carryOverAsk",
                 "prewarmAfterUpdate", "bootAfterUpdatePrecompile",
-                "precompileScope", "precompileHandledScope"
+                "precompileScope", "precompileScopeChosen", "precompileHandledScope"
             )) {
                 if ($gp.PSObject.Properties[$gk] -and $null -ne $gp.$gk) {
                     $defaults.$gk = $gp.$gk
@@ -892,6 +898,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curPrewarmUpd = if ($p.PSObject.Properties['prewarmAfterUpdate']) { [bool]$p.prewarmAfterUpdate } else { $true }
         $curBootAfterPre = if ($p.PSObject.Properties['bootAfterUpdatePrecompile']) { [bool]$p.bootAfterUpdatePrecompile } else { $false }
         $curPcScope = if ($p.PSObject.Properties['precompileScope'] -and ($p.precompileScope -in @("used", "all"))) { [string]$p.precompileScope } else { "used" }
+        $curPcScopeChosen = if ($p.PSObject.Properties['precompileScopeChosen']) { [bool]$p.precompileScopeChosen } else { $false }
         $curPcHandledScope = if ($p.PSObject.Properties['precompileHandledScope'] -and ($p.precompileHandledScope -in @("", "used", "all"))) { [string]$p.precompileHandledScope } else { "" }
         $obj = [PSCustomObject]@{
             preset               = $SelectedPreset
@@ -943,6 +950,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             prewarmAfterUpdate           = $curPrewarmUpd
             bootAfterUpdatePrecompile    = $curBootAfterPre
             precompileScope              = $curPcScope
+            precompileScopeChosen        = $curPcScopeChosen
             precompileHandledScope       = $curPcHandledScope
         }
         $json = $obj | ConvertTo-Json -Depth 3
@@ -965,7 +973,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
                     "liteDiagCardTimesAll", "liteDiagHeavyD3d12", "diagTraceAdminEtw",
                     "autoOpenBugReportAfterDiag", "carryOverAsk",
                     "prewarmAfterUpdate", "bootAfterUpdatePrecompile",
-                    "precompileScope", "precompileHandledScope"
+                    "precompileScope", "precompileScopeChosen", "precompileHandledScope"
                 )) {
                     if ($obj.PSObject.Properties[$gk]) {
                         $gObj | Add-Member -NotePropertyName $gk -NotePropertyValue $obj.$gk -Force
@@ -6129,6 +6137,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                         $script:prefs.precompileHandledBuild = $bk
                         $script:prefs.precompileHandledScope = $(if ($script:precompileActiveScope -eq "all") { "all" } else { "used" })
                         $script:prefs.precompileScope = $script:prefs.precompileHandledScope
+                        $script:prefs.precompileScopeChosen = $true
                         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
                         if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
                     }
@@ -6169,6 +6178,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                             $script:prefs.precompileHandledBuild = $bk
                             $script:prefs.precompileHandledScope = $(if ($script:precompileActiveScope -eq "all") { "all" } else { "used" })
                             $script:prefs.precompileScope = $script:prefs.precompileHandledScope
+                            $script:prefs.precompileScopeChosen = $true
                             Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
                             if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
                         }
@@ -14703,7 +14713,18 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
                 Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $script:postBuildsBootGame -OverlayFlag $script:postBuildsBootOverlay
             }
         }
-        $useFullPost = ($script:prefs -and $script:prefs.PSObject.Properties['precompileScope'] -and $script:prefs.precompileScope -eq "all")
+        $scopeChosenPost = ($script:prefs -and $script:prefs.PSObject.Properties['precompileScopeChosen'] -and [bool]$script:prefs.precompileScopeChosen)
+        if ($scopeChosenPost) {
+            $useFullPost = ($script:prefs.precompileScope -eq "all")
+        } else {
+            $useFullPost = $false
+            if ($script:prefs) {
+                $script:prefs.precompileScope = "used"
+                $script:prefs.precompileScopeChosen = $true
+                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
+            }
+        }
         [void](Invoke-PrecompileShaders -SelectedGameDir $gPost.Path -AllPipelines:$useFullPost -OwnerForm $form -AfterComplete $postAfterCb)
     }
 }
@@ -25519,6 +25540,7 @@ $btnAdvanced.Add_Click({ Select-LauncherTab "advanced" -UserClicked })
 $btnScopeUsed.Add_Click({
     if ($script:prefs) {
         $script:prefs.precompileScope = "used"
+        $script:prefs.precompileScopeChosen = $true
         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     }
     Update-PrecompileScopeButtons
@@ -25526,6 +25548,7 @@ $btnScopeUsed.Add_Click({
 $btnScopeFull.Add_Click({
     if ($script:prefs) {
         $script:prefs.precompileScope = "all"
+        $script:prefs.precompileScopeChosen = $true
         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     }
     Update-PrecompileScopeButtons
@@ -25546,13 +25569,18 @@ $btnPrecompile.Add_Click({
         return
     }
     $initScope = if ($script:prefs -and $script:prefs.PSObject.Properties['precompileScope'] -and $script:prefs.precompileScope -eq "all") { "all" } else { "used" }
+    $scopeChosen = ($script:prefs -and $script:prefs.PSObject.Properties['precompileScopeChosen'] -and [bool]$script:prefs.precompileScopeChosen)
     $pcDisabled = ((Get-EffectiveEngineSwitchValue -Key "LARP_PIPELINE_PRECOMPILE") -eq "0")
-    $chosenScope = Show-PrecompileScopeDialog -InitialScope $initScope -PrecompileDisabledEnv $pcDisabled
-    if ([string]::IsNullOrWhiteSpace($chosenScope)) { return }
-    if ($script:prefs) {
-        $script:prefs.precompileScope = $chosenScope
-        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-        Update-PrecompileScopeButtons
+    $chosenScope = $initScope
+    if (-not $scopeChosen -or $pcDisabled) {
+        $chosenScope = Show-PrecompileScopeDialog -InitialScope $initScope -PrecompileDisabledEnv $pcDisabled
+        if ([string]::IsNullOrWhiteSpace($chosenScope)) { return }
+        if ($script:prefs) {
+            $script:prefs.precompileScope = $chosenScope
+            $script:prefs.precompileScopeChosen = $true
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+            Update-PrecompileScopeButtons
+        }
     }
     [void](Invoke-PrecompileShaders -SelectedGameDir $gNow.Path -AllPipelines:($chosenScope -eq "all") -OwnerForm $form)
 })
@@ -26053,6 +26081,7 @@ function Invoke-MainLaunchFlow {
                 if ($pcChoice.Action -eq "precompile") {
                     $chosenScope = if ($pcChoice.Scope -eq "all") { "all" } else { "used" }
                     $script:prefs.precompileScope = $chosenScope
+                    $script:prefs.precompileScopeChosen = $true
                     Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
                     Update-PrecompileScopeButtons
                     $script:pendingLaunchGamePath = $status.Path
