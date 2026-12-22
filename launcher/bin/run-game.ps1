@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")]
@@ -600,9 +600,6 @@ foreach ($varName in @(
     "LARP_MODS_DIR",
     "LARP_PRECOMPILE_PROGRESS",
     "LARP_BENCH",
-    "LARP_ZROX",
-    "LARP_ZROX_DLL",
-    "LARP_ZROX_CONFIG",
     "LARP_TRAINER",
     "LARP_HOST_NAME",
     "VIPER_HOME",
@@ -987,6 +984,19 @@ $viperStatusAtLaunch = $null
 if (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue) {
     try { $viperStatusAtLaunch = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir } catch {}
 }
+function Test-LarpHasViperAutoCompat([string]$ExePath) {
+    if ([string]::IsNullOrWhiteSpace($ExePath) -or -not (Test-Path -LiteralPath $ExePath -PathType Leaf)) { return $false }
+    try {
+        $fi = Get-Item -LiteralPath $ExePath -ErrorAction Stop
+        if ($fi.Length -lt 16 -or $fi.Length -gt 200MB) { return $false }
+        # ISO-8859-1 (28591) maps bytes 1:1 with zero decoding errors; String.IndexOf runs in native code (~15 ms on 58 MB).
+        $enc = [System.Text.Encoding]::GetEncoding(28591)
+        $text = [System.IO.File]::ReadAllText($ExePath, $enc)
+        return ($text.IndexOf("LARP_VIPER_COMPAT", [System.StringComparison]::Ordinal) -ge 0)
+    } catch {}
+    return $false
+}
+
 if ($DisableMods) {
     $env:LARP_NO_MODS = "1"
     $env:VIPER_OFF = "1"
@@ -999,10 +1009,17 @@ if ($DisableMods) {
         $env:VIPER_OFFLINE = "1"
     }
     if ($viperStatusAtLaunch.NeedsCompatEnv) {
-        if (-not $explicitProcessEnv.Contains("LARP_TLS_DIRECT")) { $env:LARP_TLS_DIRECT = "0" }
-        if (-not $explicitProcessEnv.Contains("LARP_LARGE_PAGES")) { $env:LARP_LARGE_PAGES = "0" }
         $vVerTxt = if ($viperStatusAtLaunch.Version) { "v$($viperStatusAtLaunch.Version)" } else { "installed" }
-        $tuningNotes.Add("VIper=$vVerTxt (compat: TLS_DIRECT=0, LARGE_PAGES=0)")
+        $hasAutoCompat = Test-LarpHasViperAutoCompat (Join-Path $binDir "larp.exe")
+        if ($hasAutoCompat) {
+            # ButterCream 83a3d19+ handles VIper v0.3.12 surgically in-process (99.99% inline TLS,
+            # 7 thunked signature sites, deferred 2 MiB large pages) — skip global =0 overrides.
+            $tuningNotes.Add("VIper=$vVerTxt (built-in auto-compat)")
+        } else {
+            if (-not $explicitProcessEnv.Contains("LARP_TLS_DIRECT")) { $env:LARP_TLS_DIRECT = "0" }
+            if (-not $explicitProcessEnv.Contains("LARP_LARGE_PAGES")) { $env:LARP_LARGE_PAGES = "0" }
+            $tuningNotes.Add("VIper=$vVerTxt (legacy compat: TLS_DIRECT=0, LARGE_PAGES=0)")
+        }
     } else {
         $env:VIPER_ALLOW_PRIVATE_IMAGE = "1"
         $tuningNotes.Add("VIper=v$($viperStatusAtLaunch.Version)")
@@ -1744,7 +1761,7 @@ function Get-PrimaryUnhandledException([string[]]$Lines, [Nullable[int]]$Fallbac
 
 function Get-LoadedModsFromLines([string[]]$Lines) {
     # Extract mods announced as `Mod <name> loaded (<path>).` (`26-mandy aef848ae9` / `34ae4c2fa`),
-    # plus MFG Unlocker, opt-in Z-ROX trainer, and non-system winmm.dll proxies.
+    # plus MFG Unlocker and non-system winmm.dll proxies.
     $mods = New-Object System.Collections.Generic.List[string]
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     if (-not $Lines) { return @() }
@@ -1757,8 +1774,6 @@ function Get-LoadedModsFromLines([string[]]$Lines) {
             }
         } elseif ($ln -match '(?i)MFG Unlocker loaded\s+\(') {
             if ($mods.Count -lt 25 -and $seen.Add("MFGUnlocker")) { $mods.Add("MFGUnlocker") }
-        } elseif ($ln -match '(?i)OPT-IN TRAINER LOADED\s+\(KLVS and Z-ROX\)') {
-            if ($mods.Count -lt 25 -and $seen.Add("zrox_trainer")) { $mods.Add("zrox_trainer") }
         } elseif ($ln -match '(?i)winmm\.dll:.*proxy beside larp') {
             if ($mods.Count -lt 25 -and $seen.Add("winmm.dll (proxy)")) { $mods.Add("winmm.dll (proxy)") }
         }

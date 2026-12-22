@@ -351,7 +351,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.37.0"
+        launcherVersion     = "2.37.1"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -22276,7 +22276,7 @@ function Refresh-ModsTabUi {
         $btnViperToggle.Text = "VIper: OFF"; $btnViperToggle.Enabled = $true
         $btnViperToggle.BackColor = $colBtnSec; $btnViperToggle.ForeColor = $colMuted; $btnViperToggle.FlatAppearance.BorderColor = $colBorder
     } else {
-        $compatNote = if ($st.NeedsCompatEnv) { "auto compat: TLS_DIRECT=0, LARGE_PAGES=0" } else { "native ButterCream compat" }
+        $compatNote = if ($st.NeedsCompatEnv) { "auto-compat active" } else { "native ButterCream compat" }
         if ($st.Enabled) {
             $lblViperVerBadge.Text = if ($hasUpd) { "v$($st.Version) -> v$($script:viperLatestManifest.Version) Update!" } else { "v$($st.Version) Active (ABI $($st.Abi))" }
             $lblViperVerBadge.ForeColor = if ($hasUpd) { $colOkFg } else { $colAccent }

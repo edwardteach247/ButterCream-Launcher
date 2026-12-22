@@ -543,10 +543,18 @@ try {
     [System.IO.File]::WriteAllBytes($vpRg.CoreAsiDll, [byte[]]@(0x4D, 0x5A))
     Save-ViperStateFile -RootDir $rgRoot -State ([PSCustomObject]@{ installed = $true; enabled = $true; version = "0.3.12"; tag = "v0.3.12"; abi = 2; allowTelemetry = $false; allowOverlayHost = $false; files = @{} })
     $rgOutOn = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $rgBin "run-game.ps1") -Preset seriesx -GameDir $rgGameDir -NoLaunch 2>&1) -join "`n"
-    Assert-Match $rgOutOn 'LARP_TLS_DIRECT=0' "run-game.ps1 sets LARP_TLS_DIRECT=0 for VIper v0.3.12"
-    Assert-Match $rgOutOn 'LARP_LARGE_PAGES=0' "run-game.ps1 sets LARP_LARGE_PAGES=0 for VIper v0.3.12"
+    Assert-Match $rgOutOn 'LARP_TLS_DIRECT=0' "run-game.ps1 sets LARP_TLS_DIRECT=0 for legacy larp.exe + VIper v0.3.12"
+    Assert-Match $rgOutOn 'LARP_LARGE_PAGES=0' "run-game.ps1 sets LARP_LARGE_PAGES=0 for legacy larp.exe + VIper v0.3.12"
     Assert-Match $rgOutOn 'VIPER_OFFLINE=1' "run-game.ps1 sets VIPER_OFFLINE=1 when privacy is ON"
     Assert-Match $rgOutOn 'VIPER_FROM_LAUNCHER=1' "run-game.ps1 sets VIPER_FROM_LAUNCHER=1"
+
+    # Simulated modern larp.exe containing built-in surgical auto-compat (`LARP_VIPER_COMPAT`) drops global =0 overrides
+    [System.IO.File]::WriteAllBytes((Join-Path $rgBin "larp.exe"), [System.Text.Encoding]::ASCII.GetBytes("MZ_stub_LARP_VIPER_COMPAT_ok"))
+    $rgOutAuto = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $rgBin "run-game.ps1") -Preset seriesx -GameDir $rgGameDir -NoLaunch 2>&1) -join "`n"
+    Assert-True ($rgOutAuto -notmatch 'LARP_TLS_DIRECT=0') "run-game.ps1 drops LARP_TLS_DIRECT=0 when larp.exe has built-in LARP_VIPER_COMPAT"
+    Assert-True ($rgOutAuto -notmatch 'LARP_LARGE_PAGES=0') "run-game.ps1 drops LARP_LARGE_PAGES=0 when larp.exe has built-in LARP_VIPER_COMPAT"
+    Assert-Match $rgOutAuto 'built-in auto-compat' "run-game.ps1 reports built-in auto-compat"
+    Remove-Item -LiteralPath (Join-Path $rgBin "larp.exe") -Force -ErrorAction SilentlyContinue
 
     $rgOutOff = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $rgBin "run-game.ps1") -Preset seriesx -GameDir $rgGameDir -DisableMods -NoLaunch 2>&1) -join "`n"
     Assert-Match $rgOutOff 'LARP_NO_MODS=1' "run-game.ps1 -DisableMods sets LARP_NO_MODS=1"
@@ -850,9 +858,9 @@ size = 14702080
 
     # 13c. W12E-6c: Same-second crash-entry tie-break (`47-clancy-larp 43be999`) & Win32 1455 Pagefile Hint (`61f1260`)
     $twiceSameSec = @(
-        "unix time 500, process 7, zrox_mode=off",
+        "unix time 500, process 7, bench_mode=off",
         "larp: host GPU failure: device removed; page fault at 0x30",
-        "unix time 500, process 7, zrox_mode=off",
+        "unix time 500, process 7, bench_mode=off",
         "larp: host GPU failure: found by a placed buffer's creation"
     )
     $bestTwice = Select-BestCrashEntry $twiceSameSec
@@ -861,9 +869,9 @@ size = 14702080
     Assert-Match $bestTwice.PrimaryLine 'page fault at 0x30' "Same-second tie selects page fault at 0x30 over generic second entry"
 
     $twiceRev = @(
-        "unix time 500, process 7, zrox_mode=off",
+        "unix time 500, process 7, bench_mode=off",
         "larp: host GPU failure: found by a placed buffer's creation",
-        "unix time 500, process 7, zrox_mode=off",
+        "unix time 500, process 7, bench_mode=off",
         "larp: host GPU failure: device removed; page fault at 0x30"
     )
     $bestRev = Select-BestCrashEntry $twiceRev
@@ -899,7 +907,7 @@ size = 14702080
 
     # Win32 1455 / ERROR_COMMITMENT_LIMIT / alloc-error hook pagefile hint
     $allocHookLines = @(
-        "unix time 1766001000, process 12, zrox_mode=off",
+        "unix time 1766001000, process 12, bench_mode=off",
         "larp: out of memory: an allocation of 116736 bytes was refused; the PC's commit limit was reached (commit in use 23900 MB of a limit of 23960 MB, RAM and page file together; this process 9693 MB)"
     )
     $d1455 = Get-CrashDiagnosis -Code (-1073740791) -RawLogLines $allocHookLines -DataDirPath (Join-Path $tmpRoot "empty-data")
