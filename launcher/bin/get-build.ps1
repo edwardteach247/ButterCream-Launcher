@@ -31,7 +31,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 # Load defaults from bin\launcher-config.json
 $cfg = [PSCustomObject]@{
-    launcherVersion     = "2.32.1"
+    launcherVersion     = "2.32.2"
     gameRepo            = "edwardteach247/ButterCream"
     launcherRepo        = "edwardteach247/ButterCream-Launcher"
     launcherManifestUrl = ""
@@ -1170,7 +1170,7 @@ try {
                     Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
                 }
             }
-            if (-not $Json -and -not $NoPause) { Read-Host "`nPress Enter to close" }
+            if (-not $Json -and -not $NoPause) { Start-Sleep -Milliseconds 900 }
             exit 0
         }
 

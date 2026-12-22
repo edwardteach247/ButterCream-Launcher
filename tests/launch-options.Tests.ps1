@@ -2117,6 +2117,12 @@ size = 14702080
     Assert-Match $lpFull '\$btnSysRestorePc' "System Readiness dialog includes Restore PC Defaults button"
     Assert-Match $lpFull '"restore_pc_defaults"' "Diag & Fixes Common Fixes tab wires Restore PC Defaults action"
 
+    Write-Host "`n[34] get-build.ps1 auto-closes on success and pauses only on error" -ForegroundColor Cyan
+    $gbText = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "get-build.ps1"))
+    Assert-Match $gbText 'if \(-not \$Json -and -not \$NoPause\) \{ Start-Sleep -Milliseconds 900 \}\s+exit 0' "get-build.ps1 install success auto-closes without Read-Host"
+    Assert-True ($gbText -notmatch 'Read-Host\s+"`nPress Enter to close"') "get-build.ps1 no longer blocks on Press Enter after successful install"
+    Assert-Match $gbText '\[ERROR\] \$msg" -ForegroundColor Red\s+if \(-not \$NoPause\) \{ Read-Host "Press Enter to close" \}' "get-build.ps1 still pauses on error so users can read failures"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
