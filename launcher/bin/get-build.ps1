@@ -781,6 +781,7 @@ function Check-LauncherUpdateInfo {
                     launcherRepoConfigured = $true
                     source                 = "local"
                     localZipPath           = $zipPath
+                    file                   = [string]$lm.file
                     downloadUrl            = $zipPath
                     sha256                 = [string]$lm.sha256
                     notes                  = [string]$lm.notes
@@ -850,6 +851,7 @@ function Check-LauncherUpdateInfo {
                     launcherRepoConfigured = $true
                     source                 = "launcher-repo"
                     localZipPath           = ""
+                    file                   = [string]$lm.file
                     downloadUrl            = $dl
                     sha256                 = [string]$lm.sha256
                     notes                  = [string]$lm.notes
@@ -878,6 +880,7 @@ function Check-LauncherUpdateInfo {
             launcherRepoConfigured = $hasRemoteRepo
             source                 = "game-release"
             localZipPath           = ""
+            file                   = [string]$la.file
             downloadUrl            = $dl
             sha256                 = [string]$la.sha256
             notes                  = [string]$gameMf.manifest.notes
@@ -1234,7 +1237,14 @@ try {
 
             $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-launcher-upd-" + [Guid]::NewGuid().ToString("N"))
             New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
-            $zipFile = Join-Path $tempRoot "ButterCreme-Launcher.zip"
+            $dlLeaf = ""
+            if ($info.PSObject.Properties['file'] -and -not [string]::IsNullOrWhiteSpace($info.file)) {
+                $dlLeaf = [System.IO.Path]::GetFileName([string]$info.file)
+            }
+            if ([string]::IsNullOrWhiteSpace($dlLeaf) -or -not $dlLeaf.EndsWith(".zip", [System.StringComparison]::OrdinalIgnoreCase)) {
+                $dlLeaf = "ButterCream-Launcher.zip"
+            }
+            $zipFile = Join-Path $tempRoot $dlLeaf
             if ($info.source -eq "local") {
                 if (-not (Test-Path -LiteralPath $info.localZipPath -PathType Leaf)) {
                     throw "Missing local launcher zip: $($info.localZipPath)"

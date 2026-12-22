@@ -79,7 +79,13 @@ if ($Relaunch) {
             $tempSplash = Join-Path ([System.IO.Path]::GetTempPath()) "bc-launcher-splash-upd.ps1"
             Copy-Item -LiteralPath $candSplash -Destination $tempSplash -Force -ErrorAction Stop
             $iconArg = ""
-            $candIco = Join-Path $StageDir "bin\buttercreme.ico"
+            $candIco = Join-Path $StageDir "bin\buttercream.ico"
+            if (-not (Test-Path -LiteralPath $candIco -PathType Leaf)) {
+                $candIco = Join-Path $StageDir "bin\buttercreme.ico"
+            }
+            if (-not (Test-Path -LiteralPath $candIco -PathType Leaf)) {
+                $candIco = Join-Path $InstallDir "bin\buttercream.ico"
+            }
             if (-not (Test-Path -LiteralPath $candIco -PathType Leaf)) {
                 $candIco = Join-Path $InstallDir "bin\buttercreme.ico"
             }
@@ -162,8 +168,10 @@ try {
         } catch {}
     }
 
-    # Copy ONLY launcher-owned files (never touch user state, game binaries, SDK DLLs, data, cache, logs)
+    # Copy ONLY launcher-owned files (never touch user state, game binaries, SDK DLLs, data, cache, logs).
+    # Bridge allowlist accepts both ButterCream and legacy ButterCreme filenames for seamless future renames.
     $allowedRelFiles = @(
+        "ButterCream-Launcher.bat",
         "ButterCreme-Launcher.bat",
         "ButterCreme-FullNative-Launcher.bat",
         "Fix-NvidiaShaderHeap.cmd",
@@ -184,6 +192,7 @@ try {
         "bin\viper-keys.json",
         "bin\launcher-config.json",
         "bin\vram-estimates.json",
+        "bin\buttercream.ico",
         "bin\buttercreme.ico",
         "scripts\fix-nvidia-shader-heap.ps1"
     )

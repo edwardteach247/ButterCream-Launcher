@@ -26,14 +26,31 @@ if (-not (Test-Path -LiteralPath (Join-Path $launcherSrcDir "bin\launcher.ps1") 
 }
 
 $workspaceRoot = $scriptRoot
-if (-not (Test-Path -LiteralPath (Join-Path $workspaceRoot "ButterCreme-FullNative") -PathType Container)) {
+$repoDirCandidates = @("ButterCream", "ButterCreme-FullNative")
+$foundRepoInRoot = $false
+foreach ($rc in $repoDirCandidates) {
+    if (Test-Path -LiteralPath (Join-Path $workspaceRoot $rc) -PathType Container) { $foundRepoInRoot = $true; break }
+}
+if (-not $foundRepoInRoot) {
     $parentDir = Split-Path -Parent $scriptRoot
-    if ($parentDir -and (Test-Path -LiteralPath (Join-Path $parentDir "ButterCreme-FullNative") -PathType Container)) {
-        $workspaceRoot = $parentDir
+    if ($parentDir) {
+        foreach ($rc in $repoDirCandidates) {
+            if (Test-Path -LiteralPath (Join-Path $parentDir $rc) -PathType Container) { $workspaceRoot = $parentDir; break }
+        }
     }
 }
-if ([string]::IsNullOrWhiteSpace($RepoDir)) { $RepoDir = Join-Path $workspaceRoot "ButterCreme-FullNative" }
-if ([string]::IsNullOrWhiteSpace($OutRoot)) { $OutRoot = Join-Path $workspaceRoot "ButterCreme-Release-Packages" }
+if ([string]::IsNullOrWhiteSpace($RepoDir)) {
+    $RepoDir = Join-Path $workspaceRoot "ButterCream"
+    if (-not (Test-Path -LiteralPath $RepoDir -PathType Container)) {
+        $RepoDir = Join-Path $workspaceRoot "ButterCreme-FullNative"
+    }
+}
+if ([string]::IsNullOrWhiteSpace($OutRoot)) {
+    $OutRoot = Join-Path $workspaceRoot "ButterCream-Release-Packages"
+    if (-not (Test-Path -LiteralPath $OutRoot -PathType Container) -and (Test-Path -LiteralPath (Join-Path $workspaceRoot "ButterCreme-Release-Packages") -PathType Container)) {
+        $OutRoot = Join-Path $workspaceRoot "ButterCreme-Release-Packages"
+    }
+}
 
 function Resolve-FullPath([string]$PathValue) {
     return [System.IO.Path]::GetFullPath($PathValue).TrimEnd('\', '/')
@@ -458,7 +475,13 @@ try {
     Copy-Item -LiteralPath $stLauncher -Destination $unpackedDir -Recurse -Force
     Write-Host ("  [OK] {0,-34} {1,6:N2} MB  SHA256: {2}..." -f $launcherAsset.file, $launcherAsset.sizeMb, $launcherAsset.sha256.Substring(0, 16)) -ForegroundColor Green
 
-    $signKeyFile = if (-not [string]::IsNullOrWhiteSpace($SigningKeyPath)) { $SigningKeyPath } else { [string]$env:BUTTERCREME_MANIFEST_SIGN_KEY }
+    $signKeyFile = if (-not [string]::IsNullOrWhiteSpace($SigningKeyPath)) {
+        $SigningKeyPath
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:BUTTERCREAM_MANIFEST_SIGN_KEY)) {
+        [string]$env:BUTTERCREAM_MANIFEST_SIGN_KEY
+    } else {
+        [string]$env:BUTTERCREME_MANIFEST_SIGN_KEY
+    }
     $signJsonFile = {
         param([string]$JsonPath, [string]$LabelName)
         if (-not [string]::IsNullOrWhiteSpace($signKeyFile) -and (Test-Path -LiteralPath $signKeyFile -PathType Leaf)) {
@@ -626,9 +649,13 @@ try {
             $guideTxt = $guideTxt.Replace('<WORKSPACE>\ButterCreme\target\release', '<path-to-extracted-buttercreme-symbols-diag>')
             Write-Utf8File -Path (Join-Path $stDiag "PROFILING-FOR-TESTERS.md") -Content $guideTxt -CrLf
         }
-        $profPs1Src = Join-Path $repoFull "scripts\profile\buttercreme-profile.ps1"
+        $profPs1Src = Join-Path $repoFull "scripts\profile\buttercream-profile.ps1"
+        if (-not (Test-Path -LiteralPath $profPs1Src -PathType Leaf)) {
+            $profPs1Src = Join-Path $repoFull "scripts\profile\buttercreme-profile.ps1"
+        }
         if (Test-Path -LiteralPath $profPs1Src -PathType Leaf) {
-            Patch-ProfilerScriptForRelease -SrcPath $profPs1Src -DestPath (Join-Path $stDiagProf "buttercreme-profile.ps1")
+            $profLeaf = [System.IO.Path]::GetFileName($profPs1Src)
+            Patch-ProfilerScriptForRelease -SrcPath $profPs1Src -DestPath (Join-Path $stDiagProf $profLeaf)
         }
         $analyzePySrc = Join-Path $repoFull "scripts\profile\analyze_profile.py"
         if (Test-Path -LiteralPath $analyzePySrc -PathType Leaf) {

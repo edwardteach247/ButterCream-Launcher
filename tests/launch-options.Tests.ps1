@@ -2236,6 +2236,74 @@ size = 14702080
     Assert-Match $lpUpdText 'smTag NEXT LAUNCH' "Main footer shows Safe Mode warning when armed"
     Assert-Match $lpUpdText 'Clear Safe Mode & launch normally' "Pre-launch flow lets users clear Safe Mode or continue"
 
+    Write-Host "`n[38] ButterCream Rename Bridge Compatibility (v2.38.0)" -ForegroundColor Cyan
+    $updSrc = [System.IO.File]::ReadAllText((Join-Path $repoRoot "launcher\bin\apply-launcher-update.ps1"))
+    Assert-Match $updSrc '"ButterCream-Launcher\.bat"' "apply-launcher-update allowlists new ButterCream-Launcher.bat"
+    Assert-Match $updSrc '"ButterCreme-Launcher\.bat"' "apply-launcher-update retains legacy ButterCreme-Launcher.bat"
+    Assert-Match $updSrc '"bin\\buttercream\.ico"' "apply-launcher-update allowlists new bin\buttercream.ico"
+    Assert-Match $updSrc '"bin\\buttercreme\.ico"' "apply-launcher-update retains legacy bin\buttercreme.ico"
+
+    $newBat = Join-Path $repoRoot "launcher\ButterCream-Launcher.bat"
+    $oldBat = Join-Path $repoRoot "launcher\ButterCreme-Launcher.bat"
+    Assert-True (Test-Path -LiteralPath $newBat -PathType Leaf) "ButterCream-Launcher.bat bridge shim exists"
+    Assert-True (Test-Path -LiteralPath $oldBat -PathType Leaf) "Legacy ButterCreme-Launcher.bat shim retained"
+    Assert-Equal ([System.IO.File]::ReadAllText($newBat).Replace("`r`n", "`n")) ([System.IO.File]::ReadAllText($oldBat).Replace("`r`n", "`n")) "New and legacy launcher .bat shims match identically"
+
+    $newBatBytes = [System.IO.File]::ReadAllBytes($newBat)
+    $newBatLfOnly = 0
+    for ($bi = 0; $bi -lt $newBatBytes.Length; $bi++) {
+        if ($newBatBytes[$bi] -eq 10 -and ($bi -eq 0 -or $newBatBytes[$bi - 1] -ne 13)) { $newBatLfOnly++ }
+    }
+    Assert-Equal $newBatLfOnly 0 "ButterCream-Launcher.bat uses CRLF line endings"
+
+    Assert-Match $spSrc 'buttercream\.ico' "splash.ps1 prefers bin\buttercream.ico when present"
+    Assert-Match $spSrc 'buttercreme\.ico' "splash.ps1 falls back to bin\buttercreme.ico"
+
+    $gbSrc = [System.IO.File]::ReadAllText((Join-Path $repoRoot "launcher\bin\get-build.ps1"))
+    Assert-Match $gbSrc 'file\s*=\s*\[string\]\$lm\.file' "get-build.ps1 propagates dynamic manifest zip filename"
+    Assert-Match $gbSrc 'GetFileName\(\[string\]\$info\.file\)' "get-build.ps1 uses sanitized manifest filename for download"
+
+    $pkgSrc = [System.IO.File]::ReadAllText((Join-Path $repoRoot "Package-ButterCreme-Release.ps1"))
+    Assert-Match $pkgSrc 'BUTTERCREAM_MANIFEST_SIGN_KEY' "Packager supports BUTTERCREAM_MANIFEST_SIGN_KEY"
+    Assert-Match $pkgSrc 'BUTTERCREME_MANIFEST_SIGN_KEY' "Packager retains BUTTERCREME_MANIFEST_SIGN_KEY fallback"
+
+    # Dual log-filename parsing in both play-report.ps1 and launcher.ps1
+    $prSb = Get-FunctionsScriptBlock -ScriptPath (Join-Path $repoRoot "launcher\bin\play-report.ps1") -FunctionNames @("ConvertFrom-PlayReportLogName")
+    . ([scriptblock]::Create($prSb.Block))
+    $mNewLite = ConvertFrom-PlayReportLogName "buttercream-LITE-stutter-hang-seriesx-20261222-120000.log"
+    Assert-Equal $mNewLite.DiagProfile "stutter+hang" "play-report parses buttercream-LITE-* profile"
+    Assert-Equal $mNewLite.Preset "seriesx" "play-report parses buttercream-LITE-* preset"
+    $mNewDiag = ConvertFrom-PlayReportLogName "buttercream-DIAG-maxfps-20261222-120100.log"
+    Assert-Equal $mNewDiag.Channel "diag" "play-report parses buttercream-DIAG-* channel"
+    $mNewNorm = ConvertFrom-PlayReportLogName "buttercream-balanced-20261222-120200.log"
+    Assert-Equal $mNewNorm.Preset "balanced" "play-report parses buttercream-* preset"
+    $mOldNorm = ConvertFrom-PlayReportLogName "buttercreme-balanced-20261222-120200.log"
+    Assert-Equal $mOldNorm.Preset "balanced" "play-report still parses legacy buttercreme-* preset"
+
+    $sLogs3 = Join-Path $tmpRoot "sess-bridge-new-logs"
+    New-Item -ItemType Directory -Path $sLogs3 -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $sLogs3 "buttercream-LITE-gpucrash-seriesx-20261222-120500.log"), "ok")
+    $resS3 = Resolve-BugReportSessionInfo -LogsRoot $sLogs3 -CrashReport $null
+    Assert-True $resS3.Found "Resolve-BugReportSessionInfo discovers future buttercream-LITE-*.log"
+    Assert-Equal $resS3.DiagProfile "gpucrash" "Bridge session parser extracts gpucrash from buttercream-LITE log"
+    Assert-Equal $resS3.Preset "seriesx" "Bridge session parser extracts seriesx from buttercream-LITE log"
+
+    # End-to-end updater check: apply-launcher-update copies BOTH ButterCream-Launcher.bat and bin\buttercream.ico
+    $updStage = Join-Path $tmpRoot "upd-stage"
+    $updInst = Join-Path $tmpRoot "upd-inst"
+    New-Item -ItemType Directory -Path (Join-Path $updStage "bin"), $updInst -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $updStage "ButterCream-Launcher.bat"), "@echo off`r`n")
+    [System.IO.File]::WriteAllText((Join-Path $updStage "ButterCreme-Launcher.bat"), "@echo off`r`n")
+    [System.IO.File]::WriteAllText((Join-Path $updStage "bin\launcher.ps1"), "# dummy`r`n")
+    [System.IO.File]::WriteAllBytes((Join-Path $updStage "bin\buttercream.ico"), ([byte[]](0..255)))
+    [System.IO.File]::WriteAllBytes((Join-Path $updStage "bin\buttercreme.ico"), ([byte[]](0..255)))
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot "launcher\bin\apply-launcher-update.ps1") -InstallDir $updInst -StageDir $updStage | Out-Null
+    Assert-Equal $LASTEXITCODE 0 "apply-launcher-update bridge succeeds on temp staging dir"
+    Assert-True (Test-Path -LiteralPath (Join-Path $updInst "ButterCream-Launcher.bat") -PathType Leaf) "Updater installs ButterCream-Launcher.bat"
+    Assert-True (Test-Path -LiteralPath (Join-Path $updInst "ButterCreme-Launcher.bat") -PathType Leaf) "Updater retains ButterCreme-Launcher.bat"
+    Assert-True (Test-Path -LiteralPath (Join-Path $updInst "bin\buttercream.ico") -PathType Leaf) "Updater installs bin\buttercream.ico"
+    Assert-True (Test-Path -LiteralPath (Join-Path $updInst "bin\buttercreme.ico") -PathType Leaf) "Updater retains bin\buttercreme.ico"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

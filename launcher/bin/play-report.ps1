@@ -74,17 +74,17 @@ function ConvertFrom-PlayReportLogName([string]$FileName) {
         Channel     = "release"
         DiagProfile = "none"
     }
-    if ($FileName -match '^buttercreme-LITE-([a-z0-9-]+)-([a-z0-9]+)-(\d{8}-\d{6})\.log$') {
+    if ($FileName -match '^buttercre(?:am|me)-LITE-([a-z0-9-]+)-([a-z0-9]+)-(\d{8}-\d{6})\.log$') {
         $meta.DiagProfile = $Matches[1].Replace("-", "+")
         $meta.Preset = $Matches[2]
         $meta.SessionId = $Matches[3]
         $meta.Channel = "release"
-    } elseif ($FileName -match '^buttercreme-DIAG-([a-z0-9]+)-(\d{8}-\d{6})\.log$') {
+    } elseif ($FileName -match '^buttercre(?:am|me)-DIAG-([a-z0-9]+)-(\d{8}-\d{6})\.log$') {
         $meta.DiagProfile = "full"
         $meta.Preset = $Matches[1]
         $meta.SessionId = $Matches[2]
         $meta.Channel = "diag"
-    } elseif ($FileName -match '^buttercreme-([a-z0-9]+)-(\d{8}-\d{6})\.log$') {
+    } elseif ($FileName -match '^buttercre(?:am|me)-([a-z0-9]+)-(\d{8}-\d{6})\.log$') {
         $meta.Preset = $Matches[1]
         $meta.SessionId = $Matches[2]
         $meta.Channel = "release"
@@ -290,9 +290,10 @@ function Get-RecentPlaySessions {
         }
     }
 
-    # 2. Scan existing buttercreme-*.log files (fills in pre-history sessions & matches CSVs automatically)
+    # 2. Scan existing buttercream-*.log and legacy buttercreme-*.log files (fills in pre-history sessions & matches CSVs)
     if (Test-Path -LiteralPath $logsRoot -PathType Container) {
-        $logFiles = @(Get-ChildItem -LiteralPath $logsRoot -Filter "buttercreme-*.log" -File -ErrorAction SilentlyContinue |
+        $logFiles = @(Get-ChildItem -LiteralPath $logsRoot -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^buttercre(?:am|me)-.*\.log$' } |
             Sort-Object LastWriteTime -Descending | Select-Object -First $HistoryScanLimit)
         foreach ($lf in $logFiles) {
             $meta = ConvertFrom-PlayReportLogName $lf.Name

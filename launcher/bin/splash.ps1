@@ -21,7 +21,10 @@ if ([string]::IsNullOrWhiteSpace($LauncherScript)) {
     $LauncherScript = Join-Path $binDir "launcher.ps1"
 }
 if ([string]::IsNullOrWhiteSpace($IconPath)) {
-    $IconPath = Join-Path $binDir "buttercreme.ico"
+    $IconPath = Join-Path $binDir "buttercream.ico"
+    if (-not (Test-Path -LiteralPath $IconPath -PathType Leaf)) {
+        $IconPath = Join-Path $binDir "buttercreme.ico"
+    }
 }
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)

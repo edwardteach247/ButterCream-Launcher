@@ -34,6 +34,7 @@ $modsHelperScript = Join-Path $binDir "mods.ps1"
 $playReportScript = Join-Path $binDir "play-report.ps1"
 $configFile = Join-Path $binDir "launcher-config.json"
 $vramModelFile = Join-Path $binDir "vram-estimates.json"
+$buttercreamIcoFile = Join-Path $binDir "buttercream.ico"
 $buttercremeIcoFile = Join-Path $binDir "buttercreme.ico"
 $installedFile = Join-Path $binDir "installed-builds.json"
 $gameDirFile = Join-Path $rootDir "game-dir.txt"
@@ -8637,12 +8638,14 @@ function Draw-ButterCremeCupcake([System.Drawing.Graphics]$G, [float]$X, [float]
 }
 
 function Ensure-ButterCremeIconFile {
-    if ($buttercremeIcoFile -and (Test-Path -LiteralPath $buttercremeIcoFile -PathType Leaf)) {
-        try {
-            if ((Get-Item -LiteralPath $buttercremeIcoFile).Length -ge 256) {
-                return $buttercremeIcoFile
-            }
-        } catch {}
+    foreach ($candIco in @($buttercreamIcoFile, $buttercremeIcoFile)) {
+        if ($candIco -and (Test-Path -LiteralPath $candIco -PathType Leaf)) {
+            try {
+                if ((Get-Item -LiteralPath $candIco).Length -ge 256) {
+                    return $candIco
+                }
+            } catch {}
+        }
     }
     try {
         $sizes = @(256, 64, 48, 32, 16)
@@ -15413,7 +15416,10 @@ function Show-DiagnosticsHubDialog {
     $btnTrace.Add_Click({
         $gStatus = & $checkDiagLaunchReady
         if (-not $gStatus) { return }
-        $profPs1 = Join-Path $rootDir "scripts\profile\buttercreme-profile.ps1"
+        $profPs1 = Join-Path $rootDir "scripts\profile\buttercream-profile.ps1"
+        if (-not (Test-Path -LiteralPath $profPs1 -PathType Leaf)) {
+            $profPs1 = Join-Path $rootDir "scripts\profile\buttercreme-profile.ps1"
+        }
         if (-not (Test-Path -LiteralPath $profPs1 -PathType Leaf)) {
             [System.Windows.Forms.MessageBox]::Show($hdlg, "Profiling script missing. Re-install the Diagnostic Package first.", "Missing Profiler", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
             return
@@ -15855,7 +15861,8 @@ function Find-SaveSourcesInFolder(
 
         # 1. Check if this folder is a full ButterCream / LARP / Whiskey portable install root
         if (-not $isGameDir -and -not $dPath.Equals($selfRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-            $looksInstall = (Test-Path -LiteralPath (Join-Path $dPath "ButterCreme-Launcher.bat") -PathType Leaf) -or
+            $looksInstall = (Test-Path -LiteralPath (Join-Path $dPath "ButterCream-Launcher.bat") -PathType Leaf) -or
+                            (Test-Path -LiteralPath (Join-Path $dPath "ButterCreme-Launcher.bat") -PathType Leaf) -or
                             (Test-Path -LiteralPath (Join-Path $dPath "ButterCreme-FullNative-Launcher.bat") -PathType Leaf) -or
                             (Test-Path -LiteralPath (Join-Path $dPath "bin\larp.exe") -PathType Leaf) -or
                             (Test-Path -LiteralPath (Join-Path $dPath "larp-launcher.exe") -PathType Leaf)
@@ -15879,6 +15886,7 @@ function Find-SaveSourcesInFolder(
             $st = Join-Path $dPath "storage"
             $parentRoot = Split-Path -Parent (Split-Path -Parent $dPath)
             $parentIsInstall = $parentRoot -and (
+                (Test-Path -LiteralPath (Join-Path $parentRoot "ButterCream-Launcher.bat") -PathType Leaf) -or
                 (Test-Path -LiteralPath (Join-Path $parentRoot "ButterCreme-Launcher.bat") -PathType Leaf) -or
                 (Test-Path -LiteralPath (Join-Path $parentRoot "ButterCreme-FullNative-Launcher.bat") -PathType Leaf) -or
                 (Test-Path -LiteralPath (Join-Path $parentRoot "bin\larp.exe") -PathType Leaf)
@@ -18180,10 +18188,11 @@ function Resolve-BugReportSessionInfo {
         if ($lsObj.PSObject.Properties['viperViseState'] -and $lsObj.viperViseState) { $out.ViperViseState = [string]$lsObj.viperViseState }
     }
 
-    # 2. Fallback: parse newest buttercreme-*.log filename if no session JSON matched (pre-v2.22.2 sessions)
+    # 2. Fallback: parse newest buttercream-*.log / buttercreme-*.log filename if no session JSON matched
     if (-not $out.LogFile -or -not (Test-Path -LiteralPath $out.LogFile -PathType Leaf)) {
         if (Test-Path -LiteralPath $LogsRoot -PathType Container) {
-            $newestBcLog = Get-ChildItem -LiteralPath $LogsRoot -Filter "buttercreme-*.log" -File -ErrorAction SilentlyContinue |
+            $newestBcLog = Get-ChildItem -LiteralPath $LogsRoot -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -match '^buttercre(?:am|me)-.*\.log$' } |
                 Sort-Object LastWriteTime -Descending | Select-Object -First 1
             if ($newestBcLog) {
                 $out.Found = $true
@@ -18195,17 +18204,17 @@ function Resolve-BugReportSessionInfo {
     }
     if ($out.LogFile) {
         $lfLeaf = [System.IO.Path]::GetFileName($out.LogFile)
-        if ($lfLeaf -match '^buttercreme-LITE-(all|stutter|gpucrash|hang|(?:stutter|gpucrash|hang)(?:-(?:stutter|gpucrash|hang))+)-([a-z0-9]+)-(\d{8}-\d{6})\.log$') {
+        if ($lfLeaf -match '^buttercre(?:am|me)-LITE-(all|stutter|gpucrash|hang|(?:stutter|gpucrash|hang)(?:-(?:stutter|gpucrash|hang))+)-([a-z0-9]+)-(\d{8}-\d{6})\.log$') {
             if (-not $out.DiagProfile -or $out.DiagProfile -eq "none") { $out.DiagProfile = $Matches[1].Replace("-", "+") }
             if (-not $out.Preset) { $out.Preset = $Matches[2] }
             if (-not $out.SessionId) { $out.SessionId = $Matches[3] }
             if (-not $out.Channel) { $out.Channel = "release" }
-        } elseif ($lfLeaf -match '^buttercreme-DIAG-([a-z0-9]+)-(\d{8}-\d{6})\.log$') {
+        } elseif ($lfLeaf -match '^buttercre(?:am|me)-DIAG-([a-z0-9]+)-(\d{8}-\d{6})\.log$') {
             if (-not $out.DiagProfile -or $out.DiagProfile -eq "none") { $out.DiagProfile = "full" }
             if (-not $out.Preset) { $out.Preset = $Matches[1] }
             if (-not $out.SessionId) { $out.SessionId = $Matches[2] }
             if (-not $out.Channel) { $out.Channel = "diag" }
-        } elseif ($lfLeaf -match '^buttercreme-([a-z0-9]+)-(\d{8}-\d{6})\.log$') {
+        } elseif ($lfLeaf -match '^buttercre(?:am|me)-([a-z0-9]+)-(\d{8}-\d{6})\.log$') {
             if (-not $out.Preset) { $out.Preset = $Matches[1] }
             if (-not $out.SessionId) { $out.SessionId = $Matches[2] }
             if (-not $out.Channel) { $out.Channel = "release" }
