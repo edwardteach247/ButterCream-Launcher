@@ -41,7 +41,7 @@ $prefsFile = Join-Path $rootDir "launcher-prefs.json"
 $versionFile = Join-Path $binDir "version.txt"
 $engineSwitchesFile = Join-Path $binDir "engine-switches.txt"
 
-# Phase 2 NM-5e flip toggle: certified on FullNative V7-L1 (7/7 visual-guard PASS,
+# Phase 2 NM-5e flip toggle: certified on ButterCream V7-L1 (7/7 visual-guard PASS,
 # 7,233/7,239 Pascal precompile 0 panics / 0 user_data mismatches, 0 D3D12 debug errors).
 $script:legacyGpuCompatCertified = $true
 
@@ -672,7 +672,7 @@ function Confirm-PreLaunchGameChecks($OwnerForm, [string]$GamePath) {
             if ($extraCnt -gt 0) { $sampleText += "`r`n  - ...and $extraCnt more" }
             $srAns = [System.Windows.Forms.MessageBox]::Show(
                 $OwnerForm,
-                ("Detected $($sa.ForeignCount) foreign/stale shader replacement file(s) outside ButterCreme's shipped manifest (bin\shader-replace\):`r`n$sampleText`r`n`r`nButterCreme never deletes these files automatically. They may cause visual glitches or crashes. Review via System Check -> 'Clean Foreign' if unintended.`r`n`r`nStart anyway?"),
+                ("Detected $($sa.ForeignCount) foreign/stale shader replacement file(s) outside ButterCream's shipped manifest (bin\shader-replace\):`r`n$sampleText`r`n`r`nButterCream never deletes these files automatically. They may cause visual glitches or crashes. Review via System Check -> 'Clean Foreign' if unintended.`r`n`r`nStart anyway?"),
                 "Foreign Shader Pack Detected",
                 [System.Windows.Forms.MessageBoxButtons]::YesNo,
                 [System.Windows.Forms.MessageBoxIcon]::Warning
@@ -732,7 +732,7 @@ function Load-Prefs {
         streamBudgetMb       = 0
         compact8GbAmd        = $false
         showPrereleases      = $false
-        overlayTheme         = "buttercreme"
+        overlayTheme         = "buttercream"
         bypassSetupTab       = $false
         setupSeen            = $false
         desktopShortcutAsked         = $false
@@ -796,7 +796,7 @@ function Load-Prefs {
             if ($null -ne $parsed.streamBudgetMb) { $defaults.streamBudgetMb = [Math]::Max(0, [int]$parsed.streamBudgetMb) }
             if ($null -ne $parsed.compact8GbAmd) { $defaults.compact8GbAmd = [bool]$parsed.compact8GbAmd }
             if ($null -ne $parsed.showPrereleases) { $defaults.showPrereleases = [bool]$parsed.showPrereleases }
-            if ($parsed.overlayTheme -in @("buttercreme", "velvet", "midnight", "obsidian", "frosting", "ingame")) { $defaults.overlayTheme = [string]$parsed.overlayTheme }
+            if ($parsed.overlayTheme -in @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")) { $defaults.overlayTheme = [string]$parsed.overlayTheme }
             if ($null -ne $parsed.bypassSetupTab) { $defaults.bypassSetupTab = [bool]$parsed.bypassSetupTab }
             if ($null -ne $parsed.setupSeen) { $defaults.setupSeen = [bool]$parsed.setupSeen }
             if ($null -ne $parsed.desktopShortcutAsked) { $defaults.desktopShortcutAsked = [bool]$parsed.desktopShortcutAsked }
@@ -859,7 +859,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
     try {
         $p = if ($script:prefs) { $script:prefs } else { Load-Prefs }
         $curLocal = if ($null -ne $LocalReleaseSource) { $LocalReleaseSource } else { [string]$p.localReleaseSource }
-        $curTheme = if ($p.PSObject.Properties['overlayTheme'] -and $p.overlayTheme) { [string]$p.overlayTheme } else { "buttercreme" }
+        $curTheme = if ($p.PSObject.Properties['overlayTheme'] -and $p.overlayTheme) { [string]$p.overlayTheme } else { "buttercream" }
         $curBypass = if ($p.PSObject.Properties['bypassSetupTab']) { [bool]$p.bypassSetupTab } else { $false }
         $curSeen = if ($p.PSObject.Properties['setupSeen']) { [bool]$p.setupSeen } else { $false }
         $curDeskAsked = if ($p.PSObject.Properties['desktopShortcutAsked']) { [bool]$p.desktopShortcutAsked } else { $false }
@@ -990,7 +990,7 @@ function Export-LauncherProfileCode($PrefsObj) {
     }
     $validPresets = @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")
     $validPipes   = @("precompile", "fast")
-    $validThemes  = @("buttercreme", "velvet", "midnight", "obsidian", "frosting", "ingame")
+    $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
 
     $p   = ([string](& $getProp $PrefsObj "preset" "seriesx")).Trim().ToLowerInvariant()
@@ -1013,8 +1013,8 @@ function Export-LauncherProfileCode($PrefsObj) {
     $mfg = if ([bool](& $getProp $PrefsObj "enableMfgUnlocker" $false)) { "1" } else { "0" }
     $sb  = [Math]::Max(0, [Math]::Min(16384, [int](& $getProp $PrefsObj "streamBudgetMb" 0)))
     $c8  = if ([bool](& $getProp $PrefsObj "compact8GbAmd" $false)) { "1" } else { "0" }
-    $th  = ([string](& $getProp $PrefsObj "overlayTheme" "buttercreme")).Trim().ToLowerInvariant()
-    if ($validThemes -notcontains $th) { $th = "buttercreme" }
+    $th  = ([string](& $getProp $PrefsObj "overlayTheme" "buttercream")).Trim().ToLowerInvariant()
+    if ($validThemes -notcontains $th) { $th = "buttercream" }
 
     $kv = @(
         "c8=$c8", "cd=$cd", "ds=$ds", "fov=$fov", "km=$km", "mfg=$mfg", "ov=$ov",
@@ -1053,7 +1053,7 @@ function Import-LauncherProfileCode([string]$Code) {
 
     $validPresets = @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")
     $validPipes   = @("precompile", "fast")
-    $validThemes  = @("buttercreme", "velvet", "midnight", "obsidian", "frosting", "ingame")
+    $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
     $keyMap = @{
         p = "preset"; pm = "pipelineMode"; ov = "perfOverlay"; res = "resolution"; km = "keptMipsMb";
@@ -1490,7 +1490,7 @@ function Invoke-CleanForeignSettingsIniWithBackup([string]$IniPath = "", [string
     }
     while ($kept.Count -gt 0 -and $kept[$kept.Count - 1] -eq "") { $kept.RemoveAt($kept.Count - 1) }
     $manifestText = @(
-        "ButterCreme settings.ini Foreign/Risky Cleanup Manifest",
+        "ButterCream settings.ini Foreign/Risky Cleanup Manifest",
         "Timestamp (UTC): $stamp",
         "Original SHA-256: $hSrc",
         "Removed ($($removed.Count)):",
@@ -3309,9 +3309,9 @@ function Get-SystemRestorePlan {
     $nvSrc = if ($blNv) { "saved" } else { "default" }
     $nvAction = if ($nvWantRemove -and $nvHasExe) { "change" } else { "skip" }
     $nvNote = if ($nvWantRemove -and -not $nvHasExe) {
-        "Skipped (download Normal Build in Setup to remove ButterCreme's NVIDIA profile)."
+        "Skipped (download Normal Build in Setup to remove ButterCream's NVIDIA profile)."
     } elseif ($nvWantRemove) {
-        "Removes only ButterCreme's NVIDIA profile (other apps untouched)."
+        "Removes only ButterCream's NVIDIA profile (other apps untouched)."
     } elseif (-not $CurrentState.IsNvidia) {
         "Not needed (non-NVIDIA GPU)."
     } else {
@@ -3319,8 +3319,8 @@ function Get-SystemRestorePlan {
     }
     $items.Add([PSCustomObject]@{
         Key = "nvprofile"; Title = "NVIDIA Shader Heap & DXCache Profile"
-        Current = $(if ($CurrentState.NvActive) { "Custom ButterCreme profile" } elseif ($blNv) { "Applied by launcher" } else { "Driver default" })
-        Target = "Remove ButterCreme profile"; Source = $nvSrc; Action = $nvAction
+        Current = $(if ($CurrentState.NvActive) { "Custom ButterCream profile" } elseif ($blNv) { "Applied by launcher" } else { "Driver default" })
+        Target = "Remove ButterCream profile"; Source = $nvSrc; Action = $nvAction
         TargetHad = $false; TargetVal = $null; ToolExe = [string]$CurrentState.FixExe
         NeedsAdmin = $true; Reboot = $false; SignOut = $false; Note = $nvNote
     })
@@ -3374,11 +3374,11 @@ function Get-SystemRestorePlan {
     $hpNeed = ($hpOps.Count -gt 0)
     $items.Add([PSCustomObject]@{
         Key = "highperf"; Title = "Per-Exe High-Perf GPU Preference (HKCU)"
-        Current = $(if ($hpNeed) { "$($hpOps.Count) ButterCreme exe entry(ies) set" } else { "Not set / matches original" })
-        Target = $(if ($blHp) { "Restore original entries" } else { "Remove ButterCreme exe entries" })
+        Current = $(if ($hpNeed) { "$($hpOps.Count) ButterCream exe entry(ies) set" } else { "Not set / matches original" })
+        Target = $(if ($blHp) { "Restore original entries" } else { "Remove ButterCream exe entries" })
         Source = $hpSrc; Action = $(if ($hpNeed) { "change" } else { "skip" })
         TargetHad = $false; TargetVal = $hpOps.ToArray(); NeedsAdmin = $false; Reboot = $false; SignOut = $false
-        Note = $(if ($hpNeed) { "Applies immediately (no UAC, only ButterCreme exes)." } else { "Already matches target." })
+        Note = $(if ($hpNeed) { "Applies immediately (no UAC, only ButterCream exes)." } else { "Already matches target." })
     })
 
     $elev = @($items | Where-Object { $_.Action -eq "change" -and $_.NeedsAdmin })
@@ -3501,7 +3501,7 @@ try {
             }
             "nvprofile" {
                 $qExe = ConvertTo-PsSingleQuotedLiteral ([string]$it.ToolExe)
-                $lines.Add("try { & $qExe nv-profile --remove; if (`$LASTEXITCODE -ne 0) { throw ('nv-profile --remove exited with code ' + `$LASTEXITCODE) }; `$res.Add(@{ key='nvprofile'; status='ok'; message='ButterCreme NVIDIA profile removed.' }) } catch { `$res.Add(@{ key='nvprofile'; status='fail'; message=`$_.Exception.Message }) }")
+                $lines.Add("try { & $qExe nv-profile --remove; if (`$LASTEXITCODE -ne 0) { throw ('nv-profile --remove exited with code ' + `$LASTEXITCODE) }; `$res.Add(@{ key='nvprofile'; status='ok'; message='ButterCream NVIDIA profile removed.' }) } catch { `$res.Add(@{ key='nvprofile'; status='fail'; message=`$_.Exception.Message }) }")
             }
             "pagefile" {
                 $rp = "'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management'"
@@ -3662,7 +3662,7 @@ function Show-RestorePcDefaultsDialog {
 
     $lblIntro = New-Object System.Windows.Forms.Label
     $lblIntro.UseMnemonic = $false
-    $lblIntro.Text = "Undoes Windows & GPU tweaks made by ButterCreme using your saved pre-ButterCreme snapshot (or standard Windows defaults when none was saved). Game files, saves, and launcher profiles are NOT deleted."
+    $lblIntro.Text = "Undoes Windows & GPU tweaks made by ButterCream using your saved pre-ButterCream snapshot (or standard Windows defaults when none was saved). Game files, saves, and launcher profiles are NOT deleted."
     $lblIntro.Font = $fontSmall
     $lblIntro.ForeColor = $colMuted
     $lblIntro.Location = New-Object System.Drawing.Point(22, 42)
@@ -4085,14 +4085,14 @@ function Test-UnsupportedNvidiaGtxGpu([string]$Name = "", [int]$VendorId = 0, [i
         }
     }
     $reason = if ($cls.Arch -eq "turing-gtx") {
-        "NVIDIA GeForce GTX 16-series (Turing) GPUs lack hardware DXR 1.1 ray tracing and DLSS required for ButterCreme."
+        "NVIDIA GeForce GTX 16-series (Turing) GPUs lack hardware DXR 1.1 ray tracing and DLSS required for ButterCream."
     } elseif ($cls.Arch -eq "pascal") {
         "NVIDIA GeForce GTX 10-series (Pascal) GPUs lack hardware Mesh Shaders, SV_Barycentrics, and DXR 1.1 (DirectX 12 Ultimate)."
     } else {
         "NVIDIA GeForce GTX GPUs lack required DirectX 12 Ultimate hardware (Mesh Shaders, SV_Barycentrics, and DXR 1.1)."
     }
     $shortWarn = "Unsupported NVIDIA GTX GPU ($cleanName) - requires RTX 20+, AMD RX 6000+, or Intel Arc."
-    $detail = "Your graphics card ($cleanName) is an NVIDIA GeForce GTX, which is not supported. $reason On NVIDIA, ButterCreme supports GeForce RTX 20 or newer (plus AMD Radeon RX 6000 or newer and Intel Arc with a current driver)."
+    $detail = "Your graphics card ($cleanName) is an NVIDIA GeForce GTX, which is not supported. $reason On NVIDIA, ButterCream supports GeForce RTX 20 or newer (plus AMD Radeon RX 6000 or newer and Intel Arc with a current driver)."
     return [PSCustomObject]@{
         IsUnsupportedGtx = $true
         GpuName          = $cleanName
@@ -4304,7 +4304,7 @@ function Test-AmdRx9000Gpu([string]$Name = "", [int]$VendorId = 0, [int]$DeviceI
 }
 
 function Resolve-Rx9000RtLocalShadows([string]$PresetName, [bool]$IsRx9000, [string]$RayTracingEnv = "") {
-    # Clean-room ButterCreme RDNA 4 local-shadow guard (`W11E++-4` / `25-victory-bogdy cd1dd79` concept):
+    # Clean-room ButterCream RDNA 4 local-shadow guard (`W11E++-4` / `25-victory-bogdy cd1dd79` concept):
     # When applying an RT-enabled preset on AMD RX 9000 (RDNA 4), auto-set rt_local_shadows = low
     # to avoid blocky/staircase indoor shadow regressions. Never overwrites 'ingame' user selections
     # or runs where ray tracing is explicitly disabled.
@@ -4561,7 +4561,7 @@ function Get-HighPerfGpuStatus {
         HasTargets = $true
         Status     = if ($ok) { "OK" } else { "TIP" }
         Value      = if ($ok) { "Registered for " + (($targets | ForEach-Object { [System.IO.Path]::GetFileName($_) }) -join " + ") } else { "Not yet set for: " + ($missing -join ", ") }
-        Note       = if ($ok) { "Windows Graphics Settings pins ButterCreme binaries to your dedicated High-Performance GPU." } else { "Pins bin\larp.exe & bin\larp-diag.exe to your dedicated High-Performance GPU in Windows Graphics Settings." }
+        Note       = if ($ok) { "Windows Graphics Settings pins ButterCream binaries to your dedicated High-Performance GPU." } else { "Pins bin\larp.exe & bin\larp-diag.exe to your dedicated High-Performance GPU in Windows Graphics Settings." }
     }
 }
 
@@ -5765,7 +5765,7 @@ function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [strin
 
     $hdr = New-Object System.Windows.Forms.Label
     $hdr.UseMnemonic = $false
-    $hdr.Text = if ($isNoCatalog) { "First Launch - Shader Precompilation Info" } else { "New ButterCreme Build Detected - Precompile Shaders?" }
+    $hdr.Text = if ($isNoCatalog) { "First Launch - Shader Precompilation Info" } else { "New ButterCream Build Detected - Precompile Shaders?" }
     $hdr.Font = $fontCardTit
     $hdr.ForeColor = $colAccent
     $hdr.Location = New-Object System.Drawing.Point(20, 16)
@@ -5773,7 +5773,7 @@ function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [strin
     $dlg.Controls.Add($hdr)
 
     $bodyTxt = if ($isNoCatalog) {
-        "Build '$BuildLabel' is launching for the first time (no recorded shader pipeline catalog yet).`r`n`r`nOn a brand-new install, ButterCreme records your shader pipeline catalog automatically during your first play session (expect brief one-time stutters in-game).`r`n`r`nStarting on your next launch, ButterCreme will offer offline 'Precompile Shaders (Recommended)' with live progress so future launches stay smooth."
+        "Build '$BuildLabel' is launching for the first time (no recorded shader pipeline catalog yet).`r`n`r`nOn a brand-new install, ButterCream records your shader pipeline catalog automatically during your first play session (expect brief one-time stutters in-game).`r`n`r`nStarting on your next launch, ButterCream will offer offline 'Precompile Shaders (Recommended)' with live progress so future launches stay smooth."
     } elseif ($CheckResult -and $CheckResult.Exact) {
         $scopeLbl = if ($initScope -eq "all") { "full catalog" } else { "used-only" }
         "Build '$BuildLabel' is ready for its first launch.`r`n`r`nSmart cache check ($scopeLbl): {0:N0} of {1:N0} selected pipelines need rebuilding ({2:N0} already cached).`r`n`r`nPrecompiling offline now shows live progress and keeps game startup fast." -f $CheckResult.ToCompile, $CheckResult.Selected, $CheckResult.Cached
@@ -5930,7 +5930,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
     )
 
     # When launched from the GUI with buildview.ps1 available, stream stdout/stderr asynchronously
-    # into the embedded ButterCreme precompile overlay (larp precompile --progress writes to stdout).
+    # into the embedded ButterCream precompile overlay (larp precompile --progress writes to stdout).
     if ($OwnerForm -and (Get-Command Show-BuildView -ErrorAction SilentlyContinue)) {
         New-Item -ItemType Directory -Path $dataDir, $cacheDir -Force | Out-Null
         $progFile = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-precompile-" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".progress")
@@ -6054,7 +6054,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                         }
                     } else {
                         $errDet = if ($bvRes -and $bvRes.LastError) { "`r`n`r`nDetails: $($bvRes.LastError)" } else { "" }
-                        $msg = "Precompilation exited with code $rc.$errDet`r`n`r`nTip: Launch the game once first so ButterCreme records its pipeline catalog - then offline precompile works anytime.`r`nLog: logs\precompile-last.log"
+                        $msg = "Precompilation exited with code $rc.$errDet`r`n`r`nTip: Launch the game once first so ButterCream records its pipeline catalog - then offline precompile works anytime.`r`nLog: logs\precompile-last.log"
                         [System.Windows.Forms.MessageBox]::Show($OwnerForm, $msg, "Shader Precompilation", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
                     }
                 }
@@ -6074,7 +6074,7 @@ New-Item -ItemType Directory -Path '$($dataDir.Replace("'", "''"))', '$($cacheDi
 `$env:LARP_CACHE_DIR = '$($cacheDir.Replace("'", "''"))'
 `$env:LARP_SHADER_REPLACE = '$($srDir.Replace("'", "''"))'
 if (Test-Path -LiteralPath '$($dxcPath.Replace("'", "''"))') { `$env:LARP_DXC_DLL = '$($dxcPath.Replace("'", "''"))' } else { [Environment]::SetEnvironmentVariable('LARP_DXC_DLL', `$null, 'Process') }
-Write-Host '=== ButterCreme Offline Pipeline Precompiler ===' -ForegroundColor Yellow
+Write-Host '=== ButterCream Offline Pipeline Precompiler ===' -ForegroundColor Yellow
 Write-Host '  Mode  : $modeLabel' -ForegroundColor Gray
 Write-Host '  Game  : $($cleanGame.Replace("'", "''"))' -ForegroundColor Gray
 Write-Host '  Cache : $($cacheDir.Replace("'", "''"))' -ForegroundColor Gray
@@ -6088,7 +6088,7 @@ if (`$rc -eq 0) {
     Write-Host 'Precompilation completed (exit 0).' -ForegroundColor Green
 } else {
     Write-Host "Precompilation exited with code `$rc." -ForegroundColor Yellow
-    Write-Host 'Tip: If it says "no recorded pipeline catalog", launch the game once first so ButterCreme records its pipeline catalog - then offline precompile works anytime.' -ForegroundColor Gray
+    Write-Host 'Tip: If it says "no recorded pipeline catalog", launch the game once first so ButterCream records its pipeline catalog - then offline precompile works anytime.' -ForegroundColor Gray
 }
 Read-Host 'Press Enter to close'
 "@
@@ -6349,7 +6349,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             Name   = "CPU Instructions (AVX2 & SSE4.2)"
             Status = if ($cpuIsaOk) { "PASS" } else { "FAIL" }
             Value  = if ($cpuIsaOk) { "x86-64-v3 Ready (SSE4.1/4.2 + AVX + AVX2)" } else { "MISSING: " + ($missingIsa -join ", ") }
-            Note   = if ($cpuIsaOk) { "Meets ButterCreme x86-64-v3 binary requirement." } else { "Required! Binary is compiled for x86-64-v3 (AVX2/SSE4.2) and will crash on CPUs lacking it." }
+            Note   = if ($cpuIsaOk) { "Meets ButterCream x86-64-v3 binary requirement." } else { "Required! Binary is compiled for x86-64-v3 (AVX2/SSE4.2) and will crash on CPUs lacking it." }
         },
         [PSCustomObject]@{
             Name        = "DirectX 12 GPU & Multi-GPU Features"
@@ -6470,7 +6470,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             Name        = "settings.ini Integrity & Foreign Keys"
             Status      = if (-not $foreignIni.IsClean) { "TIP" } elseif ($foreignIni.Exists) { "OK" } else { "INFO" }
             Value       = if ($foreignIni.Exists) { $foreignIni.Summary } else { "Not created yet (using defaults)" }
-            Note        = if (-not $foreignIni.IsClean) { "Foreign fork keys or risky <=8 GB VRAM overrides found in settings.ini! Click 'Clean + Backup' to save a SHA-256 verified backup and strip risky keys." } else { "settings.ini contains only valid ButterCreme keys." }
+            Note        = if (-not $foreignIni.IsClean) { "Foreign fork keys or risky <=8 GB VRAM overrides found in settings.ini! Click 'Clean + Backup' to save a SHA-256 verified backup and strip risky keys." } else { "settings.ini contains only valid ButterCream keys." }
             ActionId    = if (-not $foreignIni.IsClean -and -not $foreignIni.IsCorrupt) { "clean_foreign_ini" } else { "" }
             ActionLabel = "Clean + Backup"
             ActionStyle = "warn"
@@ -6524,7 +6524,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             Name        = "Replacement Shaders Integrity"
             Status      = if (-not $shaderAudit.IsClean -or $shaderAudit.ManifestEmpty) { "TIP" } elseif ($shaderAudit.HasManifest) { "OK" } else { "INFO" }
             Value       = if (-not $shaderAudit.IsClean) { "$($shaderAudit.ForeignCount) foreign file(s) in bin\shader-replace\" } else { $shaderAudit.Summary }
-            Note        = if (-not $shaderAudit.IsClean) { "Foreign or stale shader pack files detected ($($shaderAudit.Summary)). Never removed automatically - review before cleaning to avoid visual glitches and crashes." } elseif ($shaderAudit.ManifestEmpty) { "shipped-shaders.txt has 0 entries; reinstall the build if you want manifest verification." } else { "bin\shader-replace\ contains only official ButterCreme replacement shaders." }
+            Note        = if (-not $shaderAudit.IsClean) { "Foreign or stale shader pack files detected ($($shaderAudit.Summary)). Never removed automatically - review before cleaning to avoid visual glitches and crashes." } elseif ($shaderAudit.ManifestEmpty) { "shipped-shaders.txt has 0 entries; reinstall the build if you want manifest verification." } else { "bin\shader-replace\ contains only official ButterCream replacement shaders." }
             ActionId    = if (-not $shaderAudit.IsClean) { "foreign_shaders" } else { "" }
             ActionLabel = "Clean Foreign ($($shaderAudit.ForeignCount))"
             ActionStyle = "warn"
@@ -6837,7 +6837,7 @@ function Get-VramEstimateModel {
     $fallbackJson = @'
 {
   "schemaVersion": 1,
-  "calibratedAgainstBuild": "ButterCreme 4.4.0/4.4.1 & V6-final (60eecbb, 191d30f, 0d8d5d1)",
+  "calibratedAgainstBuild": "ButterCream 4.4.0/4.4.1 & V6-final (60eecbb, 191d30f, 0d8d5d1)",
   "calibratedDate": "2026-12-20",
   "osReserveMb": 700,
   "thresholds": { "safeRatio": 0.82, "warnRatio": 0.96, "popupGuardRatio": 0.98 },
@@ -8088,7 +8088,7 @@ function Start-SelectedGame(
         }
     }
     Save-Prefs $SelectedPreset $SelectedPipelineMode $PerfOverlay $SetHighPerfGpu
-    $themeChoice = if ($p.PSObject.Properties['overlayTheme'] -and $p.overlayTheme) { [string]$p.overlayTheme } else { "buttercreme" }
+    $themeChoice = if ($p.PSObject.Properties['overlayTheme'] -and $p.overlayTheme) { [string]$p.overlayTheme } else { "buttercream" }
     $wantViceCity = ($p.PSObject.Properties['viceCityPack'] -and [bool]$p.viceCityPack)
     $wantWideHud = ($p.PSObject.Properties['ultrawideEdgeHud'] -and [bool]$p.ultrawideEdgeHud)
     $legacyApplies = ($script:gpuInfo -and $script:gpuInfo.PSObject.Properties['LegacyCompat'] -and $script:gpuInfo.LegacyCompat.Applies) -or ($env:LARP_PRETEND_GPU -match '(?i)^(pascal|nomesh|legacy|polaris|rdna1)$')
@@ -8255,7 +8255,7 @@ if ($Text) {
         $dlls = Test-RuntimeDlls $gpu.IsNvidia ([bool]($gpu.PSObject.Properties['IsNonRtxNvidia'] -and $gpu.IsNonRtxNvidia))
         $pipeDesc = if ($textPipe -eq "fast") { "Fast Mode (boots faster, stutters while shaders compile)" } else { "Pre-compile at boot (Recommended)" }
         Write-Host "======================================================================" -ForegroundColor Yellow
-        Write-Host "  ButterCreme Launcher ($buildCommit)" -ForegroundColor Yellow
+        Write-Host "  ButterCream Launcher ($buildCommit)" -ForegroundColor Yellow
         Write-Host "======================================================================" -ForegroundColor Yellow
         Write-Host ("  GPU           : " + $gpu.Name + $(if ($gpu.VramGb -gt 0) { " ($($gpu.VramGb) GB VRAM)" } else { "" }))
         Write-Host ("  System Check  : " + $sys.ReqSummary) -ForegroundColor $(if ($sys.AllReqsOk) { "Green" } else { "Red" })
@@ -8422,8 +8422,8 @@ if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoL
             $script:launcherGuiMutex = $null
             Close-BootSplash
             [System.Windows.Forms.MessageBox]::Show(
-                "ButterCreme Launcher is already running.`r`n`r`nSwitch to the existing launcher window instead of opening a second copy.",
-                "ButterCreme Launcher",
+                "ButterCream Launcher is already running.`r`n`r`nSwitch to the existing launcher window instead of opening a second copy.",
+                "ButterCream Launcher",
                 [System.Windows.Forms.MessageBoxButtons]::OK,
                 [System.Windows.Forms.MessageBoxIcon]::Information
             ) | Out-Null
@@ -8459,7 +8459,7 @@ Ensure-NativeProbe
 try {
     if ("BcNativeProbe" -as [type]) {
         [void][BcNativeProbe]::SetProcessDPIAware()
-        [void][BcNativeProbe]::SetCurrentProcessExplicitAppUserModelID("ButterCreme.Launcher")
+        [void][BcNativeProbe]::SetCurrentProcessExplicitAppUserModelID("ButterCream.Launcher")
     }
 } catch {}
 
@@ -8473,18 +8473,18 @@ Set-BootSplashStatus "Checking system readiness..."
 $script:sysAudit = Get-SystemAudit $script:gpuInfo $initialDir
 Set-BootSplashStatus "Building interface..."
 
-# Official ButterCreme Brand Palette (Dark Espresso + Whipped Buttercreme Gold + Berry Frosting Rose)
+# Official ButterCream Brand Palette (Dark Espresso + Whipped ButterCream Gold + Berry Frosting Rose)
 $colBg        = [System.Drawing.Color]::FromArgb(18, 14, 12)     # #120E0C Dark Espresso
 $colCard      = [System.Drawing.Color]::FromArgb(27, 21, 18)     # #1B1512 Mocha Roast
 $colCardSel   = [System.Drawing.Color]::FromArgb(48, 36, 29)     # #30241D Warm Selected Cocoa
 $colBorder    = [System.Drawing.Color]::FromArgb(62, 49, 41)     # #3E3129 Toasted Cocoa
 $colBorderHi  = [System.Drawing.Color]::FromArgb(102, 81, 66)    # #665142 Caramel Edge
-$colAccent    = [System.Drawing.Color]::FromArgb(244, 201, 122)  # #F4C97A Whipped Buttercreme Gold (Main)
+$colAccent    = [System.Drawing.Color]::FromArgb(244, 201, 122)  # #F4C97A Whipped ButterCream Gold (Main)
 $colAccent2   = [System.Drawing.Color]::FromArgb(240, 110, 156)  # #F06E9C Berry Frosting Rose (Accent)
 $colAccentFg  = [System.Drawing.Color]::FromArgb(26, 17, 12)     # #1A110C Deep Espresso Ink (on Gold)
 $colBtnSec    = [System.Drawing.Color]::FromArgb(38, 30, 25)     # #261E19 Cocoa Velvet
 $colBtnBlue   = [System.Drawing.Color]::FromArgb(64, 46, 35)     # #402E23 Caramel Mocha (Secondary CTA)
-$colLaunch    = [System.Drawing.Color]::FromArgb(244, 201, 122)  # #F4C97A Buttercreme Gold CTA
+$colLaunch    = [System.Drawing.Color]::FromArgb(244, 201, 122)  # #F4C97A ButterCream Gold CTA
 $colLaunchHov = [System.Drawing.Color]::FromArgb(255, 222, 158)  # #FFDE9E Vanilla Cream Hover
 $colWarnCard  = [System.Drawing.Color]::FromArgb(46, 35, 20)     # #2E2314 Warm Amber Card
 $colWarnBg    = [System.Drawing.Color]::FromArgb(66, 48, 22)     # #423016
@@ -8511,7 +8511,7 @@ $fontLaunch   = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.F
 $script:prefs = $prefs
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "ButterCreme Launcher"
+$form.Text = "ButterCream Launcher"
 $form.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
 $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
 $form.ClientSize = New-Object System.Drawing.Size(1240, 860)
@@ -8571,7 +8571,7 @@ function Invoke-LockedRedraw($Ctrl, [scriptblock]$Body) {
     }
 }
 
-# Anti-aliased GDI+ ButterCreme Cupcake badge renderer (zero external image files)
+# Anti-aliased GDI+ ButterCream Cupcake badge renderer (zero external image files)
 function Draw-ButterCremeCupcake([System.Drawing.Graphics]$G, [float]$X, [float]$Y, [float]$Size) {
     $prevSmooth = $G.SmoothingMode
     $G.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
@@ -8608,7 +8608,7 @@ function Draw-ButterCremeCupcake([System.Drawing.Graphics]$G, [float]$X, [float]
             $pRib.Dispose(); $bCup.Dispose()
         }
 
-        # Whipped Buttercreme 3-tier frosting swirls
+        # Whipped ButterCream 3-tier frosting swirls
         $bGold = New-Object System.Drawing.SolidBrush($colAccent)
         $bCream = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(252, 226, 168))
         $bVan = New-Object System.Drawing.SolidBrush($colText)
@@ -8738,8 +8738,8 @@ function Enable-ButterCremeTaskbarIdentity($WinForm) {
                 }
                 [void][BcNativeProbe]::ApplyWindowAppIdentity(
                     $s.Handle,
-                    "ButterCreme.Launcher",
-                    "ButterCreme Launcher",
+                    "ButterCream.Launcher",
+                    "ButterCream Launcher",
                     "$icoPath,0",
                     $relaunchCmd
                 )
@@ -8841,7 +8841,7 @@ $form.Add_FormClosed({
 # Header (shifted right beside the 48x48 GDI+ Cupcake badge at X=24, Y=14)
 $lblTitle = New-Object System.Windows.Forms.Label
 $lblTitle.UseMnemonic = $false
-$lblTitle.Text = "ButterCreme"
+$lblTitle.Text = "ButterCream"
 $lblTitle.Font = $fontHeader
 $lblTitle.ForeColor = $colAccent
 $lblTitle.Location = New-Object System.Drawing.Point(82, 12)
@@ -9347,7 +9347,7 @@ $pnlMig.Controls.Add($lblMigHdr)
 
 $lblMigDesc = New-Object System.Windows.Forms.Label
 $lblMigDesc.UseMnemonic = $false
-$lblMigDesc.Text = "Auto-checks ButterCreme, LARP, Victory, ReVictory, Darner, VictoryX, Leonida, Whiskey & subfolders for existing game saves."
+$lblMigDesc.Text = "Auto-checks ButterCream, LARP, Victory, ReVictory, Darner, VictoryX, Leonida, Whiskey & subfolders for existing game saves."
 $lblMigDesc.Font = $fontSmall
 $lblMigDesc.ForeColor = $colMuted
 $lblMigDesc.Location = New-Object System.Drawing.Point(20, 36)
@@ -10083,7 +10083,7 @@ $inGameSections = @(
             @{ Store = "picture"; Key = "traffic_density";   Label = "Traffic Density"; Default = "default";     Opts = @("default", "0%", "10%", "25%", "40%", "50%", "65%", "75%", "85%", "100%", "125%", "150%") },
             @{ Store = "picture"; Key = "hud_placement";     Label = "HUD Placement";   Default = "default";     Opts = @("default", "centered", "screen edges") },
             @{ Store = "picture"; Key = "hud_scale";         Label = "HUD Scale";       Default = "default";     Opts = @("default", "50%", "75%", "100%", "125%", "150%") },
-            @{ Store = "menu";    Key = "overlay_theme";     Label = "Overlay Theme";   Default = "buttercreme"; Opts = @("buttercreme", "velvet", "midnight", "obsidian", "frosting") },
+            @{ Store = "menu";    Key = "overlay_theme";     Label = "Overlay Theme";   Default = "buttercream"; Opts = @("buttercream", "velvet", "midnight", "obsidian", "frosting") },
             @{ Store = "menu";    Key = "panel_style";       Label = "F9 Panel Style";  Default = "sleek";       Opts = @("sleek", "classic") },
             @{ Store = "menu";    Key = "panel_corner";      Label = "F9 Corner";       Default = "top-left";    Opts = @("top-left", "top-right", "bottom-left", "bottom-right") },
             @{ Store = "menu";    Key = "prompts";           Label = "Button Prompts";  Default = "auto";        Opts = @("auto", "xbox", "playstation", "nintendo", "keys") }
@@ -10299,9 +10299,9 @@ $cmbAdvTheme.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
 $cmbAdvTheme.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $cmbAdvTheme.Location = New-Object System.Drawing.Point(130, 81); $cmbAdvTheme.Size = New-Object System.Drawing.Size(394, 22)
 $cmbAdvTheme.Font = $fontSmall; $cmbAdvTheme.BackColor = $colInputBg; $cmbAdvTheme.ForeColor = $colText
-$script:advThemeKeys = @("buttercreme", "velvet", "midnight", "obsidian", "frosting", "ingame")
+$script:advThemeKeys = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
 $script:advThemeLabels = @(
-    "ButterCreme (Espresso + Gold + Berry)",
+    "ButterCream (Espresso + Gold + Berry)",
     "Red Velvet (Dark Cocoa + Berry + Gold)",
     "Vice Night (Deep Night + Gold + Berry)",
     "Obsidian (Minimal Charcoal + White)",
@@ -10849,7 +10849,7 @@ $pnlViperModsList.AllowDrop = $true
 Set-DoubleBuffered $pnlViperModsList
 $pnlViperModsCard.Controls.Add($pnlViperModsList)
 
-# Right Card: Native ButterCreme Mods (.\mods\ & MFG-Unlocker)
+# Right Card: Native ButterCream Mods (.\mods\ & MFG-Unlocker)
 $pnlNativeModsCard = New-Object System.Windows.Forms.Panel
 $pnlNativeModsCard.Location = New-Object System.Drawing.Point(680, 196)
 $pnlNativeModsCard.Size = New-Object System.Drawing.Size(512, 358)
@@ -10995,7 +10995,7 @@ $lblStoreStatus.Size = New-Object System.Drawing.Size(1160, 18)
 $pnlModsStoreView.Controls.Add($lblStoreStatus)
 
 if ($script:advToolTip) {
-    $script:advToolTip.SetToolTip($btnViperPrivacy, "By default ButterCreme sets VIPER_OFFLINE=1 so VIper NEVER uploads logs during play. Click to view privacy details or opt in.")
+    $script:advToolTip.SetToolTip($btnViperPrivacy, "By default ButterCream sets VIPER_OFFLINE=1 so VIper NEVER uploads logs during play. Click to view privacy details or opt in.")
     $script:advToolTip.SetToolTip($btnViperInstall, "Downloads official SHA-256 verified VIper Framework DLLs from github.com/viper-community/viper directly into .\viper\ (never modifies game files).")
     $script:advToolTip.SetToolTip($btnViperManagerDlg, "Opt-in contained VIper Mod Manager in .\viper\manager\. Only required for .ui.html mod settings panels or Ctrl+R live in-game hot-reload overlay.")
     $script:advToolTip.SetToolTip($btnViperSite, "Credits: VIper Framework, Mod Manager & Verified Store are provided by the VIper community (viper-mods.com). Click to visit and support their efforts.")
@@ -11869,7 +11869,7 @@ function Sync-AdvOverridesFromPrefs {
         $cmbAdvRes.SelectedIndex = if ($ri -ge 0) { $ri } else { 0 }
         $mi = [Array]::IndexOf($script:advMipsItems, [string]$script:prefs.keptMipsMb)
         $cmbAdvMips.SelectedIndex = if ($mi -ge 0) { $mi } else { 0 }
-        $curTk = if ($script:prefs.PSObject.Properties['overlayTheme'] -and $script:prefs.overlayTheme) { [string]$script:prefs.overlayTheme } else { "buttercreme" }
+        $curTk = if ($script:prefs.PSObject.Properties['overlayTheme'] -and $script:prefs.overlayTheme) { [string]$script:prefs.overlayTheme } else { "buttercream" }
         $ti = [Array]::IndexOf($script:advThemeKeys, $curTk)
         $cmbAdvTheme.SelectedIndex = if ($ti -ge 0) { $ti } else { 0 }
         $numAdvDraw.Value = [Math]::Max(50, [Math]::Min(200, [int]$script:prefs.drawScale))
@@ -12187,7 +12187,7 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
 
     $sTitle = New-Object System.Windows.Forms.Label
     $sTitle.UseMnemonic = $false
-    $sTitle.Text = "ButterCreme - System Readiness & Performance Boosts"
+    $sTitle.Text = "ButterCream - System Readiness & Performance Boosts"
     $sTitle.Font = $fontCardTit
     $sTitle.ForeColor = $colText
     $sTitle.Location = New-Object System.Drawing.Point(20, 14)
@@ -12253,7 +12253,7 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
                 if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
                     if (Register-GameConfigStoreExes) {
                         $changed = $true
-                        [System.Windows.Forms.MessageBox]::Show($sdlg, "Registered ButterCreme under HKCU\System\GameConfigStore\Children for Windows Game Mode / X3D core parking.", "Game Mode Registered", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                        [System.Windows.Forms.MessageBox]::Show($sdlg, "Registered ButterCream under HKCU\System\GameConfigStore\Children for Windows Game Mode / X3D core parking.", "Game Mode Registered", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
                     } else {
                         [System.Windows.Forms.MessageBox]::Show($sdlg, "Could not register under HKCU\System\GameConfigStore\Children (store unavailable or no game binary installed).", "Game Mode Registration", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
                     }
@@ -12269,7 +12269,7 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
             "hugepages" {
                 $lpNow = Get-LargePagesPrivilegeStatus
                 if ($lpNow -and $lpNow.Granted) {
-                    $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Revoke SeLockMemoryPrivilege ('Lock pages in memory') from your Windows account?`r`n`r`nButterCreme will fall back to standard 4 KiB pages after your next Windows sign-out / sign-in or reboot. Requires a one-time Administrator UAC prompt and can be re-enabled anytime.", "Disable 2 MiB Huge Pages", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                    $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Revoke SeLockMemoryPrivilege ('Lock pages in memory') from your Windows account?`r`n`r`nButterCream will fall back to standard 4 KiB pages after your next Windows sign-out / sign-in or reboot. Requires a one-time Administrator UAC prompt and can be re-enabled anytime.", "Disable 2 MiB Huge Pages", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
                     if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
                         if (Invoke-RevokeLargePagesPrivilege) {
                             $changed = $true
@@ -12314,7 +12314,7 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
                 }
             }
             "optiscaler_park" {
-                $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Park OptiScaler proxy DLL (.bc-off) so native ButterCreme upscalers run cleanly?`r`n`r`nYour OptiScaler.ini configuration will NOT be touched, and you can restore it anytime with 1 click.", "Park OptiScaler", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Park OptiScaler proxy DLL (.bc-off) so native ButterCream upscalers run cleanly?`r`n`r`nYour OptiScaler.ini configuration will NOT be touched, and you can restore it anytime with 1 click.", "Park OptiScaler", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
                 if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
                     $res = Invoke-ToggleOptiScalerPark -Park $true
                     if ($res.Ok) {
@@ -12393,7 +12393,7 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
                 if (-not $sa.IsClean) {
                     $preview = (@($sa.ForeignRelFiles | Select-Object -First 10) | ForEach-Object { "  - $_" }) -join "`r`n"
                     if ($sa.ForeignCount -gt 10) { $preview += "`r`n  - ...and $($sa.ForeignCount - 10) more" }
-                    $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Remove $($sa.ForeignCount) unrecognized foreign file(s) from bin\shader-replace\?`r`n`r`n$preview`r`n`r`nOfficial shipped ButterCreme shaders will not be touched.", "Remove Foreign Shaders", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                    $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Remove $($sa.ForeignCount) unrecognized foreign file(s) from bin\shader-replace\?`r`n`r`n$preview`r`n`r`nOfficial shipped ButterCream shaders will not be touched.", "Remove Foreign Shaders", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
                     if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
                         $removed = 0
                         foreach ($fp in $sa.ForeignFiles) {
@@ -12639,7 +12639,7 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
 
     $btnSysCopy.Add_Click({
         $lines = New-Object System.Collections.Generic.List[string]
-        $lines.Add("ButterCreme ($buildCommit) - System Check")
+        $lines.Add("ButterCream ($buildCommit) - System Check")
         $lines.Add("=== Requirements ===")
         foreach ($r in $script:sysAudit.ReqItems) { $lines.Add("[$($r.Status)] $($r.Name): $($r.Value)") }
         $lines.Add("=== Performance Boosts ===")
@@ -13845,7 +13845,7 @@ function Update-BuildStatus {
 
 function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string]$CaptureTo = "") {
     $bdlg = New-Object System.Windows.Forms.Form
-    $bdlg.Text = "ButterCreme Releases & Version Manager"
+    $bdlg.Text = "ButterCream Releases & Version Manager"
     $bdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $bdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $bdlg.ClientSize = New-Object System.Drawing.Size(700, 594)
@@ -13859,7 +13859,7 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
 
     $bTitle = New-Object System.Windows.Forms.Label
     $bTitle.UseMnemonic = $false
-    $bTitle.Text = if ($FocusDiag) { "Choose a Release Version for Diagnostic / Normal Install" } else { "Download or Switch ButterCreme Release Versions" }
+    $bTitle.Text = if ($FocusDiag) { "Choose a Release Version for Diagnostic / Normal Install" } else { "Download or Switch ButterCream Release Versions" }
     $bTitle.Font = $fontCardTit
     $bTitle.ForeColor = $colText
     $bTitle.Location = New-Object System.Drawing.Point(20, 12)
@@ -14371,7 +14371,7 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
 
     $btnLocBrowse.Add_Click({
         $fbd = New-Object System.Windows.Forms.FolderBrowserDialog
-        $fbd.Description = "Select a ButterCreme Release Folder (containing manifest.json or version subfolders)"
+        $fbd.Description = "Select a ButterCream Release Folder (containing manifest.json or version subfolders)"
         $fbd.ShowNewFolderButton = $false
         if ($txtLoc.Text -and (Test-Path -LiteralPath $txtLoc.Text -PathType Container)) { $fbd.SelectedPath = $txtLoc.Text }
         if ($fbd.ShowDialog($bdlg) -eq [System.Windows.Forms.DialogResult]::OK) {
@@ -14537,7 +14537,7 @@ function Show-DiagnosticsHubDialog {
         $MockSafeModeStatus = $null
     )
     $hdlg = New-Object System.Windows.Forms.Form
-    $hdlg.Text = "ButterCreme Diagnostics, Common Fixes & Bug Reporter"
+    $hdlg.Text = "ButterCream Diagnostics, Common Fixes & Bug Reporter"
     $hdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $hdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $hdlg.ClientSize = New-Object System.Drawing.Size(800, 746)
@@ -15102,7 +15102,7 @@ function Show-DiagnosticsHubDialog {
 
     $symptoms = @(
         @{ Title = "Crashes after loading / GPU Device Removed (-2005270523 / 0x887A0005 / 0x887A0006)"; Desc = "Apply NVIDIA Shader Heap + Isolated Unlimited DXCache (or raise Windows GPU TDR timeout to 10s). On 8-12 GB cards, also try Max FPS or Series S."; Btn = "Fix GPU Heap / TDR"; Action = "gpu_heap"; Style = "gold" },
-        @{ Title = "AMD RX 9060 / 9070 shader compiler crash (-1073741819 / 0xC0000005 / amdxc64)"; Desc = "Update to the latest ButterCreme release and clear the launcher cache\ folder so corrupt cached DXIL shaders rebuild cleanly."; Btn = "Clear Shader Cache"; Action = "clear_cache"; Style = "berry" },
+        @{ Title = "AMD RX 9060 / 9070 shader compiler crash (-1073741819 / 0xC0000005 / amdxc64)"; Desc = "Update to the latest ButterCream release and clear the launcher cache\ folder so corrupt cached DXIL shaders rebuild cleanly."; Btn = "Clear Shader Cache"; Action = "clear_cache"; Style = "berry" },
         @{ Title = "Low disk space / GPU driver cache growing huge (NVIDIA DXCache, D3DSCache, AMD DxCache)"; Desc = "Driver shader caches can grow past 10-25 GB over time. Safe to clean manually while the game is closed (skips locked files; other games rebuild once)."; Btn = "Clean Driver Cache..."; Action = "gpu_driver_cache"; Style = "berry" },
         @{ Title = "AMD RX 9000 / 9070 XT blocky or staircase indoor shadows"; Desc = "RT-enabled launcher presets now auto-apply rt_local_shadows = low on RX 9000 (RDNA 4) GPUs (sun shadows stay clean at high). Use this button if you play in User-Defined (In-Game) mode - takes effect on next game restart."; Btn = "Set Local Shdw Low"; Action = "rx9000_local_shadows"; Style = "berry" },
         @{ Title = "Black screen / Wrong GPU / WaterTarget: no host copy (-1073740791 / 0xC0000409)"; Desc = "Pin both larp.exe & larp-diag.exe to your dedicated High-Performance GPU (fixes laptops/iGPUs) and switch to Max FPS / Series S on 8-12 GB cards."; Btn = "Fix High-Perf GPU"; Action = "highperf_dev"; Style = "gold" },
@@ -15111,8 +15111,8 @@ function Show-DiagnosticsHubDialog {
         @{ Title = "Keyboard, Mouse, or Controller doesn't respond at startup"; Desc = "Wait for the top shader compilation bar to reach 100% before pressing inputs! For DualSense/controllers, close Steam, DS4Windows, and reWASD."; Btn = "Scan Conflicts"; Action = "check_conflicts"; Style = "sec" },
         @{ Title = "Visual glitches / Broken shadows / 'no replacement shaders' error"; Desc = "Remove unrecognized foreign shaders in bin\shader-replace\ (or re-download the Normal build if shader-replace\ is missing)."; Btn = "Audit & Clean Shaders"; Action = "clean_shaders"; Style = "gold" },
         @{ Title = "Won't start / Missing DLLs / Agility SDK mismatch (0xC0000135 / 0x887E0003)"; Desc = "Verify or re-download required SDK DLLs (D3D12 Agility 1.620+, DXC, DLSS/FSR) or install Visual C++ 2015-2022 x64 Redistributable."; Btn = "Check Runtime DLLs"; Action = "dlls"; Style = "gold" },
-        @{ Title = "Transferring saves from Darner / Victory / LARP or missing phone audio"; Desc = "Use the built-in Save Importer (copies both saves\ and storage\ safely) and update to the latest ButterCreme release for fixed phone-call voice audio."; Btn = "Import Saves..."; Action = "import_saves"; Style = "sec" },
-        @{ Title = "Want to undo ButterCreme's Windows & GPU performance tweaks?"; Desc = "Restore Dev Mode, HAGS, 2 MiB Huge Pages, HVCI, TDR, NVIDIA profile, saved pagefile, and per-exe GPU pin back to your saved originals (or Windows defaults) in 1 UAC prompt."; Btn = "Restore PC Defaults..."; Action = "restore_pc_defaults"; Style = "berry" }
+        @{ Title = "Transferring saves from Darner / Victory / LARP or missing phone audio"; Desc = "Use the built-in Save Importer (copies both saves\ and storage\ safely) and update to the latest ButterCream release for fixed phone-call voice audio."; Btn = "Import Saves..."; Action = "import_saves"; Style = "sec" },
+        @{ Title = "Want to undo ButterCream's Windows & GPU performance tweaks?"; Desc = "Restore Dev Mode, HAGS, 2 MiB Huge Pages, HVCI, TDR, NVIDIA profile, saved pagefile, and per-exe GPU pin back to your saved originals (or Windows defaults) in 1 UAC prompt."; Btn = "Restore PC Defaults..."; Action = "restore_pc_defaults"; Style = "berry" }
     )
     $wrapFlags = [System.Windows.Forms.TextFormatFlags]::WordBreak
     $cardW = 732; $txtW = 532; $measureW = 522; $btnW = 164; $btnH = 30; $sy = 2
@@ -15468,7 +15468,7 @@ function Show-DiagnosticsDialog([string]$CaptureTo = "") {
 
 function Show-LauncherUpdateDialog([string]$LocalSourceOverride = "", [string]$CaptureTo = "") {
     $udlg = New-Object System.Windows.Forms.Form
-    $udlg.Text = "ButterCreme Launcher Self-Update"
+    $udlg.Text = "ButterCream Launcher Self-Update"
     $udlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $udlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $udlg.ClientSize = New-Object System.Drawing.Size(620, 384)
@@ -15822,7 +15822,7 @@ function Find-SaveSourcesInFolder(
         $cleanStorage = if ($StorageDir -and (Test-Path -LiteralPath $StorageDir -PathType Container)) {
             [System.IO.Path]::GetFullPath($StorageDir).TrimEnd('\', '/')
         } else { "" }
-        $dispPath = if ($cleanInst -and $Kind -eq "ButterCreme/LARP Install") { $cleanInst } elseif ($cleanSaves) { $cleanSaves } else { $cleanInst }
+        $dispPath = if ($cleanInst -and $Kind -eq "ButterCream/LARP Install") { $cleanInst } elseif ($cleanSaves) { $cleanSaves } else { $cleanInst }
         $infoPart = if ($stats.HasSaves) { $stats.Summary } else { "config/cache only" }
         $results.Add([PSCustomObject]@{
             Label       = $Label
@@ -15853,7 +15853,7 @@ function Find-SaveSourcesInFolder(
         $isGameDir = (Test-Path -LiteralPath (Join-Path $dPath "game_scarlett_master.exe") -PathType Leaf) -or
                      (Test-Path -LiteralPath (Join-Path $dPath "shaders.rpf") -PathType Leaf)
 
-        # 1. Check if this folder is a full ButterCreme / LARP / Whiskey portable install root
+        # 1. Check if this folder is a full ButterCream / LARP / Whiskey portable install root
         if (-not $isGameDir -and -not $dPath.Equals($selfRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
             $looksInstall = (Test-Path -LiteralPath (Join-Path $dPath "ButterCreme-Launcher.bat") -PathType Leaf) -or
                             (Test-Path -LiteralPath (Join-Path $dPath "ButterCreme-FullNative-Launcher.bat") -PathType Leaf) -or
@@ -15866,8 +15866,8 @@ function Find-SaveSourcesInFolder(
                               (Test-Path -LiteralPath (Join-Path $dPath "cache") -PathType Container) -or
                               (Test-Path -LiteralPath (Join-Path $dPath "game-dir.txt") -PathType Leaf)
                 if ($hasAnyData) {
-                    $lbl = if ($SourceHint -and $SourceHint -ne "Folder") { $SourceHint } else { "ButterCreme / LARP" }
-                    & $addCandidate $lbl "ButterCreme/LARP Install" $(if (Test-Path -LiteralPath $instSaves -PathType Container) { $instSaves } else { "" }) $instStorage $dPath ($IncludeEmptyInstalls.IsPresent)
+                    $lbl = if ($SourceHint -and $SourceHint -ne "Folder") { $SourceHint } else { "ButterCream / LARP" }
+                    & $addCandidate $lbl "ButterCream/LARP Install" $(if (Test-Path -LiteralPath $instSaves -PathType Container) { $instSaves } else { "" }) $instStorage $dPath ($IncludeEmptyInstalls.IsPresent)
                 }
             }
         }
@@ -15885,7 +15885,7 @@ function Find-SaveSourcesInFolder(
             )
             $instR = if ($parentIsInstall) { $parentRoot } else { "" }
             if (Test-Path -LiteralPath $sv -PathType Container) {
-                & $addCandidate $SourceHint $(if ($parentIsInstall) { "ButterCreme/LARP Install" } else { "XGameSave" }) $sv $st $instR $false
+                & $addCandidate $SourceHint $(if ($parentIsInstall) { "ButterCream/LARP Install" } else { "XGameSave" }) $sv $st $instR $false
             }
             # ReVIctory multi-profile saves (7952987A\save-profiles\<Name>)
             $profRoot = Join-Path $dPath "save-profiles"
@@ -15959,9 +15959,9 @@ function Find-CrossRepoSaveSources([string]$CurrentGameDir = "") {
     $userProf = $env:USERPROFILE
     $localLow = if ($userProf) { Join-Path $userProf "AppData\LocalLow" } else { "" }
 
-    # 1. Known default save locations across ALL ButterCreme & OtherRepos forks
+    # 1. Known default save locations across ALL ButterCream & OtherRepos forks
     $knownRoots = @(
-        @{ Label = "LARP / ButterCreme AppData";  Path = $(if ($localApp) { Join-Path $localApp "larp\data" } else { "" }); Depth = 2 },
+        @{ Label = "LARP / ButterCream AppData";  Path = $(if ($localApp) { Join-Path $localApp "larp\data" } else { "" }); Depth = 2 },
         @{ Label = "Victory AppData";             Path = $(if ($localApp) { Join-Path $localApp "victory\data" } else { "" }); Depth = 2 },
         @{ Label = "Victory LocalLow";            Path = $(if ($localLow) { Join-Path $localLow "victory\data" } else { "" }); Depth = 2 },
         @{ Label = "Darner AppData";              Path = $(if ($localApp) { Join-Path $localApp "darner\data" } else { "" }); Depth = 2 },
@@ -16006,9 +16006,9 @@ function Find-CrossRepoSaveSources([string]$CurrentGameDir = "") {
         }
     }
 
-    # 3. Dynamic scan of %LOCALAPPDATA% for any fork/launcher folders (larp, buttercreme, victory, darner, whiskey, etc.)
+    # 3. Dynamic scan of %LOCALAPPDATA% for any fork/launcher folders (larp, buttercream, victory, darner, whiskey, etc.)
     if ($localApp -and (Test-Path -LiteralPath $localApp -PathType Container)) {
-        $forkRegex = '(?i)(larp|buttercreme|buttercream|victory|revictory|darner|whiskey|leonida|americas|mangrove|foxhound|lowtide|vodka|oceandrive|tequila|mandy|kestrel|deviant|lumegx|pascalvodka|kittygasm|ravana|clancy|bandaid|vividia|aetos|vcrr|nyxia|jinx|hyperport|blackwall)'
+        $forkRegex = '(?i)(larp|buttercream|buttercream|victory|revictory|darner|whiskey|leonida|americas|mangrove|foxhound|lowtide|vodka|oceandrive|tequila|mandy|kestrel|deviant|lumegx|pascalvodka|kittygasm|ravana|clancy|bandaid|vividia|aetos|vcrr|nyxia|jinx|hyperport|blackwall)'
         foreach ($d in (Get-ChildItem -LiteralPath $localApp -Directory -ErrorAction SilentlyContinue)) {
             if ($d.Name -match $forkRegex) {
                 & $mergeFound (Find-SaveSourcesInFolder -FolderPath $d.FullName -SourceHint $d.Name -MaxDepth 3)
@@ -16016,7 +16016,7 @@ function Find-CrossRepoSaveSources([string]$CurrentGameDir = "") {
         }
     }
 
-    # 4. Sibling & parent folders near this launcher (checks subfolders for other ButterCreme launchers / repos)
+    # 4. Sibling & parent folders near this launcher (checks subfolders for other ButterCream launchers / repos)
     $selfFull = [System.IO.Path]::GetFullPath($rootDir).TrimEnd('\', '/')
     $p1 = Split-Path -Parent $selfFull
     $p2 = if ($p1) { Split-Path -Parent $p1 } else { $null }
@@ -16034,10 +16034,10 @@ function Find-CrossRepoSaveSources([string]$CurrentGameDir = "") {
         }
     }
 
-    # 5. Downloads folder (common place users extract larp-* / ButterCreme-* / Victory* zips)
+    # 5. Downloads folder (common place users extract larp-* / ButterCream-* / Victory* zips)
     $dlDir = if ($userProf) { Join-Path $userProf "Downloads" } else { "" }
     if ($dlDir -and (Test-Path -LiteralPath $dlDir -PathType Container)) {
-        $dlRegex = '(?i)(larp|buttercreme|buttercream|victory|revictory|darner|whiskey|leonida|vodka|tequila|mandy|kestrel|deviant|lumegx|pascalvodka|kittygasm|ravana|clancy|bandaid|vividia|aetos|vcrr|nyxia|jinx|hyperport|blackwall)'
+        $dlRegex = '(?i)(larp|buttercream|buttercream|victory|revictory|darner|whiskey|leonida|vodka|tequila|mandy|kestrel|deviant|lumegx|pascalvodka|kittygasm|ravana|clancy|bandaid|vividia|aetos|vcrr|nyxia|jinx|hyperport|blackwall)'
         foreach ($d in (Get-ChildItem -LiteralPath $dlDir -Directory -ErrorAction SilentlyContinue)) {
             if ($d.Name -match $dlRegex) {
                 & $mergeFound (Find-SaveSourcesInFolder -FolderPath $d.FullName -SourceHint ("Downloads\" + $d.Name) -MaxDepth 3)
@@ -16115,7 +16115,7 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
 
     $cSub = New-Object System.Windows.Forms.Label
     $cSub.UseMnemonic = $false
-    $cSub.Text = "Automatically scans ButterCreme, LARP, Victory, ReVictory, Darner, VictoryX, Leonida, Whiskey & subfolders. Existing saves are backed up automatically before importing."
+    $cSub.Text = "Automatically scans ButterCream, LARP, Victory, ReVictory, Darner, VictoryX, Leonida, Whiskey & subfolders. Existing saves are backed up automatically before importing."
     $cSub.Font = $fontSmall
     $cSub.ForeColor = $colMuted
     $cSub.Location = New-Object System.Drawing.Point(20, 36)
@@ -16309,7 +16309,7 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
             $chkControls.Text = "Controls mapping (controls.ini)" ; $chkControls.Checked = $false ; $chkControls.Enabled = $false
             $chkCfg.Text = "Launcher config & overrides (game-dir.txt, user.env, user.ps1, settings.ini)" ; $chkCfg.Checked = $false ; $chkCfg.Enabled = $false
             $chkSdk.Text = "Existing SDK DLLs (bin\D3D12, dlss, fsr, dxcompiler)" ; $chkSdk.Checked = $false ; $chkSdk.Enabled = $false
-            $lblCarryNote.Text = "No prior saves selected yet. Click 'Browse & Scan...' and select ANY other ButterCreme launcher folder, repo folder, or saves folder - subfolders are scanned automatically."
+            $lblCarryNote.Text = "No prior saves selected yet. Click 'Browse & Scan...' and select ANY other ButterCream launcher folder, repo folder, or saves folder - subfolders are scanned automatically."
             return
         }
 
@@ -16345,7 +16345,7 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
             $cfgList = @("game-dir.txt", "user.env", "user.ps1", "bin\engine-switches.txt", "data\7952987A\settings.ini", "data\7952987A\menu_style.ini") | Where-Object { Test-Path -LiteralPath (Join-Path $instRoot $_) -PathType Leaf }
             $chkCfg.Enabled = ($cfgList.Count -gt 0)
             $chkCfg.Checked = ($cfgList.Count -gt 0)
-            $chkCfg.Text = "ButterCreme config & F10 settings  -  " + $(if ($cfgList.Count -gt 0) { ($cfgList | ForEach-Object { Split-Path -Leaf $_ }) -join ", " } else { "none found" })
+            $chkCfg.Text = "ButterCream config & F10 settings  -  " + $(if ($cfgList.Count -gt 0) { ($cfgList | ForEach-Object { Split-Path -Leaf $_ }) -join ", " } else { "none found" })
 
             $sdkItems = @()
             if (Test-Path -LiteralPath (Join-Path $instRoot "bin\D3D12\D3D12Core.dll") -PathType Leaf) { $sdkItems += "D3D12" }
@@ -16356,10 +16356,10 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
             $chkSdk.Checked = $false
             $chkSdk.Text = "Copy existing SDK DLLs (optional)  -  " + $(if ($sdkItems.Count -gt 0) { $sdkItems -join ", " } else { "none found" })
         } else {
-            $chkCache.Text = "Shader cache (available only for ButterCreme / LARP launcher folders)" ; $chkCache.Checked = $false ; $chkCache.Enabled = $false
-            $chkControls.Text = "Controls mapping (available only for ButterCreme / LARP launcher folders)" ; $chkControls.Checked = $false ; $chkControls.Enabled = $false
+            $chkCache.Text = "Shader cache (available only for ButterCream / LARP launcher folders)" ; $chkCache.Checked = $false ; $chkCache.Enabled = $false
+            $chkControls.Text = "Controls mapping (available only for ButterCream / LARP launcher folders)" ; $chkControls.Checked = $false ; $chkControls.Enabled = $false
             $chkCfg.Text = "Config & overrides (skipped automatically for external forks like Victory/Darner)" ; $chkCfg.Checked = $false ; $chkCfg.Enabled = $false
-            $chkSdk.Text = "SDK DLLs (available only for ButterCreme / LARP launcher folders)" ; $chkSdk.Checked = $false ; $chkSdk.Enabled = $false
+            $chkSdk.Text = "SDK DLLs (available only for ButterCream / LARP launcher folders)" ; $chkSdk.Checked = $false ; $chkSdk.Enabled = $false
         }
 
         $btnApplyCarry.Enabled = ($chkSaves.Enabled -or $chkCache.Enabled -or $chkControls.Enabled -or $chkCfg.Enabled -or $chkSdk.Enabled)
@@ -16369,13 +16369,13 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
 
     $btnBrowseSrc.Add_Click({
         $fbd = New-Object System.Windows.Forms.FolderBrowserDialog
-        $fbd.Description = "Select ANY ButterCreme launcher, other repo folder (LARP/Victory/Darner/etc.), or parent folder - subfolders will be scanned automatically"
+        $fbd.Description = "Select ANY ButterCream launcher, other repo folder (LARP/Victory/Darner/etc.), or parent folder - subfolders will be scanned automatically"
         $fbd.ShowNewFolderButton = $false
         if ($fbd.ShowDialog($cdlg) -eq [System.Windows.Forms.DialogResult]::OK) {
             $picked = $fbd.SelectedPath
             $scanned = @(Find-SaveSourcesInFolder -FolderPath $picked -SourceHint (Split-Path -Leaf $picked) -MaxDepth 4 -IncludeEmptyInstalls)
             if ($scanned.Count -eq 0) {
-                [System.Windows.Forms.MessageBox]::Show($cdlg, "No Game Save folders (7952987A\saves, XGameSave slots, or ButterCreme launcher installs) were found inside:`r`n$picked`r`n(scanned up to 4 subfolder levels).", "No Saves Found", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                [System.Windows.Forms.MessageBox]::Show($cdlg, "No Game Save folders (7952987A\saves, XGameSave slots, or ButterCream launcher installs) were found inside:`r`n$picked`r`n(scanned up to 4 subfolder levels).", "No Saves Found", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
             } else {
                 $firstAddedIdx = -1
                 foreach ($sc in $scanned) {
@@ -16598,7 +16598,7 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
 
 function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
     $adlg = New-Object System.Windows.Forms.Form
-    $adlg.Text = "ButterCreme Advanced Tuning & Tools"
+    $adlg.Text = "ButterCream Advanced Tuning & Tools"
     $adlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $adlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $adlg.ClientSize = New-Object System.Drawing.Size(620, 558)
@@ -16723,9 +16723,9 @@ function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
     $cmbTheme.Font = $fontSmall
     $cmbTheme.BackColor = $colInputBg
     $cmbTheme.ForeColor = $colText
-    $themeKeys   = @("buttercreme", "velvet", "midnight", "obsidian", "frosting", "ingame")
+    $themeKeys   = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $themeLabels = @(
-        "ButterCreme (Espresso + Gold + Berry - Default)",
+        "ButterCream (Espresso + Gold + Berry - Default)",
         "Red Velvet (Dark Cocoa + Berry + Gold)",
         "Vice Night (Deep Night + Gold + Neon Berry)",
         "Obsidian (Minimal Charcoal + White)",
@@ -16733,7 +16733,7 @@ function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
         "In-Game F10 (Unlocked - use F10 Menu choice)"
     )
     foreach ($tl in $themeLabels) { [void]$cmbTheme.Items.Add($tl) }
-    $curThemeKey = if ($script:prefs.PSObject.Properties['overlayTheme'] -and $script:prefs.overlayTheme) { [string]$script:prefs.overlayTheme } else { "buttercreme" }
+    $curThemeKey = if ($script:prefs.PSObject.Properties['overlayTheme'] -and $script:prefs.overlayTheme) { [string]$script:prefs.overlayTheme } else { "buttercream" }
     $tIdx = [Array]::IndexOf($themeKeys, $curThemeKey)
     $cmbTheme.SelectedIndex = if ($tIdx -ge 0) { $tIdx } else { 0 }
     $pDisp.Controls.Add($cmbTheme)
@@ -16910,11 +16910,11 @@ function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
         $ue = Join-Path $rootDir "user.env"
         if (-not (Test-Path -LiteralPath $ue -PathType Leaf)) {
             $tpl = @(
-                "# ButterCreme update-safe custom environment overrides",
+                "# ButterCream update-safe custom environment overrides",
                 "# Put comments on their own line (# or ;). Empty value unsets a preset var.",
                 "# Examples:",
                 "# LARP_GAME_LANGUAGE=en-US",
-                "# LARP_OVERLAY_THEME=buttercreme",
+                "# LARP_OVERLAY_THEME=buttercream",
                 "# LARP_MOUSE_THREAD=1",
                 "# LARP_REFLEX="
             ) -join "`r`n"
@@ -16982,7 +16982,7 @@ function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
 
 function Show-SaveManagerDialog([string]$CaptureTo = "") {
     $svdlg = New-Object System.Windows.Forms.Form
-    $svdlg.Text = "ButterCreme Save Manager & Backups"
+    $svdlg.Text = "ButterCream Save Manager & Backups"
     $svdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $svdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $svdlg.ClientSize = New-Object System.Drawing.Size(700, 560)
@@ -18362,7 +18362,7 @@ function Get-BugReportInputs($CrashReport = $null) {
 
     # Place Session, Diag Profile, and Mods right at the TOP so GitHub URL length trimming never drops them
     $summaryLines.Add("### System & Launcher Info")
-    $summaryLines.Add("- **ButterCreme Build:** $bMeta")
+    $summaryLines.Add("- **ButterCream Build:** $bMeta")
     if ($sess.Found -and $sess.Timestamp) {
         $logLeafNote = if ($sess.LogFile) { " ($([System.IO.Path]::GetFileName($sess.LogFile)))" } else { "" }
         $summaryLines.Add("- **Session:** $($sess.Timestamp) | $effChanTxt | $effPresetTxt$logLeafNote")
@@ -19260,7 +19260,7 @@ function Build-GitHubIssueUrl {
         $rawTitle = "Crash: Unexpected Exit ($suffix)"
     } else {
         $bTagFallback = ""
-        if (-not [string]::IsNullOrWhiteSpace($SummaryMarkdown) -and $SummaryMarkdown -match '(?m)^-\s*\*\*ButterCreme Build:\*\*\s*([^\s(]+)') {
+        if (-not [string]::IsNullOrWhiteSpace($SummaryMarkdown) -and $SummaryMarkdown -match '(?m)^-\s*\*\*ButterCream Build:\*\*\s*([^\s(]+)') {
             $candTag = $Matches[1].Trim()
             if ($candTag -and $candTag -notmatch '^(?i)(not|installed|local)$') { $bTagFallback = $candTag }
         }
@@ -19746,7 +19746,7 @@ function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
             if (-not $sa.IsClean) {
                 $preview = (@($sa.ForeignRelFiles | Select-Object -First 10) | ForEach-Object { "  - $_" }) -join "`r`n"
                 if ($sa.ForeignCount -gt 10) { $preview += "`r`n  - ...and $($sa.ForeignCount - 10) more" }
-                if ([System.Windows.Forms.MessageBox]::Show($OwnerForm, "Found $($sa.ForeignCount) unrecognized foreign file(s) in bin\shader-replace\:`r`n`r`n$preview`r`n`r`nRemove them? Official shipped ButterCreme shaders will not be touched.", "Foreign Shaders Found", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning) -eq [System.Windows.Forms.DialogResult]::Yes) {
+                if ([System.Windows.Forms.MessageBox]::Show($OwnerForm, "Found $($sa.ForeignCount) unrecognized foreign file(s) in bin\shader-replace\:`r`n`r`n$preview`r`n`r`nRemove them? Official shipped ButterCream shaders will not be touched.", "Foreign Shaders Found", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning) -eq [System.Windows.Forms.DialogResult]::Yes) {
                     foreach ($fp in $sa.ForeignFiles) { try { Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue } catch {} }
                     Update-SystemBar -Reprobe
                     [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Foreign shaders removed.", "Done", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
@@ -19952,7 +19952,7 @@ function Show-LegacyGpuCompatDialog {
     $initNan = [bool]($curP.PSObject.Properties['legacyNanScrub'] -and $curP.legacyNanScrub)
 
     $ldlg = New-Object System.Windows.Forms.Form
-    $ldlg.Text = "ButterCreme - Legacy / NoMesh GPU Options"
+    $ldlg.Text = "ButterCream - Legacy / NoMesh GPU Options"
     $ldlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $ldlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $ldlg.ClientSize = New-Object System.Drawing.Size(616, 498)
@@ -20170,7 +20170,7 @@ function Show-LegacyGpuCompatDialog {
         }
     })
 
-    # Footer Buttons (Primary CTA: Buttercreme Gold fill + Deep Espresso ink #1A110C)
+    # Footer Buttons (Primary CTA: ButterCream Gold fill + Deep Espresso ink #1A110C)
     $btnLegacySave = New-Object System.Windows.Forms.Button
     $btnLegacySave.UseMnemonic = $false
     $btnLegacySave.Text = "Save Settings"
@@ -20255,7 +20255,7 @@ function Show-UnsupportedGtxWarningDialog {
         $GtxInfo = Test-UnsupportedNvidiaGtxGpu -Name $(if ($script:gpuInfo) { $script:gpuInfo.Name } else { "NVIDIA GeForce GTX" })
     }
     $gdlg = New-Object System.Windows.Forms.Form
-    $gdlg.Text = "ButterCreme - Unsupported NVIDIA GTX GPU Warning"
+    $gdlg.Text = "ButterCream - Unsupported NVIDIA GTX GPU Warning"
     $gdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $gdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $gdlg.ClientSize = New-Object System.Drawing.Size(616, 376)
@@ -20340,7 +20340,7 @@ function Show-UnsupportedGtxWarningDialog {
     $gBody.Size = New-Object System.Drawing.Size(548, 174)
     $gBodyCard.Controls.Add($gBody)
 
-    # Primary CTA: Buttercreme Gold fill + Deep Espresso ink (NEVER white on gold!)
+    # Primary CTA: ButterCream Gold fill + Deep Espresso ink (NEVER white on gold!)
     $btnGtxBack = New-Object System.Windows.Forms.Button
     $btnGtxBack.UseMnemonic = $false
     $btnGtxBack.Text = "Go Back (Recommended)"
@@ -20414,7 +20414,7 @@ function Show-RebarWarningDialog {
         [string]$CaptureTo = ""
     )
     $rdlg = New-Object System.Windows.Forms.Form
-    $rdlg.Text = "ButterCreme - Resizable BAR / AMD SAM Disabled"
+    $rdlg.Text = "ButterCream - Resizable BAR / AMD SAM Disabled"
     $rdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $rdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $rdlg.ClientSize = New-Object System.Drawing.Size(590, 372)
@@ -20483,7 +20483,7 @@ function Show-RebarWarningDialog {
     $rBody.UseMnemonic = $false
     $rBody.UseCompatibleTextRendering = $false
     $rBody.Text = (
-        "Enabling Resizable BAR (or AMD Smart Access Memory) is one of the biggest stability and smoothness boosts available for ButterCreme. Without it, the GPU must copy uploads through a tiny 256 MB window, increasing stutter and upload stalls.`r`n`r`n" +
+        "Enabling Resizable BAR (or AMD Smart Access Memory) is one of the biggest stability and smoothness boosts available for ButterCream. Without it, the GPU must copy uploads through a tiny 256 MB window, increasing stutter and upload stalls.`r`n`r`n" +
         "How to enable (takes ~1 minute in motherboard BIOS):`r`n" +
         "  1. Reboot into BIOS/UEFI -> Advanced / PCI Subsystem Settings`r`n" +
         "  2. Turn ON 'Above 4G Decoding' and 'Resizable BAR' (or 'AMD SAM')`r`n" +
@@ -20607,7 +20607,7 @@ function Confirm-PreLaunchGpuWarning($OwnerForm, $GpuInfo) {
 function Show-CrashHelperDialog($CrashReport, [string]$CaptureTo = "") {
     if (-not $CrashReport) { return }
     $cdlg = New-Object System.Windows.Forms.Form
-    $cdlg.Text = "ButterCreme Crash Helper & Diagnosis"
+    $cdlg.Text = "ButterCream Crash Helper & Diagnosis"
     $cdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $cdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $cdlg.ClientSize = New-Object System.Drawing.Size(760, 628)
@@ -20629,7 +20629,7 @@ function Show-CrashHelperDialog($CrashReport, [string]$CaptureTo = "") {
 
     $cTitle = New-Object System.Windows.Forms.Label
     $cTitle.UseMnemonic = $false
-    $cTitle.Text = "ButterCreme Closed Unexpectedly  -  $($CrashReport.title)"
+    $cTitle.Text = "ButterCream Closed Unexpectedly  -  $($CrashReport.title)"
     $cTitle.Font = $fontCardTit
     $cTitle.ForeColor = $colErrFg
     $cTitle.Location = New-Object System.Drawing.Point(14, 7)
@@ -20849,7 +20849,7 @@ function Get-GpuDriverCacheTargets {
 
     $candidates = New-Object System.Collections.Generic.List[object]
     if (-not [string]::IsNullOrWhiteSpace($cDir)) {
-        $candidates.Add([PSCustomObject]@{ Id = "bc_nv_dxcache"; Name = "ButterCreme Isolated NVIDIA DXCache"; Path = (Join-Path $cDir "nv-dxcache"); Scope = "buttercreme"; Note = "ButterCreme only - does not affect other games." })
+        $candidates.Add([PSCustomObject]@{ Id = "bc_nv_dxcache"; Name = "ButterCream Isolated NVIDIA DXCache"; Path = (Join-Path $cDir "nv-dxcache"); Scope = "buttercream"; Note = "ButterCream only - does not affect other games." })
     }
     if (-not [string]::IsNullOrWhiteSpace($lad)) {
         $candidates.Add([PSCustomObject]@{ Id = "win_d3dscache"; Name = "Windows Direct3D Cache (D3DSCache)"; Path = (Join-Path $lad "D3DSCache"); Scope = "system"; Note = "Shared across all DirectX games and apps." })
@@ -21050,7 +21050,7 @@ function Show-GpuDriverCacheDialog {
 
     $lblWarn = New-Object System.Windows.Forms.Label
     $lblWarn.UseMnemonic = $false
-    $lblWarn.Text = "Safe to clean: Windows and GPU drivers rebuild these automatically. Your saves, game files, and ButterCreme's own cache\ are NOT touched. System-wide caches are shared across ALL games/apps (expect one-time recompile stutter); locked in-use files are safely skipped."
+    $lblWarn.Text = "Safe to clean: Windows and GPU drivers rebuild these automatically. Your saves, game files, and ButterCream's own cache\ are NOT touched. System-wide caches are shared across ALL games/apps (expect one-time recompile stutter); locked in-use files are safely skipped."
     $lblWarn.Font = $fontSmall
     $lblWarn.ForeColor = $colText
     $lblWarn.Location = New-Object System.Drawing.Point(12, 7)
@@ -21178,18 +21178,18 @@ function Show-GpuDriverCacheDialog {
                 $chk = New-Object System.Windows.Forms.CheckBox
                 $chk.UseMnemonic = $false; $chk.Text = ""
                 $chk.Enabled = (-not $t.IsReparsePoint) -and ($t.FileCount -gt 0)
-                # Safety: only ButterCreme-isolated cache starts checked; system-wide caches require explicit opt-in
-                $chk.Checked = ($chk.Enabled -and $t.Scope -eq "buttercreme")
+                # Safety: only ButterCream-isolated cache starts checked; system-wide caches require explicit opt-in
+                $chk.Checked = ($chk.Enabled -and $t.Scope -eq "buttercream")
                 $chk.Location = New-Object System.Drawing.Point(10, 19); $chk.Size = New-Object System.Drawing.Size(20, 20)
                 $chk.Add_CheckedChanged($updateSelTotal)
                 $row.Controls.Add($chk)
 
                 $pill = New-Object System.Windows.Forms.Label
                 $pill.UseMnemonic = $false
-                $pill.Text = if ($t.Scope -eq "buttercreme") { "BC ONLY" } else { "SYSTEM" }
+                $pill.Text = if ($t.Scope -eq "buttercream") { "BC ONLY" } else { "SYSTEM" }
                 $pill.Font = $fontCardTag
                 $pill.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-                $pill.BackColor = if ($t.Scope -eq "buttercreme") { $colAccent } else { $colAccent2 }
+                $pill.BackColor = if ($t.Scope -eq "buttercream") { $colAccent } else { $colAccent2 }
                 $pill.ForeColor = $colAccentFg
                 $pill.Location = New-Object System.Drawing.Point(34, 8); $pill.Size = New-Object System.Drawing.Size(62, 17)
                 $row.Controls.Add($pill)
@@ -21424,7 +21424,7 @@ function Start-LauncherUpdateCheckAsync {
     } catch {}
 }
 
-# Non-blocking background check for newer ButterCreme game release on GitHub
+# Non-blocking background check for newer ButterCream game release on GitHub
 $script:gameUpdAsyncPs = $null
 $script:gameUpdAsyncHandle = $null
 $script:gameUpdAsyncTimer = $null
@@ -21630,7 +21630,7 @@ $script:gameWatchTimer.Add_Tick({
                         build     = ""
                         title     = "Unexpected Exit ($exitCode / $hexStr)"
                         hints     = @(
-                            "ButterCreme closed unexpectedly with exit code $exitCode ($hexStr).",
+                            "ButterCream closed unexpectedly with exit code $exitCode ($hexStr).",
                             "Check the latest log in Diag & Fixes or click Report Bug below to zip your sanitized logs and open GitHub Issues."
                         )
                         fixes     = @("gpu_heap", "dlls", "clean_shaders")
@@ -21818,7 +21818,7 @@ function Show-ViperPrivacyWarningDialog {
 
     $lblSub = New-Object System.Windows.Forms.Label
     $lblSub.UseMnemonic = $false
-    $lblSub.Text = "By default, ButterCreme sets VIPER_OFFLINE=1 so VIper NEVER connects to the internet during gameplay. Only turn privacy off if you intentionally want VIper's beta log uploader active."
+    $lblSub.Text = "By default, ButterCream sets VIPER_OFFLINE=1 so VIper NEVER connects to the internet during gameplay. Only turn privacy off if you intentionally want VIper's beta log uploader active."
     $lblSub.Font = $fontSmall
     $lblSub.ForeColor = $colText
     $lblSub.Location = New-Object System.Drawing.Point(20, 46)
@@ -21849,7 +21849,7 @@ function Show-ViperPrivacyWarningDialog {
     $lblCBody.Size = New-Object System.Drawing.Size(492, 154)
     $lblCBody.Text = @(
         "- viper_core.dll runs a 60-second background thread inside larp.exe using Windows winhttp.dll."
-        "- If your VIper config (.viper-update-state.toml) has beta/upload_logs enabled, it POSTs snapshots to https://viper-mods.com/api/beta-logs (a third-party server NOT run by ButterCreme)."
+        "- If your VIper config (.viper-update-state.toml) has beta/upload_logs enabled, it POSTs snapshots to https://viper-mods.com/api/beta-logs (a third-party server NOT run by ButterCream)."
         "- Uploaded payloads include redacted VIper & mod logs, your runtime name, active mod list, and a persistent 8-char client ID + session ID."
         "- It checks Windows Credential Manager for a 'VIper/account-session' token (only if you signed into viper-mods.com) and attaches it as a Bearer header."
         "- Keeping Privacy ON (VIPER_OFFLINE=1) blocks all in-game network uploads with zero impact on mods."
@@ -22158,7 +22158,7 @@ function Invoke-InstallOrUpdateViperUi([switch]$SilentConfirm) {
                "- Downloads & SHA-256 verifies viper_core.dll, viper_asi.dll, viper_hotload.dll, and the F4 VIper Trainer.`r`n" +
                "- Installs 100% portably inside .\viper\ (your v1.0.2.1 game files is NEVER modified).`r`n" +
                "- Privacy stays ON by default (VIPER_OFFLINE=1, zero background log uploads).`r`n" +
-               "- Automatically keeps F7/F9/F10/F11 free for ButterCreme and applies ButterCreme compatibility settings."
+               "- Automatically keeps F7/F9/F10/F11 free for ButterCream and applies ButterCream compatibility settings."
         $ans = [System.Windows.Forms.MessageBox]::Show($form, $msg, "$verb VIper Framework", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return $false }
     }
@@ -22276,7 +22276,7 @@ function Refresh-ModsTabUi {
         $btnViperToggle.Text = "VIper: OFF"; $btnViperToggle.Enabled = $true
         $btnViperToggle.BackColor = $colBtnSec; $btnViperToggle.ForeColor = $colMuted; $btnViperToggle.FlatAppearance.BorderColor = $colBorder
     } else {
-        $compatNote = if ($st.NeedsCompatEnv) { "auto compat: TLS_DIRECT=0, LARGE_PAGES=0" } else { "native ButterCreme compat" }
+        $compatNote = if ($st.NeedsCompatEnv) { "auto compat: TLS_DIRECT=0, LARGE_PAGES=0" } else { "native ButterCream compat" }
         if ($st.Enabled) {
             $lblViperVerBadge.Text = if ($hasUpd) { "v$($st.Version) -> v$($script:viperLatestManifest.Version) Update!" } else { "v$($st.Version) Active (ABI $($st.Abi))" }
             $lblViperVerBadge.ForeColor = if ($hasUpd) { $colOkFg } else { $colAccent }
@@ -22604,7 +22604,7 @@ function Refresh-ModsTabUi {
         if ($nMods.Count -eq 0) {
             $lblEmptyN = New-Object System.Windows.Forms.Label
             $lblEmptyN.UseMnemonic = $false
-            $lblEmptyN.Text = "No native .dll / .asi mods in .\mods\ yet.`r`nDrag & drop native ButterCreme mods here."
+            $lblEmptyN.Text = "No native .dll / .asi mods in .\mods\ yet.`r`nDrag & drop native ButterCream mods here."
             $lblEmptyN.Font = $fontSmall; $lblEmptyN.ForeColor = $colMuted
             $lblEmptyN.Location = New-Object System.Drawing.Point(14, ($ny + 10)); $lblEmptyN.Size = New-Object System.Drawing.Size(430, 42)
             $pnlNativeModsList.Controls.Add($lblEmptyN)
@@ -22737,7 +22737,7 @@ function Show-ViperManagerDialog {
     $lblGB.Text = @(
         "- Never touches your v1.0.2.1 game files or %LOCALAPPDATA%\VIper."
         "- Pre-seeds share_saves = false (no HKCU\Environment edits) and overlay_hotkey = ""none"" (F10 stays free)."
-        "- Inherits ButterCreme Privacy (VIPER_OFFLINE=1 and upload_logs = false whenever Privacy is ON)."
+        "- Inherits ButterCream Privacy (VIPER_OFFLINE=1 and upload_logs = false whenever Privacy is ON)."
     ) -join "`r`n"
     $lblGB.Font = $fontSmall; $lblGB.ForeColor = $colText
     $lblGB.Location = New-Object System.Drawing.Point(12, 28); $lblGB.Size = New-Object System.Drawing.Size(556, 72)
@@ -23050,7 +23050,7 @@ function Invoke-InstallStoreModUi([object]$ModEntry) {
     }
     if ($ModEntry.framework -eq "vise" -and -not $st.ViseInstalled) {
         $vMsg = "'$($ModEntry.name)' is a VISE mod ($($ModEntry.file)).`r`n`r`n" +
-                "ButterCreme will automatically download & SHA-256 verify the official VISE runtime (~12.7 MB from github.com/letilav0/VISE) into .\viper\vise\ (never touching your game folder).`r`n`r`nInstall VISE runtime + '$($ModEntry.name)' now?"
+                "ButterCream will automatically download & SHA-256 verify the official VISE runtime (~12.7 MB from github.com/letilav0/VISE) into .\viper\vise\ (never touching your game folder).`r`n`r`nInstall VISE runtime + '$($ModEntry.name)' now?"
         $ansV = [System.Windows.Forms.MessageBox]::Show($form, $vMsg, "Install VISE Runtime + Mod", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
         if ($ansV -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     }
@@ -23634,8 +23634,8 @@ function Show-ExportUserSettingsDialog {
     $btnESaveJson.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40); $btnESaveJson.ForeColor = $colText; $btnESaveJson.Cursor = [System.Windows.Forms.Cursors]::Hand
     $btnESaveJson.Add_Click({
         $sfd = New-Object System.Windows.Forms.SaveFileDialog
-        $sfd.Title = "Export ButterCreme User Settings"
-        $sfd.Filter = "ButterCreme Settings (*.json)|*.json"
+        $sfd.Title = "Export ButterCream User Settings"
+        $sfd.Filter = "ButterCream Settings (*.json)|*.json"
         $sfd.FileName = "buttercreme-settings.json"
         if ($sfd.ShowDialog($edlg) -eq [System.Windows.Forms.DialogResult]::OK) {
             try {
@@ -23824,8 +23824,8 @@ function Show-ImportProfileCodeDialog($OwnerForm = $form) {
 
     $btnPLoadJson.Add_Click({
         $ofd = New-Object System.Windows.Forms.OpenFileDialog
-        $ofd.Title = "Import ButterCreme User Settings (.json)"
-        $ofd.Filter = "ButterCreme Settings (*.json)|*.json|All Files (*.*)|*.*"
+        $ofd.Title = "Import ButterCream User Settings (.json)"
+        $ofd.Filter = "ButterCream Settings (*.json)|*.json|All Files (*.*)|*.*"
         if ($ofd.ShowDialog($pdlg) -eq [System.Windows.Forms.DialogResult]::OK) {
             try {
                 $rawJson = [System.IO.File]::ReadAllText($ofd.FileName)
@@ -24029,7 +24029,7 @@ function Show-ProfilesManagerDialog {
         [string]$CaptureTo = ""
     )
     $pdlg = New-Object System.Windows.Forms.Form
-    $pdlg.Text = "ButterCreme Player Profiles"
+    $pdlg.Text = "ButterCream Player Profiles"
     $pdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $pdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $pdlg.ClientSize = New-Object System.Drawing.Size(640, 444)
@@ -24369,7 +24369,7 @@ $btnApplyAdvOv.Add_Click({
 $btnResetAdvOv.Add_Click({
     $script:prefs.resolution = "default"
     $script:prefs.keptMipsMb = "auto"
-    $script:prefs.overlayTheme = "buttercreme"
+    $script:prefs.overlayTheme = "buttercream"
     $script:prefs.drawScale = 100
     $script:prefs.crowdDensity = 100
     $script:prefs.trafficDensity = 100
@@ -24384,11 +24384,11 @@ $btnAdvEditEnv.Add_Click({
     $ue = Join-Path $rootDir "user.env"
     if (-not (Test-Path -LiteralPath $ue -PathType Leaf)) {
         $tpl = @(
-            "# ButterCreme update-safe custom environment overrides",
+            "# ButterCream update-safe custom environment overrides",
             "# Put comments on their own line (# or ;). Empty value unsets a preset var.",
             "# Examples:",
             "# LARP_GAME_LANGUAGE=en-US",
-            "# LARP_OVERLAY_THEME=buttercreme",
+            "# LARP_OVERLAY_THEME=buttercream",
             "# LARP_MOUSE_THREAD=1",
             "# LARP_REFLEX="
         ) -join "`r`n"
@@ -24408,7 +24408,7 @@ $btnAdvEngineSwitches.Add_Click({
             New-Item -ItemType Directory -Path $binDir -Force | Out-Null
         }
         $tpl = @(
-            "# ButterCreme persistent engine switch overrides (bin\engine-switches.txt)",
+            "# ButterCream persistent engine switch overrides (bin\engine-switches.txt)",
             "# Survives launcher and game build updates. Applied across Play, Precompile,",
             "# GPU auto-pin, and Diagnostics modes.",
             "#",
@@ -24523,13 +24523,13 @@ $btnAdvCachePick.Add_Click({
         }
     }
     $fbdCache = New-Object System.Windows.Forms.FolderBrowserDialog
-    $fbdCache.Description = "Select a fast SSD/NVMe folder for ButterCreme shader & DirectStorage caches (LARP_CACHE_DIR)"
+    $fbdCache.Description = "Select a fast SSD/NVMe folder for ButterCream shader & DirectStorage caches (LARP_CACHE_DIR)"
     $fbdCache.ShowNewFolderButton = $true
     if (Test-Path -LiteralPath $curCache -PathType Container) { $fbdCache.SelectedPath = $curCache }
     if ($fbdCache.ShowDialog($form) -eq [System.Windows.Forms.DialogResult]::OK) {
         $sel = Normalize-FolderPath $fbdCache.SelectedPath
         if (Test-ForeignVodkaCacheDir $sel) {
-            [System.Windows.Forms.MessageBox]::Show($form, "Cannot use VODKA's profile folder (app.skuza.vodka) for ButterCreme's shader cache - sharing it would cause clearing one cache to wipe the other. Please pick ButterCreme's default cache or another dedicated folder.", "Foreign Profile Cache Blocked", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            [System.Windows.Forms.MessageBox]::Show($form, "Cannot use VODKA's profile folder (app.skuza.vodka) for ButterCream's shader cache - sharing it would cause clearing one cache to wipe the other. Please pick ButterCream's default cache or another dedicated folder.", "Foreign Profile Cache Blocked", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         } elseif (-not (Test-SafeDataDir $sel)) {
             [System.Windows.Forms.MessageBox]::Show($form, "Please pick a dedicated subfolder (not a drive root, Windows folder, or bare user profile folder).", "Unsafe Cache Folder", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         } else {
@@ -24553,7 +24553,7 @@ if ($script:advToolTip) {
 }
 $btnLauncherUpd.Add_Click({ Show-LauncherUpdateDialog })
 if ($script:advToolTip) {
-    $script:advToolTip.SetToolTip($btnSupportUs, "Support ButterCreme development on Ko-fi ($($script:kofiSupportUrl))")
+    $script:advToolTip.SetToolTip($btnSupportUs, "Support ButterCream development on Ko-fi ($($script:kofiSupportUrl))")
     $script:advToolTip.SetToolTip($btnPlayReport, "Quickly share a no-zip Play Report (FPS, frame times, crash history & feedback) as a pre-filled GitHub issue.")
 }
 $btnPlayReport.Add_Click({
@@ -24569,7 +24569,7 @@ $btnSupportUs.Add_Click({
     } catch {
         [System.Windows.Forms.MessageBox]::Show(
             $form,
-            "Open this link in your browser to support ButterCreme:`r`n`r`n$($script:kofiSupportUrl)",
+            "Open this link in your browser to support ButterCream:`r`n`r`n$($script:kofiSupportUrl)",
             "Support Us on Ko-fi",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Information
@@ -24668,9 +24668,11 @@ function Test-ButterCremeDesktopShortcutExists {
     try {
         $desktop = [Environment]::GetFolderPath("Desktop")
         if ([string]::IsNullOrWhiteSpace($desktop) -or -not (Test-Path -LiteralPath $desktop -PathType Container)) { return $false }
+        if (Test-Path -LiteralPath (Join-Path $desktop "ButterCream Launcher.lnk") -PathType Leaf) { return $true }
         if (Test-Path -LiteralPath (Join-Path $desktop "ButterCreme Launcher.lnk") -PathType Leaf) { return $true }
         if (Test-Path -LiteralPath (Join-Path $desktop "ButterCreme FullNative Launcher.lnk") -PathType Leaf) { return $true }
-        $direct = @(Get-ChildItem -LiteralPath $desktop -Filter "Play ButterCreme*.lnk" -File -ErrorAction SilentlyContinue)
+        $direct = @(Get-ChildItem -LiteralPath $desktop -Filter "Play ButterCream*.lnk" -File -ErrorAction SilentlyContinue)
+        if ($direct.Count -eq 0) { $direct = @(Get-ChildItem -LiteralPath $desktop -Filter "Play ButterCreme*.lnk" -File -ErrorAction SilentlyContinue) }
         return ($direct.Count -gt 0)
     } catch {
         return $false
@@ -24694,7 +24696,7 @@ function New-ButterCremeDesktopShortcut {
     $launcherPs1 = Join-Path $binDir "launcher.ps1"
     $wsh = New-Object -ComObject WScript.Shell
     if ($Mode -eq "direct") {
-        $lnkPath = Join-Path $desktop "Play ButterCreme ($($script:selectedPreset)).lnk"
+        $lnkPath = Join-Path $desktop "Play ButterCream ($($script:selectedPreset)).lnk"
         $sc = $wsh.CreateShortcut($lnkPath)
         if ($useConhost) {
             $sc.TargetPath = $conhostExe
@@ -24707,16 +24709,16 @@ function New-ButterCremeDesktopShortcut {
         }
         $sc.WorkingDirectory = $rootDir
         $sc.IconLocation = $iconLoc
-        $sc.Description = "ButterCreme Direct Play ($($script:selectedPreset))"
+        $sc.Description = "ButterCream Direct Play ($($script:selectedPreset))"
         $sc.Save()
     } else {
-        $lnkPath = Join-Path $desktop "ButterCreme Launcher.lnk"
+        $lnkPath = Join-Path $desktop "ButterCream Launcher.lnk"
         $sc = $wsh.CreateShortcut($lnkPath)
         $splashPs1 = Join-Path $binDir "splash.ps1"
         if ($useConhost) {
             $sc.TargetPath = $conhostExe
             if (Test-Path -LiteralPath $splashPs1 -PathType Leaf) {
-                $sc.Arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$splashPs1`" -LaunchLauncher -InitialStatus `"Opening ButterCreme Launcher...`""
+                $sc.Arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$splashPs1`" -LaunchLauncher -InitialStatus `"Opening ButterCream Launcher...`""
             } else {
                 $sc.Arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$launcherPs1`""
             }
@@ -24727,7 +24729,7 @@ function New-ButterCremeDesktopShortcut {
         }
         $sc.WorkingDirectory = $rootDir
         $sc.IconLocation = $iconLoc
-        $sc.Description = "ButterCreme Launcher"
+        $sc.Description = "ButterCream Launcher"
         $sc.Save()
     }
     return $lnkPath
@@ -24744,14 +24746,14 @@ function Update-OwnedDesktopShortcuts {
         $splashPs1 = Join-Path $binDir "splash.ps1"
         $hasSplash = Test-Path -LiteralPath $splashPs1 -PathType Leaf
         $entryArgs = if ($hasSplash) {
-            "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$splashPs1`" -LaunchLauncher -InitialStatus `"Opening ButterCreme Launcher...`""
+            "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$splashPs1`" -LaunchLauncher -InitialStatus `"Opening ButterCream Launcher...`""
         } else {
             "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$launcherPs1`""
         }
         $icoPath = Ensure-ButterCremeIconFile
         $iconLoc = if (-not [string]::IsNullOrWhiteSpace($icoPath) -and (Test-Path -LiteralPath $icoPath -PathType Leaf)) { "$icoPath,0" } else { "" }
         $wsh = New-Object -ComObject WScript.Shell
-        $cands = @(Get-ChildItem -LiteralPath $desktop -Filter "*ButterCreme*.lnk" -File -ErrorAction SilentlyContinue)
+        $cands = @(Get-ChildItem -LiteralPath $desktop -Filter "*ButterCream*.lnk" -File -ErrorAction SilentlyContinue)
         foreach ($f in $cands) {
             try {
                 $sc = $wsh.CreateShortcut($f.FullName)
@@ -24767,7 +24769,7 @@ function Update-OwnedDesktopShortcuts {
                     }
                     continue
                 }
-                if ($tp -match '(?i)(launcher\.bat|ButterCreme.*Launcher\.bat)$') {
+                if ($tp -match '(?i)(launcher\.bat|ButterCream.*Launcher\.bat)$') {
                     $sc.TargetPath = $conhostExe
                     $sc.Arguments = $entryArgs
                     $sc.WindowStyle = 1
@@ -24795,7 +24797,7 @@ $btnDesktop.Add_Click({
     try {
         $modeAns = [System.Windows.Forms.MessageBox]::Show(
             $form,
-            "Choose Desktop Shortcut type:`r`n`r`nYes = ButterCreme Launcher (opens this window)`r`nNo  = Direct-Play Shortcut (launches '$($script:selectedPreset)' preset directly)`r`nCancel = Abort",
+            "Choose Desktop Shortcut type:`r`n`r`nYes = ButterCream Launcher (opens this window)`r`nNo  = Direct-Play Shortcut (launches '$($script:selectedPreset)' preset directly)`r`nCancel = Abort",
             "Create Desktop Shortcut",
             [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
             [System.Windows.Forms.MessageBoxIcon]::Question
@@ -24805,7 +24807,7 @@ $btnDesktop.Add_Click({
         $lnkPath = New-ButterCremeDesktopShortcut -Mode $scMode
         $script:prefs.desktopShortcutAsked = $true
         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-        [System.Windows.Forms.MessageBox]::Show($form, "Desktop shortcut created with the ButterCreme icon:`r`n$lnkPath", "Shortcut Created", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        [System.Windows.Forms.MessageBox]::Show($form, "Desktop shortcut created with the ButterCream icon:`r`n$lnkPath", "Shortcut Created", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
     } catch {
         [System.Windows.Forms.MessageBox]::Show($form, "Could not create Desktop shortcut: $($_.Exception.Message)", "Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
     }
@@ -24835,7 +24837,7 @@ function Invoke-MainLaunchFlow {
     if ($script:watchedGameProc -and -not $script:watchedGameProc.HasExited) {
         $stopAns = [System.Windows.Forms.MessageBox]::Show(
             $form,
-            "ButterCreme is currently running. Force-close the game process now?",
+            "ButterCream is currently running. Force-close the game process now?",
             "Close Running Game",
             [System.Windows.Forms.MessageBoxButtons]::YesNo,
             [System.Windows.Forms.MessageBoxIcon]::Warning
@@ -24883,7 +24885,7 @@ function Invoke-MainLaunchFlow {
         $miss = ($script:sysAudit.MissingIsa -join ", ")
         $cpuAns = [System.Windows.Forms.MessageBox]::Show(
             $form,
-            "CPU Requirement Warning: This CPU is missing required x86-64-v3 instruction(s): $miss.`r`n`r`nButterCreme is compiled for AVX2 + SSE4.2 CPUs and will likely exit with an illegal instruction error (0xC000001D).`r`n`r`nAttempt to launch anyway?",
+            "CPU Requirement Warning: This CPU is missing required x86-64-v3 instruction(s): $miss.`r`n`r`nButterCream is compiled for AVX2 + SSE4.2 CPUs and will likely exit with an illegal instruction error (0xC000001D).`r`n`r`nAttempt to launch anyway?",
             "Unsupported CPU Instructions",
             [System.Windows.Forms.MessageBoxButtons]::YesNo,
             [System.Windows.Forms.MessageBoxIcon]::Error
@@ -25064,7 +25066,7 @@ function Invoke-MainLaunchFlow {
         } else {
             $deskAns = [System.Windows.Forms.MessageBox]::Show(
                 $form,
-                "Would you like to create a ButterCreme Launcher shortcut on your Desktop (with the ButterCreme icon) for easy launching next time?`r`n`r`n  Yes = Create Desktop shortcut & continue`r`n  No  = Skip (won't ask again) & continue`r`n  Cancel = Go back",
+                "Would you like to create a ButterCream Launcher shortcut on your Desktop (with the ButterCream icon) for easy launching next time?`r`n`r`n  Yes = Create Desktop shortcut & continue`r`n  No  = Skip (won't ask again) & continue`r`n  Cancel = Go back",
                 "Create Desktop Shortcut?",
                 [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
                 [System.Windows.Forms.MessageBoxIcon]::Question
@@ -25308,7 +25310,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
             Rows          = @(
                 [PSCustomObject]@{ RelPath = "viper_model_replacement.dll"; FullPath = ""; LeafName = "viper_model_replacement.dll"; SizeBytes = 2327040; Sha256 = "598e8c6896c4d16dfbf5ef0dc3ea71dc94cd9be868bbd58942be5c82a05eddb8"; DetectedRole = "VIper Mod (.dll)"; Target = "viper\mods\"; Include = $true; Warning = "" },
                 [PSCustomObject]@{ RelPath = "viper_model_replacement.toml"; FullPath = ""; LeafName = "viper_model_replacement.toml"; SizeBytes = 1240; Sha256 = "a1b2c3d4e5f60708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"; DetectedRole = "Config File"; Target = "viper\mods\"; Include = $true; Warning = "" },
-                [PSCustomObject]@{ RelPath = "winmm.dll"; FullPath = ""; LeafName = "winmm.dll"; SizeBytes = 32768; Sha256 = "deadbeef00112233445566778899aabbccddeeff00112233445566778899aabb"; DetectedRole = "System / Proxy DLL"; Target = "Skip"; Include = $false; Warning = "System or hook proxy DLL - skipped by default to avoid breaking ButterCreme." }
+                [PSCustomObject]@{ RelPath = "winmm.dll"; FullPath = ""; LeafName = "winmm.dll"; SizeBytes = 32768; Sha256 = "deadbeef00112233445566778899aabbccddeeff00112233445566778899aabb"; DetectedRole = "System / Proxy DLL"; Target = "Skip"; Include = $false; Warning = "System or hook proxy DLL - skipped by default to avoid breaking ButterCream." }
             )
         }
         [void](Show-LocalModPreviewDialog -Plan $mockModPlan -OwnerForm $form -CaptureTo (Join-Path $CaptureDir "17c-mod-preview-modal.png"))
@@ -25364,7 +25366,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
             )
             fixes     = @("gpu_heap", "tdr", "lower_preset")
             logFile   = ""
-            excerpt   = "ERROR larp_gpu: DXGI_ERROR_DEVICE_REMOVED (0x887A0005)`r`nERROR larp_gpu: DeviceRemovedReason = DXGI_ERROR_DEVICE_HUNG (0x887A0006)`r`n--- Last log lines ---`r`nButterCreme [release] exited with code -2005270523 (0x887A0005)."
+            excerpt   = "ERROR larp_gpu: DXGI_ERROR_DEVICE_REMOVED (0x887A0005)`r`nERROR larp_gpu: DeviceRemovedReason = DXGI_ERROR_DEVICE_HUNG (0x887A0006)`r`n--- Last log lines ---`r`nButterCream [release] exited with code -2005270523 (0x887A0005)."
         }
         Show-CrashHelperDialog -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "09-crash-helper.png")
         Show-DiagnosticsDialog -CaptureTo (Join-Path $CaptureDir "19-diagnostics-dialog.png")
@@ -25376,7 +25378,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         }
         Show-DiagnosticsHubDialog -InitialTab "diag" -MockSafeModeStatus $mockSmArmed -CaptureTo (Join-Path $CaptureDir "19b-diagnostics-safemode-armed.png")
         $mockCacheTargets = @(
-            [PSCustomObject]@{ Id = "bc_nv_dxcache"; Name = "ButterCreme Isolated NVIDIA DXCache"; Path = "C:\ButterCreme\cache\nv-dxcache"; Scope = "buttercreme"; Note = "ButterCreme only - does not affect other games."; Bytes = [int64]6442450944; FileCount = 48; IsReparsePoint = $false },
+            [PSCustomObject]@{ Id = "bc_nv_dxcache"; Name = "ButterCream Isolated NVIDIA DXCache"; Path = "C:\ButterCream\cache\nv-dxcache"; Scope = "buttercream"; Note = "ButterCream only - does not affect other games."; Bytes = [int64]6442450944; FileCount = 48; IsReparsePoint = $false },
             [PSCustomObject]@{ Id = "nv_dxcache"; Name = "NVIDIA DXCache"; Path = "C:\Users\<USER>\AppData\Local\NVIDIA\DXCache"; Scope = "system"; Note = "Shared across all DirectX/Vulkan games."; Bytes = [int64]23986176000; FileCount = 194; IsReparsePoint = $false },
             [PSCustomObject]@{ Id = "win_d3dscache"; Name = "Windows Direct3D Cache (D3DSCache)"; Path = "C:\Users\<USER>\AppData\Local\D3DSCache"; Scope = "system"; Note = "Shared across all DirectX games and apps."; Bytes = [int64]3435973836; FileCount = 56; IsReparsePoint = $false }
         )
@@ -25544,13 +25546,13 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
                 SessionDisplay = "2026-12-20 22:15 | seriess | Clean | 45.2m"
             }
         }
-        Show-BugReportReadyDialog -OwnerForm $form -ZipPath "C:\ButterCreme\logs\buttercreme-bugreport-LITE-all-20261219-143200.zip" -ZipBytes 4404019 -UrlTruncated $false -HasUserNotes $true -SessionSummary "2026-12-19 14:32 | seriesx | LiteDiag: all | 2 mod(s)" -CaptureTo (Join-Path $CaptureDir "16-bugreport-ready.png")
-        Show-BugReportReadyDialog -OwnerForm $form -ZipPaths @("C:\ButterCreme\logs\buttercreme-bugreport-20261217-175900-part1of3.zip","C:\ButterCreme\logs\buttercreme-bugreport-20261217-175900-part2of3.zip","C:\ButterCreme\logs\buttercreme-bugreport-20261217-175900-part3of3.zip") -ZipSizes @([long]23173529,[long]23068672,[long]8808038) -UrlTruncated $false -HasUserNotes $true -CaptureTo (Join-Path $CaptureDir "16b-bugreport-ready-split.png")
+        Show-BugReportReadyDialog -OwnerForm $form -ZipPath "C:\ButterCream\logs\buttercreme-bugreport-LITE-all-20261219-143200.zip" -ZipBytes 4404019 -UrlTruncated $false -HasUserNotes $true -SessionSummary "2026-12-19 14:32 | seriesx | LiteDiag: all | 2 mod(s)" -CaptureTo (Join-Path $CaptureDir "16-bugreport-ready.png")
+        Show-BugReportReadyDialog -OwnerForm $form -ZipPaths @("C:\ButterCream\logs\buttercreme-bugreport-20261217-175900-part1of3.zip","C:\ButterCream\logs\buttercreme-bugreport-20261217-175900-part2of3.zip","C:\ButterCream\logs\buttercreme-bugreport-20261217-175900-part3of3.zip") -ZipSizes @([long]23173529,[long]23068672,[long]8808038) -UrlTruncated $false -HasUserNotes $true -CaptureTo (Join-Path $CaptureDir "16b-bugreport-ready-split.png")
         $mockRestoreCur = [PSCustomObject]@{
             IsWin11 = $true; DevModeHad = $true; DevModeVal = 1; HagsHad = $true; HagsVal = 2
             HugePages = $true; HvciHad = $true; HvciVal = 0; TdrDelayHad = $true; TdrDelayVal = 10; TdrDdiHad = $true; TdrDdiVal = 10
             PagefileHad = $true; PagefileVal = @("C:\pagefile.sys 0 0"); IsNvidia = $true; NvActive = $true
-            FixExe = "C:\ButterCreme\bin\larp.exe"; HighPerfMap = @{ "C:\ButterCreme\bin\larp.exe" = @{ hadValue = $true; value = "GpuPreference=2;" } }
+            FixExe = "C:\ButterCream\bin\larp.exe"; HighPerfMap = @{ "C:\ButterCream\bin\larp.exe" = @{ hadValue = $true; value = "GpuPreference=2;" } }
         }
         $mockRestoreBl = [ordered]@{
             version = 1

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "calibratedAgainstBuild": "ButterCreme 4.4.0/4.4.1 & V6-final (60eecbb, 191d30f, 0d8d5d1)",
+  "calibratedAgainstBuild": "ButterCream 4.4.0/4.4.1 & V6-final (60eecbb, 191d30f, 0d8d5d1)",
   "calibratedDate": "2026-12-20",
   "notes": "Composite VRAM budget model anchored to 4.4.x/V6 Tour-Explosion empirical benchmark runs (gamePeak = nvidia-smi peak minus idle desktop start; raw 1440p peaks are 10.28-10.72 GiB including 2.35-2.69 GiB desktop VRAM, gamePeak = 6.34 GiB Max FPS series-s and 7.99-8.09 GiB Balanced 1440p series-x after V6-E3 -141 MiB savings) plus engine memory pool formulas. Units are MiB unless suffixed with Pct/Ratio.",
   "osReserveMb": 700,

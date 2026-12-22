@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Interactive NVIDIA Shader Heap (0x001ABC0F) + DXCache Isolation setup helper for ButterCreme.
+  Interactive NVIDIA Shader Heap (0x001ABC0F) + DXCache Isolation setup helper for ButterCream.
   Prevents 0x887A0005 (DXGI_ERROR_DEVICE_REMOVED) crashes caused by NVIDIA's default 512 MiB shader heap.
 #>
 [CmdletBinding()]
@@ -73,7 +73,7 @@ function Get-NvidiaGpuInfo {
 }
 
 Write-Host '=====================================================================' -ForegroundColor Cyan
-Write-Host '  ButterCreme - NVIDIA Shader Heap (0x001ABC0F) & DXCache Isolation' -ForegroundColor Cyan
+Write-Host '  ButterCream - NVIDIA Shader Heap (0x001ABC0F) & DXCache Isolation' -ForegroundColor Cyan
 Write-Host '=====================================================================' -ForegroundColor Cyan
 Write-Host ''
 

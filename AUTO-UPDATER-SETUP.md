@@ -1,4 +1,4 @@
-# ButterCreme Launcher — Auto-Updater & Release Publishing Guide
+# ButterCream Launcher — Auto-Updater & Release Publishing Guide
 
 The portable launcher is configured out of the box to check for self-updates at:
 
@@ -61,7 +61,7 @@ Edit `launcher\bin\launcher-config.json` and increment `launcherVersion` using S
 ```powershell
 git add -A
 git commit -m "chore(launcher): bump to v2.2.1"
-git tag -a v2.2.1 -m "ButterCreme Launcher v2.2.1"
+git tag -a v2.2.1 -m "ButterCream Launcher v2.2.1"
 git push origin main --follow-tags
 ```
 
@@ -83,7 +83,7 @@ This creates `<WORKSPACE>\ButterCreme-Release-Packages\launcher-v2.2.1\` contain
 
 ### Step D — Create the GitHub Release on `ButterCream-Launcher`
 1. Open: `https://github.com/edwardteach247/ButterCream-Launcher/releases/new?tag=v2.2.1`
-2. Enter Release Title (e.g. `ButterCreme Launcher v2.2.1`) and paste your notes.
+2. Enter Release Title (e.g. `ButterCream Launcher v2.2.1`) and paste your notes.
 3. **Drag and drop BOTH of these files (do NOT rename them!):**
    - `launcher-manifest.json`
    - `ButterCreme-Launcher.zip`

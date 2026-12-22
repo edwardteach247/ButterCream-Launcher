@@ -1,11 +1,11 @@
 ﻿<#
 .SYNOPSIS
-    Automated Packaging & GitHub Release Publisher for ButterCreme-Launcher.
+    Automated Packaging & GitHub Release Publisher for ButterCream Launcher.
     Run this whenever files under ButterCreme-Launcher\launcher\ are updated:
       1. Validates PowerShell 5.1 AST syntax across all launcher scripts + runs launcher.ps1 -SelfTest
       2. Resolves/auto-bumps SemVer launcherVersion (if current version is already released) across
          launcher-config.json, launcher.ps1, and get-build.ps1
-      3. Commits pending changes in ButterCreme-Launcher and creates annotated tag v<Version>
+      3. Commits pending changes in ButterCream Launcher and creates annotated tag v<Version>
       4. Packages ButterCreme-Launcher.zip + launcher-manifest.json via Package-ButterCreme-Release.ps1 -LauncherOnly
          and verifies the local manifest with get-build.ps1 -Action check-launcher-update
       5. Generates user-facing RELEASE-NOTES.md
@@ -14,7 +14,7 @@
 
 .EXAMPLE
     # Auto-resolve version (uses current launcherVersion if unreleased, else bumps patch) and publish:
-    .\Release-Launcher.ps1 -Highlights "ButterCreme Espresso/Gold theme; 6 presets + Unlocked F10 mode; Save Manager & auto-backups"
+    .\Release-Launcher.ps1 -Highlights "ButterCream Espresso/Gold theme; 6 presets + Unlocked F10 mode; Save Manager & auto-backups"
 
     # Explicit minor bump (e.g. 2.2.0 -> 2.3.0) with credits:
     .\Release-Launcher.ps1 -Bump minor -Highlights "New feature A; Fixed issue B" -Credits "repoA/author"
@@ -151,7 +151,7 @@ function Build-LauncherReleaseNotesMarkdown(
 ) {
     $sb = New-Object System.Text.StringBuilder
 
-    [void]$sb.AppendLine('> **Heads up:** ButterCreme is a **performance-focused** repo, not a visual-accuracy repo - expect graphical glitches in-game.')
+    [void]$sb.AppendLine('> **Heads up:** ButterCream is a **performance-focused** repo, not a visual-accuracy repo - expect graphical glitches in-game.')
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine(('## What''s New in Launcher {0}' -f $ReleaseTag))
     [void]$sb.AppendLine('')
@@ -261,7 +261,7 @@ try {
     } elseif ($highlightList.Count -gt 0) {
         ($highlightList -join "; ")
     } else {
-        "ButterCreme Portable Launcher $targetTag."
+        "ButterCream Portable Launcher $targetTag."
     }
 
     $prevEap = $ErrorActionPreference
@@ -276,7 +276,7 @@ try {
     $releaseNotesPath = Join-Path $releaseOutDir "RELEASE-NOTES.md"
 
     Write-Host "======================================================================" -ForegroundColor Cyan
-    Write-Host ("  ButterCreme Launcher Packaging & Release Publisher" + $(if ($DryRun) { " [DRY-RUN]" } else { "" })) -ForegroundColor Cyan
+    Write-Host ("  ButterCream Launcher Packaging & Release Publisher" + $(if ($DryRun) { " [DRY-RUN]" } else { "" })) -ForegroundColor Cyan
     Write-Host "======================================================================" -ForegroundColor Cyan
     Write-Host "  Repo Dir    : $repoRoot" -ForegroundColor Gray
     Write-Host "  Branch      : $branchName  (uncommitted paths: $($dirtyLines.Count))" -ForegroundColor Gray
@@ -296,12 +296,12 @@ try {
         Write-Host "  1.  PS 5.1 AST syntax check across all launcher *.ps1 files$(if (-not $SkipSelfTest) { ' + launcher.ps1 -SelfTest' } else { '' })"
         Write-Host "  2.  $(if ($versionNeedsBump) { "Sync launcherVersion -> $targetVer in launcher-config.json, launcher.ps1, get-build.ps1" } else { "launcherVersion already $targetVer (no file edit needed)" })"
         if (-not $SkipCommit) { Write-Host "  3a. git add -A; git commit (if working tree dirty)" }
-        if (-not $SkipTag) { Write-Host "  3b. git tag -a $targetTag -m `"ButterCreme Launcher $targetTag`"" }
+        if (-not $SkipTag) { Write-Host "  3b. git tag -a $targetTag -m `"ButterCream Launcher $targetTag`"" }
         Write-Host "  4.  Package-ButterCreme-Release.ps1 -LauncherOnly -Tag $targetTag -LauncherVersion $targetVer -Notes `"$summaryNotes`" -NoPause + local check-launcher-update test"
         Write-Host "  5.  Write $releaseNotesPath"
         if (-not $SkipPublish) {
             Write-Host "  6a. git push origin $branchName --follow-tags$(if ($remotes -contains 'local-backup') { ' (+ sync local-backup)' } else { '' })"
-            Write-Host "  6b. gh release create $targetTag launcher-manifest.json ButterCreme-Launcher.zip --repo $LauncherRepo --title `"ButterCreme Launcher $targetTag`" --notes-file RELEASE-NOTES.md --latest"
+            Write-Host "  6b. gh release create $targetTag launcher-manifest.json ButterCreme-Launcher.zip --repo $LauncherRepo --title `"ButterCream Launcher $targetTag`" --notes-file RELEASE-NOTES.md --latest"
         } else {
             Write-Host "  6.  (GitHub push & release publish skipped via -SkipPublish)"
         }
@@ -370,7 +370,7 @@ try {
 
         if (-not $SkipTag) {
             Write-Host "[3b/6] Creating annotated git tag '$targetTag'..." -ForegroundColor Cyan
-            & git -c safe.directory=* -C $repoRoot tag -a $targetTag -m ("ButterCreme Launcher $targetTag`n`n$summaryNotes")
+            & git -c safe.directory=* -C $repoRoot tag -a $targetTag -m ("ButterCream Launcher $targetTag`n`n$summaryNotes")
             if ($LASTEXITCODE -ne 0) { throw "git tag failed (exit $LASTEXITCODE)." }
         }
         $headSha = ((& git -c safe.directory=* -C $repoRoot rev-parse --short HEAD 2>$null) | Select-Object -First 1).ToString().Trim()
@@ -476,7 +476,7 @@ try {
             Write-Host "[6b/6] Publishing GitHub Release '$targetTag' on $LauncherRepo ($($assetPaths.Count) assets, --latest)..." -ForegroundColor Cyan
             $ghArgs = @("release", "create", $targetTag) + $assetPaths + @(
                 "--repo", $LauncherRepo,
-                "--title", "ButterCreme Launcher $targetTag",
+                "--title", "ButterCream Launcher $targetTag",
                 "--notes-file", $releaseNotesPath,
                 "--latest"
             )

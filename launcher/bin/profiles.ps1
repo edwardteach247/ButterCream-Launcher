@@ -1,4 +1,4 @@
-# ButterCreme Multi-User Profiles & Portable User Settings Engine (launcher\bin\profiles.ps1)
+# ButterCream Multi-User Profiles & Portable User Settings Engine (launcher\bin\profiles.ps1)
 # Dot-sourced by launcher.ps1. Pure PowerShell 5.1 (.NET Framework 4.8), 7-bit ASCII.
 # Clean-room design inspired by multi-player profile separation (topicohunt/vodka-players, GPL-3.0).
 
@@ -528,7 +528,7 @@ function Export-UserSettingsBundle {
     }
     $bundle = [ordered]@{
         schemaVersion = 2
-        format        = "buttercreme-user-settings"
+        format        = "buttercream-user-settings"
         preset        = [string](& $getP "preset" "ingame")
         pipelineMode  = [string](& $getP "pipelineMode" "precompile")
         perfOverlay   = [bool](& $getP "perfOverlay" $true)
@@ -540,7 +540,7 @@ function Export-UserSettingsBundle {
             trafficDensity    = [Math]::Max(0, [Math]::Min(150, [int](& $getP "trafficDensity" 100)))
             fov               = [int](& $getP "fov" 0)
             streamBudgetMb    = [Math]::Max(0, [Math]::Min(16384, [int](& $getP "streamBudgetMb" 0)))
-            overlayTheme      = [string](& $getP "overlayTheme" "buttercreme")
+            overlayTheme      = [string](& $getP "overlayTheme" "buttercream")
             ultimateEdition   = [bool](& $getP "ultimateEdition" $false)
             viceCityPack      = [bool](& $getP "viceCityPack" $false)
             ultrawideEdgeHud  = [bool](& $getP "ultrawideEdgeHud" $false)
@@ -566,12 +566,12 @@ function Import-UserSettingsBundle([string]$JsonText) {
     } catch {
         return (& $fail "Invalid JSON syntax.")
     }
-    if (-not $obj -or [string]$obj.format -ne "buttercreme-user-settings") {
-        return (& $fail "Not a ButterCreme user settings file (expected format='buttercreme-user-settings').")
+    if (-not $obj -or [string]$obj.format -ne "buttercream-user-settings") {
+        return (& $fail "Not a ButterCream user settings file (expected format='buttercream-user-settings').")
     }
     $validPresets = @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")
     $validPipes   = @("precompile", "fast")
-    $validThemes  = @("buttercreme", "velvet", "midnight", "obsidian", "frosting", "ingame")
+    $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
 
     $prefsOut = @{}

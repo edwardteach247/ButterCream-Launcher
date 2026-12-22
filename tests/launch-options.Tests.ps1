@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 <#
-  ButterCreme Launcher Automated Test Suite (PowerShell 5.1 compatible, zero external dependencies).
+  ButterCream Launcher Automated Test Suite (PowerShell 5.1 compatible, zero external dependencies).
   Validates:
     - P0 Crash Helper parsing (unhandled exception priority over 0xC0000409, VC++ redist, loaded mods, 1200-byte GitHub URL cap)
     - F10 Upscaler Scale unlock (settings.ini [picture] upscaler_mode instead of LARP_UPSCALER_SCALE env lock)
@@ -481,7 +481,7 @@ try {
     Ensure-ViperSafeDefaults $modSandbox
     $vpSb = Get-ViperPaths $modSandbox
     Assert-True (Test-Path -LiteralPath $vpSb.ViperToml -PathType Leaf) "Ensure-ViperSafeDefaults creates safe viper.toml"
-    Assert-Equal ((Get-Content -LiteralPath $vpSb.OverlayHotkeyFile -Raw).Trim()) "none" "overlay_hotkey.txt defaults to 'none' (keeps ButterCreme F10 free)"
+    Assert-Equal ((Get-Content -LiteralPath $vpSb.OverlayHotkeyFile -Raw).Trim()) "none" "overlay_hotkey.txt defaults to 'none' (keeps ButterCream F10 free)"
     # Drop a VIper mod before framework is installed -> OrphanViperMods MUST be true
     [System.IO.File]::WriteAllBytes((Join-Path $vpSb.ViperModsDir "custom_mod.dll"), [byte[]]@(0x4D, 0x5A, 0x00, 0x00))
     $stOrphan = Get-ViperFrameworkStatus -RootDir $modSandbox -BinDir $sbBin
@@ -496,7 +496,7 @@ try {
     $stEn = Set-ViperFrameworkEnabled -RootDir $modSandbox -BinDir $sbBin -Enabled $true
     Assert-True $stEn.Enabled "Set-ViperFrameworkEnabled turns VIper ON"
     Assert-True (Test-Path -LiteralPath $vpSb.StagedAsiDll -PathType Leaf) "viper_asi.dll staged into .\mods\ when enabled"
-    Assert-True $stEn.NeedsCompatEnv "VIper v0.3.12 activates ButterCreme compat env (TLS_DIRECT=0, LARGE_PAGES=0)"
+    Assert-True $stEn.NeedsCompatEnv "VIper v0.3.12 activates ButterCream compat env (TLS_DIRECT=0, LARGE_PAGES=0)"
     Assert-True (-not $stEn.OrphanViperMods) "OrphanViperMods clears once VIper is enabled"
 
     # Toggle VIper mod .dll <-> .dll.disabled
@@ -1100,7 +1100,7 @@ size = 14702080
     $sLogFile2 = Join-Path $sLogs2 "buttercreme-LITE-stutter-hang-maxsettings-20261219-141005.log"
     [System.IO.File]::WriteAllText($sLogFile2, "ok")
     $resS2 = Resolve-BugReportSessionInfo -LogsRoot $sLogs2 -CrashReport $null
-    Assert-True $resS2.Found "Fallback finds newest buttercreme-LITE log"
+    Assert-True $resS2.Found "Fallback finds newest buttercream-LITE log"
     Assert-Equal $resS2.DiagProfile "stutter+hang" "Fallback parses combined stutter+hang from filename"
     Assert-Equal $resS2.Preset "maxsettings" "Fallback parses preset from filename"
     Assert-Equal $resS2.ZipBaseTag "LITE-stutter-hang-20261219-141005" "Fallback zip tag embeds profile + timestamp"
@@ -1134,7 +1134,7 @@ size = 14702080
     Assert-Equal $targets.Count 5 "Scanner finds all 5 mock GPU cache folders"
     $tBc = $targets | Where-Object { $_.Id -eq "bc_nv_dxcache" } | Select-Object -First 1
     $tNv = $targets | Where-Object { $_.Id -eq "nv_dxcache" } | Select-Object -First 1
-    Assert-True ($null -ne $tBc -and $tBc.Scope -eq "buttercreme" -and $tBc.Bytes -eq 100 -and $tBc.FileCount -eq 1) "ButterCreme isolated nv-dxcache tagged scope=buttercreme with exact size/count"
+    Assert-True ($null -ne $tBc -and $tBc.Scope -eq "buttercream" -and $tBc.Bytes -eq 100 -and $tBc.FileCount -eq 1) "ButterCream isolated nv-dxcache tagged scope=buttercream with exact size/count"
     Assert-True ($null -ne $tNv -and $tNv.Scope -eq "system" -and $tNv.Bytes -eq 475 -and $tNv.FileCount -eq 3) "NVIDIA DXCache tagged scope=system with exact recursive size/count"
     foreach ($tOtherId in @("win_d3dscache", "amd_dxcache", "intel_cache")) {
         $tOther = $targets | Where-Object { $_.Id -eq $tOtherId } | Select-Object -First 1
@@ -1265,11 +1265,11 @@ size = 14702080
     $dmpMods = @(
         "C:\Windows\System32\kernel32.dll",
         "C:\Windows\System32\DriverStore\FileRepository\nv_dispig.inf_amd64_1234\nvwgf2umx.dll",
-        "C:\Users\SecretUser\Games\ButterCreme\bin\vcruntime140.dll",
-        "C:\Users\SecretUser\Games\ButterCreme\bin\larp.exe",
+        "C:\Users\SecretUser\Games\ButterCream\bin\vcruntime140.dll",
+        "C:\Users\SecretUser\Games\ButterCream\bin\larp.exe",
         "C:\Users\SecretUser\AppData\Local\Discord\DiscordHook64.dll",
         "C:\Tools\RTSS\RTSSHooks64.dll",
-        "C:\Users\SecretUser\Games\ButterCreme\bin\winmm.dll"
+        "C:\Users\SecretUser\Games\ButterCream\bin\winmm.dll"
     )
     $ms = New-Object System.IO.MemoryStream
     $bw = New-Object System.IO.BinaryWriter($ms)
@@ -1645,7 +1645,7 @@ size = 14702080
     Assert-True ($fMods -contains "MFGUnlocker.dll") "Detects MFGUnlocker.dll"
     Assert-True ($fMods -contains "CoolMod.asi") "Detects CoolMod.asi in plugins subfolder"
     Assert-True ($fMods -contains "my_mod.asi") "Detects my_mod.asi in plugins subfolder"
-    Assert-True (($fMods -join ", ") -notmatch 'amd_fidelityfx_loader_xbox|amd_fidelityfx_upscaler_xbox|Bink2Scarlett|libHttpClient\.GDK|vcomp140|XboxBvhBuilder|XCurl|SDL3|dstorage|sl\.dlss_d|amd_fidelityfx_loader_dx12|amd_fidelityfx_denoiser_dx12|libxell') "No stock the v1.0.2.1 game Xbox or ButterCreme runtime DLLs reported"
+    Assert-True (($fMods -join ", ") -notmatch 'amd_fidelityfx_loader_xbox|amd_fidelityfx_upscaler_xbox|Bink2Scarlett|libHttpClient\.GDK|vcomp140|XboxBvhBuilder|XCurl|SDL3|dstorage|sl\.dlss_d|amd_fidelityfx_loader_dx12|amd_fidelityfx_denoiser_dx12|libxell') "No stock the v1.0.2.1 game Xbox or ButterCream runtime DLLs reported"
     Assert-True (($fMods -join ", ") -notmatch 'SecretUser') "No username/path leaked from folder DLL scan"
     Assert-Equal (@(Get-FolderThirdPartyModules -SearchDirs @($modBinDir, $modGameDir) -MaxModules 2).Count) 2 "Respects MaxModules cap"
 
@@ -1731,7 +1731,7 @@ size = 14702080
     Assert-Match $spSrc '\[switch\]\$LaunchLauncher' "splash.ps1 supports -LaunchLauncher"
     Assert-Match $spSrc 'ButterCreme-Launcher-Ready' "splash.ps1 listens for ready event"
     Assert-Match $spSrc 'ButterCreme-Launcher-Splash' "splash.ps1 uses single-instance splash mutex"
-    Assert-Match $spSrc '#F4C97A|#F06E9C|244,\s*201,\s*122' "splash.ps1 uses official ButterCreme Gold/Berry palette"
+    Assert-Match $spSrc '#F4C97A|#F06E9C|244,\s*201,\s*122' "splash.ps1 uses official ButterCream Gold/Berry palette"
 
     $spPng = Join-Path $tmpRoot "splash-capture.png"
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File $splashPath -CaptureTo $spPng -InitialStatus "Checking system readiness..."
@@ -1747,8 +1747,8 @@ size = 14702080
 
     $updSrc = [System.IO.File]::ReadAllText($applyUpdPath)
     Assert-Match $updSrc '"bin\\splash\.ps1"' "apply-launcher-update.ps1 includes bin\splash.ps1 in allowedRelFiles"
-    Assert-Match $updSrc 'Updating ButterCreme Launcher\.\.\.' "apply-launcher-update.ps1 shows splash during Update & Restart"
-    Assert-Match $updSrc 'Restarting ButterCreme Launcher\.\.\.' "apply-launcher-update.ps1 updates splash before relaunch"
+    Assert-Match $updSrc 'Updating ButterCream Launcher\.\.\.' "apply-launcher-update.ps1 shows splash during Update & Restart"
+    Assert-Match $updSrc 'Restarting ButterCream Launcher\.\.\.' "apply-launcher-update.ps1 updates splash before relaunch"
     Assert-Match $updSrc 'Set-UpdaterSplashStatus "__CLOSE__"' "apply-launcher-update.ps1 closes splash on update failure"
 
     $lpSplashSrc = [System.IO.File]::ReadAllText($launcherPath)
@@ -1815,7 +1815,7 @@ size = 14702080
     $bHdrDrift = Format-BugReportBuildHeader -InstalledBuild "5.0.2 (c7d552b)" -ReportedBuild "tag=5.0.1 commit=5f3dbc1"
     Assert-Equal $bHdrDrift "5.0.1 (5f3dbc1) (installed: 5.0.2 (c7d552b))" "Bug Report build header prefers session Reported Build and notes newer installed build"
 
-    $driftUrl = Build-GitHubIssueUrl -RepoSlug "edwardteach247/ButterCream" -SummaryMarkdown "- **ButterCreme Build:** $bHdrDrift"
+    $driftUrl = Build-GitHubIssueUrl -RepoSlug "edwardteach247/ButterCream" -SummaryMarkdown "- **ButterCream Build:** $bHdrDrift"
     $driftTitle = [Uri]::UnescapeDataString(([regex]::Match($driftUrl, 'title=([^&]+)')).Groups[1].Value)
     Assert-Match $driftTitle '5\.0\.1' "GitHub issue fallback title picks session build 5.0.1, not installed 5.0.2"
     Assert-True ($driftTitle -notmatch '5\.0\.2') "GitHub issue fallback title does not mislabel 5.0.1 log as 5.0.2"
@@ -2087,7 +2087,7 @@ size = 14702080
     $rTok = $null; $rErr = $null
     [void][System.Management.Automation.Language.Parser]::ParseInput($elevCmd, [ref]$rTok, [ref]$rErr)
     Assert-Equal $rErr.Count 0 "Single-UAC restore script parses with 0 AST errors (spaced + apostrophe paths)"
-    Assert-Match $elevCmd "nv-profile --remove" "Single-UAC script removes only ButterCreme NVIDIA profile"
+    Assert-Match $elevCmd "nv-profile --remove" "Single-UAC script removes only ButterCream NVIDIA profile"
     Assert-Match $elevCmd "D:\\pagefile\.sys 4096 8192" "Single-UAC script restores saved pagefile array"
     Assert-Match $elevCmd "Set-ItemProperty.*TdrDelay.*20" "Single-UAC script restores saved TdrDelay=20"
     Assert-Match $elevCmd "Remove-ItemProperty.*TdrDdiDelay" "Single-UAC script deletes originally-absent TdrDdiDelay"

@@ -1,4 +1,4 @@
-﻿# ButterCreme Play Report Analyzer & GitHub Issue Composer (launcher\bin\play-report.ps1)
+﻿# ButterCream Play Report Analyzer & GitHub Issue Composer (launcher\bin\play-report.ps1)
 # Builds lightweight, privacy-scrubbed session summaries (FPS, frame times, VRAM/RAM,
 # settings, crash frequency across recent sessions, satisfaction, and checklist status)
 # directly from local PC logs without creating or uploading .zip bundles.
@@ -1004,7 +1004,7 @@ function Show-PlayReportDialog {
     }
     if ([string]::IsNullOrWhiteSpace($RepoSlug)) { $RepoSlug = "edwardteach247/ButterCream" }
 
-    # Pull Whipped Buttercreme & Berry Espresso palette from launcher scope (with exact canonical fallbacks)
+    # Pull Whipped ButterCream & Berry Espresso palette from launcher scope (with exact canonical fallbacks)
     $cBg       = if ($colBg)       { $colBg }       else { [System.Drawing.Color]::FromArgb(18, 14, 12) }
     $cCard     = if ($colCard)     { $colCard }     else { [System.Drawing.Color]::FromArgb(27, 21, 18) }
     $cCardSel  = if ($colCardSel)  { $colCardSel }  else { [System.Drawing.Color]::FromArgb(48, 36, 29) }
@@ -1062,7 +1062,7 @@ function Show-PlayReportDialog {
     if (Get-Command Enable-DarkTitleBar -ErrorAction SilentlyContinue) { Enable-DarkTitleBar $dlg }
     if (Get-Command Set-DoubleBuffered -ErrorAction SilentlyContinue) { Set-DoubleBuffered $dlg }
 
-    # Signature 3px Whipped Buttercreme Gold -> Berry Frosting Rose top accent stripe
+    # Signature 3px Whipped ButterCream Gold -> Berry Frosting Rose top accent stripe
     $topBar = New-Object System.Windows.Forms.Panel
     $topBar.Location = New-Object System.Drawing.Point(0, 0)
     $topBar.Size = New-Object System.Drawing.Size(724, 3)
@@ -1207,7 +1207,7 @@ function Show-PlayReportDialog {
     $updateTitleAuto = {
         if ($script:prUi.UserEditedT) { return }
         $mNow = $script:prUi.Metrics
-        $bShort = if ($mNow -and $mNow.Build) { ($mNow.Build -replace '\s*\(.*\)$', '').Trim() } else { "ButterCreme" }
+        $bShort = if ($mNow -and $mNow.Build) { ($mNow.Build -replace '\s*\(.*\)$', '').Trim() } else { "ButterCream" }
         $gShort = if ($mNow -and $mNow.GpuName) { ($mNow.GpuName -replace '^(?i)NVIDIA\s+GeForce\s+', '' -replace '^(?i)AMD\s+Radeon\s+', '').Trim() } else { "PC" }
         $fpsTag = if ($mNow -and $mNow.AvgFps -gt 0) { (Format-PlayReportNumber $mNow.AvgFps 0) + " fps" } else { "Play Report" }
         $stWord = if ($mNow -and $mNow.Crashed) { "Crash $($mNow.ExitHex)" } elseif ($script:prUi.Satisfaction) { $script:prUi.Satisfaction } else { "No crash" }
@@ -1574,7 +1574,7 @@ function Show-PlayReportDialog {
 
     $btnOpenGh.Add_Click({
         if (-not $script:prUi.Metrics) {
-            [System.Windows.Forms.MessageBox]::Show($dlg, "No session logs were found yet. Play the game once first so ButterCreme can pull your FPS, frame times, and system details.", "No Session Logs", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            [System.Windows.Forms.MessageBox]::Show($dlg, "No session logs were found yet. Play the game once first so ButterCream can pull your FPS, frame times, and system details.", "No Session Logs", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
             return
         }
         $body = $txtPreview.Text

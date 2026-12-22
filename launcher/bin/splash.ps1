@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$Title = "ButterCreme Launcher",
-    [string]$InitialStatus = "Opening ButterCreme Launcher...",
+    [string]$Title = "ButterCream Launcher",
+    [string]$InitialStatus = "Opening ButterCream Launcher...",
     [string]$StatusFile = "",
     [string]$ReadyEventName = "Local\ButterCreme-Launcher-Ready",
     [int]$WatchPid = 0,
@@ -91,12 +91,12 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
-# Official ButterCreme tokens (Whipped Buttercreme & Berry Espresso)
+# Official ButterCream tokens (Whipped ButterCream & Berry Espresso)
 $colBg       = [System.Drawing.Color]::FromArgb(18, 14, 12)     # #120E0C Dark Espresso
 $colCard     = [System.Drawing.Color]::FromArgb(27, 21, 18)     # #1B1512 Mocha Roast
 $colTrack    = [System.Drawing.Color]::FromArgb(38, 30, 25)     # #261E19 Cocoa Velvet
 $colBorderHi = [System.Drawing.Color]::FromArgb(102, 81, 66)    # #665142 Caramel Edge
-$colGold     = [System.Drawing.Color]::FromArgb(244, 201, 122)  # #F4C97A Buttercreme Gold
+$colGold     = [System.Drawing.Color]::FromArgb(244, 201, 122)  # #F4C97A ButterCream Gold
 $colBerry    = [System.Drawing.Color]::FromArgb(240, 110, 156)  # #F06E9C Berry Frosting Rose
 $colText     = [System.Drawing.Color]::FromArgb(255, 245, 228)  # #FFF5E4 Vanilla Frosting
 $colMuted    = [System.Drawing.Color]::FromArgb(203, 185, 166)  # #CBB9A6 Warm Oat

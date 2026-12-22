@@ -1,6 +1,6 @@
-# ButterCreme Embedded Precompile Progress View (launcher\bin\buildview.ps1)
+# ButterCream Embedded Precompile Progress View (launcher\bin\buildview.ps1)
 # Adapted from larp-more-better / Frontier Launcher (GPL-3.0-or-later) and styled strictly
-# in the official ButterCreme Whipped Buttercreme & Berry Espresso palette:
+# in the official ButterCream Whipped ButterCream & Berry Espresso palette:
 #   Canvas #120E0C | Elevated #1B1512 | Interactive #261E19 | Selected #30241D
 #   Gold #F4C97A   | Berry #F06E9C    | Vanilla #FFF5E4     | Ink on Gold #1A110C
 
@@ -83,7 +83,7 @@ $script:BcBvTheme = @{
     Selected  = [System.Drawing.Color]::FromArgb(48, 36, 29)     # #30241D Warm Selected Cocoa
     Border    = [System.Drawing.Color]::FromArgb(62, 49, 41)     # #3E3129 Toasted Cocoa
     BorderHi  = [System.Drawing.Color]::FromArgb(102, 81, 66)    # #665142 Caramel Edge
-    Gold      = [System.Drawing.Color]::FromArgb(244, 201, 122)  # #F4C97A Whipped Buttercreme Gold
+    Gold      = [System.Drawing.Color]::FromArgb(244, 201, 122)  # #F4C97A Whipped ButterCream Gold
     Cream     = [System.Drawing.Color]::FromArgb(255, 222, 158)  # #FFDE9E Warm Vanilla Cream
     Berry     = [System.Drawing.Color]::FromArgb(240, 110, 156)  # #F06E9C Berry Frosting Rose
     BerryDeep = [System.Drawing.Color]::FromArgb(200, 75, 122)   # #C84B7A Raspberry Glaze
@@ -182,7 +182,7 @@ function New-BcBuildHeroBitmap([int]$W, [int]$H) {
         $bGold = New-Object System.Drawing.SolidBrush($t.Gold)
         try {
             $ty = [int]($gcy + ($emSize * 0.56))
-            $g.DrawString("BUTTERCREME", $titleFont, $bInk, (New-Object System.Drawing.RectangleF(0, $ty, $W, ($titleFont.Height * 1.4))), $fmt)
+            $g.DrawString("BUTTERCREAM", $titleFont, $bInk, (New-Object System.Drawing.RectangleF(0, $ty, $W, ($titleFont.Height * 1.4))), $fmt)
             $g.DrawString("D3D12 SHADER & PIPELINE PRECOMPILER", $subFont, $bGold, (New-Object System.Drawing.RectangleF(0, ($ty + $titleFont.Height * 1.25), $W, ($subFont.Height * 1.4))), $fmt)
         } finally {
             $bGold.Dispose(); $bInk.Dispose(); $subFont.Dispose(); $titleFont.Dispose(); $fmt.Dispose()
@@ -195,7 +195,7 @@ function New-BcBuildHeroBitmap([int]$W, [int]$H) {
 
 function Get-BcBuildSlides([int]$W, [int]$H, [string]$RootDir = "") {
     $slides = New-Object System.Collections.Generic.List[object]
-    $slides.Add(@((New-BcBuildHeroBitmap $W $H), "ButterCreme Shader Precompiler"))
+    $slides.Add(@((New-BcBuildHeroBitmap $W $H), "ButterCream Shader Precompiler"))
     $root = if ($RootDir) { $RootDir } else { Split-Path -Parent $PSScriptRoot }
     $shotsDir = Join-Path $root "screenshots"
     if (Test-Path -LiteralPath $shotsDir -PathType Container) {
@@ -391,7 +391,7 @@ function Apply-BcPrecompileEvent($Parsed) {
                 $bv.Indeterminate = $false
                 $bv.Pct = "100%"
             } else {
-                $bv.PhaseTitle = "PRECOMPILING BUTTERCREME SHADERS & PIPELINES"
+                $bv.PhaseTitle = "PRECOMPILING BUTTERCREAM SHADERS & PIPELINES"
                 $bv.PhaseBase = ("Found {0:N0} pipelines to compile ({1:N0} already cached)" -f $Parsed.ToCompile, $Parsed.Cached)
                 $bv.DetailNote = ("{0:N0} listed in catalog | {1:N0} selected | {2:N0} cached" -f $Parsed.Listed, $Parsed.Selected, $Parsed.Cached)
                 $bv.Pct = "0%"
@@ -575,7 +575,7 @@ function Show-BuildView {
         DisplayFrac     = 0.0
         Indeterminate   = $true
         ShimmerPos      = 0.0
-        PhaseTitle      = "PRECOMPILING BUTTERCREME SHADERS & PIPELINES"
+        PhaseTitle      = "PRECOMPILING BUTTERCREAM SHADERS & PIPELINES"
         PhaseBase       = "Checking pipeline catalog"
         Status          = "Checking pipeline catalog..."
         DetailNote      = "Scanning your GPU cache and recorded pipeline recipes."

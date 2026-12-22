@@ -1,4 +1,4 @@
-# ButterCreme Launcher — VRAM Budget Estimates Methodology & Recalibration Guide
+# ButterCream Launcher — VRAM Budget Estimates Methodology & Recalibration Guide
 
 > **For AI Agents & Maintainers:** This document explains exactly how the Launcher's live VRAM progress bar (`launcher\bin\vram-estimates.json` + `Get-PresetVramEstimate` in `launcher\bin\launcher.ps1`) was derived from real `runs/` telemetry and `ButterCreme-FullNative` engine memory pools, and how to update the numbers cleanly as the engine's VRAM footprint evolves.
 
@@ -17,7 +17,7 @@
 
 ## 2. Crucial Measurement Rule: Always Subtract Idle Desktop VRAM (`gamePeak = rawPeak - start`)
 
-`nvidia-smi` inside `gpu_samples.csv` logs **total system-wide VRAM across all processes on the GPU** (Windows DWM + browsers + IDE + ButterCreme).
+`nvidia-smi` inside `gpu_samples.csv` logs **total system-wide VRAM across all processes on the GPU** (Windows DWM + browsers + IDE + ButterCream).
 
 - On our dev RTX 3080 Ti (12 GB), `gpu_samples.csv` starts at **`~2,090 MiB`** before `larp.exe` initializes D3D12 and returns to **`~2,090 MiB`** immediately after `larp.exe` exits.
 - **Never use raw `Peak VRAM` from `report.md` directly as the game's footprint** — that includes ~2.1 GiB of dev-machine desktop/browser/IDE apps!
@@ -35,12 +35,12 @@ All baseline anchors come from **`Tour-Explosion`** runs (Keys + Downtown Vice C
 | Anchor Run (`<WORKSPACE>\runs\...`) | Preset / Config | `start` (OS+apps) | `rawPeak` | **Game Steady (p50)** | **Game Peak (`rawPeak - start`)** |
 | --- | --- | ---: | ---: | ---: | ---: |
 | `buttercreme-bench\cycle5-tour-explosion-post200-2.1.0-maxfps-20261214-124542` | **Max FPS** (`series-s`, `1280x720`, `0.333x` -> `426x240`, DLSS, default RT) | 2,090 MiB | 8,897 MiB | 6,607 MiB (6.45 GiB) | **6,807 MiB (6.65 GiB)** |
-| `buttercreme-fast-iter\cycle0-tour-explosion-loop8-cpu-fast-rel-20261214-141812` | Max FPS verify (`series-s`, `1280x720`, `0.333x`) | 2,090 MiB | 8,825 MiB | 6,471 MiB (6.32 GiB) | **6,735 MiB (6.58 GiB)** |
+| `buttercream-fast-iter\cycle0-tour-explosion-loop8-cpu-fast-rel-20261214-141812` | Max FPS verify (`series-s`, `1280x720`, `0.333x`) | 2,090 MiB | 8,825 MiB | 6,471 MiB (6.32 GiB) | **6,735 MiB (6.58 GiB)** |
 | `buttercreme-bench\cycle5-tour-explosion-post200-2.1.0-1440p-20261214-124841` | **Balanced (1440p)** (`series-x`, `2560x1440`, `0.58x` -> `1485x835`, DLSS, default RT) | 2,090 MiB | 10,535 MiB | 8,158 MiB (7.97 GiB) | **8,445 MiB (8.25 GiB)** |
 | `buttercreme-bench\cycle5-tour-explosion-post200-2.1.0-1440p-visual-20261214-125420` | Balanced 1440p verify w/ captures | 2,062 MiB | 10,502 MiB | 8,141 MiB (7.95 GiB) | **8,440 MiB (8.24 GiB)** |
 | `buttercreme-bench\cycle5-tour-explosion-post200-2.1.0-infgpu-20261214-125131` | `infgpu` (`series-s`, `1280x720`, upscaler off, `rt=reduced`) | 2,090 MiB | 8,538 MiB | 6,025 MiB (5.88 GiB) | **6,448 MiB (6.30 GiB)** |
-| `buttercreme-fast-iter\cycle0-tour-shadow_repro_v2-shadow-bisect4b-rt-off-fast-rel-20261214-150626` | `shadow_repro_v2` (`series-x`, `2560x1440`, `0.58x`, RT off) | 2,064 MiB | 10,235 MiB | 7,856 MiB (7.67 GiB) | **8,171 MiB (7.98 GiB)** |
-| `buttercreme-fast-iter\cycle0-tour-shadow_repro_v2-shadow-probe-rt-reduced-fast-rel-20261214-152908` | `shadow_repro_v2` (`series-x`, `2560x1440`, `0.58x`, `rt=reduced`) | 2,088 MiB | 10,484 MiB | 7,727 MiB (7.55 GiB) | **8,396 MiB (8.20 GiB)** |
+| `buttercream-fast-iter\cycle0-tour-shadow_repro_v2-shadow-bisect4b-rt-off-fast-rel-20261214-150626` | `shadow_repro_v2` (`series-x`, `2560x1440`, `0.58x`, RT off) | 2,064 MiB | 10,235 MiB | 7,856 MiB (7.67 GiB) | **8,171 MiB (7.98 GiB)** |
+| `buttercream-fast-iter\cycle0-tour-shadow_repro_v2-shadow-probe-rt-reduced-fast-rel-20261214-152908` | `shadow_repro_v2` (`series-x`, `2560x1440`, `0.58x`, `rt=reduced`) | 2,088 MiB | 10,484 MiB | 7,727 MiB (7.55 GiB) | **8,396 MiB (8.20 GiB)** |
 
 **Key empirical delta:** `Balanced (1440p)` (`8,445 MiB`) minus `Max FPS` (`6,807 MiB`) = **`+1,638 MiB` (`+1.60 GiB`)**, split between:
 - Series X vs Series S console pools (`+1,085 MiB`: `7,445 - 6,360 MiB`), and
@@ -83,7 +83,7 @@ $$\text{TotalMiB} = \max\Big(3200,\; \text{ConsoleBase} + \text{RenderTargets} +
 
 ---
 
-## 6. How Future Agents Should Recalibrate as ButterCreme Evolves
+## 6. How Future Agents Should Recalibrate as ButterCream Evolves
 
 Whenever a `ButterCreme-FullNative` release changes VRAM usage meaningfully (e.g., `Peak VRAM` delta `>= 300 MiB` in `handoff_deltas.md`, new BVH/texture compaction, new render passes, or new F10 quality options):
 
@@ -114,4 +114,4 @@ Whenever a `ButterCreme-FullNative` release changes VRAM usage meaningfully (e.g
      powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\launcher\bin\launcher.ps1 -SelfTest -MockVramGb 8
      powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\launcher\bin\launcher.ps1 -SelfTest -MockVramGb 12
      ```
-   - Ship the update via `.\Release-Launcher.cmd -Highlights "Recalibrated VRAM budget estimates for ButterCreme <version>"`.
+   - Ship the update via `.\Release-Launcher.cmd -Highlights "Recalibrated VRAM budget estimates for ButterCream <version>"`.

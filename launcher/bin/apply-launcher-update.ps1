@@ -50,7 +50,7 @@ function Show-UpdaterError([string]$Message) {
         Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
         [System.Windows.Forms.MessageBox]::Show(
             $Message + "`r`n`r`nLog saved to:`r`n" + $tempLogPath,
-            "ButterCreme Launcher Update Failed",
+            "ButterCream Launcher Update Failed",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Error
         ) | Out-Null
@@ -90,7 +90,7 @@ if ($Relaunch) {
                     $iconArg = ' -IconPath "{0}"' -f $tempIco
                 }
             }
-            $spArgLine = '-NoProfile -ExecutionPolicy Bypass -STA -File "{0}" -InitialStatus "Updating ButterCreme Launcher..." -StatusFile "{1}" -MaxSeconds 45{2}' -f $tempSplash, $splashStatusFile, $iconArg
+            $spArgLine = '-NoProfile -ExecutionPolicy Bypass -STA -File "{0}" -InitialStatus "Updating ButterCream Launcher..." -StatusFile "{1}" -MaxSeconds 45{2}' -f $tempSplash, $splashStatusFile, $iconArg
             $conhostUpd = Join-Path $env:SystemRoot "System32\conhost.exe"
             if (Test-Path -LiteralPath $conhostUpd -PathType Leaf) {
                 Start-Process -FilePath $conhostUpd -ArgumentList ("--headless powershell.exe " + $spArgLine) -WorkingDirectory ([System.IO.Path]::GetTempPath()) | Out-Null
@@ -102,7 +102,7 @@ if ($Relaunch) {
     } catch {}
 }
 
-Write-UpdLog "=== ButterCreme Launcher Updater starting ==="
+Write-UpdLog "=== ButterCream Launcher Updater starting ==="
 Write-UpdLog "InstallDir = $InstallDir"
 Write-UpdLog "StageDir   = $StageDir"
 Write-UpdLog "WaitPid    = $WaitPid | Relaunch = $($Relaunch.IsPresent)"
@@ -299,7 +299,7 @@ try {
     } catch {}
 
     if ($Relaunch) {
-        Set-UpdaterSplashStatus "Restarting ButterCreme Launcher..."
+        Set-UpdaterSplashStatus "Restarting ButterCream Launcher..."
         $launcherPs1 = Join-Path $installFull "bin\launcher.ps1"
         $conhostExe = Join-Path $env:SystemRoot "System32\conhost.exe"
         if (Test-Path -LiteralPath $launcherPs1 -PathType Leaf) {

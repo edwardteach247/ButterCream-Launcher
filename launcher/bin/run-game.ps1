@@ -127,7 +127,7 @@ if (-not $NoLaunch) {
         if (-not $script:bcStartMutexHeld) {
             try { $script:bcStartMutex.Dispose() } catch {}
             $script:bcStartMutex = $null
-            Write-Host "ButterCreme is already starting or running in another launch session. Close the running game first." -ForegroundColor Yellow
+            Write-Host "ButterCream is already starting or running in another launch session. Close the running game first." -ForegroundColor Yellow
             if (-not $NoPauseOnError -and -not $LauncherManaged) { Read-Host "Press Enter to close" }
             exit 1
         }
@@ -188,7 +188,7 @@ try {
     }
     if (Test-Path -LiteralPath $srDir -PathType Container) {
         if (Test-Path -LiteralPath (Join-Path $srDir ".shader-pack-version") -PathType Leaf) {
-            $startupWarnings.Add("Third-party Victory/ReVictory shader pack marker (.shader-pack-version) found in bin\shader-replace\ - may conflict with ButterCreme shaders (not deleted automatically).")
+            $startupWarnings.Add("Third-party Victory/ReVictory shader pack marker (.shader-pack-version) found in bin\shader-replace\ - may conflict with ButterCream shaders (not deleted automatically).")
         }
         if (Test-Path -LiteralPath $manifestTxt -PathType Leaf) {
             $shippedSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
@@ -253,7 +253,7 @@ $cacheDir = if (-not [string]::IsNullOrWhiteSpace($CacheDir)) {
         }
     }
     if ($isForeignVodkaCache) {
-        Write-Host "[WARN] Refusing foreign VODKA profile cache path ($candCacheDir); using ButterCreme's own cache folder." -ForegroundColor Yellow
+        Write-Host "[WARN] Refusing foreign VODKA profile cache path ($candCacheDir); using ButterCream's own cache folder." -ForegroundColor Yellow
         Join-Path $rootDir "cache"
     } else {
         $candCacheDir
@@ -1029,7 +1029,7 @@ if ($DisableMods) {
         $startupWarnings.Add("$($viperStatusAtLaunch.EnabledViperModCount) VIper mod(s) are in viper\mods\ while VIper Framework is OFF - enable VIper in Tab 4 (Mods) to load them.")
     }
 }
-# Issue #35 workaround: ButterCreme 5.0.3 enabled LARP_XMEM_AWE=auto when SeLockMemoryPrivilege
+# Issue #35 workaround: ButterCream 5.0.3 enabled LARP_XMEM_AWE=auto when SeLockMemoryPrivilege
 # (2 MiB Huge Pages) is granted, causing XMemMapPhysicalPages to refuse mapping AWE pages into
 # placeholder reservations and crash at boot (0x80000003). Default LARP_XMEM_AWE=0 while keeping
 # 2 MiB MEM_LARGE_PAGES active; explicit env / engine-switches.txt / user.env / user.ps1 still win.
@@ -1058,7 +1058,7 @@ function Test-AmdRx9000Gpu([string]$Name = "", [int]$VendorId = 0, [int]$DeviceI
 }
 
 function Resolve-Rx9000RtLocalShadows([string]$PresetName, [bool]$IsRx9000, [string]$RayTracingEnv = "") {
-    # Clean-room ButterCreme RDNA 4 local-shadow guard (`W11E++-4` / `25-victory-bogdy cd1dd79` concept):
+    # Clean-room ButterCream RDNA 4 local-shadow guard (`W11E++-4` / `25-victory-bogdy cd1dd79` concept):
     # Automatically sets rt_local_shadows = low on RT-enabled presets when running on AMD RX 9000 (RDNA 4)
     # to avoid blocky/staircase indoor local-shadow regressions. Never overwrites 'ingame' user selections
     # or runs where ray tracing is explicitly disabled.
@@ -1435,11 +1435,11 @@ if (Test-Path -LiteralPath $installedFile -PathType Leaf) {
 $chanBanner = if ($isDiag) { "DIAGNOSTIC (Debug/Profiling Only)" } elseif ($isLiteDiag) { "Normal + Lite Diagnostics ($normDiagProfile)" } else { "Normal (Release)" }
 try {
     $Host.UI.RawUI.WindowTitle = if ($isDiag) {
-        "ButterCreme [$Channel] - $presetTitle"
+        "ButterCream [$Channel] - $presetTitle"
     } elseif ($isLiteDiag) {
-        "ButterCreme [LiteDiag:$normDiagProfile] - $presetTitle"
+        "ButterCream [LiteDiag:$normDiagProfile] - $presetTitle"
     } else {
-        "ButterCreme - $presetTitle"
+        "ButterCream - $presetTitle"
     }
 } catch {}
 
@@ -1456,7 +1456,7 @@ function Write-Both([string]$Line, [ConsoleColor]$Color = [ConsoleColor]::Gray) 
 }
 
 Write-Both "======================================================================" $(if ($isDiag) { [ConsoleColor]::Magenta } else { [ConsoleColor]::Yellow })
-Write-Both ("  ButterCreme | $chanBanner | " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz")) $(if ($isDiag) { [ConsoleColor]::Magenta } else { [ConsoleColor]::Yellow })
+Write-Both ("  ButterCream | $chanBanner | " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz")) $(if ($isDiag) { [ConsoleColor]::Magenta } else { [ConsoleColor]::Yellow })
 Write-Both "======================================================================" $(if ($isDiag) { [ConsoleColor]::Magenta } else { [ConsoleColor]::Yellow })
 Write-Both ("  Build  : " + $buildMetaText + " (" + $exeName + ")") White
 Write-Both ("  Preset : " + $presetTitle) White
@@ -1779,7 +1779,7 @@ function Test-IsSystemOrOwnModule([string]$ModulePathOrName) {
         return $true
     }
     if ($low -match '\\driverstore\\filerepository\\') { return $true }
-    # ButterCreme bundled VC++ CRT & standard DirectX/Agility runtime DLLs
+    # ButterCream bundled VC++ CRT & standard DirectX/Agility runtime DLLs
     $ownSkip = @(
         "vcruntime140.dll", "vcruntime140_1.dll",
         "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
@@ -2334,7 +2334,7 @@ function Get-CrashDiagnosis(
     # Priority 2: Missing replacement shaders folder
     if (-not $title -and $combined -match '(?i)no replacement shaders') {
         $title = "Missing Replacement Shaders (bin\shader-replace\)"
-        $hints.Add("ButterCreme could not find its shader-replace\ folder next to bin\$effExeName.")
+        $hints.Add("ButterCream could not find its shader-replace\ folder next to bin\$effExeName.")
         $hints.Add("Re-download/re-install the Normal game build from Versions & Download, or clean foreign shaders.")
         $fixes.Add("update_build"); $fixes.Add("clean_shaders")
     }
@@ -2342,8 +2342,8 @@ function Get-CrashDiagnosis(
     # Priority 3: WaterTarget / Wrong GPU / VRAM exhaustion
     if (-not $title -and $combined -match '(?i)WaterTarget:\s*no host copy') {
         $title = "Wrong GPU or Out of VRAM (WaterTarget)"
-        $hints.Add("ButterCreme could not allocate a host render target - usually caused by launching on an integrated GPU or exceeding VRAM.")
-        $hints.Add("Click 'Fix High-Perf GPU' to pin ButterCreme to your dedicated GPU, and try a lighter VRAM preset (Max FPS / Series S).")
+        $hints.Add("ButterCream could not allocate a host render target - usually caused by launching on an integrated GPU or exceeding VRAM.")
+        $hints.Add("Click 'Fix High-Perf GPU' to pin ButterCream to your dedicated GPU, and try a lighter VRAM preset (Max FPS / Series S).")
         $fixes.Add("highperf_dev"); $fixes.Add("lower_preset")
     }
 
@@ -2432,7 +2432,7 @@ function Get-CrashDiagnosis(
                     $hints.Add("Primary fault was 0xC0000005$siteSuffix (process then terminated via fail-fast 0xC0000409).")
                 }
                 if ($faultingModule -match '(?i)amdxc64\.dll' -or $combined -match '(?i)amdxc64\.dll') {
-                    $hints.Add("AMD driver shader compiler crash (amdxc64.dll): Clear the shader cache so broken cached DXIL is rebuilt, and make sure you are on the latest ButterCreme release and AMD Adrenalin driver.")
+                    $hints.Add("AMD driver shader compiler crash (amdxc64.dll): Clear the shader cache so broken cached DXIL is rebuilt, and make sure you are on the latest ButterCream release and AMD Adrenalin driver.")
                     $fixes.Add("clear_cache"); $fixes.Add("update_build")
                 }
                 if ($faultingModule -match '(?i)nvwgf2umx\.dll' -or $combined -match '(?i)nvwgf2umx\.dll') {
@@ -2446,7 +2446,7 @@ function Get-CrashDiagnosis(
                 if ($faultingModule -match '(?i)^(vcruntime140|msvcp140)') {
                     $hints.Add("Fault occurred inside $faultingModule (typically a bad pointer or length passed by the game/runtime to memcpy or CRT, not a corrupt VC++ install). Share this bug report via Report Bug.")
                     if ($combined -match '(?i)RBF resource failed its content check') {
-                        $hints.Add("Pause-menu RBF mismatch detected right before crash: update to ButterCreme 4.0.1+ (or temporarily set exit_game = off in settings.ini).")
+                        $hints.Add("Pause-menu RBF mismatch detected right before crash: update to ButterCream 4.0.1+ (or temporarily set exit_game = off in settings.ini).")
                         $fixes.Add("update_build")
                     }
                 }
@@ -2508,7 +2508,7 @@ function Get-CrashDiagnosis(
             }
             -1073741795 {
                 $title = "Unsupported CPU Instruction / Missing AVX2 (0xC000001D)"
-                $hints.Add("ButterCreme requires a CPU with x86-64-v3 (AVX2 & SSE4.2) support.")
+                $hints.Add("ButterCream requires a CPU with x86-64-v3 (AVX2 & SSE4.2) support.")
                 $hints.Add("Open System Check to inspect your CPU instruction set readiness.")
                 $fixes.Add("system_check")
             }
@@ -2523,7 +2523,7 @@ function Get-CrashDiagnosis(
     # Priority 9: Generic fallback helper for any other unexpected exit
     if (-not $title) {
         $title = "Unexpected Exit (Code $Code / $hexStr)"
-        $hints.Add("ButterCreme exited unexpectedly without matching a known crash signature.")
+        $hints.Add("ButterCream exited unexpectedly without matching a known crash signature.")
         $hints.Add("Try checking Runtime DLLs, closing overlays (Afterburner/RTSS/OBS), or lowering VRAM preset.")
         $hints.Add("Click 'Report Bug (Zip Logs + GitHub Issues)' to bundle a sanitized log zip and share it on GitHub.")
         $fixes.Add("gpu_heap"); $fixes.Add("dlls"); $fixes.Add("clean_shaders")
@@ -2715,7 +2715,7 @@ try {
 if ($sessCrashed -and $diag) {
 
     Write-Host ""
-    Write-Host ("ButterCreme [$Channel] exited with code $exitCode ($($diag.exitHex)).") -ForegroundColor Red
+    Write-Host ("ButterCream [$Channel] exited with code $exitCode ($($diag.exitHex)).") -ForegroundColor Red
     Write-Host ("  DIAGNOSIS: " + $diag.title) -ForegroundColor Yellow
     foreach ($h in $diag.hints) {
         Write-Host ("    - " + $h) -ForegroundColor Yellow

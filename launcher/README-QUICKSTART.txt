@@ -1,8 +1,8 @@
 ======================================================================
-  ButterCreme - Portable Launcher Quick Start
+  ButterCream - Portable Launcher Quick Start
 ======================================================================
 
-This tiny portable launcher downloads ButterCreme releases
+This tiny portable launcher downloads ButterCream releases
 directly from GitHub, lets you pick between release versions, fetches
 required official SDK DLLs on demand, and optionally installs the full
 Diagnostic & Trace package when helping us debug.
@@ -83,7 +83,7 @@ OFFLINE SHADER PRECOMPILATION & PRIOR-INSTALL CARRY-OVER
     before launching (`larp.exe precompile --used-only --progress`).
   - Use "Advanced / Tuning..." -> "Carry Over Prior Install..." to
     migrate saves, shader cache, controls, and user overrides from an
-    older ButterCreme folder without losing anything.
+    older ButterCream folder without losing anything.
 
 COMMAND-LINE USAGE
 ----------------------------------------------------------------------

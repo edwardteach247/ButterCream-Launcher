@@ -1,4 +1,4 @@
-# ButterCreme Portable Mod Manager Helper (VIper Framework + VISE + Native mods\)
+# ButterCream Portable Mod Manager Helper (VIper Framework + VISE + Native mods\)
 # Dot-sourced by launcher.ps1 and run-game.ps1. Pure PowerShell 5.1 (.NET Framework 4.8).
 # Strictly portable inside <LauncherRoot> - NEVER writes to $GameDir, %LOCALAPPDATA%\VIper, or HKCU\Environment.
 
@@ -497,7 +497,7 @@ function Test-BcIsSymlinkOrJunction([string]$PathToCheck) {
 
 function Get-BcSafeViperTomlContent {
     return @(
-        "# ButterCreme-safe default VIper settings (F7/F9/F10/F11 kept free for ButterCreme)."
+        "# ButterCream-safe default VIper settings (F7/F9/F10/F11 kept free for ButterCream)."
         "[viper]"
         "log_file = true"
         "model_wait_ms = 5000"
@@ -610,7 +610,7 @@ function Invoke-BcHttpsStreamDownload {
             }
             $req = [System.Net.HttpWebRequest]::Create($currentUri)
             $req.Method = "GET"
-            $req.UserAgent = "ButterCreme-Launcher/2.19"
+            $req.UserAgent = "ButterCream-Launcher/2.19"
             $req.AllowAutoRedirect = $false
             $req.Timeout = 20000
             $req.ReadWriteTimeout = 45000
@@ -713,7 +713,7 @@ function Invoke-BcHttpsGetBytes([string]$Url, [int64]$MaxBytes = 4194304) {
             if ($currentUri.Scheme -ne "https") { throw "Refusing non-HTTPS URL: $($currentUri.AbsoluteUri)" }
             $req = [System.Net.HttpWebRequest]::Create($currentUri)
             $req.Method = "GET"
-            $req.UserAgent = "ButterCreme-Launcher/2.19"
+            $req.UserAgent = "ButterCream-Launcher/2.19"
             $req.AllowAutoRedirect = $false
             $req.Timeout = 15000
             $req.ReadWriteTimeout = 30000
@@ -1301,7 +1301,7 @@ function Write-NativeLoadOrder([string]$RootDir, [string[]]$Order) {
     $vp = Get-ViperPaths $RootDir
     New-Item -ItemType Directory -Path $vp.NativeModsDir -Force | Out-Null
     $lines = New-Object System.Collections.Generic.List[string]
-    $lines.Add("# ButterCreme native mods load order (one filename per line; managed by Launcher)")
+    $lines.Add("# ButterCream native mods load order (one filename per line; managed by Launcher)")
     foreach ($n in @($Order)) {
         if (-not [string]::IsNullOrWhiteSpace($n)) { $lines.Add($n.Trim()) }
     }
@@ -1578,7 +1578,7 @@ function Inspect-LocalModSource([string]$SourcePath, [string]$RootDir) {
             } elseif ($binHits.Count -eq 0 -and $srcHits.Count -gt 0) {
                 $blockingError = "This archive contains source code only (no compiled .dll or .asi). Download the compiled release file from the mod's GitHub Releases page instead of 'Download ZIP'."
             } elseif ($binHits.Count -eq 0 -and $assetHits.Count -gt 0) {
-                $blockingError = "This archive contains raw asset/RPF files with no .dll/.asi mod loader. ButterCreme does not load loose .rpf overrides directly (use a VISE VFS mod from the Verified Store instead)."
+                $blockingError = "This archive contains raw asset/RPF files with no .dll/.asi mod loader. ButterCream does not load loose .rpf overrides directly (use a VISE VFS mod from the Verified Store instead)."
             }
         }
 
@@ -1608,7 +1608,7 @@ function Inspect-LocalModSource([string]$SourcePath, [string]$RootDir) {
                         if ($pe.HasEmbeddedViperMagic -or $lname -match 'z-?rox') {
                             $zroxDetected = $true
                             $role = "Z-ROX Bundled EXE"
-                            $rowWarn = "Z-ROX.exe is replaced by VIper Trainer (F4) inside ButterCreme - use 'Install VIper Framework + F4 Trainer' instead."
+                            $rowWarn = "Z-ROX.exe is replaced by VIper Trainer (F4) inside ButterCream - use 'Install VIper Framework + F4 Trainer' instead."
                         } else {
                             $role = "Executable (.exe)"
                             $rowWarn = "Executables are never auto-run or installed to mods\."
@@ -1616,7 +1616,7 @@ function Inspect-LocalModSource([string]$SourcePath, [string]$RootDir) {
                     } elseif ($pe.HasZroxLink -and $pe.EntryPointRva -eq 0) {
                         $zroxDetected = $true
                         $role = "Legacy Z-ROX DLL"
-                        $rowWarn = "Legacy Z-ROX DLL (exports ZROX_LINK). Use VIper Framework + VIper Trainer (F4) for full ButterCreme mod support."
+                        $rowWarn = "Legacy Z-ROX DLL (exports ZROX_LINK). Use VIper Framework + VIper Trainer (F4) for full ButterCream mod support."
                     } elseif ($pe.HasViperLink -and $pe.EntryPointRva -eq 0) {
                         if ($pe.HasImports -or $pe.HasTls) {
                             $role = "VIper DLL (Non-Standard)"
@@ -1631,7 +1631,7 @@ function Inspect-LocalModSource([string]$SourcePath, [string]$RootDir) {
                         }
                     } elseif ($lname -in $proxyNames -or $lname -match '^(vcruntime|msvcp)\d') {
                         $role = "System / Proxy DLL"
-                        $rowWarn = "System or hook proxy DLL - skipped by default to avoid breaking ButterCreme."
+                        $rowWarn = "System or hook proxy DLL - skipped by default to avoid breaking ButterCream."
                         $target = "Skip"
                         $include = $false
                     } elseif ($hasX64Folder -and $f.RelPath -match '(?i)(^|/)(x86|win32)/') {
@@ -1700,11 +1700,11 @@ function Inspect-LocalModSource([string]$SourcePath, [string]$RootDir) {
 
             if ($zroxDetected -and $viperCount -eq 0 -and $nativeCount -eq 0) {
                 $detectedSummary = "Legacy Z-ROX Trainer (Recommend VIper Trainer F4)"
-                $warnings.Add("Z-ROX uses the legacy ZROX_LINK export. ButterCreme Launcher integrates VIper Framework + VIper Trainer (F4), Z-ROX's official in-memory successor, with 1-click install and 140+ compatible mods.")
+                $warnings.Add("Z-ROX uses the legacy ZROX_LINK export. ButterCream Launcher integrates VIper Framework + VIper Trainer (F4), Z-ROX's official in-memory successor, with 1-click install and 140+ compatible mods.")
             } elseif ($viperCount -gt 0 -and $nativeCount -eq 0) {
                 $detectedSummary = "VIper Mod ($viperCount DLL)"
             } elseif ($nativeCount -gt 0 -and $viperCount -eq 0) {
-                $detectedSummary = "Native ButterCreme Mod ($nativeCount file(s))"
+                $detectedSummary = "Native ButterCream Mod ($nativeCount file(s))"
             } elseif ($viperCount -gt 0 -and $nativeCount -gt 0) {
                 $detectedSummary = "Mixed Archive ($viperCount VIper + $nativeCount Native)"
             } else {
@@ -2609,8 +2609,8 @@ function Ensure-ContainedViperManagerConfig {
     $upFlag = if ($AllowTelemetry) { "true" } else { "false" }
     if (-not (Test-Path -LiteralPath $vp.ManagerStateFile -PathType Leaf)) {
         $cfgText = @(
-            "# Contained ButterCreme Launcher defaults for VIper Mod Manager"
-            "# Prevents writing LARP_DATA_DIR into HKCU\Environment and keeps ButterCreme F10 free."
+            "# Contained ButterCream Launcher defaults for VIper Mod Manager"
+            "# Prevents writing LARP_DATA_DIR into HKCU\Environment and keeps ButterCream F10 free."
             "share_saves = false"
             "upload_logs = $upFlag"
             'overlay_hotkey = "none"'

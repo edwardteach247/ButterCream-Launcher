@@ -1,6 +1,6 @@
-# ButterCreme Visual controls.ini Editor (launcher\bin\controls-editor.ps1)
-# Inspired by 17-revive (#156) and styled strictly in the official ButterCreme
-# Whipped Buttercreme & Berry Espresso palette:
+# ButterCream Visual controls.ini Editor (launcher\bin\controls-editor.ps1)
+# Inspired by 17-revive (#156) and styled strictly in the official ButterCream
+# Whipped ButterCream & Berry Espresso palette:
 #   Canvas #120E0C | Elevated #1B1512 | Interactive #261E19 | Selected #30241D
 #   Gold #F4C97A   | Berry #F06E9C    | Vanilla #FFF5E4     | Ink on Gold #1A110C
 #
@@ -204,8 +204,8 @@ function Write-ControlsIniAtomic([string]$IniPath, [System.Collections.IDictiona
         foreach ($ln in ($rawText -split "`r?`n")) { $existing.Add($ln) }
         while ($existing.Count -gt 0 -and $existing[$existing.Count - 1] -eq "") { $existing.RemoveAt($existing.Count - 1) }
     } else {
-        $existing.Add("; ButterCreme Mouse & Keyboard Configuration (controls.ini)")
-        $existing.Add("; Edited via ButterCreme Launcher Visual Controls Editor")
+        $existing.Add("; ButterCream Mouse & Keyboard Configuration (controls.ini)")
+        $existing.Add("; Edited via ButterCream Launcher Visual Controls Editor")
         $existing.Add("")
     }
 
@@ -320,7 +320,7 @@ function Show-ControlsEditorDialog {
     $state = [ordered]@{}
     foreach ($k in $loaded.Values.Keys) { $state[$k] = $loaded.Values[$k] }
 
-    # Official ButterCreme Brand Palette
+    # Official ButterCream Brand Palette
     $cBg       = [System.Drawing.Color]::FromArgb(18, 14, 12)     # #120E0C
     $cCard     = [System.Drawing.Color]::FromArgb(27, 21, 18)     # #1B1512
     $cSurf     = [System.Drawing.Color]::FromArgb(38, 30, 25)     # #261E19
@@ -342,7 +342,7 @@ function Show-ControlsEditorDialog {
     $fKey   = New-Object System.Drawing.Font("Segoe UI", 7.5, [System.Drawing.FontStyle]::Bold)
 
     $dlg = New-Object System.Windows.Forms.Form
-    $dlg.Text = "ButterCreme Visual Controls Editor (controls.ini)"
+    $dlg.Text = "ButterCream Visual Controls Editor (controls.ini)"
     $dlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $dlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $dlg.ClientSize = New-Object System.Drawing.Size(920, 660)
@@ -524,7 +524,7 @@ function Show-ControlsEditorDialog {
         @{ Id = "flight";  Label = "Flight" },
         @{ Id = "menus";   Label = "Menus & D-Pad" },
         @{ Id = "mouse";   Label = "Mouse & Sensitivity" },
-        @{ Id = "fixed";   Label = "ButterCreme Keys" }
+        @{ Id = "fixed";   Label = "ButterCream Keys" }
     )
     $tx = 18
     foreach ($td in $tabDefs) {
@@ -717,8 +717,8 @@ function Show-ControlsEditorDialog {
             } elseif ($TabId -eq "fixed") {
                 $fixedList = @(
                     @("F7",          "Toggle First-Person / Third-Person Camera"),
-                    @("F9",          "Toggle ButterCreme Performance Overlay (Off / Sleek / Full)"),
-                    @("F10",         "Open / Close ButterCreme In-Game Settings Menu"),
+                    @("F9",          "Toggle ButterCream Performance Overlay (Off / Sleek / Full)"),
+                    @("F10",         "Open / Close ButterCream In-Game Settings Menu"),
                     @("F11",         "Capture Screenshot (+ .lhdr HDR Calibration Capture when HDR active)"),
                     @("View + Menu", "Controller Chord to Toggle F10 Settings Menu"),
                     @("Alt + Enter", "Toggle Windowed / Borderless Fullscreen")

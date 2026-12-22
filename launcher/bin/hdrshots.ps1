@@ -1,6 +1,6 @@
-# ButterCreme Offline HDR Calibrator (launcher\bin\hdrshots.ps1)
+# ButterCream Offline HDR Calibrator (launcher\bin\hdrshots.ps1)
 # Adapted from larp-more-better / Frontier Launcher (GPL-3.0-or-later) and styled strictly
-# in the official ButterCreme Whipped Buttercreme & Berry Espresso palette:
+# in the official ButterCream Whipped ButterCream & Berry Espresso palette:
 #   Canvas #120E0C | Elevated #1B1512 | Interactive #261E19 | Gold #F4C97A | Berry #F06E9C | Ink #FFF5E4 | InkOnGold #1A110C
 #
 # Loads .lhdr scene captures saved by F11 (<install>\hdrcalibration\hdr-*.lhdr) and previews
@@ -75,7 +75,7 @@ public class LarpHdrShot
                 float u = (float)x / Math.Max(1, width - 1);
                 float ev = (float)Math.Pow(2.0, (u * 10.0) - 4.0); // 0.0625 to 64x paper white
                 float r = ev, g = ev, bl = ev;
-                if (band > 0.33f && band <= 0.66f) { r = ev * 1.15f; g = ev * 0.88f; bl = ev * 0.45f; } // Buttercreme Gold highlight sweep
+                if (band > 0.33f && band <= 0.66f) { r = ev * 1.15f; g = ev * 0.88f; bl = ev * 0.45f; } // ButterCream Gold highlight sweep
                 else if (band > 0.66f) { r = ev * 1.15f; g = ev * 0.38f; bl = ev * 0.62f; } // Berry Neon sweep
                 int at = (y * width + x) * 3;
                 s.Ungraded[at] = r; s.Ungraded[at + 1] = g; s.Ungraded[at + 2] = bl;
@@ -270,7 +270,7 @@ function Show-HdrCalibratorDialog {
     )
     if ([string]::IsNullOrWhiteSpace($RootDir)) { $RootDir = Split-Path -Parent $PSScriptRoot }
 
-    # Official ButterCreme Brand Palette
+    # Official ButterCream Brand Palette
     $cBg      = [System.Drawing.Color]::FromArgb(18, 14, 12)     # #120E0C
     $cCard    = [System.Drawing.Color]::FromArgb(27, 21, 18)     # #1B1512
     $cSurf    = [System.Drawing.Color]::FromArgb(38, 30, 25)     # #261E19
@@ -288,7 +288,7 @@ function Show-HdrCalibratorDialog {
     $fSmall = New-Object System.Drawing.Font("Segoe UI", 8.5)
 
     $dlg = New-Object System.Windows.Forms.Form
-    $dlg.Text = "ButterCreme Offline HDR Calibrator (RenoDRT / ACES / DICE)"
+    $dlg.Text = "ButterCream Offline HDR Calibrator (RenoDRT / ACES / DICE)"
     $dlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $dlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $dlg.ClientSize = New-Object System.Drawing.Size(880, 560)

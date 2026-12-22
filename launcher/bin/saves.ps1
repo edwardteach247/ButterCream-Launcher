@@ -1,5 +1,5 @@
-# ButterCreme Cross-Fork Safe Save Importer (launcher\bin\saves.ps1)
-# Adapted from larp-more-better / Frontier Launcher (GPL-3.0-or-later) for ButterCreme-Launcher.
+# ButterCream Cross-Fork Safe Save Importer (launcher\bin\saves.ps1)
+# Adapted from larp-more-better / Frontier Launcher (GPL-3.0-or-later) for ButterCream Launcher.
 #
 # Recognizes both modern versioned containers (<name>~<16 hex>) and legacy un-hashed containers
 # (e.g. SARC0000, Player, SettingsProfileSettings). Always creates a timestamped backup in
@@ -396,7 +396,7 @@ function Import-LarpSaves([string]$Root, [string]$Source, [switch]$ForceKeepLoca
     $stage = ""
     try {
         if (Test-GameProcessRunningForSaves) {
-            return [PSCustomObject]@{ Ok = $false; BackupPath = ""; Message = "The game is currently running. Close ButterCreme before importing saves."; Lines = @() }
+            return [PSCustomObject]@{ Ok = $false; BackupPath = ""; Message = "The game is currently running. Close ButterCream before importing saves."; Lines = @() }
         }
         $tid = Get-SaveTitleId $Root
         $resolvedSrc = $Source
@@ -504,7 +504,7 @@ function Import-LarpSaves([string]$Root, [string]$Source, [switch]$ForceKeepLoca
 }
 
 function Import-LarpSaveSlots([string]$Root, [string]$Source, [string[]]$SlotPaths) {
-    if (Test-GameProcessRunningForSaves) { throw "The game is currently running. Close ButterCreme before importing saves." }
+    if (Test-GameProcessRunningForSaves) { throw "The game is currently running. Close ButterCream before importing saves." }
     $tid = Get-SaveTitleId $Root
     $from = Join-Path $Source "saves"
     $srcUserDir = Get-SaveUserDir $from

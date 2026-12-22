@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions
-title Package ButterCreme Release
+title Package ButterCream Release
 
 set "NO_PAUSE=0"
 for %%A in (%*) do (

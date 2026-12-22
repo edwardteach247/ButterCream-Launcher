@@ -285,7 +285,7 @@ if (-not $LauncherOnly) {
     }
     if ($outRootFull.Equals($repoFull, [System.StringComparison]::OrdinalIgnoreCase) -or
         $outRootFull.StartsWith($repoFull + "\", [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "OutRoot ($outRootFull) must be outside the ButterCreme repo ($repoFull)."
+        throw "OutRoot ($outRootFull) must be outside the ButterCream repo ($repoFull)."
     }
 }
 
@@ -331,7 +331,7 @@ $safeTagDir = ($Tag -replace '[<>:"/\\|?*]', '_')
 $releaseOutDir = if ($LauncherOnly) { Join-Path $outRootFull ("launcher-" + $safeTagDir) } else { Join-Path $outRootFull $safeTagDir }
 
 Write-Host "======================================================================" -ForegroundColor Cyan
-Write-Host ("  ButterCreme - " + $(if ($LauncherOnly) { "Standalone Launcher Update Builder" } else { "Unified Release Package Builder" })) -ForegroundColor Cyan
+Write-Host ("  ButterCream - " + $(if ($LauncherOnly) { "Standalone Launcher Update Builder" } else { "Unified Release Package Builder" })) -ForegroundColor Cyan
 Write-Host "======================================================================" -ForegroundColor Cyan
 Write-Host "  Release Tag     : $Tag" -ForegroundColor White
 if (-not $LauncherOnly) {
@@ -490,7 +490,7 @@ try {
         sizeBytes       = $launcherAsset.sizeBytes
         sizeMb          = $launcherAsset.sizeMb
         sha256          = $launcherAsset.sha256
-        notes           = if ($Notes) { $Notes } else { "ButterCreme Portable Launcher v$LauncherVersion." }
+        notes           = if ($Notes) { $Notes } else { "ButterCream Portable Launcher v$LauncherVersion." }
     }
     $launcherManifestPath = Join-Path $releaseOutDir "launcher-manifest.json"
     Write-Utf8File -Path $launcherManifestPath -Content ($launcherManifestObj | ConvertTo-Json -Depth 4)
@@ -499,7 +499,7 @@ try {
     if ($LauncherOnly) {
         $luLines = @(
             "======================================================================",
-            "  ButterCreme Launcher v$LauncherVersion - GitHub Auto-Update Checklist",
+            "  ButterCream Launcher v$LauncherVersion - GitHub Auto-Update Checklist",
             "======================================================================",
             "Target Repo : https://github.com/$LauncherRepo/releases/new?tag=$Tag",
             "Git Commit  : $gitCommit ($gitBranch)",
@@ -577,7 +577,7 @@ try {
     }
 
     $buildTxt = @(
-        "ButterCreme Release $Tag ($gitCommit / branch $gitBranch)",
+        "ButterCream Release $Tag ($gitCommit / branch $gitBranch)",
         "Packaged: $packagedLocal",
         "Channel: Normal (Release fat-LTO)",
         "PDB ID: $($relSig.Signature)",
@@ -608,7 +608,7 @@ try {
         Copy-Item -LiteralPath $diagExe -Destination (Join-Path $stDiagBin "larp-diag.exe") -Force
 
         $diagVerTxt = @(
-            "ButterCreme DIAGNOSTIC $Tag ($gitCommit / branch $gitBranch)",
+            "ButterCream DIAGNOSTIC $Tag ($gitCommit / branch $gitBranch)",
             "Packaged: $packagedLocal",
             "PDB ID: $($diagSig.Signature)",
             "Dev Symbols Archive: buttercreme-symbols-diag.zip (GitHub Release $Tag)"
@@ -665,7 +665,7 @@ try {
             New-Item -ItemType Directory -Path $stSymD -Force | Out-Null
             Copy-Item -LiteralPath $diagPdb -Destination (Join-Path $stSymD "larp.pdb") -Force
             $symInfo = @"
-ButterCreme - Diagnostic Symbols (Developer Use Only)
+ButterCream - Diagnostic Symbols (Developer Use Only)
 ======================================================================
 Release Tag : $Tag
 Git Commit  : $gitCommit (branch: $gitBranch)
@@ -676,11 +676,11 @@ PDB ID      : $($diagSig.Signature)  (GUID: $($diagSig.Guid)  Age: $($diagSig.Ag
 
 HOW TO SYMBOLIZE A TESTER'S ETW TRACE (trace.etl) FROM RELEASE ${Tag}:
 ----------------------------------------------------------------------
-1. Extract this zip to a folder (e.g. C:\Symbols\ButterCreme-$Tag-diag).
+1. Extract this zip to a folder (e.g. C:\Symbols\ButterCream-$Tag-diag).
 2. Extract the tester's ButterCreme-PerfTrace-*.zip to <trace-dir>.
 3. Run in PowerShell:
 
-   `$env:_NT_SYMBOL_PATH = "C:\Symbols\ButterCreme-$Tag-diag;srv*C:\Symbols*https://msdl.microsoft.com/download/symbols"
+   `$env:_NT_SYMBOL_PATH = "C:\Symbols\ButterCream-$Tag-diag;srv*C:\Symbols*https://msdl.microsoft.com/download/symbols"
    & "C:\Program Files (x86)\Windows Kits\10\Windows Performance Toolkit\xperf.exe" -i "<trace-dir>\trace.etl" -symbols -o "<trace-dir>\etw_cpu.txt" -a profile -detail
 
 (Or open <trace-dir>\trace.etl in Windows Performance Analyzer with the same _NT_SYMBOL_PATH.)
@@ -700,7 +700,7 @@ HOW TO SYMBOLIZE A TESTER'S ETW TRACE (trace.etl) FROM RELEASE ${Tag}:
             New-Item -ItemType Directory -Path $stSymR -Force | Out-Null
             Copy-Item -LiteralPath $relPdb -Destination (Join-Path $stSymR "larp.pdb") -Force
             $symInfoR = @"
-ButterCreme - Normal Release Symbols (Developer Use Only)
+ButterCream - Normal Release Symbols (Developer Use Only)
 ======================================================================
 Release Tag : $Tag
 Git Commit  : $gitCommit (branch: $gitBranch)
@@ -731,11 +731,11 @@ in xperf.exe, WPA, or WinDbg to symbolize crash dumps or ETW traces from Release
         schemaVersion   = 2
         tag             = $Tag
         version         = $Tag
-        title           = "ButterCreme $Tag"
+        title           = "ButterCream $Tag"
         commit          = $gitCommit
         branch          = $gitBranch
         releasedAt      = $releasedAtIso
-        notes           = if ($Notes) { $Notes } else { "ButterCreme release $Tag ($gitCommit)." }
+        notes           = if ($Notes) { $Notes } else { "ButterCream release $Tag ($gitCommit)." }
         launcherVersion = $LauncherVersion
         gameRepo        = $GameRepo
         assets          = [ordered]@{
@@ -752,7 +752,7 @@ in xperf.exe, WPA, or WinDbg to symbolize crash dumps or ETW traces from Release
 
     $uploadLines = New-Object System.Collections.Generic.List[string]
     $uploadLines.Add("======================================================================")
-    $uploadLines.Add("  ButterCreme Release $Tag - GitHub Release Upload Checklist")
+    $uploadLines.Add("  ButterCream Release $Tag - GitHub Release Upload Checklist")
     $uploadLines.Add("======================================================================")
     $uploadLines.Add("Target Repo : https://github.com/$GameRepo/releases/new?tag=$Tag")
     $uploadLines.Add("Git Commit  : $gitCommit ($gitBranch)")

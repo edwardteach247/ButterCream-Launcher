@@ -97,7 +97,7 @@ function Test-ManifestSignature([byte[]]$ManifestBytes, [string]$SigBase64, [str
 if (-not [string]::IsNullOrWhiteSpace($GameRepo)) { $cfg.gameRepo = $GameRepo.Trim() }
 if (-not [string]::IsNullOrWhiteSpace($LauncherRepo)) { $cfg.launcherRepo = $LauncherRepo.Trim() }
 
-$userAgent = "ButterCreme-Launcher/" + $cfg.launcherVersion
+$userAgent = "ButterCream-Launcher/" + $cfg.launcherVersion
 
 function Write-Log([string]$Msg, [ConsoleColor]$Color = [ConsoleColor]::Gray) {
     if (-not $Json) {
@@ -922,7 +922,7 @@ try {
                 }
                 Write-Output ($payload | ConvertTo-Json -Depth 6)
             } else {
-                Write-Host "Available ButterCreme Releases ($($items.Count)):" -ForegroundColor Cyan
+                Write-Host "Available ButterCream Releases ($($items.Count)):" -ForegroundColor Cyan
                 foreach ($it in $items) {
                     Write-Host ("  {0,-16} {1,-24} {2}" -f $it.tag, $it.updated, $it.title)
                 }
@@ -949,11 +949,11 @@ try {
         "install" {
             $targetExe = if ($Channel -eq "diag") { "larp-diag.exe" } else { "larp.exe" }
             if (Test-LarpRunning $targetExe) {
-                throw "ButterCreme ($targetExe) is currently running. Please close the game before installing/switching builds."
+                throw "ButterCream ($targetExe) is currently running. Please close the game before installing/switching builds."
             }
 
             Write-Log "======================================================================" Cyan
-            Write-Log ("  ButterCreme - Installing [$($Channel.ToUpper())] Build (Tag: $Tag)") Cyan
+            Write-Log ("  ButterCream - Installing [$($Channel.ToUpper())] Build (Tag: $Tag)") Cyan
             Write-Log "======================================================================" Cyan
 
             $mfRes = Get-ReleaseManifest -RequestedTag $Tag
@@ -1242,7 +1242,7 @@ try {
                 Copy-Item -LiteralPath $info.localZipPath -Destination $zipFile -Force
             } else {
                 $expHash = if ($info.sha256) { [string]$info.sha256 } else { "" }
-                Invoke-DownloadFile -Url $info.downloadUrl -DestPath $zipFile -Label ("ButterCreme-Launcher v$($info.latestVersion)") -ExpectedSha256 $expHash
+                Invoke-DownloadFile -Url $info.downloadUrl -DestPath $zipFile -Label ("ButterCream Launcher v$($info.latestVersion)") -ExpectedSha256 $expHash
             }
 
             if (-not [string]::IsNullOrWhiteSpace($info.sha256)) {

@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="assets/buttercreme-cupcake.svg" alt="ButterCreme Launcher Cupcake" width="128" height="128" />
+  <img src="assets/buttercreme-cupcake.svg" alt="ButterCream Launcher Cupcake" width="128" height="128" />
 </p>
-<h1 align="center">ButterCreme Launcher</h1>
+<h1 align="center">ButterCream Launcher</h1>
 <p align="center">
-  <strong>Portable WinForms launcher, updater, VRAM budget meter, system checker &amp; unified release packager for ButterCreme</strong>
+  <strong>Portable WinForms launcher, updater, VRAM budget meter, system checker &amp; unified release packager for ButterCream</strong>
 </p>
 <p align="center">
   <a href="https://github.com/edwardteach247/ButterCream-Launcher/releases/latest"><img src="https://img.shields.io/github/v/release/edwardteach247/ButterCream-Launcher?label=Launcher&labelColor=1B1512&color=F4C97A&style=for-the-badge" alt="Latest Launcher" /></a>
@@ -12,7 +12,7 @@
   <a href="https://ko-fi.com/edwardteach247"><img src="https://img.shields.io/badge/Support-Ko--fi-F06E9C?logo=kofi&logoColor=F4C97A&labelColor=1B1512&style=for-the-badge" alt="Support on Ko-fi" /></a>
 </p>
 
-Dedicated repository ([github.com/edwardteach247/ButterCream-Launcher](https://github.com/edwardteach247/ButterCream-Launcher)) for the portable **ButterCreme Launcher** and the unified **Release Package Builder** (`Package-ButterCreme-Release.bat` / `Release-Launcher.cmd`).
+Dedicated repository ([github.com/edwardteach247/ButterCream-Launcher](https://github.com/edwardteach247/ButterCream-Launcher)) for the portable **ButterCream Launcher** and the unified **Release Package Builder** (`Package-ButterCreme-Release.bat` / `Release-Launcher.cmd`).
 
 > **Auto-Updater Setup & Publishing Guide:** See **[AUTO-UPDATER-SETUP.md](AUTO-UPDATER-SETUP.md)** for step-by-step instructions on publishing launcher self-updates, verifying SHA-256 / optional ECDSA signatures, and local testing.
 
@@ -76,23 +76,23 @@ Package-Launcher-Update.bat -Tag v2.2.0 -Notes "Launcher update notes"
 
 ## What's New in Launcher v2.3.0
 
-- **Widescreen 16:10 Multi-Tab Layout (`1040×676`):** Eliminates cramped vertical scrolling on `1920×1200` / 16:10 laptops by organizing the launcher into three spacious ButterCreme-themed tabs: **1. Setup & Requirements** (auto-opens on first run or whenever any required check fails, with a checkbox to bypass directly to Play), **2. Play & Settings** (all 6 graphics presets visible simultaneously in a 2×3 grid + shader pipeline mode + quick options), and **3. Advanced & In-Game Settings**.
+- **Widescreen 16:10 Multi-Tab Layout (`1040×676`):** Eliminates cramped vertical scrolling on `1920×1200` / 16:10 laptops by organizing the launcher into three spacious ButterCream-themed tabs: **1. Setup & Requirements** (auto-opens on first run or whenever any required check fails, with a checkbox to bypass directly to Play), **2. Play & Settings** (all 6 graphics presets visible simultaneously in a 2×3 grid + shader pipeline mode + quick options), and **3. Advanced & In-Game Settings**.
 - **Pre-Boot In-Game Menu Settings Editor (`Tab 3`):** Directly read and edit your saved F10 menu choices (`data\7952987A\settings.ini` `[picture]` / `[untested]` and `menu_style.ini` — console profile, display mode, resolution, HDR, upscaler/mode/sharpening, FPS cap/pacing, frame gen, Reflex/Anti-Lag 2, ray tracing, shadows/GI/reflections/volumetrics, FOV, crowd/traffic/draw scale, HUD, overlay theme, prompts) before booting, alongside launcher preset overrides and power tools.
-- **Cross-Repo Save Auto-Discovery & Recursive Subfolder Scanner:** Automatically scans default save paths across ButterCreme, LARP, Victory, ReVictory (`save-profiles`), Darner, VictoryX / ReVIve, Leonida (mandy/kuma), Whiskey, Lowtide, and sibling installs, and recursively scans subfolders (up to depth 4) when browsing to another ButterCreme launcher or repo folder. Fixed Save Manager & backups to recursively parse real XGameSave `7952987A\saves` containers (`ASAV` slots) and copy paired `storage\`.
+- **Cross-Repo Save Auto-Discovery & Recursive Subfolder Scanner:** Automatically scans default save paths across ButterCream, LARP, Victory, ReVictory (`save-profiles`), Darner, VictoryX / ReVIve, Leonida (mandy/kuma), Whiskey, Lowtide, and sibling installs, and recursively scans subfolders (up to depth 4) when browsing to another ButterCream launcher or repo folder. Fixed Save Manager & backups to recursively parse real XGameSave `7952987A\saves` containers (`ASAV` slots) and copy paired `storage\`.
 - **Fixed Offline `Precompile Shaders` Button:** Removed the bogus positional `game_scarlett_master.exe` argument so `larp.exe precompile --used-only --progress` / `--progress` runs cleanly via `LARP_GAME_DIR` / `LARP_CACHE_DIR` / `LARP_DATA_DIR`.
 
 ## What's New in Launcher v2.2.0
 
-- **Official ButterCreme Brand Identity:** Unified Dark Espresso (`#120E0C`), Whipped Buttercreme Gold (`#F4C97A`), and Berry Frosting Rose (`#F06E9C`) theme across the entire WinForms GUI, WCAG AAA Deep Espresso ink on all Gold primary CTA buttons, zero-flicker cached `3px` Gold→Berry top gradient bar, and an anti-aliased GDI+ **ButterCreme Cupcake** header emblem & window icon.
+- **Official ButterCream Brand Identity:** Unified Dark Espresso (`#120E0C`), Whipped ButterCream Gold (`#F4C97A`), and Berry Frosting Rose (`#F06E9C`) theme across the entire WinForms GUI, WCAG AAA Deep Espresso ink on all Gold primary CTA buttons, zero-flicker cached `3px` Gold→Berry top gradient bar, and an anti-aliased GDI+ **ButterCream Cupcake** header emblem & window icon.
 - **Scrollable 6-Preset Graphics Picker & `"Use In-Game Menu Selections"` Mode:** Choose from **Max FPS**, **Balanced (1440p)**, **Standard Series S**, **Standard Series X**, **Max Settings (1440p → 4K)**, or **Use In-Game Menu Selections** (`-Preset ingame`), which omits `--console` and all graphics env locks so every F10 setting (including Console Profile) persists across **F10 → System → Restart** and future launches.
-- **In-Game Menu & Overlay Theme Picker:** Select `ButterCreme`, `Red Velvet`, `Vice Night`, `Obsidian`, `Light Frosting`, or `In-Game F10 (Unlocked)` right inside **Advanced / Tuning...** (`LARP_OVERLAY_THEME`, zero shader-cache invalidation).
+- **In-Game Menu & Overlay Theme Picker:** Select `ButterCream`, `Red Velvet`, `Vice Night`, `Obsidian`, `Light Frosting`, or `In-Game F10 (Unlocked)` right inside **Advanced / Tuning...** (`LARP_OVERLAY_THEME`, zero shader-cache invalidation).
 - **Binary Privacy, Signed Downloads & Reliability Tools (v2.1.0+):** Build path-prefix remapping + `Assert-BinaryPrivacyClean`, Authenticode DLL checks + `D3D12Core.dll` upgrade, Windows `PagingFiles` audit & System Managed fix, `larp tdr` 10s GPU timeout, NVIDIA Shader Heap + isolated DXCache, foreign `shader-replace` detector, crash explainer + `larp zip-logs`, offline `Precompile Shaders`, `Carry Over Prior Install`, `user.env` / `user.ps1`, and 16:10 / population / FOV / Save Manager tools.
 
 ## Support Development
 
-ButterCreme Launcher is free and open source under GPL-3.0-or-later. If you'd like to help support ongoing development, you can optionally donate on Ko-fi:
+ButterCream Launcher is free and open source under GPL-3.0-or-later. If you'd like to help support ongoing development, you can optionally donate on Ko-fi:
 
-- **[Support ButterCreme on Ko-fi](https://ko-fi.com/edwardteach247)**
+- **[Support ButterCream on Ko-fi](https://ko-fi.com/edwardteach247)**
 
 ## License & Upstream Credits (GPL-3.0-or-later)
 
