@@ -159,8 +159,8 @@ function New-BcBuildHeroBitmap([int]$W, [int]$H) {
         try { $g.FillEllipse($glowBrush, $glowRect) } finally { $glowBrush.Dispose() }
 
         $emSize = [float]([Math]::Min($W, $H) * 0.28)
-        if (Get-Command Draw-ButterCremeCupcake -ErrorAction SilentlyContinue) {
-            Draw-ButterCremeCupcake -G $g -X ($gcx - ($emSize / 2.0)) -Y ($gcy - ($emSize / 2.0)) -Size $emSize
+        if (Get-Command Draw-ButterCreamCupcake -ErrorAction SilentlyContinue) {
+            Draw-ButterCreamCupcake -G $g -X ($gcx - ($emSize / 2.0)) -Y ($gcy - ($emSize / 2.0)) -Size $emSize
         } else {
             $ringRect = New-Object System.Drawing.Rectangle([int]($gcx - $emSize / 2), [int]($gcy - $emSize / 2), [int]$emSize, [int]$emSize)
             $ringBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush($ringRect, $t.Gold, $t.Berry, 45.0)

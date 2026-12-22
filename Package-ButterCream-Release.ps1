@@ -290,7 +290,7 @@ function Patch-ProfilerScriptForRelease([string]$SrcPath, [string]$DestPath) {
     $tok = $null; $errs = $null
     [System.Management.Automation.Language.Parser]::ParseFile($DestPath, [ref]$tok, [ref]$errs) | Out-Null
     if ($errs.Count -gt 0) {
-        throw ("Patched buttercreme-profile.ps1 has syntax errors: " + (($errs | ForEach-Object { $_.Message }) -join "; "))
+        throw ("Patched buttercream-profile.ps1 has syntax errors: " + (($errs | ForEach-Object { $_.Message }) -join "; "))
     }
 }
 
@@ -646,7 +646,7 @@ try {
         if (Test-Path -LiteralPath $guideSrc -PathType Leaf) {
             $guideTxt = [System.IO.File]::ReadAllText($guideSrc)
             # Strip dev-machine absolute path example in the dev-notes footer so portability audit stays 100% clean
-            $guideTxt = $guideTxt.Replace(('C:\projects\' + ('GT' + 'AVI CL') + '\ButterCreme\target\release'), '<path-to-extracted-buttercreme-symbols-diag>')
+            $guideTxt = $guideTxt.Replace(('C:\projects\' + ('GT' + 'AVI CL') + '\ButterCream\target\release'), '<path-to-extracted-buttercreme-symbols-diag>')
             Write-Utf8File -Path (Join-Path $stDiag "PROFILING-FOR-TESTERS.md") -Content $guideTxt -CrLf
         }
         $profPs1Src = Join-Path $repoFull "scripts\profile\buttercream-profile.ps1"
@@ -704,7 +704,7 @@ PDB ID      : $($diagSig.Signature)  (GUID: $($diagSig.Guid)  Age: $($diagSig.Ag
 HOW TO SYMBOLIZE A TESTER'S ETW TRACE (trace.etl) FROM RELEASE ${Tag}:
 ----------------------------------------------------------------------
 1. Extract this zip to a folder (e.g. C:\Symbols\ButterCream-$Tag-diag).
-2. Extract the tester's ButterCreme-PerfTrace-*.zip to <trace-dir>.
+2. Extract the tester's ButterCream-PerfTrace-*.zip to <trace-dir>.
 3. Run in PowerShell:
 
    `$env:_NT_SYMBOL_PATH = "C:\Symbols\ButterCream-$Tag-diag;srv*C:\Symbols*https://msdl.microsoft.com/download/symbols"

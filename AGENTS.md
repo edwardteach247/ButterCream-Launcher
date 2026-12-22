@@ -1,12 +1,12 @@
 # ButterCream Launcher Agent Rules
 
-Whenever you modify files under `ButterCreme-Launcher\launcher\` (UI, presets, build/update manager, DLL downloader, `run-game.ps1`, scripts, or config) and the update is verified and ready to ship:
+Whenever you modify files under `ButterCream-Launcher\launcher\` (UI, presets, build/update manager, DLL downloader, `run-game.ps1`, scripts, or config) and the update is verified and ready to ship:
 
 ## Mandatory Packaging & GitHub Release Workflow (`Release-Launcher.cmd`)
 
 Do **not** leave launcher updates only committed to `main` — existing users only receive self-updates when a **non-prerelease `--latest`** GitHub Release with `launcher-manifest.json` + `ButterCreme-Launcher.zip` is published on **`edwardteach247/ButterCream-Launcher`**.
 
-Run the dedicated 1-command launcher release script from `<WORKSPACE>\ButterCreme-Launcher\`:
+Run the dedicated 1-command launcher release script from `<WORKSPACE>\ButterCream-Launcher\`:
 
 ```powershell
 # Auto-resolve version (ships current launcherVersion if unreleased, else bumps patch),

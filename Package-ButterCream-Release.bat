@@ -8,7 +8,7 @@ for %%A in (%*) do (
   if /I "%%~A"=="--no-pause" set "NO_PAUSE=1"
 )
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Package-ButterCreme-Release.ps1" %*
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Package-ButterCream-Release.ps1" %*
 set "RC=%ERRORLEVEL%"
 
 if not "%RC%"=="0" (

@@ -25,7 +25,7 @@ To make the auto-updater live for users on `https://github.com/edwardteach247/Bu
 
 ## 2. How to Publish a Launcher Update (1 Command — Recommended)
 
-Whenever you change files under `launcher\` and want existing users to auto-update, run **`Release-Launcher.cmd`** from `<WORKSPACE>\ButterCreme-Launcher\`:
+Whenever you change files under `launcher\` and want existing users to auto-update, run **`Release-Launcher.cmd`** from `<WORKSPACE>\ButterCream-Launcher\`:
 
 ```powershell
 # Auto-bumps SemVer if current version is already released, AST-checks all scripts,
@@ -72,9 +72,9 @@ Run `Package-Launcher-Update.bat` from this repo:
 .\Package-Launcher-Update.bat -Tag v2.2.1 -Notes "Short summary of what changed in v2.2.1" -NoPause
 ```
 
-*(If you are doing a full game + launcher release, `Package-ButterCreme-Release.bat -Tag 1.5.0` ALSO produces the exact same `launcher-manifest.json` and `ButterCreme-Launcher.zip` inside `ButterCreme-Release-Packages\1.5.0\`.)*
+*(If you are doing a full game + launcher release, `Package-ButterCream-Release.bat -Tag 1.5.0` ALSO produces the exact same `launcher-manifest.json` and `ButterCreme-Launcher.zip` inside `ButterCream-Release-Packages\1.5.0\`.)*
 
-This creates `<WORKSPACE>\ButterCreme-Release-Packages\launcher-v2.2.1\` containing:
+This creates `<WORKSPACE>\ButterCream-Release-Packages\launcher-v2.2.1\` containing:
 - `ButterCreme-Launcher.zip`
 - `launcher-manifest.json` (contains `launcherVersion`, `file`, `sizeBytes`, `sha256`, and `notes`)
 - `launcher-manifest.json.sig` *(only if you pass `-SigningKeyPath`; see Section 4)*
@@ -108,14 +108,14 @@ Before publishing to GitHub, you can test the entire update flow offline using a
 # 1. Check what the updater sees in your freshly packaged folder:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\launcher\bin\get-build.ps1 `
   -Action check-launcher-update `
-  -LocalSource "<WORKSPACE>\ButterCreme-Release-Packages\launcher-v2.2.1"
+  -LocalSource "<WORKSPACE>\ButterCream-Release-Packages\launcher-v2.2.1"
 
 # 2. Or test an unpacked older copy directly via GUI:
 #    Open the older launcher -> Launcher Update... (or Versions -> Check Launcher Update)
 #    or run:
 powershell -NoProfile -ExecutionPolicy Bypass -File <older-launcher>\bin\get-build.ps1 `
   -Action update-launcher `
-  -LocalSource "<WORKSPACE>\ButterCreme-Release-Packages\launcher-v2.2.1"
+  -LocalSource "<WORKSPACE>\ButterCream-Release-Packages\launcher-v2.2.1"
 ```
 
 ---
@@ -147,7 +147,7 @@ Write-Host $pubB64
 
 1. **NEVER commit `manifest-sign-private.b64` to git** — store it safely outside the repo (and back it up offline).
 2. Paste the public key string into `"manifestPublicKey"` in `launcher\bin\launcher-config.json`.
-3. Set `$env:BUTTERCREME_MANIFEST_SIGN_KEY = "$env:USERPROFILE\.buttercreme-keys\manifest-sign-private.b64"` (or pass `-SigningKeyPath`) whenever you run `Package-Launcher-Update.bat` or `Package-ButterCreme-Release.bat`.
+3. Set `$env:BUTTERCREME_MANIFEST_SIGN_KEY = "$env:USERPROFILE\.buttercreme-keys\manifest-sign-private.b64"` (or pass `-SigningKeyPath`) whenever you run `Package-Launcher-Update.bat` or `Package-ButterCream-Release.bat`.
 4. Upload the generated `.sig` files (`launcher-manifest.json.sig` / `manifest.json.sig`) alongside the JSON manifests on every GitHub Release.
 
 ---

@@ -35,7 +35,7 @@ $playReportScript = Join-Path $binDir "play-report.ps1"
 $configFile = Join-Path $binDir "launcher-config.json"
 $vramModelFile = Join-Path $binDir "vram-estimates.json"
 $buttercreamIcoFile = Join-Path $binDir "buttercream.ico"
-$buttercremeIcoFile = Join-Path $binDir "buttercreme.ico"
+$legacyIcoFile = Join-Path $binDir "buttercreme.ico"
 $installedFile = Join-Path $binDir "installed-builds.json"
 $gameDirFile = Join-Path $rootDir "game-dir.txt"
 $prefsFile = Join-Path $rootDir "launcher-prefs.json"
@@ -387,7 +387,7 @@ $script:launcherCfg = Load-LauncherConfig
 function Get-InstalledBuildState {
     $hasNormal = Test-Path -LiteralPath $larpExe -PathType Leaf
     $hasDiag = Test-Path -LiteralPath $larpDiagExe -PathType Leaf
-    $hasProfiler = Test-Path -LiteralPath (Join-Path $rootDir "scripts\profile\buttercreme-profile.ps1") -PathType Leaf
+    $hasProfiler = Test-Path -LiteralPath (Join-Path $rootDir "scripts\profile\buttercream-profile.ps1") -PathType Leaf
 
     $relMeta = $null
     $diagMeta = $null
@@ -8708,7 +8708,7 @@ function Invoke-LockedRedraw($Ctrl, [scriptblock]$Body) {
 }
 
 # Anti-aliased GDI+ ButterCream Cupcake badge renderer (zero external image files)
-function Draw-ButterCremeCupcake([System.Drawing.Graphics]$G, [float]$X, [float]$Y, [float]$Size) {
+function Draw-ButterCreamCupcake([System.Drawing.Graphics]$G, [float]$X, [float]$Y, [float]$Size) {
     $prevSmooth = $G.SmoothingMode
     $G.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     try {
@@ -8772,8 +8772,8 @@ function Draw-ButterCremeCupcake([System.Drawing.Graphics]$G, [float]$X, [float]
     }
 }
 
-function Ensure-ButterCremeIconFile {
-    foreach ($candIco in @($buttercreamIcoFile, $buttercremeIcoFile)) {
+function Ensure-ButterCreamIconFile {
+    foreach ($candIco in @($buttercreamIcoFile, $legacyIcoFile)) {
         if ($candIco -and (Test-Path -LiteralPath $candIco -PathType Leaf)) {
             try {
                 if ((Get-Item -LiteralPath $candIco).Length -ge 256) {
@@ -8790,7 +8790,7 @@ function Ensure-ButterCremeIconFile {
             $g = [System.Drawing.Graphics]::FromImage($bmp)
             try {
                 $g.Clear([System.Drawing.Color]::Transparent)
-                Draw-ButterCremeCupcake $g 0 0 $sz
+                Draw-ButterCreamCupcake $g 0 0 $sz
             } finally { $g.Dispose() }
             $ms = New-Object System.IO.MemoryStream
             $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
@@ -8818,9 +8818,9 @@ function Ensure-ButterCremeIconFile {
         }
         foreach ($b in $blobs) { $bw.Write($b.Bytes) }
         $bw.Flush()
-        [System.IO.File]::WriteAllBytes($buttercremeIcoFile, $icoMs.ToArray())
+        [System.IO.File]::WriteAllBytes($legacyIcoFile, $icoMs.ToArray())
         $bw.Dispose(); $icoMs.Dispose()
-        return $buttercremeIcoFile
+        return $legacyIcoFile
     } catch {
         return ""
     }
@@ -8831,7 +8831,7 @@ $script:CupcakeHIconBig = [IntPtr]::Zero
 $script:CupcakeHIconSmall = [IntPtr]::Zero
 $script:CupcakeIcon = $null
 function New-CupcakeWindowIcon {
-    $ensuredIco = Ensure-ButterCremeIconFile
+    $ensuredIco = Ensure-ButterCreamIconFile
     try {
         if ($ensuredIco -and (Test-Path -LiteralPath $ensuredIco -PathType Leaf)) {
             $script:CupcakeIcon = New-Object System.Drawing.Icon($ensuredIco)
@@ -8843,7 +8843,7 @@ function New-CupcakeWindowIcon {
         $g = [System.Drawing.Graphics]::FromImage($bmp)
         try {
             $g.Clear([System.Drawing.Color]::Transparent)
-            Draw-ButterCremeCupcake $g 0 0 32
+            Draw-ButterCreamCupcake $g 0 0 32
         } finally {
             $g.Dispose()
         }
@@ -8860,12 +8860,12 @@ function New-CupcakeWindowIcon {
 $cupcakeWinIcon = New-CupcakeWindowIcon
 if ($cupcakeWinIcon) { $form.Icon = $cupcakeWinIcon }
 
-function Enable-ButterCremeTaskbarIdentity($WinForm) {
+function Enable-ButterCreamTaskbarIdentity($WinForm) {
     if (-not ("BcNativeProbe" -as [type])) { return }
     $applyId = {
         param($s, $e)
         try {
-            $icoPath = Ensure-ButterCremeIconFile
+            $icoPath = Ensure-ButterCreamIconFile
             if (-not [string]::IsNullOrWhiteSpace($icoPath) -and (Test-Path -LiteralPath $icoPath -PathType Leaf)) {
                 $conhostPath = Join-Path $env:SystemRoot "System32\conhost.exe"
                 $launcherPs1Path = Join-Path $binDir "launcher.ps1"
@@ -8904,7 +8904,7 @@ function Enable-ButterCremeTaskbarIdentity($WinForm) {
     $WinForm.Add_Shown($applyId)
 }
 
-Enable-ButterCremeTaskbarIdentity $form
+Enable-ButterCreamTaskbarIdentity $form
 
 # Cached Format32bppPArgb background decor layer painted only over VisibleClipBounds (zero-flicker)
 $script:DecorBmp = $null
@@ -8926,7 +8926,7 @@ function Ensure-FormDecorBitmap([int]$W, [int]$H) {
             [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal
         )
         try { $g.FillRectangle($barBrush, $barRect) } finally { $barBrush.Dispose() }
-        Draw-ButterCremeCupcake $g 24 14 48
+        Draw-ButterCreamCupcake $g 24 14 48
     } finally {
         $g.Dispose()
     }
@@ -14407,7 +14407,7 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
         $listRes = Invoke-BuildJson $lArgs
         if (-not $listRes -or -not $listRes.releases -or $listRes.releases.Count -eq 0) {
             $txtDetails.Text = if ($loc) {
-                "No releases with manifest.json found in local folder:`r`n  $loc`r`n`r`nPoint to a folder created by Package-ButterCreme-Release.bat (either the version folder or its parent Releases folder)."
+                "No releases with manifest.json found in local folder:`r`n  $loc`r`n`r`nPoint to a folder created by Package-ButterCream-Release.bat (either the version folder or its parent Releases folder)."
             } else {
                 "Could not load release list from GitHub ($($script:launcherCfg.gameRepo)). Check your internet connection or switch to a Local Release Folder."
             }
@@ -16166,7 +16166,7 @@ function Find-CrossRepoSaveSources(
     $roamApp = $env:APPDATA
     $userProf = $env:USERPROFILE
     $localLow = if ($userProf) { Join-Path $userProf "AppData\LocalLow" } else { "" }
-    $forkRegex = '(?i)(larp|buttercream|buttercreme|victory|revictory|darner|whiskey|leonida|americas|mangrove|foxhound|lowtide|vodka|oceandrive|tequila|mandy|kestrel|deviant|lumegx|pascalvodka|kittygasm|ravana|clancy|bandaid|vividia|aetos|vcrr|nyxia|jinx|hyperport|blackwall)'
+    $forkRegex = '(?i)(larp|buttercream|buttercream|victory|revictory|darner|whiskey|leonida|americas|mangrove|foxhound|lowtide|vodka|oceandrive|tequila|mandy|kestrel|deviant|lumegx|pascalvodka|kittygasm|ravana|clancy|bandaid|vividia|aetos|vcrr|nyxia|jinx|hyperport|blackwall)'
 
     # 1. Known default save locations across ALL ButterCream & OtherRepos forks
     & $reportStep "Scanning known save locations..."
@@ -16218,7 +16218,7 @@ function Find-CrossRepoSaveSources(
         }
     }
 
-    # 3. Dynamic scan of %LOCALAPPDATA% for any fork/launcher folders (larp, buttercream, buttercreme, victory, darner, whiskey, etc.)
+    # 3. Dynamic scan of %LOCALAPPDATA% for any fork/launcher folders (larp, buttercream, buttercream, victory, darner, whiskey, etc.)
     if ((& $budgetLeftMs) -gt 0 -and $localApp -and [System.IO.Directory]::Exists($localApp)) {
         & $reportStep "Checking AppData for prior saves..."
         try {
@@ -16287,7 +16287,7 @@ function Find-CrossRepoSaveSources(
         }
     }
 
-    # 5. Downloads folder (common place users extract larp-* / ButterCream-* / ButterCreme-* / Victory* zips)
+    # 5. Downloads folder (common place users extract larp-* / ButterCream-* / ButterCream-* / Victory* zips)
     $dlDir = if ($userProf) { Join-Path $userProf "Downloads" } else { "" }
     if ((& $budgetLeftMs) -gt 0 -and $dlDir -and [System.IO.Directory]::Exists($dlDir)) {
         try {
@@ -25549,7 +25549,7 @@ $btnPerfBoostsPlay.Add_Click({
     Show-SystemCheckDialog -FocusBoosts
 })
 
-function Test-ButterCremeDesktopShortcutExists {
+function Test-ButterCreamDesktopShortcutExists {
     try {
         $desktop = [Environment]::GetFolderPath("Desktop")
         if ([string]::IsNullOrWhiteSpace($desktop) -or -not (Test-Path -LiteralPath $desktop -PathType Container)) { return $false }
@@ -25564,13 +25564,13 @@ function Test-ButterCremeDesktopShortcutExists {
     }
 }
 
-function New-ButterCremeDesktopShortcut {
+function New-ButterCreamDesktopShortcut {
     param(
         [ValidateSet("launcher", "direct")]
         [string]$Mode = "launcher"
     )
     $desktop = [Environment]::GetFolderPath("Desktop")
-    $icoPath = Ensure-ButterCremeIconFile
+    $icoPath = Ensure-ButterCreamIconFile
     $iconLoc = if (-not [string]::IsNullOrWhiteSpace($icoPath) -and (Test-Path -LiteralPath $icoPath -PathType Leaf)) {
         "$icoPath,0"
     } else {
@@ -25635,12 +25635,12 @@ function Update-OwnedDesktopShortcuts {
         } else {
             "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File `"$launcherPs1`""
         }
-        $icoPath = Ensure-ButterCremeIconFile
+        $icoPath = Ensure-ButterCreamIconFile
         $iconLoc = if (-not [string]::IsNullOrWhiteSpace($icoPath) -and (Test-Path -LiteralPath $icoPath -PathType Leaf)) { "$icoPath,0" } else { "" }
         $wsh = New-Object -ComObject WScript.Shell
         $cands = @(
             (Get-ChildItem -LiteralPath $desktop -Filter "*ButterCream*.lnk" -File -ErrorAction SilentlyContinue) +
-            (Get-ChildItem -LiteralPath $desktop -Filter "*ButterCreme*.lnk" -File -ErrorAction SilentlyContinue) |
+            (Get-ChildItem -LiteralPath $desktop -Filter "*ButterCream*.lnk" -File -ErrorAction SilentlyContinue) |
                 Sort-Object FullName -Unique
         )
         foreach ($f in $cands) {
@@ -25658,7 +25658,7 @@ function Update-OwnedDesktopShortcuts {
                     }
                     continue
                 }
-                if ($tp -match '(?i)(launcher\.bat|ButterCream.*Launcher\.bat|ButterCreme.*Launcher\.bat)$') {
+                if ($tp -match '(?i)(launcher\.bat|ButterCream.*Launcher\.bat|ButterCream.*Launcher\.bat)$') {
                     $sc.TargetPath = $conhostExe
                     $sc.Arguments = $entryArgs
                     $sc.WindowStyle = 1
@@ -25693,7 +25693,7 @@ $btnDesktop.Add_Click({
         )
         if ($modeAns -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
         $scMode = if ($modeAns -eq [System.Windows.Forms.DialogResult]::No) { "direct" } else { "launcher" }
-        $lnkPath = New-ButterCremeDesktopShortcut -Mode $scMode
+        $lnkPath = New-ButterCreamDesktopShortcut -Mode $scMode
         $script:prefs.desktopShortcutAsked = $true
         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
         [System.Windows.Forms.MessageBox]::Show($form, "Desktop shortcut created with the ButterCream icon:`r`n$lnkPath", "Shortcut Created", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
@@ -25949,7 +25949,7 @@ function Invoke-MainLaunchFlow {
 
     # First-launch automatic Desktop Shortcut prompt (only asked once when no shortcut exists yet)
     if (-not $NoLaunch -and -not $SelfTest -and -not $script:prefs.desktopShortcutAsked) {
-        if (Test-ButterCremeDesktopShortcutExists) {
+        if (Test-ButterCreamDesktopShortcutExists) {
             $script:prefs.desktopShortcutAsked = $true
             Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
         } else {
@@ -25963,7 +25963,7 @@ function Invoke-MainLaunchFlow {
             if ($deskAns -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
             $script:prefs.desktopShortcutAsked = $true
             if ($deskAns -eq [System.Windows.Forms.DialogResult]::Yes) {
-                try { [void](New-ButterCremeDesktopShortcut -Mode "launcher") } catch {}
+                try { [void](New-ButterCreamDesktopShortcut -Mode "launcher") } catch {}
             }
             Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
         }

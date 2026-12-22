@@ -1,12 +1,12 @@
 ﻿<#
 .SYNOPSIS
     Automated Packaging & GitHub Release Publisher for ButterCream Launcher.
-    Run this whenever files under ButterCreme-Launcher\launcher\ are updated:
+    Run this whenever files under ButterCream-Launcher\launcher\ are updated:
       1. Validates PowerShell 5.1 AST syntax across all launcher scripts + runs launcher.ps1 -SelfTest
       2. Resolves/auto-bumps SemVer launcherVersion (if current version is already released) across
          launcher-config.json, launcher.ps1, and get-build.ps1
       3. Commits pending changes in ButterCream Launcher and creates annotated tag v<Version>
-      4. Packages ButterCreme-Launcher.zip + launcher-manifest.json via Package-ButterCreme-Release.ps1 -LauncherOnly
+      4. Packages ButterCreme-Launcher.zip + launcher-manifest.json via Package-ButterCream-Release.ps1 -LauncherOnly
          and verifies the local manifest with get-build.ps1 -Action check-launcher-update
       5. Generates user-facing RELEASE-NOTES.md
       6. Pushes main --follow-tags to origin (and local-backup if configured) and publishes the --latest
@@ -51,9 +51,9 @@ $swTotal = [System.Diagnostics.Stopwatch]::StartNew()
 $repoRoot = (Resolve-Path $PSScriptRoot).Path
 $workspaceRoot = Split-Path -Parent $repoRoot
 if ([string]::IsNullOrWhiteSpace($OutRoot)) {
-    $OutRoot = Join-Path $workspaceRoot "ButterCreme-Release-Packages"
+    $OutRoot = Join-Path $workspaceRoot "ButterCream-Release-Packages"
 }
-$packagerPs1 = Join-Path $repoRoot "Package-ButterCreme-Release.ps1"
+$packagerPs1 = Join-Path $repoRoot "Package-ButterCream-Release.ps1"
 $cfgPath = Join-Path $repoRoot "launcher\bin\launcher-config.json"
 $launcherPs1 = Join-Path $repoRoot "launcher\bin\launcher.ps1"
 $getBuildPs1 = Join-Path $repoRoot "launcher\bin\get-build.ps1"
@@ -375,7 +375,7 @@ try {
         Write-Host "  2.  $(if ($versionNeedsBump) { "Sync launcherVersion -> $targetVer in launcher-config.json, launcher.ps1, get-build.ps1" } else { "launcherVersion already $targetVer (no file edit needed)" })"
         if (-not $SkipCommit) { Write-Host "  3a. git add -A; git commit (if working tree dirty)" }
         if (-not $SkipTag) { Write-Host "  3b. git tag -a $targetTag -m `"ButterCream Launcher $targetTag`"" }
-        Write-Host "  4.  Package-ButterCreme-Release.ps1 -LauncherOnly -Tag $targetTag -LauncherVersion $targetVer -Notes `"$summaryNotes`" -NoPause + local check-launcher-update test"
+        Write-Host "  4.  Package-ButterCream-Release.ps1 -LauncherOnly -Tag $targetTag -LauncherVersion $targetVer -Notes `"$summaryNotes`" -NoPause + local check-launcher-update test"
         Write-Host "  5.  Write $releaseNotesPath"
         if (-not $SkipPublish) {
             Write-Host "  6a. git push origin $branchName --follow-tags$(if ($remotes -contains 'local-backup') { ' (+ sync local-backup)' } else { '' })"
@@ -475,7 +475,7 @@ try {
     }
     & $packagerPs1 @pkgArgs
     if ($LASTEXITCODE -ne 0) {
-        throw "Package-ButterCreme-Release.ps1 -LauncherOnly failed (exit $LASTEXITCODE)."
+        throw "Package-ButterCream-Release.ps1 -LauncherOnly failed (exit $LASTEXITCODE)."
     }
 
     Write-Host "[4b/6] Verifying packaged manifest & unpacked launcher SelfTest..." -ForegroundColor Cyan

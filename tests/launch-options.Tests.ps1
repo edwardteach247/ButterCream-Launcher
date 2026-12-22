@@ -1942,7 +1942,7 @@ size = 14702080
     Assert-Equal (ConvertTo-PsSingleQuotedLiteral "C:\GameFiles\O'Brien\cache") "'C:\GameFiles\O''Brien\cache'" "Single-quoted literal escapes apostrophes cleanly"
     Assert-Equal (ConvertTo-PsSingleQuotedLiteral "C:\A `$B\cache") "'C:\A `$B\cache'" "Single-quoted literal preserves dollar signs verbatim"
 
-    $nvSpaceRoot = Join-Path $tmpRoot "GameFiles\ButterCreme-Launcher"
+    $nvSpaceRoot = Join-Path $tmpRoot "GameFiles\ButterCream-Launcher"
     $nvSpaceBin = Join-Path $nvSpaceRoot "bin"
     $nvSpaceCache = Join-Path $nvSpaceRoot "cache"
     New-Item -ItemType Directory -Path $nvSpaceBin -Force | Out-Null
@@ -2264,7 +2264,7 @@ size = 14702080
     Assert-Match $gbSrc 'file\s*=\s*\[string\]\$lm\.file' "get-build.ps1 propagates dynamic manifest zip filename"
     Assert-Match $gbSrc 'GetFileName\(\[string\]\$info\.file\)' "get-build.ps1 uses sanitized manifest filename for download"
 
-    $pkgSrc = [System.IO.File]::ReadAllText((Join-Path $repoRoot "Package-ButterCreme-Release.ps1"))
+    $pkgSrc = [System.IO.File]::ReadAllText((Join-Path $repoRoot "Package-ButterCream-Release.ps1"))
     Assert-Match $pkgSrc 'BUTTERCREAM_MANIFEST_SIGN_KEY' "Packager supports BUTTERCREAM_MANIFEST_SIGN_KEY"
     Assert-Match $pkgSrc 'BUTTERCREME_MANIFEST_SIGN_KEY' "Packager retains BUTTERCREME_MANIFEST_SIGN_KEY fallback"
 
@@ -2279,7 +2279,7 @@ size = 14702080
     $mNewNorm = ConvertFrom-PlayReportLogName "buttercream-balanced-20261222-120200.log"
     Assert-Equal $mNewNorm.Preset "balanced" "play-report parses buttercream-* preset"
     $mOldNorm = ConvertFrom-PlayReportLogName "buttercreme-balanced-20261222-120200.log"
-    Assert-Equal $mOldNorm.Preset "balanced" "play-report still parses legacy buttercreme-* preset"
+    Assert-Equal $mOldNorm.Preset "balanced" "play-report still parses legacy buttercream-* preset"
 
     $sLogs3 = Join-Path $tmpRoot "sess-bridge-new-logs"
     New-Item -ItemType Directory -Path $sLogs3 -Force | Out-Null

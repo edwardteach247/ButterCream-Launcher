@@ -169,7 +169,7 @@ try {
     }
 
     # Copy ONLY launcher-owned files (never touch user state, game binaries, SDK DLLs, data, cache, logs).
-    # Bridge allowlist accepts both ButterCream and legacy ButterCreme filenames for seamless future renames.
+    # Bridge allowlist accepts both ButterCream and legacy ButterCream filenames for seamless future renames.
     $allowedRelFiles = @(
         "ButterCream-Launcher.bat",
         "ButterCreme-Launcher.bat",

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/buttercreme-cupcake.svg" alt="ButterCream Launcher Cupcake" width="128" height="128" />
+  <img src="assets/buttercream-cupcake.svg" alt="ButterCream Launcher Cupcake" width="128" height="128" />
 </p>
 <h1 align="center">ButterCream Launcher</h1>
 <p align="center">
@@ -12,21 +12,21 @@
   <a href="https://ko-fi.com/edwardteach247"><img src="https://img.shields.io/badge/Support-Ko--fi-F06E9C?logo=kofi&logoColor=F4C97A&labelColor=1B1512&style=for-the-badge" alt="Support on Ko-fi" /></a>
 </p>
 
-Dedicated repository ([github.com/edwardteach247/ButterCream-Launcher](https://github.com/edwardteach247/ButterCream-Launcher)) for the portable **ButterCream Launcher** and the unified **Release Package Builder** (`Package-ButterCreme-Release.bat` / `Release-Launcher.cmd`).
+Dedicated repository ([github.com/edwardteach247/ButterCream-Launcher](https://github.com/edwardteach247/ButterCream-Launcher)) for the portable **ButterCream Launcher** and the unified **Release Package Builder** (`Package-ButterCream-Release.bat` / `Release-Launcher.cmd`).
 
 > **Auto-Updater Setup & Publishing Guide:** See **[AUTO-UPDATER-SETUP.md](AUTO-UPDATER-SETUP.md)** for step-by-step instructions on publishing launcher self-updates, verifying SHA-256 / optional ECDSA signatures, and local testing.
 
 ## Repository Layout
 
 ```text
-ButterCreme-Launcher\
+ButterCream-Launcher\
   AGENTS.md                            # Agent mandate: always run Release-Launcher.cmd after launcher updates
   AUTO-UPDATER-SETUP.md                # Step-by-step auto-updater & GitHub Release publishing guide
   Release-Launcher.cmd                 # 1-command launcher verify + version bump + tag + package + push + gh release (CRLF)
   Release-Launcher.ps1                 # Automated launcher release pipeline for edwardteach247/ButterCream-Launcher
-  Package-ButterCreme-Release.bat      # Unified full game + launcher packager (CRLF)
+  Package-ButterCream-Release.bat      # Unified full game + launcher packager (CRLF)
   Package-Launcher-Update.bat          # Fast local-only standalone launcher packager (CRLF)
-  Package-ButterCreme-Release.ps1      # Builds GitHub Release upload folders (full or -LauncherOnly)
+  Package-ButterCream-Release.ps1      # Builds GitHub Release upload folders (full or -LauncherOnly)
   launcher\                            # Modular tiny portable launcher (~90 KB zipped)
     ButterCreme-Launcher.bat
     Fix-NvidiaShaderHeap.cmd
@@ -45,14 +45,14 @@ ButterCreme-Launcher\
 
 ## Packaging a Release (1 Command)
 
-Run from this repo or via the workspace-root `Package-ButterCreme-Release.bat`:
+Run from this repo or via the workspace-root `Package-ButterCream-Release.bat`:
 
 ```bat
-:: Package existing built release binary into a slim ButterCreme-Release-Packages\<Tag>\ folder
-Package-ButterCreme-Release.bat -Tag 1.5.0 -Notes "Release summary"
+:: Package existing built release binary into a slim ButterCream-Release-Packages\<Tag>\ folder
+Package-ButterCream-Release.bat -Tag 1.5.0 -Notes "Release summary"
 
 :: Rebuild fat-LTO release binary first, then package (add -IncludeDiag / -IncludeSymbols only if explicitly needed)
-Package-ButterCreme-Release.bat -Tag 1.5.0 -Build
+Package-ButterCream-Release.bat -Tag 1.5.0 -Build
 
 :: Publish a standalone launcher update (AST check + SelfTest + SemVer bump + tag + package + push + gh release --latest)
 Release-Launcher.cmd -Highlights "User-facing change 1; Fix 2"
@@ -61,7 +61,7 @@ Release-Launcher.cmd -Highlights "User-facing change 1; Fix 2"
 Package-Launcher-Update.bat -Tag v2.2.0 -Notes "Launcher update notes"
 ```
 
-### Generated Release Upload Folder (`ButterCreme-Release-Packages\<Tag>\`)
+### Generated Release Upload Folder (`ButterCream-Release-Packages\<Tag>\`)
 
 | File | Purpose |
 | --- | --- |

@@ -1,15 +1,15 @@
 # ButterCream Launcher — VRAM Budget Estimates Methodology & Recalibration Guide
 
-> **For AI Agents & Maintainers:** This document explains exactly how the Launcher's live VRAM progress bar (`launcher\bin\vram-estimates.json` + `Get-PresetVramEstimate` in `launcher\bin\launcher.ps1`) was derived from real `runs/` telemetry and `ButterCreme-FullNative` engine memory pools, and how to update the numbers cleanly as the engine's VRAM footprint evolves.
+> **For AI Agents & Maintainers:** This document explains exactly how the Launcher's live VRAM progress bar (`launcher\bin\vram-estimates.json` + `Get-PresetVramEstimate` in `launcher\bin\launcher.ps1`) was derived from real `runs/` telemetry and `ButterCream` engine memory pools, and how to update the numbers cleanly as the engine's VRAM footprint evolves.
 
 ---
 
 ## 1. Where the Numbers Live (Single Source of Truth)
 
 1. **Primary editable config (shipped in `ButterCreme-Launcher.zip`):**
-   - `ButterCreme-Launcher\launcher\bin\vram-estimates.json`
+   - `ButterCream-Launcher\launcher\bin\vram-estimates.json`
 2. **Embedded fallback (kept in sync inside `launcher.ps1`):**
-   - `$fallbackJson` inside `Get-VramEstimateModel` in `ButterCreme-Launcher\launcher\bin\launcher.ps1` (used only if `vram-estimates.json` is missing or malformed).
+   - `$fallbackJson` inside `Get-VramEstimateModel` in `ButterCream-Launcher\launcher\bin\launcher.ps1` (used only if `vram-estimates.json` is missing or malformed).
 3. **Auto-updater delivery:**
    - `bin\vram-estimates.json` is listed in `$allowedRelFiles` inside `launcher\bin\apply-launcher-update.ps1`, so existing launchers pick up recalibrated estimates automatically on self-update.
 
@@ -85,7 +85,7 @@ $$\text{TotalMiB} = \max\Big(3200,\; \text{ConsoleBase} + \text{RenderTargets} +
 
 ## 6. How Future Agents Should Recalibrate as ButterCream Evolves
 
-Whenever a `ButterCreme-FullNative` release changes VRAM usage meaningfully (e.g., `Peak VRAM` delta `>= 300 MiB` in `handoff_deltas.md`, new BVH/texture compaction, new render passes, or new F10 quality options):
+Whenever a `ButterCream` release changes VRAM usage meaningfully (e.g., `Peak VRAM` delta `>= 300 MiB` in `handoff_deltas.md`, new BVH/texture compaction, new render passes, or new F10 quality options):
 
 1. **Extract the new `gamePeak` (`rawPeak - start`) from the newest release `Tour-Explosion` runs:**
    ```powershell
