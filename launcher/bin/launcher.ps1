@@ -352,7 +352,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion     = "2.43.1"
+        launcherVersion     = "2.43.2"
         gameRepo            = "edwardteach247/ButterCream"
         launcherRepo        = "edwardteach247/ButterCream-Launcher"
         launcherManifestUrl = ""
@@ -6049,6 +6049,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
     $cleanGame = Normalize-FolderPath $SelectedGameDir
     $preArgsList = if ($AllPipelines) { "'precompile', '--progress'" } else { "'precompile', '--used-only', '--progress'" }
     $modeLabel = if ($AllPipelines) { "All recorded pipelines (--progress)" } else { "Used graphics + all compute (--used-only --progress)" }
+    $modeNote = if ($AllPipelines) { "Full Catalog prewarm: builds every recorded pipeline to minimize hitching." } else { "Used Only prewarm: expect brief hitching in new areas as uncached shaders build." }
     $dataDir = Join-Path $rootDir "data"
     $cacheDir = Get-ActiveCacheDir
     $srDir = Join-Path $binDir "shader-replace"
@@ -6102,7 +6103,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
             $script:precompileProgFile = $progFile
             $script:precompileAfterComplete = $AfterComplete
             $script:precompileActiveScope = if ($AllPipelines) { "all" } else { "used" }
-            Show-BuildView -Parent $OwnerForm -ProgressFile $progFile -LogFile $outLog -LinePump $pump -RootDir $rootDir `
+            Show-BuildView -Parent $OwnerForm -ProgressFile $progFile -LogFile $outLog -LinePump $pump -RootDir $rootDir -Scope $script:precompileActiveScope `
                 -IsAlive {
                     return ($null -ne $script:precompileProc -and -not $script:precompileProc.HasExited)
                 } `
@@ -6206,6 +6207,7 @@ New-Item -ItemType Directory -Path '$($dataDir.Replace("'", "''"))', '$($cacheDi
 if (Test-Path -LiteralPath '$($dxcPath.Replace("'", "''"))') { `$env:LARP_DXC_DLL = '$($dxcPath.Replace("'", "''"))' } else { [Environment]::SetEnvironmentVariable('LARP_DXC_DLL', `$null, 'Process') }
 Write-Host '=== ButterCream Offline Pipeline Precompiler ===' -ForegroundColor Yellow
 Write-Host '  Mode  : $modeLabel' -ForegroundColor Gray
+Write-Host '  Note  : $modeNote' -ForegroundColor $(if ($AllPipelines) { 'Green' } else { 'Yellow' })
 Write-Host '  Game  : $($cleanGame.Replace("'", "''"))' -ForegroundColor Gray
 Write-Host '  Cache : $($cacheDir.Replace("'", "''"))' -ForegroundColor Gray
 $preSwitchScript
@@ -26600,7 +26602,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
             [void](Update-BuildStatus)
         }
         if (Get-Command Show-BuildView -ErrorAction SilentlyContinue) {
-            Show-BuildView -Parent $form -RootDir $rootDir -IsAlive { $true }
+            Show-BuildView -Parent $form -RootDir $rootDir -Scope "used" -IsAlive { $true }
             $script:bv.Watch.Restart()
             Apply-BcPrecompileEvent (Parse-PrecompileProgressLine "precompile     93868 listed, 6985 selected (6643 cached, 342 to compile, 0 unresolved)")
             Apply-BcPrecompileEvent (Parse-PrecompileProgressLine "precompile     dispatching 342 recipes across 4 worker process(es) x 4 thread(s)")
@@ -26615,6 +26617,14 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
             $form.DrawToBitmap($bvBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
             $bvBmp.Save((Join-Path $CaptureDir "13-buildview-compiling.png"), [System.Drawing.Imaging.ImageFormat]::Png)
             $bvBmp.Dispose()
+            $script:bv.ScopeInfo = Get-BcBuildScopeInfo "all"
+            $script:bv.Canvas.Refresh()
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 80
+            $bvFullBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($bvFullBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $bvFullBmp.Save((Join-Path $CaptureDir "13b-buildview-full.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+            $bvFullBmp.Dispose()
             Close-BuildView
         }
         $form.Close()

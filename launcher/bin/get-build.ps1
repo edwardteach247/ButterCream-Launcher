@@ -31,7 +31,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 # Load defaults from bin\launcher-config.json
 $cfg = [PSCustomObject]@{
-    launcherVersion     = "2.43.1"
+    launcherVersion     = "2.43.2"
     gameRepo            = "edwardteach247/ButterCream"
     launcherRepo        = "edwardteach247/ButterCream-Launcher"
     launcherManifestUrl = ""

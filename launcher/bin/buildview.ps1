@@ -91,6 +91,25 @@ $script:BcBvTheme = @{
     Muted     = [System.Drawing.Color]::FromArgb(203, 185, 166)  # #CBB9A6 Warm Oat
     InkOnGold = [System.Drawing.Color]::FromArgb(26, 17, 12)     # #1A110C Deep Espresso Ink
     Ok        = [System.Drawing.Color]::FromArgb(110, 231, 168)  # #6EE7A8 Mint Cream
+    Warn      = [System.Drawing.Color]::FromArgb(245, 185, 66)   # #F5B942 Salted Caramel
+}
+
+function Get-BcBuildScopeInfo([string]$Scope = "used") {
+    $norm = if ($Scope -and $Scope.Trim().ToLowerInvariant() -in @("all", "full")) { "all" } else { "used" }
+    if ($norm -eq "all") {
+        return [PSCustomObject]@{
+            Scope     = "all"
+            BadgeText = "FULL CATALOG (~94k)"
+            Note      = "Full Catalog prewarm: builds every recorded pipeline ahead of time to minimize in-game shader hitching."
+            IsWarn    = $false
+        }
+    }
+    return [PSCustomObject]@{
+        Scope     = "used"
+        BadgeText = "USED ONLY (~7k)"
+        Note      = "Used Only prewarm: expect brief hitching in new areas as uncached shaders build on first visit."
+        IsWarn    = $true
+    }
 }
 
 $script:bv = @{}
@@ -519,6 +538,7 @@ function Show-BuildView {
         [string]$LogFile = "",
         $LinePump = $null,
         [string]$RootDir = "",
+        [string]$Scope = "used",
         [scriptblock]$OnComplete = $null,
         [scriptblock]$IsAlive = $null,
         [scriptblock]$OnCancel = $null,
@@ -579,6 +599,7 @@ function Show-BuildView {
         PhaseBase       = "Checking pipeline catalog"
         Status          = "Checking pipeline catalog..."
         DetailNote      = "Scanning your GPU cache and recorded pipeline recipes."
+        ScopeInfo       = (Get-BcBuildScopeInfo $Scope)
         Pct             = "..."
         Slides          = (Get-BcBuildSlides -W $w -H $h -RootDir $RootDir)
         Loaded          = @{}
@@ -607,8 +628,9 @@ function Show-BuildView {
         Ended           = $false
         FontTitle       = (New-BcBuildFont ([single]([Math]::Max(16, $h * 0.029))) ([System.Drawing.FontStyle]::Bold) -Pixels)
         FontText        = (New-Object System.Drawing.Font("Segoe UI", [single]([Math]::Max(12, $h * 0.019)), [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel))
+        FontBadge       = (New-BcBuildFont ([single]([Math]::Max(11, $h * 0.015))) ([System.Drawing.FontStyle]::Bold) -Pixels)
         FontPct         = (New-BcBuildFont ([single]([Math]::Max(20, $h * 0.038))) ([System.Drawing.FontStyle]::Bold) -Pixels)
-        Strip           = [int]([Math]::Max(126, $h * 0.21))
+        Strip           = [int]([Math]::Max(150, $h * 0.21))
     }
 
     $canvas.Add_Paint({
@@ -630,6 +652,27 @@ function Show-BuildView {
             }
         }
 
+        $si = $bv.ScopeInfo
+        if ($si -and $e.ClipRectangle.Top -le 60) {
+            $badgeCol = if ($si.IsWarn) { $tCol.Warn } else { $tCol.Ok }
+            $bPillFill = New-Object System.Drawing.SolidBrush($tCol.Surface)
+            $pPillEdge = New-Object System.Drawing.Pen($badgeCol, 1.2)
+            $bBadgeTxt = New-Object System.Drawing.SolidBrush($badgeCol)
+            $sfCenter = New-Object System.Drawing.StringFormat
+            $sfCenter.Alignment = [System.Drawing.StringAlignment]::Center
+            $sfCenter.LineAlignment = [System.Drawing.StringAlignment]::Center
+            try {
+                $txtSz = $g.MeasureString($si.BadgeText, $bv.FontBadge)
+                $pillW = [Math]::Max(154, [int][Math]::Ceiling($txtSz.Width + 28))
+                $pillRect = New-Object System.Drawing.Rectangle(28, 16, $pillW, 30)
+                $g.FillRectangle($bPillFill, $pillRect)
+                $g.DrawRectangle($pPillEdge, $pillRect)
+                $g.DrawString($si.BadgeText, $bv.FontBadge, $bBadgeTxt, [System.Drawing.RectangleF]$pillRect, $sfCenter)
+            } finally {
+                $sfCenter.Dispose(); $bBadgeTxt.Dispose(); $pPillEdge.Dispose(); $bPillFill.Dispose()
+            }
+        }
+
         $stripY = $ch - $bv.Strip
         if ($e.ClipRectangle.Bottom -lt ($stripY - 30)) { return }
 
@@ -639,6 +682,7 @@ function Show-BuildView {
         $bMuted = New-Object System.Drawing.SolidBrush($tCol.Muted)
         $bGold = New-Object System.Drawing.SolidBrush($tCol.Gold)
         $bOk = New-Object System.Drawing.SolidBrush($tCol.Ok)
+        $bWarn = New-Object System.Drawing.SolidBrush($tCol.Warn)
         $bTrack = New-Object System.Drawing.SolidBrush($tCol.Surface)
         $pBorder = New-Object System.Drawing.Pen($tCol.BorderHi, 1)
         $right = New-Object System.Drawing.StringFormat
@@ -701,10 +745,14 @@ function Show-BuildView {
             }
             $g.DrawString($statusDisp, $bv.FontText, $bInk, (New-Object System.Drawing.RectangleF($m, $ty, ($bw - 110), 22)))
             $g.DrawString($bv.DetailNote, $bv.FontText, $bMuted, (New-Object System.Drawing.RectangleF($m, ($ty + 23), ($bw - 110), 22)))
+            if ($si) {
+                $noteBrush = if ($si.IsWarn) { $bWarn } else { $bOk }
+                $g.DrawString($si.Note, $bv.FontText, $noteBrush, (New-Object System.Drawing.RectangleF($m, ($ty + 50), $bw, 24)))
+            }
             $pctBrush = if ($bv.DoneSeen) { $bOk } else { $bGold }
             $g.DrawString($bv.Pct, $bv.FontPct, $pctBrush, (New-Object System.Drawing.RectangleF(0, ($ty - 1), ($cw - $m), ($bv.FontPct.Height * 1.35))), $right)
         } finally {
-            $right.Dispose(); $pBorder.Dispose(); $bTrack.Dispose(); $bOk.Dispose(); $bGold.Dispose(); $bMuted.Dispose(); $bInk.Dispose()
+            $right.Dispose(); $pBorder.Dispose(); $bTrack.Dispose(); $bWarn.Dispose(); $bOk.Dispose(); $bGold.Dispose(); $bMuted.Dispose(); $bInk.Dispose()
         }
     })
 

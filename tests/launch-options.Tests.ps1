@@ -2335,6 +2335,23 @@ size = 14702080
     Assert-True ($profMgrFn -notmatch 'Show-CarryOverDialog|btnImportOtherRepo') "Profiles Manager stays focused on player profiles without save-import clutter"
     Assert-Match $lnSrc 'Show-CarryOverDialog\s+-DiscoveredSources\s+\$script:startupPriorInstalls\s+-FirstStartPrompt' "v2.40.2 deferred first-start CarryOver prompt preserved"
 
+    Write-Host "`n[40] Precompile screen Used/Full scope badge & hitching notice" -ForegroundColor Cyan
+    . (Join-Path $launcherBinDir "buildview.ps1")
+    $siUsed = Get-BcBuildScopeInfo "used"
+    Assert-Equal $siUsed.Scope "used" "Get-BcBuildScopeInfo normalizes used scope"
+    Assert-True $siUsed.IsWarn "Used Only scope marks warning color"
+    Assert-Match $siUsed.BadgeText 'USED ONLY' "Used Only badge clearly identifies scope"
+    Assert-Match $siUsed.Note 'hitching in new areas' "Used Only note warns about hitching in new areas"
+    $siAll = Get-BcBuildScopeInfo "all"
+    Assert-Equal $siAll.Scope "all" "Get-BcBuildScopeInfo normalizes all scope"
+    Assert-True (-not $siAll.IsWarn) "Full Catalog scope does not warn"
+    Assert-Match $siAll.BadgeText 'FULL CATALOG' "Full Catalog badge clearly identifies scope"
+    Assert-Match $siAll.Note 'Full Catalog prewarm' "Full Catalog note describes full prewarm"
+    Assert-Match $lnSrc 'Show-BuildView[\s\S]{0,200}-Scope\s+\$script:precompileActiveScope' "Invoke-PrecompileShaders passes active scope to Show-BuildView"
+    Assert-Match $lnSrc '\$useFullPost\s*=\s*\(\$script:prefs[\s\S]{0,120}precompileScope\s+-eq\s+"all"\)' "Post-update precompile reads main-menu precompileScope preference"
+    $pcScopeCnt = ([regex]::Matches($loadPrefsFn + $savePrefsFn, 'precompileScope')).Count
+    Assert-True ($pcScopeCnt -ge 6) "precompileScope persisted in Load-Prefs, Save-Prefs & cross-profile mirror (count=$pcScopeCnt)"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
