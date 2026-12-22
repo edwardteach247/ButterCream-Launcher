@@ -323,17 +323,18 @@ try {
         }
     }
 
-    $result = [PSCustomObject]@{
+    $resultProps = [ordered]@{
         ok              = $true
         host            = $ep.Host
         repo            = $ep.Slug
         tag             = $Tag
         releaseId       = $relId
         releaseUrl      = $releaseUrl
-        uploadedAssets  = @($uploaded)
+        uploadedAssets  = $uploaded.ToArray()
         latestVerifyUrl = $latestVerifyUrl
         latestVerifyOk  = $latestVerifyOk
     }
+    $result = New-Object -TypeName PSObject -Property $resultProps
     if ($Json) {
         Write-Output ($result | ConvertTo-Json -Depth 6)
     } else {
