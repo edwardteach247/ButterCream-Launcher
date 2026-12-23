@@ -2409,6 +2409,79 @@ size = 14702080
     $dryFj = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fjPubPath -RepoUrl "https://git.gtahub.st/edwearteach247/ButterCream_Launcher" -Tag "v9.9.9" -AssetPaths @($cfgTestPath) -DryRun -Json | Out-String) | ConvertFrom-Json
     Assert-True ($dryFj.ok -and $dryFj.dryRun -and $dryFj.repo -eq "edwearteach247/ButterCream_Launcher") "Publish-ForgejoRelease.ps1 -DryRun -Json works cleanly"
 
+    Write-Host "`n[43] Dual-Exe Support (ButterCream.exe / ButterCream-diag.exe -> larp.exe / larp-diag.exe)" -ForegroundColor Cyan
+    $dualSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Get-BcNormalExe", "Get-BcDiagExe", "Get-BcAnyToolExe", "Get-BcInstalledExeList")
+    . ([scriptblock]::Create($dualSb.Block))
+
+    $deEmpty = Join-Path $tmpRoot "dual-empty"
+    $deLegacy = Join-Path $tmpRoot "dual-legacy"
+    $deNew = Join-Path $tmpRoot "dual-new"
+    $deBoth = Join-Path $tmpRoot "dual-both"
+    foreach ($d in @($deEmpty, $deLegacy, $deNew, $deBoth)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+    [System.IO.File]::WriteAllText((Join-Path $deLegacy "larp.exe"), "x")
+    [System.IO.File]::WriteAllText((Join-Path $deLegacy "larp-diag.exe"), "x")
+    [System.IO.File]::WriteAllText((Join-Path $deNew "ButterCream.exe"), "x")
+    [System.IO.File]::WriteAllText((Join-Path $deNew "ButterCream-diag.exe"), "x")
+    [System.IO.File]::WriteAllText((Join-Path $deBoth "larp.exe"), "x")
+    [System.IO.File]::WriteAllText((Join-Path $deBoth "ButterCream.exe"), "x")
+    [System.IO.File]::WriteAllText((Join-Path $deBoth "larp-diag.exe"), "x")
+    [System.IO.File]::WriteAllText((Join-Path $deBoth "ButterCream-diag.exe"), "x")
+
+    Assert-Equal (Get-BcNormalExe $deEmpty) "" "Empty bin returns empty normal exe"
+    Assert-Equal (Get-BcDiagExe $deEmpty) "" "Empty bin returns empty diag exe"
+    Assert-Equal ([System.IO.Path]::GetFileName((Get-BcNormalExe $deLegacy))) "larp.exe" "Legacy bin falls back to larp.exe"
+    Assert-Equal ([System.IO.Path]::GetFileName((Get-BcDiagExe $deLegacy))) "larp-diag.exe" "Legacy bin falls back to larp-diag.exe"
+    Assert-Equal ([System.IO.Path]::GetFileName((Get-BcNormalExe $deNew))) "ButterCream.exe" "New bin resolves ButterCream.exe"
+    Assert-Equal ([System.IO.Path]::GetFileName((Get-BcDiagExe $deNew))) "ButterCream-diag.exe" "New bin resolves ButterCream-diag.exe"
+    Assert-Equal ([System.IO.Path]::GetFileName((Get-BcNormalExe $deBoth))) "ButterCream.exe" "When both exist, ButterCream.exe takes priority"
+    Assert-Equal ([System.IO.Path]::GetFileName((Get-BcDiagExe $deBoth))) "ButterCream-diag.exe" "When both exist, ButterCream-diag.exe takes priority"
+    Assert-Equal (Get-BcInstalledExeList $deBoth).Count 4 "Get-BcInstalledExeList enumerates all installed exe variants"
+
+    $nvCmdBc = New-NvidiaHeapFixCommand -CacheDir "C:\BC\cache" -FixExe "C:\BC\bin\ButterCream.exe" -TargetMb 2048 -IsolateDxCache -IncludeDiagExe -DiagExeName "ButterCream-diag.exe"
+    Assert-Match $nvCmdBc '--exe ButterCream-diag\.exe' "New-NvidiaHeapFixCommand passes ButterCream-diag.exe when provided"
+    $nvCmdLegacy = New-NvidiaHeapFixCommand -CacheDir "C:\BC\cache" -FixExe "C:\BC\bin\larp.exe" -TargetMb 2048 -IncludeDiagExe
+    Assert-Match $nvCmdLegacy '--exe larp-diag\.exe' "New-NvidiaHeapFixCommand keeps default larp-diag.exe for legacy callers"
+
+    $rgDualSrc = [System.IO.File]::ReadAllText((Join-Path $repoRoot "launcher\bin\run-game.ps1"))
+    Assert-Match $rgDualSrc '@\("ButterCream\.exe", "larp\.exe"\)' "run-game.ps1 checks ButterCream.exe before larp.exe"
+    Assert-Match $rgDualSrc '@\("ButterCream-diag\.exe", "larp-diag\.exe"\)' "run-game.ps1 checks ButterCream-diag.exe before larp-diag.exe"
+
+    $gbDualSrc = [System.IO.File]::ReadAllText($gbPath)
+    Assert-Match $gbDualSrc 'Get-ChannelExeCandidates' "get-build.ps1 uses dual-exe channel candidates"
+    Assert-Match $gbDualSrc 'staleAltRels' "get-build.ps1 removes stale opposite-name exe on upgrade/rollback"
+
+    $ceDualSrc = [System.IO.File]::ReadAllText((Join-Path $repoRoot "launcher\bin\controls-editor.ps1"))
+    Assert-Match $ceDualSrc '"ButterCream", "ButterCream-diag", "larp", "larp-diag"' "controls-editor.ps1 blocks edits while ButterCream or larp is running"
+    $svDualSrc = [System.IO.File]::ReadAllText((Join-Path $repoRoot "launcher\bin\saves.ps1"))
+    Assert-Match $svDualSrc '"ButterCream", "ButterCream-diag", "larp", "larp-diag"' "saves.ps1 checks ButterCream and larp processes"
+
+    $pkgDualSrc = [System.IO.File]::ReadAllText((Join-Path $repoRoot "Package-ButterCream-Release.ps1"))
+    Assert-Match $pkgDualSrc '\$relExe = if \(Test-Path -LiteralPath \(Join-Path \$relBinDir "ButterCream\.exe"\)' "Packager probes ButterCream.exe before larp.exe"
+
+    # End-to-end get-build.ps1 install test: ButterCream.exe archive installs cleanly & deletes stale larp.exe
+    $gbIsoRoot = Join-Path $tmpRoot "gb-iso-root"
+    $gbIsoBin = Join-Path $gbIsoRoot "bin"
+    $gbIsoRel = Join-Path $tmpRoot "gb-iso-rel"
+    $gbZipSrc = Join-Path $tmpRoot "gb-zip-src"
+    New-Item -ItemType Directory -Path $gbIsoBin, $gbIsoRel, (Join-Path $gbZipSrc "bin") -Force | Out-Null
+    Copy-Item -LiteralPath $gbPath -Destination (Join-Path $gbIsoBin "get-build.ps1") -Force
+    [System.IO.File]::WriteAllText((Join-Path $gbIsoBin "launcher-config.json"), '{"launcherVersion":"2.44.2","gameRepo":"edwardteach247/ButterCream","launcherRepo":"edwardteach247/ButterCream-Launcher"}')
+    [System.IO.File]::WriteAllText((Join-Path $gbIsoBin "larp.exe"), "old-larp-exe")
+    [System.IO.File]::WriteAllText((Join-Path $gbZipSrc "bin\ButterCream.exe"), "new-buttercream-exe")
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $isoZipPath = Join-Path $gbIsoRel "Buttercream-Win11.zip"
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($gbZipSrc, $isoZipPath)
+    $isoSha = (Get-FileHash -LiteralPath $isoZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $isoMf = [ordered]@{
+        tag = "9.9.9"; version = "9.9.9"; commit = "abc1234"; branch = "highfps"; notes = "dual-exe test"
+        assets = [ordered]@{ release = [ordered]@{ file = "Buttercream-Win11.zip"; sizeMb = 0.01; sha256 = $isoSha } }
+    }
+    [System.IO.File]::WriteAllText((Join-Path $gbIsoRel "manifest.json"), ($isoMf | ConvertTo-Json -Depth 5))
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $gbIsoBin "get-build.ps1") -Action install -Channel release -Tag "9.9.9" -LocalSource $gbIsoRel -NoPause | Out-Null
+    Assert-Equal $LASTEXITCODE 0 "get-build.ps1 installs release archive containing bin\ButterCream.exe"
+    Assert-True (Test-Path -LiteralPath (Join-Path $gbIsoBin "ButterCream.exe") -PathType Leaf) "bin\ButterCream.exe installed cleanly"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $gbIsoBin "larp.exe") -PathType Leaf)) "Stale bin\larp.exe removed automatically after ButterCream.exe install"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

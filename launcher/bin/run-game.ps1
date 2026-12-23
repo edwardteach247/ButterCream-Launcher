@@ -72,8 +72,17 @@ if (Test-Path -LiteralPath $modsHelperScript -PathType Leaf) {
     try { . $modsHelperScript } catch {} finally { $ErrorActionPreference = $prevModsEap }
 }
 $isDiag = ($Channel -eq "diag")
-$exeName = if ($isDiag) { "larp-diag.exe" } else { "larp.exe" }
+$exeCandidates = if ($isDiag) { @("ButterCream-diag.exe", "larp-diag.exe") } else { @("ButterCream.exe", "larp.exe") }
+$exeName = $exeCandidates[0]
 $larpExe = Join-Path $binDir $exeName
+foreach ($candName in $exeCandidates) {
+    $candPath = Join-Path $binDir $candName
+    if (Test-Path -LiteralPath $candPath -PathType Leaf) {
+        $exeName = $candName
+        $larpExe = $candPath
+        break
+    }
+}
 $cleanGameDir = $GameDir.Trim().Trim('"').TrimEnd('\', '/')
 $gameExe = Join-Path $cleanGameDir "game_scarlett_master.exe"
 
@@ -1115,7 +1124,8 @@ if ($DisableMods) {
     }
     if ($viperStatusAtLaunch.NeedsCompatEnv) {
         $vVerTxt = if ($viperStatusAtLaunch.Version) { "v$($viperStatusAtLaunch.Version)" } else { "installed" }
-        $hasAutoCompat = Test-LarpHasViperAutoCompat (Join-Path $binDir "larp.exe")
+        $normCompatExe = if (-not $isDiag) { $larpExe } elseif (Test-Path -LiteralPath (Join-Path $binDir "ButterCream.exe") -PathType Leaf) { Join-Path $binDir "ButterCream.exe" } else { Join-Path $binDir "larp.exe" }
+        $hasAutoCompat = Test-LarpHasViperAutoCompat $normCompatExe
         if ($hasAutoCompat) {
             # ButterCream 83a3d19+ handles VIper v0.3.12 surgically in-process (99.99% inline TLS,
             # 7 thunked signature sites, deferred 2 MiB large pages) — skip global =0 overrides.
@@ -1505,7 +1515,7 @@ if ($SetHighPerfGpu) {
             if (-not (Test-Path -LiteralPath $regPath)) {
                 New-Item -Path $regPath -Force | Out-Null
             }
-            foreach ($candExe in @((Join-Path $binDir "larp.exe"), (Join-Path $binDir "larp-diag.exe"))) {
+            foreach ($candExe in @((Join-Path $binDir "ButterCream.exe"), (Join-Path $binDir "ButterCream-diag.exe"), (Join-Path $binDir "larp.exe"), (Join-Path $binDir "larp-diag.exe"))) {
                 if (-not (Test-Path -LiteralPath $candExe -PathType Leaf)) { continue }
                 $currentVal = (Get-ItemProperty -LiteralPath $regPath -Name $candExe -ErrorAction SilentlyContinue).$candExe
                 if ($currentVal -ne "GpuPreference=2;") {
@@ -1632,7 +1642,7 @@ if ($isDiag) {
     if ($env:LARP_FRAME_TIMES_FILE) { $ldParts.Add("CSV=on") }
     if ($env:LARP_PHASE_LOG) { $ldParts.Add("PHASE_LOG=on") }
     Write-Both ("  LiteDiag: " + ($ldParts -join " | ")) Yellow
-    Write-Both "  Note   : Running Normal release larp.exe with lightweight opt-in diagnostic flags (no extra download)." Yellow
+    Write-Both "  Note   : Running Normal release ($exeName) with lightweight opt-in diagnostic flags (no extra download)." Yellow
 }
 $keysBanner = "  Keys   : F9 = Perf Overlay | F10 = Settings Menu | F7 = First Person"
 if ($viperTrainerHint) { $keysBanner += " | Start+Select (F4/M) = VIper Trainer" }

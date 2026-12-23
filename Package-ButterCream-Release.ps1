@@ -261,14 +261,14 @@ function Patch-ProfilerScriptForRelease([string]$SrcPath, [string]$DestPath) {
         'foreach ($gdCand in @((Join-Path $RootDir "game-dir.txt"), (Join-Path $RootDir "bin\game-dir.txt"))) { if (Test-Path -LiteralPath $gdCand) { $sv = (Get-Content -LiteralPath $gdCand -TotalCount 1 -ErrorAction SilentlyContinue); if (-not [string]::IsNullOrWhiteSpace($sv)) { $candidates.Add($sv.Trim().Trim(''"'').TrimEnd(''\'', ''/'')) } } }; $gameDirTxt = Join-Path $RootDir "game-dir.txt"'
     )
 
-    # 3. Prefer bin\larp-diag.exe in packaged releases when present
+    # 3. Prefer diagnostic exe (ButterCream-diag.exe / larp-diag.exe) in packaged releases when present, falling back to normal exe
     $text = $text.Replace(
         '    $pkgBin = Join-Path $RootDir "bin"' + "`r`n" + '    if (Test-Path -LiteralPath (Join-Path $pkgBin "larp.exe") -PathType Leaf) {' + "`r`n" + '        return $pkgBin' + "`r`n" + '    }',
-        '    $pkgBin = Join-Path $RootDir "bin"' + "`r`n" + '    if ((Test-Path -LiteralPath (Join-Path $pkgBin "larp-diag.exe") -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $pkgBin "larp.exe") -PathType Leaf)) {' + "`r`n" + '        return $pkgBin' + "`r`n" + '    }'
+        '    $pkgBin = Join-Path $RootDir "bin"' + "`r`n" + '    if ((Test-Path -LiteralPath (Join-Path $pkgBin "ButterCream-diag.exe") -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $pkgBin "larp-diag.exe") -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $pkgBin "ButterCream.exe") -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $pkgBin "larp.exe") -PathType Leaf)) {' + "`r`n" + '        return $pkgBin' + "`r`n" + '    }'
     )
     $text = $text.Replace(
         '$exePath = Join-Path $binDir "larp.exe"',
-        '$exePath = if (Test-Path -LiteralPath (Join-Path $binDir "larp-diag.exe") -PathType Leaf) { Join-Path $binDir "larp-diag.exe" } else { Join-Path $binDir "larp.exe" }'
+        '$exePath = foreach ($ce in @("ButterCream-diag.exe","larp-diag.exe","ButterCream.exe","larp.exe")) { $cp = Join-Path $binDir $ce; if (Test-Path -LiteralPath $cp -PathType Leaf) { $cp; break } }; if (-not $exePath) { $exePath = Join-Path $binDir "larp.exe" }'
     )
 
     # 4. Include installed release tag + PDB ID inside system_info.txt for exact dev symbol lookup
@@ -381,11 +381,14 @@ Write-Host ""
 $wantDiag = $IncludeDiag.IsPresent -and (-not $SkipDiag.IsPresent)
 $wantSymbols = $IncludeSymbols.IsPresent
 $relBinDir = Join-Path $repoFull "target\release"
-$relExe = Join-Path $relBinDir "larp.exe"
-$relPdb = Join-Path $relBinDir "larp.pdb"
+$relExe = if (Test-Path -LiteralPath (Join-Path $relBinDir "ButterCream.exe") -PathType Leaf) { Join-Path $relBinDir "ButterCream.exe" } else { Join-Path $relBinDir "larp.exe" }
+$relExeLeaf = [System.IO.Path]::GetFileName($relExe)
+$relPdb = Join-Path $relBinDir ([System.IO.Path]::GetFileNameWithoutExtension($relExeLeaf) + ".pdb")
 $diagBinDir = Join-Path $repoFull "target\diag"
-$diagExe = Join-Path $diagBinDir "larp.exe"
-$diagPdb = Join-Path $diagBinDir "larp.pdb"
+$diagExe = if (Test-Path -LiteralPath (Join-Path $diagBinDir "ButterCream.exe") -PathType Leaf) { Join-Path $diagBinDir "ButterCream.exe" } else { Join-Path $diagBinDir "larp.exe" }
+$diagSrcLeaf = [System.IO.Path]::GetFileName($diagExe)
+$diagOutLeaf = if ($diagSrcLeaf -ieq "ButterCream.exe") { "ButterCream-diag.exe" } else { "larp-diag.exe" }
+$diagPdb = Join-Path $diagBinDir ([System.IO.Path]::GetFileNameWithoutExtension($diagSrcLeaf) + ".pdb")
 $hasDiag = $false
 $relSig = [PSCustomObject]@{ Signature = ""; Guid = ""; Age = 0; PdbName = "" }
 $diagSig = [PSCustomObject]@{ Signature = ""; Guid = ""; Age = 0; PdbName = "" }
@@ -577,7 +580,7 @@ try {
     $stRelBin = Join-Path $stRel "bin"
     New-Item -ItemType Directory -Path $stRelBin -Force | Out-Null
 
-    Copy-Item -LiteralPath $relExe -Destination (Join-Path $stRelBin "larp.exe") -Force
+    Copy-Item -LiteralPath $relExe -Destination (Join-Path $stRelBin $relExeLeaf) -Force
 
     # VC++ x64 CRT DLLs (~1.3 MB) so fresh PCs need zero redistributable installs
     $vcDir = Find-VcRedistCrtDir
@@ -628,7 +631,7 @@ try {
     Write-Utf8File -Path (Join-Path $stRelBin "version.txt") -Content "$gitCommit|$Tag|$packagedLocal|Release"
 
     Assert-PortabilityClean -StageDir $stRel -PackageName "Buttercream-Win11.zip"
-    Assert-BinaryPrivacyClean -ExePath (Join-Path $stRelBin "larp.exe") -Label "Buttercream-Win11.zip (bin\larp.exe)"
+    Assert-BinaryPrivacyClean -ExePath (Join-Path $stRelBin $relExeLeaf) -Label "Buttercream-Win11.zip (bin\$relExeLeaf)"
     $relZipPath = Join-Path $releaseOutDir "Buttercream-Win11.zip"
     $releaseAsset = New-CleanZip -SourceDir $stRel -DestZip $relZipPath
     $releaseAsset | Add-Member -NotePropertyName "pdbGuid" -NotePropertyValue $relSig.Signature
@@ -639,14 +642,14 @@ try {
     # ==========================================================================
     $diagAsset = $null
     if ($hasDiag) {
-        Write-Host "[4/6] Packaging buttercreme-diag.zip (bin\larp-diag.exe + profiler; NO .pdb inside)..." -ForegroundColor Cyan
+        Write-Host "[4/6] Packaging buttercreme-diag.zip (bin\$diagOutLeaf + profiler; NO .pdb inside)..." -ForegroundColor Cyan
         $stDiag = Join-Path $stageBase "diag"
         $stDiagBin = Join-Path $stDiag "bin"
         $stDiagProf = Join-Path $stDiag "scripts\profile"
         New-Item -ItemType Directory -Path $stDiagBin, $stDiagProf -Force | Out-Null
 
-        # Named bin\larp-diag.exe so it sits beside bin\larp.exe and shares ALL SDK DLLs & shader-replace!
-        Copy-Item -LiteralPath $diagExe -Destination (Join-Path $stDiagBin "larp-diag.exe") -Force
+        # Named bin\<diagOutLeaf> so it sits beside bin\$relExeLeaf and shares ALL SDK DLLs & shader-replace!
+        Copy-Item -LiteralPath $diagExe -Destination (Join-Path $stDiagBin $diagOutLeaf) -Force
 
         $diagVerTxt = @(
             "ButterCream DIAGNOSTIC $Tag ($gitCommit / branch $gitBranch)",

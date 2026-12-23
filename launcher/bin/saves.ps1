@@ -388,7 +388,7 @@ function Resolve-SaveSource([string]$PathValue, [string]$Stage = "") {
 }
 
 function Test-GameProcessRunningForSaves {
-    $running = @(Get-Process -Name "larp", "larp-diag", "larp-bench" -ErrorAction SilentlyContinue)
+    $running = @(Get-Process -Name "ButterCream", "ButterCream-diag", "larp", "larp-diag", "larp-bench" -ErrorAction SilentlyContinue)
     return ($running.Count -gt 0)
 }
 

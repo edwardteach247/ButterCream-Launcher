@@ -828,7 +828,7 @@ function Show-ControlsEditorDialog {
     })
 
     $btnSaveCtrl.Add_Click({
-        $running = @(Get-Process -Name "larp", "larp-diag" -ErrorAction SilentlyContinue)
+        $running = @(Get-Process -Name "ButterCream", "ButterCream-diag", "larp", "larp-diag" -ErrorAction SilentlyContinue)
         if ($running.Count -gt 0) {
             [System.Windows.Forms.MessageBox]::Show($dlg, "Close the running game before saving controls.ini from the launcher (or edit live in F10 -> Controls).", "Game Is Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
             return

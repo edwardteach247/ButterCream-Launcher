@@ -881,8 +881,30 @@ function Test-LarpRunning([string]$ExeFileName) {
     return $false
 }
 
+function Get-ChannelExeCandidates([string]$TargetChannel) {
+    if ($TargetChannel -eq "diag") {
+        return @("ButterCream-diag.exe", "larp-diag.exe")
+    }
+    return @("ButterCream.exe", "larp.exe")
+}
+
+function Resolve-InstalledChannelExe([string]$TargetChannel) {
+    foreach ($cand in (Get-ChannelExeCandidates $TargetChannel)) {
+        $p = Join-Path $binDir $cand
+        if (Test-Path -LiteralPath $p -PathType Leaf) { return $cand }
+    }
+    return ""
+}
+
+function Test-ChannelExeRunning([string]$TargetChannel) {
+    foreach ($cand in (Get-ChannelExeCandidates $TargetChannel)) {
+        if (Test-LarpRunning $cand) { return $cand }
+    }
+    return ""
+}
+
 function Check-GameUpdateInfo {
-    $hasNormal = Test-Path -LiteralPath (Join-Path $binDir "larp.exe") -PathType Leaf
+    $hasNormal = -not [string]::IsNullOrWhiteSpace((Resolve-InstalledChannelExe "release"))
     $installed = Load-InstalledBuilds
     $curTag = ""
     $curCommit = ""
@@ -1277,9 +1299,9 @@ try {
         }
 
         "install" {
-            $targetExe = if ($Channel -eq "diag") { "larp-diag.exe" } else { "larp.exe" }
-            if (Test-LarpRunning $targetExe) {
-                throw "ButterCream ($targetExe) is currently running. Please close the game before installing/switching builds."
+            $runningExe = Test-ChannelExeRunning $Channel
+            if ($runningExe) {
+                throw "ButterCream ($runningExe) is currently running. Please close the game before installing/switching builds."
             }
 
             Write-Log "======================================================================" Cyan
@@ -1337,12 +1359,23 @@ try {
                 Write-Log "  Extracting package..." Cyan
                 [System.IO.Compression.ZipFile]::ExtractToDirectory($zipFile, $extractDir)
 
-                # Validate expected binary exists in archive and reject any symlink/reparse points
-                $expectedBinRel = if ($Channel -eq "diag") { "bin\larp-diag.exe" } else { "bin\larp.exe" }
-                $expectedSrcBin = Join-Path $extractDir $expectedBinRel
-                if (-not (Test-Path -LiteralPath $expectedSrcBin -PathType Leaf)) {
-                    throw "Package archive '$($asset.file)' is missing $expectedBinRel!"
+                # Validate expected binary exists in archive (supports both ButterCream*.exe and legacy larp*.exe) and reject symlink/reparse points
+                $candExeNames = Get-ChannelExeCandidates $Channel
+                $expectedBinRel = ""
+                foreach ($cn in $candExeNames) {
+                    $relTry = "bin\$cn"
+                    if (Test-Path -LiteralPath (Join-Path $extractDir $relTry) -PathType Leaf) {
+                        $expectedBinRel = $relTry
+                        break
+                    }
                 }
+                if ([string]::IsNullOrWhiteSpace($expectedBinRel)) {
+                    $wantList = ($candExeNames | ForEach-Object { "bin\$_" }) -join " or "
+                    throw "Package archive '$($asset.file)' is missing $wantList!"
+                }
+                $expectedSrcBin = Join-Path $extractDir $expectedBinRel
+                # Track stale same-channel exe under the opposite name so upgrades/rollbacks never launch a mismatched binary
+                $staleAltRels = @($candExeNames | ForEach-Object { "bin\$_" } | Where-Object { $_ -ne $expectedBinRel -and (Test-Path -LiteralPath (Join-Path $rootDir $_) -PathType Leaf) })
                 Assert-SafePathNoReparse $rootDir
                 Assert-SafePathNoReparse $binDir
 
@@ -1417,6 +1450,22 @@ try {
                     # Clean channel-owned replaceable subdir now that binary swap succeeded
                     if ($hadReplacedDir -and (Test-Path -LiteralPath $targetSubDir -PathType Container)) {
                         Remove-Item -LiteralPath $targetSubDir -Recurse -Force
+                    }
+
+                    # Remove stale opposite-name same-channel exe (e.g. old larp.exe after installing ButterCream.exe, or vice-versa on rollback)
+                    foreach ($altRel in $staleAltRels) {
+                        $altPath = Join-Path $rootDir $altRel
+                        if (Test-Path -LiteralPath $altPath -PathType Leaf) {
+                            Assert-SafePathNoReparse $altPath
+                            $altBak = Join-Path $rollbackDir $altRel
+                            $altBakParent = Split-Path -Parent $altBak
+                            if (-not (Test-Path -LiteralPath $altBakParent -PathType Container)) {
+                                New-Item -ItemType Directory -Path $altBakParent -Force | Out-Null
+                            }
+                            Copy-Item -LiteralPath $altPath -Destination $altBak -Force
+                            $backedUpFiles.Add($altRel)
+                            Remove-Item -LiteralPath $altPath -Force
+                        }
                     }
 
                     foreach ($rel in $orderedRels) {
@@ -1495,7 +1544,7 @@ try {
                 Write-Log "" Gray
                 Write-Log ("  [OK] Installed [$($Channel.ToUpper())] $actualTag (commit $($mf.commit), $copiedCount files)!") Green
                 if ($Channel -eq "diag") {
-                    Write-Log "       Diagnostic exe: bin\larp-diag.exe (shares all SDK DLLs & shader cache with Normal)." Gray
+                    Write-Log "       Diagnostic exe: $expectedBinRel (shares all SDK DLLs & shader cache with Normal)." Gray
                     Write-Log "       Remember: Diagnostic builds have ~35-45% CPU overhead (debugging only)." Yellow
                 }
 
@@ -1512,10 +1561,11 @@ try {
         }
 
         "remove-diag" {
-            if (Test-LarpRunning "larp-diag.exe") {
-                throw "Diagnostic build (larp-diag.exe) is currently running. Close it first."
+            $runningDiag = Test-ChannelExeRunning "diag"
+            if ($runningDiag) {
+                throw "Diagnostic build ($runningDiag) is currently running. Close it first."
             }
-            foreach ($rel in @("bin\larp-diag.exe", "bin\diag-version.txt", "Collect-Perf-Trace.cmd", "PROFILING-FOR-TESTERS.md")) {
+            foreach ($rel in @("bin\ButterCream-diag.exe", "bin\larp-diag.exe", "bin\diag-version.txt", "Collect-Perf-Trace.cmd", "PROFILING-FOR-TESTERS.md")) {
                 $p = Join-Path $rootDir $rel
                 if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force }
             }

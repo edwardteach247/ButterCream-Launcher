@@ -20,8 +20,49 @@ $ErrorActionPreference = "Stop"
 
 $binDir = $PSScriptRoot
 $rootDir = Split-Path -Parent $binDir
-$larpExe = Join-Path $binDir "larp.exe"
-$larpDiagExe = Join-Path $binDir "larp-diag.exe"
+$bcNormalExe = Join-Path $binDir "ButterCream.exe"
+$legacyLarpExe = Join-Path $binDir "larp.exe"
+$bcDiagExe = Join-Path $binDir "ButterCream-diag.exe"
+$legacyLarpDiagExe = Join-Path $binDir "larp-diag.exe"
+$larpExe = $legacyLarpExe
+$larpDiagExe = $legacyLarpDiagExe
+
+function Get-BcNormalExe([string]$TargetBinDir = $binDir) {
+    foreach ($nm in @("ButterCream.exe", "larp.exe")) {
+        $p = Join-Path $TargetBinDir $nm
+        if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
+    }
+    return ""
+}
+function Get-BcDiagExe([string]$TargetBinDir = $binDir) {
+    foreach ($nm in @("ButterCream-diag.exe", "larp-diag.exe")) {
+        $p = Join-Path $TargetBinDir $nm
+        if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
+    }
+    return ""
+}
+function Get-BcAnyToolExe([string]$TargetBinDir = $binDir) {
+    $n = Get-BcNormalExe $TargetBinDir
+    if ($n) { return $n }
+    return (Get-BcDiagExe $TargetBinDir)
+}
+function Get-BcInstalledExeList([string]$TargetBinDir = $binDir, [switch]$IncludeBench) {
+    $list = New-Object System.Collections.Generic.List[string]
+    $cands = @("ButterCream.exe", "ButterCream-diag.exe", "larp.exe", "larp-diag.exe")
+    if ($IncludeBench) { $cands += @("ButterCream-bench.exe", "larp-bench.exe") }
+    foreach ($nm in $cands) {
+        $p = Join-Path $TargetBinDir $nm
+        if (Test-Path -LiteralPath $p -PathType Leaf) { $list.Add($p) }
+    }
+    return @($list)
+}
+function Sync-BcActiveExeVars {
+    $n = Get-BcNormalExe $binDir
+    $d = Get-BcDiagExe $binDir
+    $script:larpExe = if ($n) { $n } else { Join-Path $binDir "larp.exe" }
+    $script:larpDiagExe = if ($d) { $d } else { Join-Path $binDir "larp-diag.exe" }
+}
+Sync-BcActiveExeVars
 $runGameScript = Join-Path $binDir "run-game.ps1"
 $getDllsScript = Join-Path $binDir "get-dlls.ps1"
 $getBuildScript = Join-Path $binDir "get-build.ps1"
@@ -393,8 +434,9 @@ function Save-LauncherConfig($CfgObj, [string]$ConfigPathOverride = "") {
 $script:launcherCfg = Load-LauncherConfig
 
 function Get-InstalledBuildState {
-    $hasNormal = Test-Path -LiteralPath $larpExe -PathType Leaf
-    $hasDiag = Test-Path -LiteralPath $larpDiagExe -PathType Leaf
+    Sync-BcActiveExeVars
+    $hasNormal = -not [string]::IsNullOrWhiteSpace((Get-BcNormalExe $binDir))
+    $hasDiag = -not [string]::IsNullOrWhiteSpace((Get-BcDiagExe $binDir))
     $hasProfiler = Test-Path -LiteralPath (Join-Path $rootDir "scripts\profile\buttercream-profile.ps1") -PathType Leaf
 
     $relMeta = $null
@@ -1602,7 +1644,7 @@ function Get-AgilitySdkMinor([string]$DllPath) {
 }
 
 function Test-LarpProcessRunning {
-    $procs = @(Get-Process -Name "larp", "larp-diag" -ErrorAction SilentlyContinue)
+    $procs = @(Get-Process -Name "ButterCream", "ButterCream-diag", "larp", "larp-diag" -ErrorAction SilentlyContinue)
     return ($procs.Count -gt 0)
 }
 
@@ -2423,9 +2465,9 @@ function Invoke-VerifiedAdminRun {
                     try {
                         $ib = Get-Content -LiteralPath $instPath -Raw | ConvertFrom-Json
                         $leaf = [System.IO.Path]::GetFileName($TargetFilePath)
-                        if ($leaf -ieq "larp.exe" -and $ib.release -and $ib.release.exeSha256) {
+                        if ($leaf -in @("ButterCream.exe", "larp.exe") -and $ib.release -and $ib.release.exeSha256) {
                             $want = ([string]$ib.release.exeSha256).Trim().ToLowerInvariant()
-                        } elseif ($leaf -ieq "larp-diag.exe" -and $ib.diag -and $ib.diag.exeSha256) {
+                        } elseif ($leaf -in @("ButterCream-diag.exe", "larp-diag.exe") -and $ib.diag -and $ib.diag.exeSha256) {
                             $want = ([string]$ib.diag.exeSha256).Trim().ToLowerInvariant()
                         }
                     } catch {}
@@ -2488,7 +2530,8 @@ function New-TdrActionCommand {
 
 function Invoke-TdrAction([ValidateSet("raise", "reset")][string]$Mode) {
     Capture-SystemBaselineKey "tdr"
-    $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
+    $toolExe = Get-BcAnyToolExe $binDir
+    if (-not $toolExe) { $toolExe = $null }
     $psCmd = New-TdrActionCommand -Mode $Mode -ToolExe $(if ($toolExe) { $toolExe } else { "" })
     $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
     try {
@@ -3164,7 +3207,7 @@ function Capture-SystemBaselineKey([string]$Key, [string]$Path = "") {
                 $regPath = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
                 $exeMap = [ordered]@{}
                 $larpBenchExe = Join-Path $binDir "larp-bench.exe"
-                foreach ($cand in @($larpExe, $larpDiagExe, $larpBenchExe)) {
+                foreach ($cand in @((Join-Path $binDir "ButterCream.exe"), (Join-Path $binDir "ButterCream-diag.exe"), $larpExe, $larpDiagExe, $larpBenchExe) | Select-Object -Unique) {
                     $sv = Get-RegistryValueSnapshot $regPath $cand
                     $exeMap[$cand] = [ordered]@{ hadValue = [bool]$sv.hadValue; value = $(if ($sv.hadValue) { [string]$sv.value } else { $null }) }
                 }
@@ -3187,11 +3230,11 @@ function Get-SystemRestoreCurrentState {
     $pf = Get-RegistryValueSnapshot "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management" "PagingFiles"
     $pfVals = if ($pf.hadValue -and $null -ne $pf.value) { @($pf.value | ForEach-Object { [string]$_ }) } else { @() }
 
-    $fixExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { "" }
+    $fixExe = Get-BcAnyToolExe $binDir
     $larpBenchExe = Join-Path $binDir "larp-bench.exe"
     $hpReg = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
     $hpCur = [ordered]@{}
-    foreach ($cand in @($larpExe, $larpDiagExe, $larpBenchExe)) {
+    foreach ($cand in @((Join-Path $binDir "ButterCream.exe"), (Join-Path $binDir "ButterCream-diag.exe"), $larpExe, $larpDiagExe, $larpBenchExe) | Select-Object -Unique) {
         $sv = Get-RegistryValueSnapshot $hpReg $cand
         $hpCur[$cand] = [ordered]@{ hadValue = [bool]$sv.hadValue; value = $(if ($sv.hadValue) { [string]$sv.value } else { $null }) }
     }
@@ -4564,11 +4607,9 @@ function Parse-HardwareFeatureCheckLine([string]$Text) {
 
 function Get-HighPerfGpuStatus {
     $regPath = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
-    $targets = @()
-    if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $targets += $larpExe }
-    if (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $targets += $larpDiagExe }
+    $targets = @(Get-BcInstalledExeList $binDir)
     if ($targets.Count -eq 0) {
-        return [PSCustomObject]@{ AllSet = $true; HasTargets = $false; Status = "INFO"; Value = "No build installed yet"; Note = "High-Performance GPU preference will be registered automatically for bin\larp.exe & bin\larp-diag.exe once downloaded." }
+        return [PSCustomObject]@{ AllSet = $true; HasTargets = $false; Status = "INFO"; Value = "No build installed yet"; Note = "High-Performance GPU preference will be registered automatically for bin\ButterCream.exe / bin\larp.exe once downloaded." }
     }
     $missing = @()
     foreach ($t in $targets) {
@@ -4593,11 +4634,9 @@ function Set-HighPerfGpuBothExes {
         if (-not (Test-Path -LiteralPath $regPath)) { New-Item -Path $regPath -Force | Out-Null }
         $count = 0
         $larpBenchExe = Join-Path $binDir "larp-bench.exe"
-        foreach ($cand in @($larpExe, $larpDiagExe, $larpBenchExe)) {
-            if (Test-Path -LiteralPath $cand -PathType Leaf) {
-                Set-ItemProperty -LiteralPath $regPath -Name $cand -Value "GpuPreference=2;" -Type String
-                $count++
-            }
+        foreach ($cand in (Get-BcInstalledExeList $binDir -IncludeBench)) {
+            Set-ItemProperty -LiteralPath $regPath -Name $cand -Value "GpuPreference=2;" -Type String
+            $count++
         }
         return ($count -gt 0)
     } catch { return $false }
@@ -4705,12 +4744,10 @@ function Get-GameConfigStoreStatus {
     # Read-only status of opt-in HKCU\System\GameConfigStore\Children ("Remember this is a game")
     # registration for Game Mode / dual-CCD X3D parking (`12-funk-larp 47b0184` / `larp-frontier`).
     $gbRoot = "HKCU:\System\GameConfigStore\Children"
-    $targets = @()
-    if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $targets += $larpExe }
-    if (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $targets += $larpDiagExe }
+    $targets = @(Get-BcInstalledExeList $binDir)
     $storeExists = Test-Path -LiteralPath $gbRoot
     if ($targets.Count -eq 0) {
-        return [PSCustomObject]@{ AllSet = $true; HasTargets = $false; StoreExists = $storeExists; Status = "INFO"; Value = "No build installed yet"; Note = "Opt-in: once bin\larp.exe is installed, you can register it under HKCU\System\GameConfigStore\Children for Windows Game Mode / dual-CCD X3D core parking (no Admin required)." }
+        return [PSCustomObject]@{ AllSet = $true; HasTargets = $false; StoreExists = $storeExists; Status = "INFO"; Value = "No build installed yet"; Note = "Opt-in: once bin\ButterCream.exe or bin\larp.exe is installed, you can register it under HKCU\System\GameConfigStore\Children for Windows Game Mode / dual-CCD X3D core parking (no Admin required)." }
     }
     if (-not $storeExists) {
         return [PSCustomObject]@{ AllSet = $false; HasTargets = $true; StoreExists = $false; Status = "INFO"; Value = "GameConfigStore unavailable"; Note = "Windows Game Bar registry store (HKCU\System\GameConfigStore\Children) was not found on this OS." }
@@ -4753,8 +4790,7 @@ function Register-GameConfigStoreExes {
             } catch {}
         }
         $registered = 0
-        foreach ($cand in @($larpExe, $larpDiagExe)) {
-            if (-not (Test-Path -LiteralPath $cand -PathType Leaf)) { continue }
+        foreach ($cand in (Get-BcInstalledExeList $binDir)) {
             if ($known.Contains($cand)) { $registered++; continue }
             $nameBytes = [System.Text.Encoding]::Unicode.GetBytes([System.IO.Path]::GetFileName($cand))
             $gbParent = [System.Security.Cryptography.ProtectedData]::Protect($nameBytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
@@ -5236,7 +5272,8 @@ function Move-LegacyCache([string]$From, [string]$To, $SameDrive = $null, [hasht
 }
 
 function Get-InstalledNormalBuildKey {
-    $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
+    $toolExe = Get-BcAnyToolExe $binDir
+    if (-not $toolExe) { $toolExe = $null }
     if (-not $toolExe) { return "" }
     try {
         $fi = Get-Item -LiteralPath $toolExe
@@ -5600,7 +5637,8 @@ function Test-PipelineRebuildNeeded([string]$SelectedGameDir, [string]$BuildLabe
     } else {
         "used"
     }
-    $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
+    $toolExe = Get-BcAnyToolExe $binDir
+    if (-not $toolExe) { $toolExe = $null }
     if (-not $toolExe) {
         return [PSCustomObject]@{ HasCatalog = $false; Exact = $false; NeedsRebuild = $false; Listed = 0; Selected = 0; Cached = 0; ToCompile = 0; Unresolved = 0; Scope = $effScope; Reason = "no_exe" }
     }
@@ -6060,7 +6098,8 @@ function Stop-PrecompileProcessTree($Proc) {
 }
 
 function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipelines, $OwnerForm = $null, [scriptblock]$AfterComplete = $null) {
-    $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
+    $toolExe = Get-BcAnyToolExe $binDir
+    if (-not $toolExe) { $toolExe = $null }
     if (-not $toolExe) { return $false }
     $cleanGame = Normalize-FolderPath $SelectedGameDir
     $preArgsList = if ($AllPipelines) { "'precompile', '--progress'" } else { "'precompile', '--used-only', '--progress'" }
@@ -6935,7 +6974,8 @@ function Get-GpuSummary {
         $heapLabel = "Unsupported NVIDIA GTX (RTX 20+ required)"
     } elseif ($isNvidia) {
         $heapOk = $false
-        $probeExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
+        $probeExe = Get-BcAnyToolExe $binDir
+        if (-not $probeExe) { $probeExe = $null }
         $heapLabel = if ($probeExe) { "Needs Setup (default 512 MiB)" } else { "Download Game Build first to check" }
         if ($probeExe) {
             $prevEap = $ErrorActionPreference
@@ -7890,7 +7930,8 @@ function New-NvidiaHeapFixCommand {
         [Parameter(Mandatory = $true)][string]$FixExe,
         [Parameter(Mandatory = $true)][int]$TargetMb,
         [switch]$IsolateDxCache,
-        [switch]$IncludeDiagExe
+        [switch]$IncludeDiagExe,
+        [string]$DiagExeName = "larp-diag.exe"
     )
     $qCache = ConvertTo-PsSingleQuotedLiteral $CacheDir
     $qExe = ConvertTo-PsSingleQuotedLiteral $FixExe
@@ -7904,8 +7945,9 @@ function New-NvidiaHeapFixCommand {
         $nvArgParts.Add("unlimited")
     }
     if ($IncludeDiagExe) {
+        $diagLeafNv = if ($DiagExeName) { $DiagExeName } else { "larp-diag.exe" }
         $nvArgParts.Add("--exe")
-        $nvArgParts.Add("larp-diag.exe")
+        $nvArgParts.Add($diagLeafNv)
     }
     $nvArgs = $nvArgParts -join " "
     return "`$env:LARP_CACHE_DIR = $qCache; & $qExe $nvArgs; `$rc = `$LASTEXITCODE; Write-Host ''; Write-Host 'Updated NVIDIA profile status:'; & $qExe nv-profile; Write-Host ''; if (`$rc -ne 0) { Write-Host ('NVIDIA profile update failed (exit code ' + `$rc + '). Review the message above.') -ForegroundColor Red; Start-Sleep -Milliseconds 3500 } else { Start-Sleep -Milliseconds 1000 }; exit `$rc"
@@ -7914,14 +7956,16 @@ function New-NvidiaHeapFixCommand {
 function Invoke-NvidiaHeapFix([int]$TargetMb, [switch]$IsolateDxCache) {
     Capture-SystemBaselineKey "nvprofile"
     $script:lastNvHeapError = ""
-    $fixExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { $null }
+    $fixExe = Get-BcAnyToolExe $binDir
     if (-not $fixExe) {
-        $script:lastNvHeapError = "larp.exe not found."
+        $script:lastNvHeapError = "ButterCream.exe / larp.exe not found."
         return $false
     }
     $cacheDir = Join-Path $rootDir "cache"
-    $includeDiag = (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) -and -not $fixExe.EndsWith("larp-diag.exe", [System.StringComparison]::OrdinalIgnoreCase)
-    $psCmd = New-NvidiaHeapFixCommand -CacheDir $cacheDir -FixExe $fixExe -TargetMb $TargetMb -IsolateDxCache:$IsolateDxCache -IncludeDiagExe:$includeDiag
+    $diagFound = Get-BcDiagExe $binDir
+    $includeDiag = (-not [string]::IsNullOrWhiteSpace($diagFound)) -and (-not $fixExe.Equals($diagFound, [System.StringComparison]::OrdinalIgnoreCase))
+    $diagLeafFix = if ($includeDiag) { [System.IO.Path]::GetFileName($diagFound) } else { "larp-diag.exe" }
+    $psCmd = New-NvidiaHeapFixCommand -CacheDir $cacheDir -FixExe $fixExe -TargetMb $TargetMb -IsolateDxCache:$IsolateDxCache -IncludeDiagExe:$includeDiag -DiagExeName $diagLeafFix
     $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
     try {
         $proc = Invoke-VerifiedAdminRun -TargetFilePath $fixExe -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -Wait
@@ -8199,14 +8243,18 @@ function Get-LaunchDropMenuState {
     } else {
         "Launch Diag Lite ($lp)"
     }
+    $normFound = if ((Get-Command Get-BcNormalExe -ErrorAction SilentlyContinue) -and $binDir) { Get-BcNormalExe $binDir } else { "" }
+    $diagFound = if ((Get-Command Get-BcDiagExe -ErrorAction SilentlyContinue) -and $binDir) { Get-BcDiagExe $binDir } else { "" }
+    $normLeafDisp = if ($normFound) { [System.IO.Path]::GetFileName($normFound) } else { "larp.exe" }
+    $diagLeafDisp = if ($diagFound) { [System.IO.Path]::GetFileName($diagFound) } else { "larp-diag.exe" }
     $diagLbl = if ($hasDiag) {
-        "Launch Deep Diag (bin\larp-diag.exe)"
+        "Launch Deep Diag (bin\$diagLeafDisp)"
     } else {
         "Launch Deep Diag (not installed)"
     }
     return [PSCustomObject]@{
         NormalEnabled = $hasNorm
-        NormalLabel   = if ($hasNorm) { "Launch Normal Game (bin\larp.exe)" } else { "Launch Normal Game (not installed)" }
+        NormalLabel   = if ($hasNorm) { "Launch Normal Game (bin\$normLeafDisp)" } else { "Launch Normal Game (not installed)" }
         LiteEnabled   = $liteEnabled
         LiteProfile   = $lp
         LiteLabel     = $liteLbl
@@ -12226,7 +12274,7 @@ function Update-PresetCards([string]$ChosenId) {
 
 function Update-ShaderFreshnessBadge([int]$TimeoutMs = 1500) {
     if (-not $lblPipeFreshness) { return }
-    $toolExe = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { "" }
+    $toolExe = Get-BcAnyToolExe $binDir
     $cacheDir = Get-ActiveCacheDir
     $srDir = Join-Path $binDir "shader-replace"
     $fresh = Get-ShaderCacheFreshness -CacheDir $cacheDir -LarpExePath $toolExe -ShaderReplaceDir $srDir -TimeoutMs $TimeoutMs -ApplyEngineSwitches
@@ -12543,7 +12591,7 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
                 }
             }
             "nvheap" {
-                if (-not (Test-Path -LiteralPath $larpExe -PathType Leaf) -and -not (Test-Path -LiteralPath $larpDiagExe -PathType Leaf)) {
+                if (-not (Get-BcAnyToolExe $binDir)) {
                     [System.Windows.Forms.MessageBox]::Show($sdlg, "Please download the Normal Game Build in Setup (Step 1) first before running the NVIDIA Shader Heap tool.", "Download Build First", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
                 } else {
                     $rec = $script:gpuInfo.RecHeapMb
@@ -16086,6 +16134,7 @@ function Find-SaveSourcesInFolder(
             $looksInstall = [System.IO.File]::Exists((Join-Path $dPath "ButterCream-Launcher.bat")) -or
                             [System.IO.File]::Exists((Join-Path $dPath "ButterCreme-Launcher.bat")) -or
                             [System.IO.File]::Exists((Join-Path $dPath "ButterCreme-FullNative-Launcher.bat")) -or
+                            [System.IO.File]::Exists((Join-Path $dPath "bin\ButterCream.exe")) -or
                             [System.IO.File]::Exists((Join-Path $dPath "bin\larp.exe")) -or
                             [System.IO.File]::Exists((Join-Path $dPath "larp-launcher.exe"))
             if ($looksInstall) {
@@ -16113,6 +16162,7 @@ function Find-SaveSourcesInFolder(
                 [System.IO.File]::Exists((Join-Path $parentRoot "ButterCream-Launcher.bat")) -or
                 [System.IO.File]::Exists((Join-Path $parentRoot "ButterCreme-Launcher.bat")) -or
                 [System.IO.File]::Exists((Join-Path $parentRoot "ButterCreme-FullNative-Launcher.bat")) -or
+                [System.IO.File]::Exists((Join-Path $parentRoot "bin\ButterCream.exe")) -or
                 [System.IO.File]::Exists((Join-Path $parentRoot "bin\larp.exe"))
             )
             $instR = if ($parentIsInstall) { $parentRoot } else { "" }
@@ -16216,6 +16266,7 @@ function Find-CrossRepoSaveSources(
             [System.IO.File]::Exists((Join-Path $Dir "ButterCream-Launcher.bat")) -or
             [System.IO.File]::Exists((Join-Path $Dir "ButterCreme-Launcher.bat")) -or
             [System.IO.File]::Exists((Join-Path $Dir "ButterCreme-FullNative-Launcher.bat")) -or
+            [System.IO.File]::Exists((Join-Path $Dir "bin\ButterCream.exe")) -or
             [System.IO.File]::Exists((Join-Path $Dir "bin\larp.exe")) -or
             [System.IO.File]::Exists((Join-Path $Dir "larp-launcher.exe")) -or
             [System.IO.Directory]::Exists((Join-Path $Dir "data\7952987A\saves")) -or
@@ -20021,7 +20072,7 @@ function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
     switch ($ActionId) {
         "gpu_heap" {
             if ($script:gpuInfo.IsNvidia) {
-                if (-not (Test-Path -LiteralPath $larpExe -PathType Leaf) -and -not (Test-Path -LiteralPath $larpDiagExe -PathType Leaf)) {
+                if (-not (Get-BcAnyToolExe $binDir)) {
                     [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Please download the Normal Game Build in Setup (Step 1) first before running the NVIDIA Shader Heap tool.", "Download Build First", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
                     return
                 }
@@ -25603,7 +25654,7 @@ $btnCheckDlls.Add_Click({
 $btnGetDlls.Add_Click({ [void](Show-RuntimeDllsDialog) })
 
 $onNvFixClick = {
-    if (-not (Test-Path -LiteralPath $larpExe -PathType Leaf) -and -not (Test-Path -LiteralPath $larpDiagExe -PathType Leaf)) {
+    if (-not (Get-BcAnyToolExe $binDir)) {
         [System.Windows.Forms.MessageBox]::Show($form, "Please download the Normal Game Build in Setup (Step 1) first before running the NVIDIA Shader Heap tool.", "Download Build First", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
         return
     }
@@ -25815,7 +25866,7 @@ function Invoke-MainLaunchFlow {
         if ($stopAns -eq [System.Windows.Forms.DialogResult]::Yes) {
             $script:userStoppedGame = $true
             try {
-                Get-Process -Name "larp","larp-diag" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+                Get-Process -Name "ButterCream","ButterCream-diag","larp","larp-diag" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
                 if (-not $script:watchedGameProc.HasExited) { $script:watchedGameProc.Kill() }
             } catch {}
         }
@@ -26112,7 +26163,7 @@ function Invoke-MainLaunchFlow {
                 Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
                 if ($pcCheck.Reason -eq "exact_warm") {
                     try {
-                        $abiTool = if (Test-Path -LiteralPath $larpExe -PathType Leaf) { $larpExe } elseif (Test-Path -LiteralPath $larpDiagExe -PathType Leaf) { $larpDiagExe } else { "" }
+                        $abiTool = Get-BcAnyToolExe $binDir
                         $abiNow = Invoke-LarpShaderAbi -LarpExePath $abiTool -ShaderReplaceDir (Join-Path $binDir "shader-replace") -TimeoutMs 2500 -ApplyEngineSwitches
                         if ($abiNow.Ok) { [void](Write-ShaderAbiMarker -CacheDir (Get-ActiveCacheDir) -AbiResult $abiNow) }
                     } catch {}
