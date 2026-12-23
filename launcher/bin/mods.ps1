@@ -574,6 +574,7 @@ function Add-BcDefaultPadChordToToml([string]$Content) {
     $lines = $Content -split "`r?`n", -1
     $section = ""
     $hasChord = $false
+    $chordValue = ""
     $hasPadMenu = $false
     $padMenuOff = $false
     $hasHoldMs = $false
@@ -586,10 +587,16 @@ function Add-BcDefaultPadChordToToml([string]$Content) {
             if ($section -eq "viper" -and $viperHeaderIdx -lt 0) { $viperHeaderIdx = $i }
             continue
         }
-        if ($section -in @("", "viper") -and $trim -match '^([A-Za-z0-9_.\-]+)\s*=\s*(.*)$') {
-            $k = $Matches[1].Trim().ToLowerInvariant()
+        if ($trim -match '^([A-Za-z0-9_.\-]+)\s*=\s*(.*)$') {
+            $kRaw = $Matches[1].Trim().ToLowerInvariant()
+            $isViperKey = $kRaw.StartsWith("viper.") -or ($section -in @("", "viper"))
+            if (-not $isViperKey) { continue }
+            $k = if ($kRaw.StartsWith("viper.")) { $kRaw.Substring(6) } else { $kRaw }
             $v = $Matches[2].Trim()
-            if ($k -eq "pad_menu_chord") { $hasChord = $true }
+            if ($k -eq "pad_menu_chord") {
+                $hasChord = $true
+                $chordValue = Unwrap-BcConfigHotkeyValue $v
+            }
             elseif ($k -eq "pad_menu") {
                 $hasPadMenu = $true
                 $valClean = ($v -replace '#.*$', '').Trim().Trim('"').Trim("'").ToLowerInvariant()
@@ -598,12 +605,17 @@ function Add-BcDefaultPadChordToToml([string]$Content) {
             elseif ($k -eq "pad_menu_hold_ms") { $hasHoldMs = $true }
         }
     }
-    # Never override a user's existing chord choice or explicit pad_menu = false.
-    if ($hasChord -or $padMenuOff) { return $Content }
+    # Never override a user's explicit pad_menu = false or custom non-Start+Select chord.
+    if ($padMenuOff) { return $Content }
     $insert = New-Object System.Collections.Generic.List[string]
-    if (-not $hasPadMenu) { $insert.Add("pad_menu = true") }
-    $insert.Add('pad_menu_chord = "View+Menu"')
-    if (-not $hasHoldMs) { $insert.Add("pad_menu_hold_ms = 0") }
+    if ($hasChord) {
+        if (-not (Test-BcIsStartSelectChord $chordValue) -or $hasHoldMs) { return $Content }
+        $insert.Add("pad_menu_hold_ms = 0")
+    } else {
+        if (-not $hasPadMenu) { $insert.Add("pad_menu = true") }
+        $insert.Add('pad_menu_chord = "View+Menu"')
+        if (-not $hasHoldMs) { $insert.Add("pad_menu_hold_ms = 0") }
+    }
     if ($viperHeaderIdx -ge 0) {
         $out = New-Object System.Collections.Generic.List[string]
         for ($i = 0; $i -lt $lines.Count; $i++) {

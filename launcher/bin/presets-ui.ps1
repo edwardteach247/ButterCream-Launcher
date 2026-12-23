@@ -186,7 +186,7 @@ $script:BcWorkbenchSettingsSchema = @(
     @{ Key = "keyboard_driving";    Cat = "world"; Quick = $false; Label = "Keyboard Driving*";     Hint = "LARP_KEYBOARD_DRIVING";      Impact = "Zero perf impact. Restart required. Enables W/S gas/brake & mouse LB/RB while driving."; Opts = $script:BcSwitchOpts },
     @{ Key = "map_mouse";           Cat = "world"; Quick = $false; Label = "Map Mouse Control";     Hint = "LARP_MAP_MOUSE";             Impact = "Zero perf impact. Click/drag/wheel mouse control on the world map."; Opts = $script:BcSwitchOpts },
     @{ Key = "mouse_camera_direct"; Cat = "world"; Quick = $false; Label = "Direct Mouse Cam*";     Hint = "LARP_MOUSE_CAMERA=direct";   Impact = "Zero perf impact. Opt-in 1:1 mouse camera without stick deadzone/smoothing."; Opts = @("default", "direct", "off") },
-    @{ Key = "native_input";        Cat = "world"; Quick = $false; Label = "Native PC Controls*";   Hint = "F2 rebind panel (opt-in)";   Impact = "Restart required. Zero FPS impact. Enables native RAGE PC bindings, minigames & F2 panel."; Opts = $script:BcSwitchOpts },
+    @{ Key = "native_input";        Cat = "world"; Quick = $false; Label = "Native PC Controls*";   Hint = "F2 rebind panel (default ON)"; Impact = "Restart required. Default ON across all presets (off disables). Zero FPS impact. Native RAGE PC bindings, minigames & F2 panel (Shift+F2 Advisor)."; Opts = $script:BcSwitchOpts },
     @{ Key = "phone_touch";         Cat = "world"; Quick = $false; Label = "Phone Touch Mouse*";    Hint = "Tap/drag phone UI";          Impact = "Restart required. Zero FPS impact. Standalone mouse touchscreen emulation on phone."; Opts = $script:BcSwitchOpts },
 
     # --- HUD & AUDIO ---

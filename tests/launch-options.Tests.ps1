@@ -483,6 +483,16 @@ try {
     $vpSb = Get-ViperPaths $modSandbox
     Assert-True (Test-Path -LiteralPath $vpSb.ViperToml -PathType Leaf) "Ensure-ViperSafeDefaults creates safe viper.toml"
     Assert-Equal ((Get-Content -LiteralPath $vpSb.OverlayHotkeyFile -Raw).Trim()) "none" "overlay_hotkey.txt defaults to 'none' (keeps ButterCream F10 free)"
+    $vmNoHold = Add-BcDefaultPadChordToToml "[viper]`r`npad_menu = true`r`npad_menu_chord = `"View+Menu`"`r`n"
+    Assert-True ($vmNoHold -match '(?m)^pad_menu_hold_ms\s*=\s*0\s*$') "Add-BcDefaultPadChordToToml adds pad_menu_hold_ms = 0 when View+Menu omits it"
+    $vmCustomHold = "[viper]`r`npad_menu = true`r`npad_menu_chord = `"View+Menu`"`r`npad_menu_hold_ms = 400`r`n"
+    Assert-Equal (Add-BcDefaultPadChordToToml $vmCustomHold) $vmCustomHold "Add-BcDefaultPadChordToToml preserves explicit pad_menu_hold_ms"
+    $vmDotted = "viper.pad_menu_chord = `"Select+Start`"`r`n"
+    Assert-True ((Add-BcDefaultPadChordToToml $vmDotted) -match '(?m)^pad_menu_hold_ms\s*=\s*0\s*$') "Add-BcDefaultPadChordToToml handles dotted viper.pad_menu_chord without hold_ms"
+    $vmCustomChord = "[viper]`r`npad_menu = true`r`npad_menu_chord = `"View+DPadDown`"`r`n"
+    Assert-Equal (Add-BcDefaultPadChordToToml $vmCustomChord) $vmCustomChord "Add-BcDefaultPadChordToToml preserves custom View+DPadDown chord"
+    $vmDisabled = "[viper]`r`npad_menu = false`r`n"
+    Assert-Equal (Add-BcDefaultPadChordToToml $vmDisabled) $vmDisabled "Add-BcDefaultPadChordToToml preserves explicit pad_menu = false"
     # Drop a VIper mod before framework is installed -> OrphanViperMods MUST be true
     [System.IO.File]::WriteAllBytes((Join-Path $vpSb.ViperModsDir "custom_mod.dll"), [byte[]]@(0x4D, 0x5A, 0x00, 0x00))
     $stOrphan = Get-ViperFrameworkStatus -RootDir $modSandbox -BinDir $sbBin
