@@ -936,14 +936,14 @@ switch ($Preset) {
     }
     "gtx1080" {
         # Opt-in GTX 1060/1070/1080 / legacy 30 FPS ultra performance preset.
-        # Keeps textures high for 8 GB VRAM while cutting rendering/geometry/shadows/foliage/crowds/traffic
-        # and skipping far shadow-cascade mesh draws. Standard Series S / User-Defined stay full-fidelity.
+        # Keeps textures high for 8 GB VRAM while trimming rendering/geometry/shadows/foliage/crowds/traffic.
+        # Far shadow-cascade skipping (LARP_SKIP_SHADOW_MESH=far) stays opt-in via Legacy GPU Options
+        # so default shadow render distance is not cut short (GH #65). Standard Series S / User-Defined stay full-fidelity.
         $consoleArg = "series-s"
         $env:LARP_RESOLUTION = "1280x720"
         $env:LARP_FRAME_RATE = "30"
         $env:LARP_FRAME_CAP = "30"
         $env:LARP_RAY_TRACING = "off"
-        $env:LARP_SKIP_SHADOW_MESH = "far"
         $presetPictureIni["upscaler"] = "fsr"
         $presetPictureIni["upscaler_mode"] = "performance"
         $presetPictureIni["upscaler_sharpening"] = "0.3"
@@ -1023,7 +1023,7 @@ switch ($Preset) {
         }
         foreach ($gk in $gtx1080Untested.Keys) { $presetUntestedIni[$gk] = $gtx1080Untested[$gk] }
         $presetTitle = "GTX 1080 / Legacy (30 FPS Ultra Performance)"
-        $presetSummary = "--console series-s | 1280x720 FSR Perf (F10 unlocked) | High Tex (8 GB) | Low Geo/Shadows | SkipFarShadows | 30 FPS cap"
+        $presetSummary = "--console series-s | 1280x720 FSR Perf (F10 unlocked) | High Tex (8 GB) | Low Geo/Shadows | 30 FPS cap"
     }
     "ingame" {
         $consoleArg = ""

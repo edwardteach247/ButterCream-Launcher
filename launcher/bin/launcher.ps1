@@ -6969,7 +6969,8 @@ function Get-GpuSummary {
     $heapOk = $true
     $heapLabel = if ($isAmd -and $amdDriverVer) { "AMD Adrenalin $amdDriverVer (no NVIDIA heap needed)" } else { "Not needed (AMD/Intel GPU)" }
     $dxCacheIsolated = $false
-    if ($isNvidia -and $gtxInfo.IsUnsupportedGtx) {
+    $legacyHeapEligible = [bool]($legacyCompat -and $legacyCompat.Applies -and $legacyCompat.BaselineOk)
+    if ($isNvidia -and $gtxInfo.IsUnsupportedGtx -and -not $legacyHeapEligible) {
         $heapOk = $false
         $heapLabel = "Unsupported NVIDIA GTX (RTX 20+ required)"
     } elseif ($isNvidia) {
@@ -9720,7 +9721,7 @@ $presetDefs = @(
         Id    = "gtx1080"
         Title = "GTX 1080 / Legacy (30 FPS Ultra Performance)"
         Tag   = "OPT-IN LEGACY  |  SERIES S 720p FSR PERF  |  HIGH TEX (8 GB)  |  30 FPS CAP"
-        Desc  = "Optional opt-in GTX 1060/1070/1080 preset: keeps textures high for 8 GB VRAM, cuts geo/shadows/foliage/crowds/traffic, and skips far shadow cascades. Use Series S or User-Defined for full rendering."
+        Desc  = "Optional GTX 1060/1070/1080 preset: keeps textures high (8 GB), trims geo/shadows/foliage/crowds/traffic; far-shadow skip is opt-in in Legacy GPU Options."
     },
     [PSCustomObject]@{
         Id    = "maxfps"
@@ -13064,7 +13065,8 @@ function Update-Rx9000StatusHint {
 
 function Update-NvidiaBadge {
     $script:gpuInfo = Get-GpuSummary
-    if ($script:gpuInfo.IsNvidia -and $script:gpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and $script:gpuInfo.IsUnsupportedGtx) {
+    $isLegacyHeapOkGtx = [bool]($script:gpuInfo.PSObject.Properties['LegacyCompat'] -and $script:gpuInfo.LegacyCompat -and $script:gpuInfo.LegacyCompat.Applies -and $script:gpuInfo.LegacyCompat.BaselineOk)
+    if ($script:gpuInfo.IsNvidia -and $script:gpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and $script:gpuInfo.IsUnsupportedGtx -and -not $isLegacyHeapOkGtx) {
         $lblNvStatus.Width = 336
         $lblNvStatus.Text = "NVIDIA GTX (Unsupported): RTX 20+ required"
         $lblNvStatus.ForeColor = $colErrFg
@@ -25965,11 +25967,12 @@ function Invoke-MainLaunchFlow {
         if (-not $dllStateNow.AllRequiredOk) { return }
     }
 
-    if ($script:gpuInfo.IsNvidia -and -not ($script:gpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and $script:gpuInfo.IsUnsupportedGtx) -and -not $script:gpuInfo.HeapOk) {
+    $nvLegacyHeapOk = [bool]($script:gpuInfo.PSObject.Properties['LegacyCompat'] -and $script:gpuInfo.LegacyCompat -and $script:gpuInfo.LegacyCompat.Applies -and $script:gpuInfo.LegacyCompat.BaselineOk)
+    if ($script:gpuInfo.IsNvidia -and (-not ($script:gpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and $script:gpuInfo.IsUnsupportedGtx) -or $nvLegacyHeapOk) -and -not $script:gpuInfo.HeapOk) {
         $rec = $script:gpuInfo.RecHeapMb
         $nvAns = [System.Windows.Forms.MessageBox]::Show(
             $form,
-            "Fresh PC Check: Your NVIDIA GPU is still using the default 512 MiB D3D12 shader heap, which can cause a GPU Device Removed crash (0x887A0005) after loading.`r`n`r`nApply the recommended $rec MiB fix now (one-time UAC prompt)?`r`n  Yes = Fix now, then launch`r`n  No  = Launch anyway without fixing",
+            "Fresh PC Check: Your NVIDIA GPU is still using the default 512 MiB D3D12 shader heap, which can cause a GPU Device Removed crash (0x887A0005) or shader/pipeline out-of-memory errors (0x8007000E) after loading.`r`n`r`nApply the recommended $rec MiB fix now (one-time UAC prompt)?`r`n  Yes = Fix now, then launch`r`n  No  = Launch anyway without fixing",
             "Recommended NVIDIA Fix",
             [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
             [System.Windows.Forms.MessageBoxIcon]::Warning

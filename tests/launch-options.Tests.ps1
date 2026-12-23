@@ -1843,6 +1843,13 @@ size = 14702080
     Assert-Match $lpSplashSrc 'Format-GpuReqBadgeParts -VramGb.*-LegacyCompatPass' "Get-SystemAudit calls Format-GpuReqBadgeParts with -LegacyCompatPass"
     Assert-Match $lpSplashSrc 'function Confirm-PreLaunchGpuWarning[\s\S]*?legacyGpuCompatCertified' "Confirm-PreLaunchGpuWarning skips obsolete GTX warning when LegacyCompat is certified"
     Assert-Match $lpSplashSrc 'Format-BugReportBuildHeader -InstalledBuild' "Get-BugReportInputs calls Format-BugReportBuildHeader"
+    Assert-Match $lpSplashSrc '\$legacyHeapEligible\s*=\s*\[bool\]\(\$legacyCompat -and \$legacyCompat\.Applies -and \$legacyCompat\.BaselineOk\)' "Get-GpuSummary allows nv-profile heap probing on LegacyCompat GTX GPUs (GH #65)"
+    Assert-Match $lpSplashSrc 'function Update-NvidiaBadge[\s\S]*?isLegacyHeapOkGtx' "Update-NvidiaBadge keeps NVIDIA Heap Fix buttons actionable on LegacyCompat GTX GPUs (GH #65)"
+    Assert-Match $lpSplashSrc '\$nvLegacyHeapOk\s*=\s*\[bool\]\([^\r\n]+LegacyCompat\.BaselineOk\)' "Pre-launch Fresh PC Check offers NVIDIA shader heap fix on LegacyCompat GTX GPUs (GH #65)"
+    $rgSrcGtx = Get-Content -LiteralPath (Join-Path $launcherBinDir "run-game.ps1") -Raw
+    $gtxCaseMatch = [regex]::Match($rgSrcGtx, '"gtx1080"\s*\{[\s\S]*?\$presetSummary\s*=[^\r\n]+')
+    Assert-True $gtxCaseMatch.Success "run-game.ps1 defines gtx1080 preset block"
+    Assert-True ($gtxCaseMatch.Value -notmatch '\$env:LARP_SKIP_SHADOW_MESH\s*=') "gtx1080 preset does not unconditionally force LARP_SKIP_SHADOW_MESH=far (GH #65)"
 
     Write-Host "`n[29] Multi-User Profiles, Base Presets, Live User Defined & Portable Settings JSON" -ForegroundColor Cyan
     $profilesPs1 = Join-Path $launcherBinDir "profiles.ps1"
