@@ -2377,6 +2377,29 @@ size = 14702080
     Assert-Match $lnSrc '\$btnScopeFull\.Text\s*=\s*"Full Catalog \(~94k\) - Rec"' "Tab 2 Full Catalog button shows Rec tag"
     Assert-Match $siUsed.Note 'Full Catalog is recommended' "Precompile screen Used Only note points users to Full Catalog"
 
+    Write-Host "`n[45] Precompile button state shift (red -> green) replaces success modal" -ForegroundColor Cyan
+    $pcBtnAst = [System.Management.Automation.Language.Parser]::ParseFile($launcherPath, [ref]$null, [ref]$null)
+    $pcBtnFn = ($pcBtnAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Get-PrecompileButtonStyle" }, $true)).Extent.Text
+    Invoke-Expression $pcBtnFn
+    $psStale = Get-PrecompileButtonStyle -Freshness ([PSCustomObject]@{ Status = "stale"; DetailLine = "ABI changed" })
+    Assert-Equal $psStale.Tone "danger" "Stale shader cache turns precompile button red"
+    Assert-Equal $psStale.Text "Precompile Needed..." "Stale shader cache labels button Precompile Needed"
+    $psColdCat = Get-PrecompileButtonStyle -Freshness ([PSCustomObject]@{ Status = "cold"; DetailLine = "Cold" }) -HasCatalog $true
+    Assert-Equal $psColdCat.Tone "danger" "Cold cache with catalog turns precompile button red"
+    $psColdNoCat = Get-PrecompileButtonStyle -Freshness ([PSCustomObject]@{ Status = "cold"; DetailLine = "Cold" }) -HasCatalog $false
+    Assert-Equal $psColdNoCat.Tone "muted" "Cold cache without catalog stays muted"
+    $psDone = Get-PrecompileButtonStyle -Freshness ([PSCustomObject]@{ Status = "fresh"; DetailLine = "OK" }) -JustCompleted $true -Summary "342 compiled"
+    Assert-Equal $psDone.Tone "ok" "Completed precompile turns button bright green"
+    Assert-Equal $psDone.Text "Precompile Completed" "Completed precompile labels button Precompile Completed"
+    $psFresh = Get-PrecompileButtonStyle -Freshness ([PSCustomObject]@{ Status = "fresh"; DetailLine = "OK" })
+    Assert-Equal $psFresh.Tone "ok" "Fresh cache keeps button green"
+    Assert-Equal $psFresh.Text "Shaders Up to Date" "Fresh cache labels button Shaders Up to Date"
+    $psUpg = Get-PrecompileButtonStyle -Freshness ([PSCustomObject]@{ Status = "fresh"; DetailLine = "OK" }) -JustCompleted $true -HasCatalog $true -ScopeNeedsUpgrade $true
+    Assert-Equal $psUpg.Tone "danger" "Switching from Used to Full flips button back to red"
+    Assert-True ($lnSrc -notmatch '"Precompilation Complete"') "Blocking Precompilation Complete success modal removed"
+    Assert-True ($lnSrc -notmatch 'Precompilation finished \(exit 0\)') "Blocking exit-0 precompile success modal removed"
+    Assert-Match $lnSrc 'Precompilation exited with code \$rc\.' "Error popup on non-zero precompile exit preserved"
+
     Write-Host "`n[42] Dual-repo mirror failover (GitHub -> git.gtahub.st Forgejo) & dual publisher" -ForegroundColor Cyan
     $gbPath = Join-Path $launcherBinDir "get-build.ps1"
     $applyPath = Join-Path $launcherBinDir "apply-launcher-update.ps1"

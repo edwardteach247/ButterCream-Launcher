@@ -393,7 +393,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion       = "2.45.2"
+        launcherVersion       = "2.45.3"
         gameRepo              = "edwardteach247/ButterCream"
         launcherRepo          = "edwardteach247/ButterCream-Launcher"
         fallbackGameRepos     = @("https://git.gtahub.st/edwearteach247/ButterCream")
@@ -6192,21 +6192,22 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                         $abiNow = Invoke-LarpShaderAbi -LarpExePath $toolExe -ShaderReplaceDir $srDir -TimeoutMs 2500 -ApplyEngineSwitches
                         if ($abiNow.Ok) { [void](Write-ShaderAbiMarker -CacheDir $cacheDir -AbiResult $abiNow) }
                     } catch {}
+                    $script:precompileJustCompleted = $true
+                    $script:precompileLastSummary = if ($bvRes -and $bvRes.Summary) { [string]$bvRes.Summary } else { "" }
                     if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
                     if ($afterCb) {
                         & $afterCb
-                    } else {
-                        $sumLine = if ($bvRes -and $bvRes.Summary) { "`r`n$($bvRes.Summary)" } else { "" }
-                        [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Offline shader & pipeline precompilation completed!$sumLine`r`n`r`nCache folder: $cacheDir", "Precompilation Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
                     }
                 } `
                 -OnCancel {
                     $script:precompileAfterComplete = $null
+                    $script:precompileJustCompleted = $false
                     Stop-PrecompileProcessTree $script:precompileProc
                     if ($script:precompileProgFile -and (Test-Path -LiteralPath $script:precompileProgFile -PathType Leaf)) {
                         Remove-Item -LiteralPath $script:precompileProgFile -Force -ErrorAction SilentlyContinue
                     }
                     $script:precompileProc = $null
+                    if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
                 } `
                 -OnFail {
                     $rc = -1
@@ -6233,12 +6234,11 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                             $abiNow = Invoke-LarpShaderAbi -LarpExePath $toolExe -ShaderReplaceDir $srDir -TimeoutMs 2500 -ApplyEngineSwitches
                             if ($abiNow.Ok) { [void](Write-ShaderAbiMarker -CacheDir $cacheDir -AbiResult $abiNow) }
                         } catch {}
+                        $script:precompileJustCompleted = $true
+                        $script:precompileLastSummary = if ($bvRes -and $bvRes.Summary) { [string]$bvRes.Summary } else { "" }
                         if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
                         if ($afterCb) {
                             & $afterCb
-                        } else {
-                            $sumLine = if ($bvRes -and $bvRes.Summary) { "`r`n$($bvRes.Summary)" } else { "" }
-                            [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Precompilation finished (exit 0).$sumLine`r`n`r`nCache folder: $cacheDir", "Shader Precompilation", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
                         }
                     } else {
                         $errDet = if ($bvRes -and $bvRes.LastError) { "`r`n`r`nDetails: $($bvRes.LastError)" } else { "" }
@@ -12273,6 +12273,54 @@ function Update-PresetCards([string]$ChosenId) {
     if (Get-Command Update-SetupReadinessState -ErrorAction SilentlyContinue) { Update-SetupReadinessState }
 }
 
+function Get-PrecompileButtonStyle($Freshness, [bool]$JustCompleted = $false, [bool]$HasCatalog = $false, [bool]$ScopeNeedsUpgrade = $false, [string]$Summary = "") {
+    if ($JustCompleted -and -not $ScopeNeedsUpgrade) {
+        $tip = if ($Summary) { "Shader precompilation completed: $Summary. Click anytime to run again." } else { "Shader precompilation completed. Click anytime to run again." }
+        return [PSCustomObject]@{ State = "completed"; Text = "Precompile Completed"; Tone = "ok"; Tooltip = $tip }
+    }
+    $st = if ($Freshness -and $Freshness.PSObject.Properties['Status']) { [string]$Freshness.Status } else { "cold" }
+    if ($st -eq "stale" -or $ScopeNeedsUpgrade -or ($st -eq "cold" -and $HasCatalog)) {
+        $tip = if ($ScopeNeedsUpgrade) {
+            "Full Catalog selected, but your last precompile was Used Only. Click to precompile the full catalog."
+        } elseif ($Freshness -and $Freshness.DetailLine) {
+            [string]$Freshness.DetailLine
+        } else {
+            "Shader cache needs precompilation. Click to precompile offline."
+        }
+        return [PSCustomObject]@{ State = "needed"; Text = "Precompile Needed..."; Tone = "danger"; Tooltip = $tip }
+    }
+    if ($st -eq "fresh") {
+        $tip = if ($Freshness -and $Freshness.DetailLine) { "$($Freshness.DetailLine) Click anytime to run again." } else { "Shader cache is up to date. Click anytime to run again." }
+        return [PSCustomObject]@{ State = "fresh"; Text = "Shaders Up to Date"; Tone = "ok"; Tooltip = $tip }
+    }
+    $tipDef = if ($Freshness -and $Freshness.DetailLine) { [string]$Freshness.DetailLine } else { "Precompile recorded shader pipelines offline before playing." }
+    return [PSCustomObject]@{ State = "idle"; Text = "Precompile Shaders..."; Tone = "muted"; Tooltip = $tipDef }
+}
+
+function Apply-PrecompileButtonState($Freshness, [bool]$JustCompleted = $false, [bool]$HasCatalog = $false, [bool]$ScopeNeedsUpgrade = $false, [string]$Summary = "") {
+    if (-not $btnPrecompile) { return }
+    $bs = Get-PrecompileButtonStyle -Freshness $Freshness -JustCompleted $JustCompleted -HasCatalog $HasCatalog -ScopeNeedsUpgrade $ScopeNeedsUpgrade -Summary $Summary
+    $btnPrecompile.Text = $bs.Text
+    switch ($bs.Tone) {
+        "ok" {
+            $btnPrecompile.BackColor = $colOkBg
+            $btnPrecompile.ForeColor = $colOkFg
+            $btnPrecompile.FlatAppearance.BorderColor = $colOkFg
+        }
+        "danger" {
+            $btnPrecompile.BackColor = $colErrCard
+            $btnPrecompile.ForeColor = $colErrFg
+            $btnPrecompile.FlatAppearance.BorderColor = $colErrFg
+        }
+        default {
+            $btnPrecompile.BackColor = $colBtnSec
+            $btnPrecompile.ForeColor = $colText
+            $btnPrecompile.FlatAppearance.BorderColor = $colBorder
+        }
+    }
+    if ($script:advToolTip -and $bs.Tooltip) { $script:advToolTip.SetToolTip($btnPrecompile, $bs.Tooltip) }
+}
+
 function Update-ShaderFreshnessBadge([int]$TimeoutMs = 1500) {
     if (-not $lblPipeFreshness) { return }
     $toolExe = Get-BcAnyToolExe $binDir
@@ -12280,6 +12328,11 @@ function Update-ShaderFreshnessBadge([int]$TimeoutMs = 1500) {
     $srDir = Join-Path $binDir "shader-replace"
     $fresh = Get-ShaderCacheFreshness -CacheDir $cacheDir -LarpExePath $toolExe -ShaderReplaceDir $srDir -TimeoutMs $TimeoutMs -ApplyEngineSwitches
     $script:lastShaderFreshness = $fresh
+    $hasCat = (Test-Path -LiteralPath (Join-Path $cacheDir "pipelines\created-pipelines.bin") -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $cacheDir "created-pipelines.bin") -PathType Leaf)
+    $effScope = if ($script:prefs -and $script:prefs.PSObject.Properties['precompileScope'] -and $script:prefs.precompileScope -eq "all") { "all" } else { "used" }
+    $handledScope = if ($script:prefs -and $script:prefs.PSObject.Properties['precompileHandledScope']) { [string]$script:prefs.precompileHandledScope } else { "" }
+    $scopeUpgrade = ($effScope -eq "all" -and $handledScope -eq "used" -and $hasCat)
+    Apply-PrecompileButtonState -Freshness $fresh -JustCompleted ([bool]$script:precompileJustCompleted) -HasCatalog $hasCat -ScopeNeedsUpgrade $scopeUpgrade -Summary ([string]$script:precompileLastSummary)
     $lblPipeFreshness.Text = $fresh.BadgeText
     switch ($fresh.Tone) {
         "ok" {
@@ -20149,6 +20202,8 @@ function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
                         Remove-Item -LiteralPath $cDir -Recurse -Force -ErrorAction Stop
                     }
                     New-Item -ItemType Directory -Path $cDir -Force | Out-Null
+                    $script:precompileJustCompleted = $false
+                    $script:precompileLastSummary = ""
                     if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
                     [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Shader & pipeline cache cleared ($cDir). Shaders will rebuild cleanly on your next launch.", "Cache Cleared", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
                 } catch {
@@ -25605,6 +25660,7 @@ $btnScopeUsed.Add_Click({
         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     }
     Update-PrecompileScopeButtons
+    if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
 })
 $btnScopeFull.Add_Click({
     if ($script:prefs) {
@@ -25612,7 +25668,9 @@ $btnScopeFull.Add_Click({
         $script:prefs.precompileScopeChosen = $true
         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     }
+    if ($script:prefs -and $script:prefs.precompileHandledScope -eq "used") { $script:precompileJustCompleted = $false }
     Update-PrecompileScopeButtons
+    if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
 })
 $btnPrecompile.Add_Click({
     if (Test-LarpProcessRunning) {
@@ -26673,6 +26731,19 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         $form.DrawToBitmap($bmpSplit, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
         $bmpSplit.Save((Join-Path $CaptureDir "28-footer-launch-split.png"), [System.Drawing.Imaging.ImageFormat]::Png)
         $bmpSplit.Dispose()
+        Apply-PrecompileButtonState -Freshness ([PSCustomObject]@{ Status = "stale"; DetailLine = "Shader ABI changed." }) -HasCatalog $true
+        [System.Windows.Forms.Application]::DoEvents()
+        $bmpPcNeed = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+        $form.DrawToBitmap($bmpPcNeed, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+        $bmpPcNeed.Save((Join-Path $CaptureDir "02c-tab-play-precompile-needed.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmpPcNeed.Dispose()
+        Apply-PrecompileButtonState -Freshness ([PSCustomObject]@{ Status = "fresh"; DetailLine = "Cache matches current ABI." }) -JustCompleted $true -Summary "342 compiled"
+        [System.Windows.Forms.Application]::DoEvents()
+        $bmpPcDone = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+        $form.DrawToBitmap($bmpPcDone, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+        $bmpPcDone.Save((Join-Path $CaptureDir "02d-tab-play-precompile-done.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmpPcDone.Dispose()
+        Update-ShaderFreshnessBadge
         $savedBsCap = $script:buildState
         try {
             $script:buildState = $mockBsOldDiag
