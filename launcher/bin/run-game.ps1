@@ -55,6 +55,10 @@ param(
     [switch]$LegacySkipFarShadows,
     [switch]$LegacySkipGrass,
     [switch]$LegacyNanScrub,
+    [ValidateSet("", "on", "off")]
+    [string]$RawReflections = "",
+    [switch]$SteadierSound,
+    [switch]$NoGpuCrashAuto,
     [switch]$LauncherManaged,
     [switch]$NoLaunch,
 
@@ -224,6 +228,46 @@ try {
                 if ($foreignCount -gt $foreignSamples.Count) { $fPrev += " (+$($foreignCount - $foreignSamples.Count) more)" }
                 $startupWarnings.Add("$foreignCount unrecognized foreign/stale shader file(s) found in bin\shader-replace\ [$fPrev] - not deleted automatically (use System Check -> 'Clean Foreign').")
             }
+        }
+        # Legacy 8-bit lighting-tile SHA-256 audit (matches pcsetup/shaders.rs:49-73; warn only - never auto-delete)
+        $legacyTileSpecs = @{
+            300020 = @("1f3ccd52ec2410d679d327a257cc652f4adbe89b1ad9ca2585eaf2d323234198")
+            40456  = @("b55732c13a2772c315a1decba02280781c14af5360dac84f93b36d71ef6c0526")
+            40636  = @("652504ef701942416cff57600051c4ef5a1f6b7844e6e943c99dee7b275dc9e0")
+            289836 = @("4f354d92a23c340425ea2bb92f013ed7783b382e183f2cb3b1280eec5463ff5a")
+            206220 = @("1932d4a3e215764cdea167b6aace90d490259f2ac6ad24c52234749e97fd663a")
+            200448 = @("257ce4368e3c14ef627f3742fc84da3d2b3bc5dce503ea719f2ccb868111f055")
+            245936 = @("b2af581eab02508304eabc62a4c6bec7fe66b8edcdeff373d18f0fc84768ebba")
+            333200 = @("61bd3a8fbd572d082781e20b4ed1093b86ae7437498a90fa2b0ea1354e81b639")
+            219156 = @("60d1e1e67aa65197fbd30007ff79299b9f996550fec408926cbe9de6e517f681")
+            30476  = @("127e5ef9ae6042493f7cbef4c68af3bf3d96ff3c0e589802fd1929cfdc305197")
+            243600 = @("271293723b9e8c9fca3ccc4c9deff310c46afba681a5559ec92290cf234d0af5")
+            42268  = @("ec6762f7fb63730ba87c2eed85290405ce28d8aadbaf8f0b9170137398e4a1c1")
+            12556  = @("bb6a0c16ec509927230f369ec1357d452dab06bb41c6f2221254439ea72e460e")
+            31552  = @("0de24e4fdf3b3a18d3628372f8f1c231833cfec5d1909afc5266901796d7e1e3")
+            279560 = @("616afe7303eae7f4fdf6b73c4507589872d2e9a5c46b8225644ec79195a578c6")
+            327640 = @("709660f7e5ae36dd14028c3a200ecf4ff57af608eb63eebdfa9775f5e19b1fe3")
+            113784 = @("6cc5bd57d9a5496af2ba30ad24c15c677db0eb38d503fb1c52f082831f5d9f0c")
+            12584  = @("e94226343b3d829f928b4ffcd83693c5d36508b5304370b3556083a62d2d4f66")
+            12540  = @("28c2cce78829cfb3bc112e7d0a9187837c4cbba16d9a0a06d688036656a6fab7")
+        }
+        $legacyHits = New-Object System.Collections.Generic.List[string]
+        $srRootLenL = $srDir.TrimEnd('\', '/').Length + 1
+        $tileCands = @(Get-ChildItem -LiteralPath $srDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^[0-9a-f]{16}\.compute\.dxil$' })
+        $nvOdPath = Join-Path $srDir "nvidia-od\191ecaed66eea3b1.compute.dxil"
+        if (Test-Path -LiteralPath $nvOdPath -PathType Leaf) { $tileCands += (Get-Item -LiteralPath $nvOdPath) }
+        foreach ($tc in $tileCands) {
+            if ($legacyTileSpecs.ContainsKey([int]$tc.Length)) {
+                $sha = (Get-FileHash -LiteralPath $tc.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                if ($legacyTileSpecs[[int]$tc.Length] -contains $sha) {
+                    $legacyHits.Add($tc.FullName.Substring($srRootLenL).Replace('\', '/'))
+                }
+            }
+        }
+        if ($legacyHits.Count -gt 0) {
+            $lPrev = ($legacyHits | Select-Object -First 3) -join ", "
+            if ($legacyHits.Count -gt 3) { $lPrev += " (+$($legacyHits.Count - 3) more)" }
+            $startupWarnings.Add("Legacy 8-bit lighting-tile shader pack detected ($($legacyHits.Count) file(s): $lPrev) - update/switch to bundled shaders in System Check.")
         }
     }
 } catch {}
@@ -672,7 +716,10 @@ foreach ($varName in @(
     "LARP_SKIP_SHADOW_MESH",
     "LARP_LEGACY_SKIP_GRASS",
     "LARP_NAN_SCRUB",
-    "LARP_FRAME_CAP"
+    "LARP_FRAME_CAP",
+    "LARP_RR_RAW",
+    "LARP_AUDIO_BUFFER_MS",
+    "LARP_AUDIO_MMCSS"
 )) {
     [Environment]::SetEnvironmentVariable($varName, $null, "Process")
 }
@@ -866,7 +913,8 @@ switch ($Preset) {
             rt_lod_light_shadows                       = "on"
             rt_dynamic_shadows                         = "on"
             global_illumination_quality                = "high"
-            reflection_quality                         = "high"
+            reflection_quality                         = "ultra"
+            full_reflections                           = "on"
             mirror_quality                             = "high"
             directional_shadow_quality                 = "medium"
             local_shadow_quality                       = "low"
@@ -879,7 +927,7 @@ switch ($Preset) {
             subsurface_scatter_quality                 = "high"
             tessellation                               = "high"
             texture_quality                            = "high"
-            volumetrics_quality                        = "medium"
+            volumetrics_quality                        = "high"
             water_quality                              = "high"
             async_compute_enabled                      = "on"
             damage_models_enabled                      = "on"
@@ -889,9 +937,9 @@ switch ($Preset) {
             fur_display_quality                        = "high"
             hair_gpu_memory_budget                     = "high"
             hair_simulation_quality                    = "high"
-            texture_streaming_quality                  = "medium"
-            ped_max_texture_quality                    = "high"
-            ped_prop_max_texture_quality               = "high"
+            texture_streaming_quality                  = "high"
+            ped_max_texture_quality                    = "ultra"
+            ped_prop_max_texture_quality               = "ultra"
             pom_quality                                = "high"
             shadow_alpha_shadow_quality                = "high"
             shadow_alpha_tinted_shadows                = "on"
@@ -906,9 +954,9 @@ switch ($Preset) {
             water_lighting_quality                     = "high"
             water_simulation_quality                   = "high"
             water_surface_wave_sim_quality             = "high"
-            weapon_max_texture_quality                 = "medium"
+            weapon_max_texture_quality                 = "high"
             map_msaa                                   = "on"
-            vrs_enabled                                = "on"
+            vrs_enabled                                = "off"
             timecycle_quality                          = "medium"
         }
         foreach ($pk in $ps5ProUntested.Keys) { $presetUntestedIni[$pk] = $ps5ProUntested[$pk] }
@@ -1334,6 +1382,46 @@ if ($LegacySkipGrass) {
 if ($LegacyNanScrub) {
     $env:LARP_NAN_SCRUB = "1"
     $tuningNotes.Add("NaNScrub=ON")
+}
+
+# Raw Reflections toggle (default on when DLSS + Ray Reconstruction active; LARP_RR_RAW=0 when off)
+if ($RawReflections -eq "off") {
+    $env:LARP_RR_RAW = "0"
+    $tuningNotes.Add("RawReflections=OFF (LARP_RR_RAW=0)")
+} elseif ($RawReflections -eq "on") {
+    $presetUntestedIni["raw_reflections"] = "on"
+    $tuningNotes.Add("RawReflections=ON")
+} elseif (Test-Path -LiteralPath $settingsIniPath -PathType Leaf) {
+    $rrIniVal = Get-IniKeyValueSimple $settingsIniPath "raw_reflections"
+    if ($rrIniVal -match '^(?i)(off|0|false)$') {
+        $env:LARP_RR_RAW = "0"
+        $tuningNotes.Add("RawReflections=OFF (settings.ini -> LARP_RR_RAW=0)")
+    }
+}
+
+# 1-click "Steadier sound" toggle (respects custom values via explicit env / engine-switches.txt / user.env)
+if ($SteadierSound) {
+    $env:LARP_AUDIO_BUFFER_MS = "150"
+    $env:LARP_AUDIO_MMCSS = "1"
+    $tuningNotes.Add("SteadierSound=ON (150ms + MMCSS)")
+}
+
+# Post-crash auto light-DRED (LARP_D3D12_DRED=hw across 3 clean exits; explicit env/diag always wins)
+$gpuDetailsStatePath = Join-Path $logsDir "gpu-details-state.json"
+$gpuDetailsRemaining = 0
+if (-not $NoGpuCrashAuto -and (Test-Path -LiteralPath $gpuDetailsStatePath -PathType Leaf)) {
+    try {
+        $gdState = (Get-Content -LiteralPath $gpuDetailsStatePath -Raw -ErrorAction Stop) | ConvertFrom-Json
+        if ($gdState -and $null -ne $gdState.remainingCleanExits) {
+            $gpuDetailsRemaining = [Math]::Max(0, [int]$gdState.remainingCleanExits)
+        }
+    } catch {}
+}
+$autoLightDredArmed = $false
+if (-not $NoGpuCrashAuto -and -not $isDiag -and $gpuDetailsRemaining -gt 0 -and [string]::IsNullOrWhiteSpace($env:LARP_D3D12_DRED)) {
+    $env:LARP_D3D12_DRED = "hw"
+    $autoLightDredArmed = $true
+    $tuningNotes.Add("AutoLightDRED=hw ($gpuDetailsRemaining clean exit(s) left)")
 }
 
 $ts = Get-Date -Format "yyyyMMdd-HHmmss"
@@ -1934,15 +2022,24 @@ if ($isLiteDiag -and $effPhaseLog -and (Test-Path -LiteralPath $effPhaseLog -Pat
     Write-Host "Phase log saved to: $effPhaseLog" -ForegroundColor Yellow
 }
 
+function Test-CrashReporterBreakpoint([string]$Line) {
+    if ([string]::IsNullOrWhiteSpace($Line)) { return $false }
+    return ($Line.Trim() -match '(?i)(?:^|\s)(?:larp:\s*)?unhandled exception 0x80000003 at larp-image-[0-9a-f]{16}\.dll\+0x22106e0(?:\b|$)')
+}
+
 function Get-PrimaryUnhandledException([string[]]$Lines, [Nullable[int]]$FallbackExitCode = $null) {
-    # Scan from the bottom so the last real unhandled exception header wins (`01-vodka 0f3cfc6` #2624).
+    # Scan from the bottom so the last real unhandled exception header wins (`01-vodka 0f3cfc6` #2624),
+    # while deferring the title crash reporter's follow-up 0x80000003 breakpoint (+0x22106e0) to the
+    # earlier real fault exception (`01-vodka 26495f30` #5197).
     # Ignore first-chance exceptions and quoted title output lines during the primary pass.
     if (-not $Lines -or $Lines.Count -eq 0) { return $null }
+    $latestExc = $null
     for ($i = $Lines.Count - 1; $i -ge 0; $i--) {
         $ln = [string]$Lines[$i]
         if ([string]::IsNullOrWhiteSpace($ln)) { continue }
         $tr = $ln.Trim()
         if ($tr -match '(?i)first-chance' -or $tr -match '(?i)^title said:') { continue }
+        $parsed = $null
         if ($tr -match '(?i)(?:^|\s)(?:larp:\s*)?unhandled exception 0x([0-9a-f]+) at ([^\s+]+)\+0x([0-9a-f]+)') {
             $hexDigits = $Matches[1]
             $modName = $Matches[2].Trim()
@@ -1951,7 +2048,7 @@ function Get-PrimaryUnhandledException([string[]]$Lines, [Nullable[int]]$Fallbac
                 try {
                     $u32 = [System.Convert]::ToUInt32($hexDigits, 16)
                     $i32 = [System.BitConverter]::ToInt32([System.BitConverter]::GetBytes($u32), 0)
-                    return [PSCustomObject]@{
+                    $parsed = [PSCustomObject]@{
                         Code      = $i32
                         Hex       = ("0x{0:X8}" -f $u32)
                         Module    = $modName
@@ -1968,7 +2065,7 @@ function Get-PrimaryUnhandledException([string[]]$Lines, [Nullable[int]]$Fallbac
                 try {
                     $u32 = [System.Convert]::ToUInt32($hexDigits, 16)
                     $i32 = [System.BitConverter]::ToInt32([System.BitConverter]::GetBytes($u32), 0)
-                    return [PSCustomObject]@{
+                    $parsed = [PSCustomObject]@{
                         Code      = $i32
                         Hex       = ("0x{0:X8}" -f $u32)
                         Module    = ""
@@ -1979,7 +2076,18 @@ function Get-PrimaryUnhandledException([string[]]$Lines, [Nullable[int]]$Fallbac
                 } catch {}
             }
         }
+        if ($parsed) {
+            if (-not $latestExc) {
+                $latestExc = $parsed
+                if (-not (Test-CrashReporterBreakpoint $parsed.RawLine)) {
+                    return $parsed
+                }
+            } elseif (-not (Test-CrashReporterBreakpoint $parsed.RawLine)) {
+                return $parsed
+            }
+        }
     }
+    if ($latestExc) { return $latestExc }
     # If the process exited with a fatal fault code (e.g. 0xC0000005 / 0x80000003) without printing an
     # unhandled exception line, fall back to the last matching first-chance exception (frame #0).
     if ($null -ne $FallbackExitCode -and ($FallbackExitCode -in @(-1073741819, -2147483645, -1073741795))) {
@@ -2547,7 +2655,7 @@ function Get-CrashDiagnosis(
         $exceptionHex = $primaryExc.Hex
         $faultingModule = $primaryExc.Module
         $faultingOffset = $primaryExc.OffsetHex
-        if ($Code -eq -1073740791 -and $primaryExc.Code -ne $Code) {
+        if (($Code -eq -1073740791 -or $Code -eq -2147483645) -and $primaryExc.Code -ne $Code) {
             $effectiveCode = $primaryExc.Code
         }
     }
@@ -2700,6 +2808,8 @@ function Get-CrashDiagnosis(
                 $title = "Access Violation (0xC0000005)$siteSuffix"
                 if ($Code -eq -1073740791) {
                     $hints.Add("Primary fault was 0xC0000005$siteSuffix (process then terminated via fail-fast 0xC0000409).")
+                } elseif ($Code -eq -2147483645) {
+                    $hints.Add("Primary fault was 0xC0000005$siteSuffix (game crash reporter then stopped at breakpoint 0x80000003).")
                 }
                 if ($faultingModule -match '(?i)amdxc64\.dll' -or $combined -match '(?i)amdxc64\.dll') {
                     $hints.Add("AMD driver shader compiler crash (amdxc64.dll): Clear the shader cache so broken cached DXIL is rebuilt, and make sure you are on the latest ButterCream release and AMD Adrenalin driver.")
@@ -2934,9 +3044,23 @@ try {
     [System.IO.File]::WriteAllText($lastSessionJsonPath, ($sessObj | ConvertTo-Json -Depth 4), $utf8NoBom)
 } catch {}
 
-# Clear stale last-crash.json after a clean exit so future non-crash bug reports don't attach an old crash
-if ($exitCode -eq 0 -and (Test-Path -LiteralPath $lastCrashJsonPath -PathType Leaf)) {
-    try { Remove-Item -LiteralPath $lastCrashJsonPath -Force -ErrorAction SilentlyContinue } catch {}
+# Clear stale last-crash.json after a clean exit so future non-crash bug reports don't attach an old crash;
+# also count down auto light-DRED (LARP_D3D12_DRED=hw) across 3 clean exits.
+if ($exitCode -eq 0) {
+    if (Test-Path -LiteralPath $lastCrashJsonPath -PathType Leaf) {
+        try { Remove-Item -LiteralPath $lastCrashJsonPath -Force -ErrorAction SilentlyContinue } catch {}
+    }
+    if (-not $NoGpuCrashAuto -and $gpuDetailsRemaining -gt 0) {
+        $nextRem = $gpuDetailsRemaining - 1
+        try {
+            if ($nextRem -le 0) {
+                Remove-Item -LiteralPath $gpuDetailsStatePath -Force -ErrorAction SilentlyContinue
+            } else {
+                $gdObj = [PSCustomObject]@{ remainingCleanExits = $nextRem; updatedAt = (Get-Date).ToUniversalTime().ToString("o") }
+                [System.IO.File]::WriteAllText($gpuDetailsStatePath, ($gdObj | ConvertTo-Json -Compress), $utf8NoBom)
+            }
+        } catch {}
+    }
 }
 
 $sessDurationMin = [Math]::Round(([Math]::Max(0.0, ([DateTime]::UtcNow - $sessionStartUtc).TotalMinutes)), 2)
@@ -2946,6 +3070,18 @@ $diag = $null
 if ($sessCrashed) {
     $diag = Get-CrashDiagnosis -Code $exitCode -SessionLogPath $logFile
     $sessCrashTitle = [string]$diag.title
+    $isGpuOrWatchdogCrash = ($exitCode -in @(-2005270523, -2005270522, -2005270521)) -or
+        ($sessCrashTitle -match '(?i)(GPU Device|device removed|device hung|watchdog|0x887A|DRED|nvwgf2um|amdxc64)') -or
+        ([string]$diag.excerpt -match '(?i)(0x887a000[567]|host gpu failure|30\s*s.*watchdog|\+0x2215c35|\+0x23cf683)')
+    if (-not $NoGpuCrashAuto -and $isGpuOrWatchdogCrash) {
+        try {
+            $gdArm = [PSCustomObject]@{ remainingCleanExits = 3; armedAt = (Get-Date).ToUniversalTime().ToString("o"); lastReason = $sessCrashTitle }
+            [System.IO.File]::WriteAllText($gpuDetailsStatePath, ($gdArm | ConvertTo-Json -Compress), $utf8NoBom)
+            if ($diag.hints -is [System.Collections.IList]) {
+                $diag.hints.Add("Auto-armed light GPU crash details (LARP_D3D12_DRED=hw) for the next 3 clean runs.")
+            }
+        } catch {}
+    }
     try {
         $crashJson = $diag | ConvertTo-Json -Depth 4
         [System.IO.File]::WriteAllText($lastCrashJsonPath, $crashJson, $utf8NoBom)

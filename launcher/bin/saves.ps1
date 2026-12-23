@@ -571,3 +571,48 @@ function Import-LarpSaveSlots([string]$Root, [string]$Source, [string[]]$SlotPat
     $lines.Add("Added $n save slot(s) from $Source while keeping your remaining slots.")
     return $lines.ToArray()
 }
+
+function Test-SaveFolderWritable([string]$DirPath) {
+    if ([string]::IsNullOrWhiteSpace($DirPath) -or -not (Test-Path -LiteralPath $DirPath -PathType Container)) {
+        return $false
+    }
+    $probe = Join-Path $DirPath (".bc-write-probe-" + [Guid]::NewGuid().ToString("N") + ".tmp")
+    try {
+        [System.IO.File]::WriteAllText($probe, "ok")
+        Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+        return $true
+    } catch {
+        try { if (Test-Path -LiteralPath $probe -PathType Leaf) { Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue } } catch {}
+        return $false
+    }
+}
+
+# Non-destructive "Use this folder" adoption: verifies readable saves + writable folder without copying,
+# moving, or deleting any existing saves or pre-update save backups.
+function Use-ExistingSaveFolder([string]$CandidateDir) {
+    if ([string]::IsNullOrWhiteSpace($CandidateDir)) {
+        return [PSCustomObject]@{ Ok = $false; Path = ""; Count = 0; Modified = $null; Message = "No folder selected." }
+    }
+    $full = Resolve-SaveRealPath $CandidateDir
+    if (-not $full -or -not (Test-Path -LiteralPath $full -PathType Container)) {
+        return [PSCustomObject]@{ Ok = $false; Path = $CandidateDir; Count = 0; Modified = $null; Message = "Folder does not exist: $CandidateDir" }
+    }
+    $sumDirect = Get-SaveSummary $full
+    $nestedSaves = Join-Path $full "saves"
+    $sumNested = if (-not $sumDirect -and (Test-Path -LiteralPath $nestedSaves -PathType Container)) { Get-SaveSummary $nestedSaves } else { $null }
+    $targetDir = if ($sumDirect) { $full } elseif ($sumNested) { $nestedSaves } else { "" }
+    $sum = if ($sumDirect) { $sumDirect } else { $sumNested }
+    if (-not $targetDir -or -not $sum -or $sum.Count -le 0) {
+        return [PSCustomObject]@{ Ok = $false; Path = $full; Count = 0; Modified = $null; Message = "No readable story saves found in $full (or its saves\ subfolder)." }
+    }
+    if (-not (Test-SaveFolderWritable $targetDir)) {
+        return [PSCustomObject]@{ Ok = $false; Path = $targetDir; Count = $sum.Count; Modified = $sum.Modified; Message = "Folder is not writable (write probe failed): $targetDir" }
+    }
+    return [PSCustomObject]@{
+        Ok       = $true
+        Path     = $targetDir
+        Count    = $sum.Count
+        Modified = $sum.Modified
+        Message  = "Validated $($sum.Count) save slot(s) in $targetDir (no files moved or copied; existing backups untouched)."
+    }
+}

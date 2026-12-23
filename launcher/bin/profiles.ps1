@@ -436,6 +436,14 @@ function Get-InGameBasePresetValues {
             $pic.upscaler_mode = "quality"
             $pic.frame_rate = "60"
             $pic.texture_detail = "full"
+            $unt.reflection_quality = "ultra"
+            $unt.full_reflections = "on"
+            $unt.volumetrics_quality = "high"
+            $unt.texture_streaming_quality = "high"
+            $unt.ped_max_texture_quality = "ultra"
+            $unt.ped_prop_max_texture_quality = "ultra"
+            $unt.weapon_max_texture_quality = "high"
+            $unt.vrs_enabled = "off"
             $ov.resolution = "3840x2160"
         }
         "maxsettings" {

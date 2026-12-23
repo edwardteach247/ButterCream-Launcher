@@ -812,6 +812,10 @@ function Load-Prefs {
         precompileScope              = "used"
         precompileScopeChosen        = $false
         precompileHandledScope       = ""
+        rawReflections               = $true
+        steadierSound                = $false
+        resAspect                    = "all"
+        gpuCrashAuto                 = $true
     }
     $activeProf = Get-ActiveProfilePaths
     $activePrefsPath = $activeProf.PrefsFile
@@ -882,6 +886,10 @@ function Load-Prefs {
                 $defaults.precompileScopeChosen = $true
             }
             if ($parsed.precompileHandledScope -in @("", "used", "all")) { $defaults.precompileHandledScope = [string]$parsed.precompileHandledScope }
+            if ($null -ne $parsed.rawReflections) { $defaults.rawReflections = [bool]$parsed.rawReflections }
+            if ($null -ne $parsed.steadierSound) { $defaults.steadierSound = [bool]$parsed.steadierSound }
+            if ($parsed.resAspect -in @("all", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2")) { $defaults.resAspect = [string]$parsed.resAspect }
+            if ($null -ne $parsed.gpuCrashAuto) { $defaults.gpuCrashAuto = [bool]$parsed.gpuCrashAuto }
         } catch {}
     }
     if ($migratedVodkaCache -and (Test-Path -LiteralPath $activePrefsPath -PathType Leaf)) {
@@ -950,6 +958,10 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curPcScope = if ($p.PSObject.Properties['precompileScope'] -and ($p.precompileScope -in @("used", "all"))) { [string]$p.precompileScope } else { "used" }
         $curPcScopeChosen = if ($p.PSObject.Properties['precompileScopeChosen']) { [bool]$p.precompileScopeChosen } else { $false }
         $curPcHandledScope = if ($p.PSObject.Properties['precompileHandledScope'] -and ($p.precompileHandledScope -in @("", "used", "all"))) { [string]$p.precompileHandledScope } else { "" }
+        $curRawRefl = if ($p.PSObject.Properties['rawReflections']) { [bool]$p.rawReflections } else { $true }
+        $curSteadierSnd = if ($p.PSObject.Properties['steadierSound']) { [bool]$p.steadierSound } else { $false }
+        $curResAspect = if ($p.PSObject.Properties['resAspect'] -and ($p.resAspect -in @("all", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2"))) { [string]$p.resAspect } else { "all" }
+        $curGpuCrashAuto = if ($p.PSObject.Properties['gpuCrashAuto']) { [bool]$p.gpuCrashAuto } else { $true }
         $obj = [PSCustomObject]@{
             preset               = $SelectedPreset
             pipelineMode         = $SelectedPipelineMode
@@ -1002,6 +1014,10 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             precompileScope              = $curPcScope
             precompileScopeChosen        = $curPcScopeChosen
             precompileHandledScope       = $curPcHandledScope
+            rawReflections               = $curRawRefl
+            steadierSound                = $curSteadierSnd
+            resAspect                    = $curResAspect
+            gpuCrashAuto                 = $curGpuCrashAuto
         }
         $json = $obj | ConvertTo-Json -Depth 3
         $activeProf = Get-ActiveProfilePaths
@@ -2389,7 +2405,52 @@ function Test-ShaderReplaceAudit([string]$ShaderReplaceDir = "") {
             }
     }
     $manifestEmpty = ($hasManifest -and $manifestCount -eq 0)
-    $summary = if ($foreign.Count -gt 0) {
+    # Legacy 8-bit lighting-tile SHA-256 audit (matches pcsetup/shaders.rs:49-73)
+    $legacyTileSpecs = @{
+        300020 = @("1f3ccd52ec2410d679d327a257cc652f4adbe89b1ad9ca2585eaf2d323234198")
+        40456  = @("b55732c13a2772c315a1decba02280781c14af5360dac84f93b36d71ef6c0526")
+        40636  = @("652504ef701942416cff57600051c4ef5a1f6b7844e6e943c99dee7b275dc9e0")
+        289836 = @("4f354d92a23c340425ea2bb92f013ed7783b382e183f2cb3b1280eec5463ff5a")
+        206220 = @("1932d4a3e215764cdea167b6aace90d490259f2ac6ad24c52234749e97fd663a")
+        200448 = @("257ce4368e3c14ef627f3742fc84da3d2b3bc5dce503ea719f2ccb868111f055")
+        245936 = @("b2af581eab02508304eabc62a4c6bec7fe66b8edcdeff373d18f0fc84768ebba")
+        333200 = @("61bd3a8fbd572d082781e20b4ed1093b86ae7437498a90fa2b0ea1354e81b639")
+        219156 = @("60d1e1e67aa65197fbd30007ff79299b9f996550fec408926cbe9de6e517f681")
+        30476  = @("127e5ef9ae6042493f7cbef4c68af3bf3d96ff3c0e589802fd1929cfdc305197")
+        243600 = @("271293723b9e8c9fca3ccc4c9deff310c46afba681a5559ec92290cf234d0af5")
+        42268  = @("ec6762f7fb63730ba87c2eed85290405ce28d8aadbaf8f0b9170137398e4a1c1")
+        12556  = @("bb6a0c16ec509927230f369ec1357d452dab06bb41c6f2221254439ea72e460e")
+        31552  = @("0de24e4fdf3b3a18d3628372f8f1c231833cfec5d1909afc5266901796d7e1e3")
+        279560 = @("616afe7303eae7f4fdf6b73c4507589872d2e9a5c46b8225644ec79195a578c6")
+        327640 = @("709660f7e5ae36dd14028c3a200ecf4ff57af608eb63eebdfa9775f5e19b1fe3")
+        113784 = @("6cc5bd57d9a5496af2ba30ad24c15c677db0eb38d503fb1c52f082831f5d9f0c")
+        12584  = @("e94226343b3d829f928b4ffcd83693c5d36508b5304370b3556083a62d2d4f66")
+        12540  = @("28c2cce78829cfb3bc112e7d0a9187837c4cbba16d9a0a06d688036656a6fab7")
+    }
+    $legacyTileHits = New-Object System.Collections.Generic.List[string]
+    $legacyTileRel = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $srDir -PathType Container) {
+        $srRootLen2 = $srDir.TrimEnd('\', '/').Length + 1
+        $tileFiles = @(Get-ChildItem -LiteralPath $srDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^[0-9a-f]{16}\.compute\.dxil$' })
+        $nvOdFile = Join-Path $srDir "nvidia-od\191ecaed66eea3b1.compute.dxil"
+        if (Test-Path -LiteralPath $nvOdFile -PathType Leaf) { $tileFiles += (Get-Item -LiteralPath $nvOdFile) }
+        foreach ($tf in $tileFiles) {
+            if ($legacyTileSpecs.ContainsKey([int]$tf.Length)) {
+                try {
+                    $sha = (Get-FileHash -LiteralPath $tf.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                    if ($legacyTileSpecs[[int]$tf.Length] -contains $sha) {
+                        $legacyTileHits.Add($tf.FullName)
+                        $legacyTileRel.Add($tf.FullName.Substring($srRootLen2).Replace('\', '/'))
+                    }
+                } catch {}
+            }
+        }
+    }
+    $summary = if ($legacyTileHits.Count -gt 0) {
+        $lp = @($legacyTileRel | Select-Object -First 3) -join ", "
+        if ($legacyTileHits.Count -gt 3) { $lp += " (+$($legacyTileHits.Count - 3) more)" }
+        "$($legacyTileHits.Count) legacy 8-bit lighting-tile shader(s): $lp"
+    } elseif ($foreign.Count -gt 0) {
         $prev = @($foreignRel | Select-Object -First 3) -join ", "
         if ($foreign.Count -gt 3) { $prev += " (+$($foreign.Count - 3) more)" }
         "$($foreign.Count) foreign/stale file(s): $prev"
@@ -2409,7 +2470,10 @@ function Test-ShaderReplaceAudit([string]$ShaderReplaceDir = "") {
         ForeignFiles       = $foreign.ToArray()
         ForeignRelFiles    = $foreignRel.ToArray()
         ForeignCount       = $foreign.Count
-        IsClean            = ($foreign.Count -eq 0)
+        LegacyTileFiles    = $legacyTileHits.ToArray()
+        LegacyTileRelFiles = $legacyTileRel.ToArray()
+        HasLegacyTilePack  = ($legacyTileHits.Count -gt 0)
+        IsClean            = ($foreign.Count -eq 0 -and $legacyTileHits.Count -eq 0)
         Summary            = $summary
     }
 }
@@ -8373,6 +8437,9 @@ function Start-SelectedGame(
     if ($wantLegacyFarShd) { $argList += "-LegacySkipFarShadows" }
     if ($wantLegacySkipGrass) { $argList += "-LegacySkipGrass" }
     if ($wantLegacyNan) { $argList += "-LegacyNanScrub" }
+    if ($p.PSObject.Properties['rawReflections'] -and -not [bool]$p.rawReflections) { $argList += @("-RawReflections", "off") }
+    if ($p.PSObject.Properties['steadierSound'] -and [bool]$p.steadierSound) { $argList += "-SteadierSound" }
+    if ($p.PSObject.Properties['gpuCrashAuto'] -and -not [bool]$p.gpuCrashAuto) { $argList += "-NoGpuCrashAuto" }
     $apLaunch = Get-ActiveProfilePaths
     if (-not [string]::IsNullOrWhiteSpace($apLaunch.DataDir)) {
         $argList += @("-DataDir", "`"$($apLaunch.DataDir)`"")
@@ -10251,6 +10318,64 @@ $pnlInGameScroll.Add_MouseWheel($onInGameWheel)
 $script:advToolTip = New-Object System.Windows.Forms.ToolTip
 $script:advToolTip.AutoPopDelay = 12000
 
+$script:allResolutions24 = @(
+    "5120x2160", "5120x1440", "3840x2400", "3840x2160", "3840x1600", "3840x1080",
+    "3440x1440", "2880x1920", "2880x1800", "2560x1600", "2560x1440", "2560x1080",
+    "2160x1440", "1920x1200", "1920x1080", "1680x1050", "1664x936", "1600x1200",
+    "1600x900", "1440x1080", "1440x900", "1280x960", "1280x800", "1280x720"
+)
+$script:resAspectGroups = @("all", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2")
+
+function Get-ResolutionAspectGroup([string]$ResText) {
+    if ([string]::IsNullOrWhiteSpace($ResText) -or $ResText -notmatch '^(\d+)x(\d+)$') { return "" }
+    $rw = [double]$Matches[1]; $rh = [double]$Matches[2]
+    if ($rh -le 0) { return "" }
+    $ratio = $rw / $rh
+    $defs = @(
+        @{ Name = "32:9";  Target = 32.0 / 9.0 },
+        @{ Name = "21:9";  Target = 21.0 / 9.0 },
+        @{ Name = "16:9";  Target = 16.0 / 9.0 },
+        @{ Name = "16:10"; Target = 16.0 / 10.0 },
+        @{ Name = "3:2";   Target = 3.0 / 2.0 },
+        @{ Name = "4:3";   Target = 4.0 / 3.0 }
+    )
+    $best = ""; $bestDiff = 0.16
+    foreach ($d in $defs) {
+        $diff = [Math]::Abs($ratio - $d.Target)
+        if ($diff -lt $bestDiff) { $bestDiff = $diff; $best = $d.Name }
+    }
+    return $best
+}
+
+function Get-FilteredResolutions([string]$Aspect = "all") {
+    $a = if ([string]::IsNullOrWhiteSpace($Aspect)) { "all" } else { $Aspect.Trim().ToLowerInvariant() }
+    if ($a -eq "auto") {
+        try {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $detected = Get-ResolutionAspectGroup "$($b.Width)x$($b.Height)"
+            if ($detected) { $a = $detected }
+        } catch {}
+    }
+    if ($a -eq "all" -or $a -notin $script:resAspectGroups) {
+        return @("default") + $script:allResolutions24
+    }
+    $filtered = @($script:allResolutions24 | Where-Object { (Get-ResolutionAspectGroup $_) -eq $a })
+    if ($filtered.Count -eq 0) { return @("default") + $script:allResolutions24 }
+    return @("default") + $filtered
+}
+
+function Get-Int8RrAdvice($GpuInfo, $InGameMap) {
+    if (-not $GpuInfo -or -not $GpuInfo.IsNvidia) { return "" }
+    $arch = if ($GpuInfo.PSObject.Properties['Arch'] -and $GpuInfo.Arch) { ([string]$GpuInfo.Arch).ToLowerInvariant() } else { "" }
+    if ($arch -notin @("turing", "ampere")) { return "" }
+    $rrOn = $false
+    if ($InGameMap -and $InGameMap.ContainsKey("ray_reconstruction") -and ([string]$InGameMap["ray_reconstruction"]).ToLowerInvariant() -eq "on") {
+        $rrOn = $true
+    }
+    if (-not $rrOn) { return "" }
+    return "RTX 20/30 tip: Ray Reconstruction runs heavily on $arch - enable DLSS INT8 acceleration in F10 (Preset M/L INT8) for faster frames."
+}
+
 # Full pre-boot F10 settings catalog (exact Rust settings.ini [picture]/[untested] & menu_style.ini keys)
 $inGameSections = @(
     [PSCustomObject]@{
@@ -10258,7 +10383,7 @@ $inGameSections = @(
         Items = @(
             @{ Store = "menu";    Key = "console";       Label = "Console Profile";  Default = "series-x";   Opts = @("series-x", "series-s") },
             @{ Store = "menu";    Key = "display_mode";  Label = "Display Mode";     Default = "windowed";   Opts = @("windowed", "borderless") },
-            @{ Store = "picture"; Key = "resolution";    Label = "Resolution";       Default = "default";    Opts = @("default", "1280x720", "1280x800", "1664x936", "1680x1050", "1920x1080", "1920x1200", "2560x1440", "2560x1600", "2880x1800", "3440x1440", "3840x2160", "3840x2400") },
+            @{ Store = "picture"; Key = "resolution";    Label = "Resolution";       Default = "default";    Opts = (@("default") + $script:allResolutions24) },
             @{ Store = "picture"; Key = "monitor";       Label = "Monitor";          Default = "default";    Opts = @("default", "primary", "1", "2", "3", "4") },
             @{ Store = "picture"; Key = "hdr";           Label = "HDR Output";       Default = "default";    Opts = @("default", "off", "on") },
             @{ Store = "picture"; Key = "hdr_tonemap";   Label = "HDR Tonemap";      Default = "default";    Opts = @("default", "off", "game", "renodrt", "aces", "dice", "reinhard") }
@@ -10291,6 +10416,7 @@ $inGameSections = @(
             @{ Store = "untested"; Key = "directional_shadow_quality";   Label = "Shadows Quality";  Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
             @{ Store = "untested"; Key = "global_illumination_quality";  Label = "Global Illum.";    Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
             @{ Store = "untested"; Key = "reflection_quality";           Label = "Refl. Quality";    Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
+            @{ Store = "untested"; Key = "raw_reflections";              Label = "Raw Reflections";  Default = "default"; Opts = @("default", "on", "off"); Tooltip = "Raw reflections for DLSS Ray Reconstruction (on = default when DLSS + RR active; off writes LARP_RR_RAW=0)." },
             @{ Store = "untested"; Key = "volumetrics_quality";          Label = "Volumetrics";      Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
             @{ Store = "untested"; Key = "ambient_lighting_quality";     Label = "Ambient Lighting"; Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
             @{ Store = "untested"; Key = "particle_lighting_quality";    Label = "Particle Light";   Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
@@ -10480,18 +10606,38 @@ $lblAdvOvHdr.AutoSize = $true
 $pnlAdvOv.Controls.Add($lblAdvOvHdr)
 
 $lblAdvRes = New-Object System.Windows.Forms.Label
-$lblAdvRes.Text = "Resolution (16:9 / 16:10):"; $lblAdvRes.Font = $fontSmall; $lblAdvRes.ForeColor = $colText
-$lblAdvRes.Location = New-Object System.Drawing.Point(20, 32); $lblAdvRes.Size = New-Object System.Drawing.Size(164, 20)
+$lblAdvRes.Text = "Resolution:"; $lblAdvRes.Font = $fontSmall; $lblAdvRes.ForeColor = $colText
+$lblAdvRes.Location = New-Object System.Drawing.Point(20, 32); $lblAdvRes.Size = New-Object System.Drawing.Size(78, 20)
 $pnlAdvOv.Controls.Add($lblAdvRes)
+
+$cmbAdvAspect = New-Object System.Windows.Forms.ComboBox
+$cmbAdvAspect.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+$cmbAdvAspect.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$cmbAdvAspect.Location = New-Object System.Drawing.Point(100, 29); $cmbAdvAspect.Size = New-Object System.Drawing.Size(82, 22)
+$cmbAdvAspect.Font = $fontSmall; $cmbAdvAspect.BackColor = $colInputBg; $cmbAdvAspect.ForeColor = $colText
+foreach ($asp in @("All (24)", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2")) { [void]$cmbAdvAspect.Items.Add($asp) }
+$cmbAdvAspect.SelectedIndex = 0
+$pnlAdvOv.Controls.Add($cmbAdvAspect)
 
 $cmbAdvRes = New-Object System.Windows.Forms.ComboBox
 $cmbAdvRes.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
 $cmbAdvRes.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $cmbAdvRes.Location = New-Object System.Drawing.Point(188, 29); $cmbAdvRes.Size = New-Object System.Drawing.Size(336, 22)
 $cmbAdvRes.Font = $fontSmall; $cmbAdvRes.BackColor = $colInputBg; $cmbAdvRes.ForeColor = $colText
-$script:advResItems = @("default", "1280x720", "1664x936", "1920x1080", "2560x1440", "3840x2160", "3440x1440", "1280x800", "1680x1050", "1920x1200", "2560x1600", "2880x1800", "3840x2400")
+$script:advResItems = Get-FilteredResolutions "all"
 foreach ($ri in $script:advResItems) { [void]$cmbAdvRes.Items.Add($ri) }
 $pnlAdvOv.Controls.Add($cmbAdvRes)
+
+$cmbAdvAspect.Add_SelectedIndexChanged({
+    if ($script:suppressVramEvents) { return }
+    $aspKey = if ($cmbAdvAspect.SelectedIndex -gt 0 -and $cmbAdvAspect.SelectedIndex -lt $script:resAspectGroups.Count) { $script:resAspectGroups[$cmbAdvAspect.SelectedIndex] } else { "all" }
+    $curRes = if ($cmbAdvRes.SelectedItem) { [string]$cmbAdvRes.SelectedItem } else { [string]$script:prefs.resolution }
+    $script:advResItems = Get-FilteredResolutions $aspKey
+    $cmbAdvRes.Items.Clear()
+    foreach ($ri in $script:advResItems) { [void]$cmbAdvRes.Items.Add($ri) }
+    $idx = [Array]::IndexOf($script:advResItems, $curRes)
+    $cmbAdvRes.SelectedIndex = if ($idx -ge 0) { $idx } else { 0 }
+})
 
 $lblAdvMips = New-Object System.Windows.Forms.Label
 $lblAdvMips.Text = "Kept Mips (MB):"; $lblAdvMips.Font = $fontSmall; $lblAdvMips.ForeColor = $colText
@@ -10636,7 +10782,7 @@ $chkAdvViceCity = New-Object System.Windows.Forms.CheckBox
 $chkAdvViceCity.UseMnemonic = $false
 $chkAdvViceCity.Text = "Vice City Pack (9PLVSSH8849X)"
 $chkAdvViceCity.Font = $fontSmall; $chkAdvViceCity.ForeColor = $colText
-$chkAdvViceCity.Location = New-Object System.Drawing.Point(20, 50); $chkAdvViceCity.AutoSize = $true
+$chkAdvViceCity.Location = New-Object System.Drawing.Point(280, 29); $chkAdvViceCity.AutoSize = $true
 $chkAdvViceCity.Checked = [bool]$prefs.viceCityPack
 $pnlAdvBeh.Controls.Add($chkAdvViceCity)
 
@@ -10644,7 +10790,7 @@ $chkAdvWideHud = New-Object System.Windows.Forms.CheckBox
 $chkAdvWideHud.UseMnemonic = $false
 $chkAdvWideHud.Text = "Ultrawide HUD: Screen edges (>16:9, Series X)"
 $chkAdvWideHud.Font = $fontSmall; $chkAdvWideHud.ForeColor = $colText
-$chkAdvWideHud.Location = New-Object System.Drawing.Point(20, 71); $chkAdvWideHud.AutoSize = $true
+$chkAdvWideHud.Location = New-Object System.Drawing.Point(20, 50); $chkAdvWideHud.AutoSize = $true
 $chkAdvWideHud.Checked = [bool]$prefs.ultrawideEdgeHud
 $pnlAdvBeh.Controls.Add($chkAdvWideHud)
 
@@ -10652,25 +10798,62 @@ $chkAdvMfg = New-Object System.Windows.Forms.CheckBox
 $chkAdvMfg.UseMnemonic = $false
 $chkAdvMfg.Text = "Enable opt-in MFG-Unlocker (bin\mfg\MFGUnlocker.dll)"
 $chkAdvMfg.Font = $fontSmall; $chkAdvMfg.ForeColor = $colText
-$chkAdvMfg.Location = New-Object System.Drawing.Point(20, 92); $chkAdvMfg.AutoSize = $true
+$chkAdvMfg.Location = New-Object System.Drawing.Point(20, 71); $chkAdvMfg.AutoSize = $true
 $chkAdvMfg.Checked = [bool]$prefs.enableMfgUnlocker
 $pnlAdvBeh.Controls.Add($chkAdvMfg)
 
+$chkAdvRawRefl = New-Object System.Windows.Forms.CheckBox
+$chkAdvRawRefl.UseMnemonic = $false
+$chkAdvRawRefl.Text = "Raw Reflections (DLSS + RR; off writes LARP_RR_RAW=0)"
+$chkAdvRawRefl.Font = $fontSmall; $chkAdvRawRefl.ForeColor = $colText
+$chkAdvRawRefl.Location = New-Object System.Drawing.Point(20, 92); $chkAdvRawRefl.AutoSize = $true
+$chkAdvRawRefl.Checked = if ($prefs.PSObject.Properties['rawReflections']) { [bool]$prefs.rawReflections } else { $true }
+$pnlAdvBeh.Controls.Add($chkAdvRawRefl)
+
+$chkAdvSteadierSound = New-Object System.Windows.Forms.CheckBox
+$chkAdvSteadierSound.UseMnemonic = $false
+$chkAdvSteadierSound.Text = "Steadier sound (150ms + MMCSS)"
+$chkAdvSteadierSound.Font = $fontSmall; $chkAdvSteadierSound.ForeColor = $colText
+$chkAdvSteadierSound.Location = New-Object System.Drawing.Point(20, 113); $chkAdvSteadierSound.AutoSize = $true
+$chkAdvSteadierSound.Checked = [bool]($prefs.PSObject.Properties['steadierSound'] -and $prefs.steadierSound)
+$pnlAdvBeh.Controls.Add($chkAdvSteadierSound)
+
+$chkAdvGpuCrashAuto = New-Object System.Windows.Forms.CheckBox
+$chkAdvGpuCrashAuto.UseMnemonic = $false
+$chkAdvGpuCrashAuto.Text = "Auto light-DRED (3 runs)"
+$chkAdvGpuCrashAuto.Font = $fontSmall; $chkAdvGpuCrashAuto.ForeColor = $colText
+$chkAdvGpuCrashAuto.Location = New-Object System.Drawing.Point(280, 113); $chkAdvGpuCrashAuto.AutoSize = $true
+$chkAdvGpuCrashAuto.Checked = if ($prefs.PSObject.Properties['gpuCrashAuto']) { [bool]$prefs.gpuCrashAuto } else { $true }
+$pnlAdvBeh.Controls.Add($chkAdvGpuCrashAuto)
+
 $chkAdvAutoMin = New-Object System.Windows.Forms.CheckBox
 $chkAdvAutoMin.UseMnemonic = $false
-$chkAdvAutoMin.Text = "Auto-minimize launcher while game runs"
+$chkAdvAutoMin.Text = "Auto-minimize while running"
 $chkAdvAutoMin.Font = $fontSmall; $chkAdvAutoMin.ForeColor = $colText
-$chkAdvAutoMin.Location = New-Object System.Drawing.Point(20, 113); $chkAdvAutoMin.AutoSize = $true
+$chkAdvAutoMin.Location = New-Object System.Drawing.Point(20, 134); $chkAdvAutoMin.AutoSize = $true
 $chkAdvAutoMin.Checked = [bool]$prefs.autoMinimize
 $pnlAdvBeh.Controls.Add($chkAdvAutoMin)
 
 $chkAdvBypassSetup = New-Object System.Windows.Forms.CheckBox
 $chkAdvBypassSetup.UseMnemonic = $false
-$chkAdvBypassSetup.Text = "Always open to Play & Settings (skip Setup tab)"
+$chkAdvBypassSetup.Text = "Skip Setup tab on launch"
 $chkAdvBypassSetup.Font = $fontSmall; $chkAdvBypassSetup.ForeColor = $colText
-$chkAdvBypassSetup.Location = New-Object System.Drawing.Point(20, 134); $chkAdvBypassSetup.AutoSize = $true
+$chkAdvBypassSetup.Location = New-Object System.Drawing.Point(280, 134); $chkAdvBypassSetup.AutoSize = $true
 $chkAdvBypassSetup.Checked = [bool]$prefs.bypassSetupTab
 $pnlAdvBeh.Controls.Add($chkAdvBypassSetup)
+
+$chkAdvRawRefl.Add_Click({
+    $script:prefs.rawReflections = [bool]$chkAdvRawRefl.Checked
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+})
+$chkAdvSteadierSound.Add_Click({
+    $script:prefs.steadierSound = [bool]$chkAdvSteadierSound.Checked
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+})
+$chkAdvGpuCrashAuto.Add_Click({
+    $script:prefs.gpuCrashAuto = [bool]$chkAdvGpuCrashAuto.Checked
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+})
 
 # Right Column Card C: Power Tools, Controls, HDR & Cache
 $pnlAdvTools = New-Object System.Windows.Forms.Panel
@@ -11780,7 +11963,9 @@ function Update-VramBudgetUi {
     $script:lastObservedVram = $obsVram
 
     $lblVramMeta.Text = $est.SummaryLine
-    $lblVramStatus.Text = $est.StatusLine
+    $int8Tip = Get-Int8RrAdvice -GpuInfo $script:gpuInfo -InGameMap $ig
+    $lblVramStatus.Text = if ($int8Tip) { "$($est.StatusLine) | RTX 20/30: Enable DLSS INT8 RR in F10" } else { $est.StatusLine }
+    if ($int8Tip -and $script:advToolTip) { $script:advToolTip.SetToolTip($lblVramStatus, $int8Tip) }
     if ($lblVramLastRun) {
         if ($obsVram.Found) {
             $lblVramLastRun.Text = $obsVram.BadgeText
@@ -12108,6 +12293,14 @@ function Update-SetupReadinessState {
 function Sync-AdvOverridesFromPrefs {
     $script:suppressVramEvents = $true
     try {
+        $aspKey = if ($script:prefs.PSObject.Properties['resAspect'] -and $script:prefs.resAspect -in $script:resAspectGroups) { [string]$script:prefs.resAspect } else { "all" }
+        $ai = [Array]::IndexOf($script:resAspectGroups, $aspKey)
+        if ($cmbAdvAspect) { $cmbAdvAspect.SelectedIndex = if ($ai -ge 0) { $ai } else { 0 } }
+        $script:advResItems = Get-FilteredResolutions $aspKey
+        if ($cmbAdvRes) {
+            $cmbAdvRes.Items.Clear()
+            foreach ($rItem in $script:advResItems) { [void]$cmbAdvRes.Items.Add($rItem) }
+        }
         $ri = [Array]::IndexOf($script:advResItems, [string]$script:prefs.resolution)
         $cmbAdvRes.SelectedIndex = if ($ri -ge 0) { $ri } else { 0 }
         $mi = [Array]::IndexOf($script:advMipsItems, [string]$script:prefs.keptMipsMb)
@@ -12123,6 +12316,9 @@ function Sync-AdvOverridesFromPrefs {
         $chkAdvViceCity.Checked = [bool]$script:prefs.viceCityPack
         $chkAdvWideHud.Checked = [bool]$script:prefs.ultrawideEdgeHud
         $chkAdvMfg.Checked = [bool]$script:prefs.enableMfgUnlocker
+        if ($chkAdvRawRefl) { $chkAdvRawRefl.Checked = if ($script:prefs.PSObject.Properties['rawReflections']) { [bool]$script:prefs.rawReflections } else { $true } }
+        if ($chkAdvSteadierSound) { $chkAdvSteadierSound.Checked = [bool]($script:prefs.PSObject.Properties['steadierSound'] -and $script:prefs.steadierSound) }
+        if ($chkAdvGpuCrashAuto) { $chkAdvGpuCrashAuto.Checked = if ($script:prefs.PSObject.Properties['gpuCrashAuto']) { [bool]$script:prefs.gpuCrashAuto } else { $true } }
         $chkAdvAutoMin.Checked = [bool]$script:prefs.autoMinimize
         $chkAdvBypassSetup.Checked = [bool]$script:prefs.bypassSetupTab
     } finally {
@@ -17069,31 +17265,49 @@ function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
 
     $lRes = New-Object System.Windows.Forms.Label
     $lRes.UseMnemonic = $false
-    $lRes.Text = "Resolution (16:9 / UW / 16:10):"
+    $lRes.Text = "Resolution / Aspect:"
     $lRes.Font = $fontBody
     $lRes.ForeColor = $colText
     $lRes.Location = New-Object System.Drawing.Point(12, 34)
-    $lRes.Size = New-Object System.Drawing.Size(210, 22)
+    $lRes.Size = New-Object System.Drawing.Size(148, 22)
     $pDisp.Controls.Add($lRes)
+
+    $cmbDlgAspect = New-Object System.Windows.Forms.ComboBox
+    $cmbDlgAspect.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+    $cmbDlgAspect.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $cmbDlgAspect.Location = New-Object System.Drawing.Point(162, 31)
+    $cmbDlgAspect.Size = New-Object System.Drawing.Size(80, 24)
+    $cmbDlgAspect.Font = $fontSmall
+    $cmbDlgAspect.BackColor = $colInputBg
+    $cmbDlgAspect.ForeColor = $colText
+    foreach ($asp in @("All (24)", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2")) { [void]$cmbDlgAspect.Items.Add($asp) }
+    $curAspD = if ($script:prefs.PSObject.Properties['resAspect'] -and $script:prefs.resAspect -in $script:resAspectGroups) { [string]$script:prefs.resAspect } else { "all" }
+    $cmbDlgAspect.SelectedIndex = [Math]::Max(0, [Array]::IndexOf($script:resAspectGroups, $curAspD))
+    $pDisp.Controls.Add($cmbDlgAspect)
 
     $cmbRes = New-Object System.Windows.Forms.ComboBox
     $cmbRes.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
     $cmbRes.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $cmbRes.Location = New-Object System.Drawing.Point(226, 31)
-    $cmbRes.Size = New-Object System.Drawing.Size(338, 24)
+    $cmbRes.Location = New-Object System.Drawing.Point(248, 31)
+    $cmbRes.Size = New-Object System.Drawing.Size(316, 24)
     $cmbRes.Font = $fontSmall
     $cmbRes.BackColor = $colInputBg
     $cmbRes.ForeColor = $colText
-    $resItems = @(
-        "default",
-        "1280x720", "1664x936", "1920x1080", "2560x1440", "3840x2160",
-        "3440x1440",
-        "1280x800", "1680x1050", "1920x1200", "2560x1600", "2880x1800", "3840x2400"
-    )
+    $resItems = Get-FilteredResolutions $curAspD
     foreach ($r in $resItems) { [void]$cmbRes.Items.Add($r) }
     $resIdx = [Array]::IndexOf($resItems, [string]$script:prefs.resolution)
     $cmbRes.SelectedIndex = if ($resIdx -ge 0) { $resIdx } else { 0 }
     $pDisp.Controls.Add($cmbRes)
+
+    $cmbDlgAspect.Add_SelectedIndexChanged({
+        $ak = if ($cmbDlgAspect.SelectedIndex -gt 0 -and $cmbDlgAspect.SelectedIndex -lt $script:resAspectGroups.Count) { $script:resAspectGroups[$cmbDlgAspect.SelectedIndex] } else { "all" }
+        $prevR = if ($cmbRes.SelectedItem) { [string]$cmbRes.SelectedItem } else { "default" }
+        $listR = Get-FilteredResolutions $ak
+        $cmbRes.Items.Clear()
+        foreach ($rv in $listR) { [void]$cmbRes.Items.Add($rv) }
+        $ri2 = [Array]::IndexOf($listR, $prevR)
+        $cmbRes.SelectedIndex = if ($ri2 -ge 0) { $ri2 } else { 0 }
+    })
 
     $lMips = New-Object System.Windows.Forms.Label
     $lMips.UseMnemonic = $false
@@ -17484,7 +17698,7 @@ function Show-SaveManagerDialog([string]$CaptureTo = "") {
 
     $txtSavesDir = New-Object System.Windows.Forms.TextBox
     $txtSavesDir.Location = New-Object System.Drawing.Point(12, 27)
-    $txtSavesDir.Size = New-Object System.Drawing.Size(440, 24)
+    $txtSavesDir.Size = New-Object System.Drawing.Size(330, 24)
     $txtSavesDir.ReadOnly = $true
     $txtSavesDir.TabStop = $false
     $txtSavesDir.Font = $fontSmall
@@ -17493,11 +17707,24 @@ function Show-SaveManagerDialog([string]$CaptureTo = "") {
     $txtSavesDir.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $pDir.Controls.Add($txtSavesDir)
 
+    $btnUseFolder = New-Object System.Windows.Forms.Button
+    $btnUseFolder.UseMnemonic = $false
+    $btnUseFolder.Text = "Use this folder"
+    $btnUseFolder.Font = $fontSmall
+    $btnUseFolder.Location = New-Object System.Drawing.Point(348, 26)
+    $btnUseFolder.Size = New-Object System.Drawing.Size(108, 25)
+    $btnUseFolder.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnUseFolder.FlatAppearance.BorderColor = $colAccent
+    $btnUseFolder.BackColor = $colBtnBlue
+    $btnUseFolder.ForeColor = $colText
+    $btnUseFolder.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pDir.Controls.Add($btnUseFolder)
+
     $btnPickSaves = New-Object System.Windows.Forms.Button
     $btnPickSaves.Text = "Change..."
     $btnPickSaves.Font = $fontSmall
-    $btnPickSaves.Location = New-Object System.Drawing.Point(460, 26)
-    $btnPickSaves.Size = New-Object System.Drawing.Size(92, 25)
+    $btnPickSaves.Location = New-Object System.Drawing.Point(462, 26)
+    $btnPickSaves.Size = New-Object System.Drawing.Size(90, 25)
     $btnPickSaves.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnPickSaves.FlatAppearance.BorderColor = $colBorder
     $btnPickSaves.BackColor = $colBtnSec
@@ -17508,8 +17735,8 @@ function Show-SaveManagerDialog([string]$CaptureTo = "") {
     $btnResetSaves = New-Object System.Windows.Forms.Button
     $btnResetSaves.Text = "Default"
     $btnResetSaves.Font = $fontSmall
-    $btnResetSaves.Location = New-Object System.Drawing.Point(560, 26)
-    $btnResetSaves.Size = New-Object System.Drawing.Size(86, 25)
+    $btnResetSaves.Location = New-Object System.Drawing.Point(558, 26)
+    $btnResetSaves.Size = New-Object System.Drawing.Size(88, 25)
     $btnResetSaves.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnResetSaves.FlatAppearance.BorderColor = $colBorder
     $btnResetSaves.BackColor = $colBtnSec
@@ -17691,6 +17918,34 @@ function Show-SaveManagerDialog([string]$CaptureTo = "") {
             [void]$lstSets.Items.Add("(No named save sets or backups yet - click 'Backup Now' or 'Save Current as Set')")
         }
     }
+
+    $btnUseFolder.Add_Click({
+        $fbd = New-Object System.Windows.Forms.FolderBrowserDialog
+        $fbd.Description = "Adopt an existing saves folder non-destructively (no files copied or deleted)"
+        $fbd.ShowNewFolderButton = $false
+        if ($fbd.ShowDialog($svdlg) -eq [System.Windows.Forms.DialogResult]::OK) {
+            $cand = Normalize-FolderPath $fbd.SelectedPath
+            if (-not (Test-SafeDataDir $cand)) {
+                [System.Windows.Forms.MessageBox]::Show($svdlg, "Refused unsafe system/root folder: $cand", "Unsafe Folder", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            } else {
+                $check = Use-ExistingSaveFolder -CandidateDir $cand
+                if (-not $check.Ok) {
+                    [System.Windows.Forms.MessageBox]::Show($svdlg, $check.Message, "Cannot Use Folder", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                } else {
+                    $curDir = & $getActiveSavesDir
+                    $modTxt = if ($check.Modified) { $check.Modified.ToString("yyyy-MM-dd HH:mm") } else { "unknown" }
+                    $msg = "Switch active saves folder without copying, moving, or deleting any files?`r`n`r`nCurrent: $curDir`r`nTarget : $($check.Path)`r`nSlots  : $($check.Count) (newest: $modTxt)`r`n`r`nExisting pre-update save backups remain untouched."
+                    $ans = [System.Windows.Forms.MessageBox]::Show($svdlg, $msg, "Use This Folder", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                    if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                        $script:prefs.savesDir = $check.Path
+                        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                        & $refreshSavesUi
+                    }
+                }
+            }
+        }
+        $fbd.Dispose()
+    })
 
     $btnPickSaves.Add_Click({
         $fbd = New-Object System.Windows.Forms.FolderBrowserDialog
@@ -25428,6 +25683,8 @@ $btnResetInGame.Add_Click({
 })
 
 $btnApplyAdvOv.Add_Click({
+    $aspKeySave = if ($cmbAdvAspect.SelectedIndex -gt 0 -and $cmbAdvAspect.SelectedIndex -lt $script:resAspectGroups.Count) { $script:resAspectGroups[$cmbAdvAspect.SelectedIndex] } else { "all" }
+    $script:prefs.resAspect = $aspKeySave
     $script:prefs.resolution = [string]$cmbAdvRes.SelectedItem
     $script:prefs.keptMipsMb = [string]$cmbAdvMips.SelectedItem
     $tIdx = if ($cmbAdvTheme.SelectedIndex -ge 0 -and $cmbAdvTheme.SelectedIndex -lt $script:advThemeKeys.Count) { $cmbAdvTheme.SelectedIndex } else { 0 }
@@ -25441,6 +25698,7 @@ $btnApplyAdvOv.Add_Click({
     $lblAdvSaved.Text = "Saved at " + (Get-Date -Format "HH:mm:ss")
 })
 $btnResetAdvOv.Add_Click({
+    $script:prefs.resAspect = "all"
     $script:prefs.resolution = "default"
     $script:prefs.keptMipsMb = "auto"
     $script:prefs.overlayTheme = "buttercream"
@@ -26804,7 +27062,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
         $vEstStr = if ($script:lastVramEst) { "$($script:lastVramEst.TotalGb)/$($script:lastVramEst.GpuVramGb)GB($($script:lastVramEst.Severity))" } else { "none" }
         $sfStr = if ($script:lastShaderFreshness) { $script:lastShaderFreshness.Status } else { "none" }
         $legAppliesStr = if ($script:gpuInfo -and $script:gpuInfo.PSObject.Properties['LegacyCompat']) { [bool]$script:gpuInfo.LegacyCompat.Applies } else { $false }
-        Write-Host "GUI_SELFTEST_OK: Launcher=v$($script:launcherCfg.launcherVersion) Tab=$($script:activeTab) Ready=$($script:setupAllReady) Bypass=$($script:prefs.bypassSetupTab) Normal=$($initBuild.HasNormal) Diag=$($initBuild.HasDiag) Preset=$($script:selectedPreset) PipelineMode=$($script:selectedPipelineMode) DllsReady=$($initDlls.AllRequiredOk) EstVram=$vEstStr ShaderFreshness=$sfStr LegacyCompat=$legAppliesStr LegacyBtnEnabled=$showLegacyBtn Size=$($form.ClientSize.Width)x$($form.ClientSize.Height)"
+        Write-Host "GUI_SELFTEST_OK: Launcher=v$($script:launcherCfg.launcherVersion) Tab=$($script:activeTab) Ready=$($script:setupAllReady) Bypass=$($script:prefs.bypassSetupTab) Normal=$($initBuild.HasNormal) Diag=$($initBuild.HasDiag) Preset=$($script:selectedPreset) PipelineMode=$($script:selectedPipelineMode) DllsReady=$($initDlls.AllRequiredOk) EstVram=$vEstStr ShaderFreshness=$sfStr LegacyCompat=$legAppliesStr LegacyBtnEnabled=$showLegacyBtn Res24=$($script:allResolutions24.Count) RawRefl=$($script:prefs.rawReflections) SteadierSnd=$($script:prefs.steadierSound) Size=$($form.ClientSize.Width)x$($form.ClientSize.Height)"
         $form.Close()
     })
 }
