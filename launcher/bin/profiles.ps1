@@ -1121,3 +1121,351 @@ function Import-PresetAnyFormat([string]$RawText) {
 
     return (& $fail "Paste a BC2:... code or load a ButterCream preset .json file.")
 }
+
+# --- Isolated Per-Preset settings.ini & Full 208-Key F10 Sync / Pending Queue ---
+# Non-graphics global preferences that should not spawn a new graphics Custom Preset when tweaked in F10.
+$script:BcF10GlobalIgnoreKeys = @(
+    "perf_overlay", "language", "exit_game", "ds_trigger_strength",
+    "hdr_peak_brightness", "hdr_black_level", "hdr_brightness", "hdr_paper_white",
+    "hdr_max_nits", "hdr_full_frame_nits", "hdr_min_nits", "monitor"
+)
+$script:BcSettingsPathProbeCache = @{}
+
+function Get-PendingF10SyncPath([string]$DataDir) {
+    return (Join-Path $DataDir "pending-f10-sync.json")
+}
+
+function Get-PresetRuntimeIniPath([string]$DataDir, [string]$PresetId, [string]$CustomPresetId = "") {
+    $rawSlug = if (-not [string]::IsNullOrWhiteSpace($CustomPresetId)) {
+        $CustomPresetId.Trim().ToLowerInvariant()
+    } else {
+        "std-" + $PresetId.Trim().ToLowerInvariant()
+    }
+    $safeSlug = ($rawSlug -replace '[^a-z0-9\-_]+', '-').Trim('-')
+    if ([string]::IsNullOrWhiteSpace($safeSlug)) { $safeSlug = "std-default" }
+    if ($safeSlug.Length -gt 48) { $safeSlug = $safeSlug.Substring(0, 48).Trim('-') }
+    return (Join-Path (Join-Path (Join-Path $DataDir "runtime") $safeSlug) "settings.ini")
+}
+
+function Test-ExeSupportsSettingsPath([string]$ExePath) {
+    if ([string]::IsNullOrWhiteSpace($ExePath) -or -not (Test-Path -LiteralPath $ExePath -PathType Leaf)) { return $false }
+    try {
+        $fi = Get-Item -LiteralPath $ExePath -ErrorAction Stop
+        if ($fi.Length -lt 16 -or $fi.Length -gt 250MB) { return $false }
+        $cacheKey = "$ExePath|$($fi.Length)|$($fi.LastWriteTimeUtc.Ticks)"
+        if ($script:BcSettingsPathProbeCache.ContainsKey($cacheKey)) {
+            return [bool]$script:BcSettingsPathProbeCache[$cacheKey]
+        }
+        # ISO-8859-1 maps raw bytes 1:1; native String.IndexOf scans ~60 MB in ~15 ms.
+        $enc = [System.Text.Encoding]::GetEncoding(28591)
+        $text = [System.IO.File]::ReadAllText($ExePath, $enc)
+        $found = ($text.IndexOf("LARP_SETTINGS_PATH", [System.StringComparison]::Ordinal) -ge 0)
+        $script:BcSettingsPathProbeCache[$cacheKey] = $found
+        return $found
+    } catch {
+        return $false
+    }
+}
+
+function Write-CleanPresetSettingsIni {
+    param(
+        [Parameter(Mandatory = $true)][string]$IniPath,
+        [hashtable]$PictureUpdates = @{},
+        [hashtable]$UntestedUpdates = @{}
+    )
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add("# ButterCream isolated preset settings (managed by launcher - do not edit by hand)")
+    if ($PictureUpdates -and $PictureUpdates.Count -gt 0) {
+        $picKeys = @($PictureUpdates.Keys | Sort-Object)
+        $picAdded = $false
+        foreach ($k in $picKeys) {
+            $v = ([string]$PictureUpdates[$k]).Trim()
+            if (-not [string]::IsNullOrWhiteSpace($v) -and -not $v.Equals("default", [System.StringComparison]::OrdinalIgnoreCase) -and (Test-SafeIniValue $v)) {
+                if (-not $picAdded) { $lines.Add(""); $lines.Add("[picture]"); $picAdded = $true }
+                $lines.Add("$k = $v")
+            }
+        }
+    }
+    if ($UntestedUpdates -and $UntestedUpdates.Count -gt 0) {
+        $untKeys = @($UntestedUpdates.Keys | Sort-Object)
+        $untAdded = $false
+        foreach ($k in $untKeys) {
+            $v = ([string]$UntestedUpdates[$k]).Trim()
+            if (-not [string]::IsNullOrWhiteSpace($v) -and -not $v.Equals("default", [System.StringComparison]::OrdinalIgnoreCase) -and (Test-SafeIniValue $v)) {
+                if (-not $untAdded) { $lines.Add(""); $lines.Add("[untested]"); $untAdded = $true }
+                $lines.Add("$k = $v")
+            }
+        }
+    }
+    $content = ($lines -join "`r`n") + "`r`n"
+    Write-ProfileTextAtomic -FilePath $IniPath -Content $content
+    return $true
+}
+
+function Backup-LegacySharedSettingsIni([string]$SettingsIniPath) {
+    if ([string]::IsNullOrWhiteSpace($SettingsIniPath)) { return $false }
+    $bakPath = "$SettingsIniPath.ingame-bak"
+    $absentPath = "$SettingsIniPath.ingame-bak.absent"
+    # Never overwrite an existing recovery backup/sentinel (protects against chained crash runs).
+    if ((Test-Path -LiteralPath $bakPath -PathType Leaf) -or (Test-Path -LiteralPath $absentPath -PathType Leaf)) {
+        return $true
+    }
+    $dir = Split-Path -Parent $SettingsIniPath
+    if ($dir -and -not (Test-Path -LiteralPath $dir -PathType Container)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+    if (Test-Path -LiteralPath $SettingsIniPath -PathType Leaf) {
+        Copy-Item -LiteralPath $SettingsIniPath -Destination $bakPath -Force
+    } else {
+        Write-ProfileTextAtomic -FilePath $absentPath -Content "1"
+    }
+    return $true
+}
+
+function Restore-LegacySharedSettingsIni([string]$SettingsIniPath) {
+    if ([string]::IsNullOrWhiteSpace($SettingsIniPath)) { return $false }
+    $bakPath = "$SettingsIniPath.ingame-bak"
+    $absentPath = "$SettingsIniPath.ingame-bak.absent"
+    if (Test-Path -LiteralPath $bakPath -PathType Leaf) {
+        Move-Item -LiteralPath $bakPath -Destination $SettingsIniPath -Force
+        if (Test-Path -LiteralPath $absentPath -PathType Leaf) { Remove-Item -LiteralPath $absentPath -Force -ErrorAction SilentlyContinue }
+        return $true
+    }
+    if (Test-Path -LiteralPath $absentPath -PathType Leaf) {
+        if (Test-Path -LiteralPath $SettingsIniPath -PathType Leaf) { Remove-Item -LiteralPath $SettingsIniPath -Force -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath $absentPath -Force -ErrorAction SilentlyContinue
+        return $true
+    }
+    return $false
+}
+
+function Get-PendingF10SyncData([string]$DataDir) {
+    $path = Get-PendingF10SyncPath $DataDir
+    $empty = [PSCustomObject]@{
+        schemaVersion = 1
+        globalChanges = [ordered]@{}
+        entries       = [ordered]@{}
+    }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $empty }
+    try {
+        $raw = [System.IO.File]::ReadAllText($path) | ConvertFrom-Json -ErrorAction Stop
+        $gOut = [ordered]@{}
+        if ($raw -and $raw.PSObject.Properties['globalChanges'] -and $raw.globalChanges) {
+            foreach ($gp in $raw.globalChanges.PSObject.Properties) {
+                $gk = ([string]$gp.Name).Trim().ToLowerInvariant()
+                $gv = ([string]$gp.Value).Trim()
+                if ($gk -and (Test-SafeIniValue $gv)) { $gOut[$gk] = $gv }
+            }
+        }
+        $eOut = [ordered]@{}
+        if ($raw -and $raw.PSObject.Properties['entries'] -and $raw.entries) {
+            foreach ($ep in $raw.entries.PSObject.Properties) {
+                $sk = [string]$ep.Name
+                $ev = $ep.Value
+                if (-not $ev) { continue }
+                $cleanCh = ConvertTo-CleanOverrideHashtable $ev.changes
+                if ($cleanCh.Count -eq 0) { continue }
+                $eOut[$sk] = [PSCustomObject]@{
+                    presetId       = [string]$ev.presetId
+                    customPresetId = [string]$ev.customPresetId
+                    autoCreatedId  = if ($ev.PSObject.Properties['autoCreatedId']) { [string]$ev.autoCreatedId } else { "" }
+                    updatedUtc     = if ($ev.PSObject.Properties['updatedUtc']) { [string]$ev.updatedUtc } else { "" }
+                    changes        = $cleanCh
+                }
+            }
+        }
+        return [PSCustomObject]@{ schemaVersion = 1; globalChanges = $gOut; entries = $eOut }
+    } catch {
+        return $empty
+    }
+}
+
+function Save-PendingF10SyncData([string]$DataDir, $Data) {
+    $path = Get-PendingF10SyncPath $DataDir
+    $hasGlobal = ($Data -and $Data.globalChanges -and $Data.globalChanges.Count -gt 0)
+    $hasEntries = ($Data -and $Data.entries -and $Data.entries.Count -gt 0)
+    if (-not $hasGlobal -and -not $hasEntries) {
+        if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
+        return
+    }
+    $outEntries = [ordered]@{}
+    if ($Data.entries) {
+        foreach ($sk in $Data.entries.Keys) {
+            $e = $Data.entries[$sk]
+            $outEntries[$sk] = [ordered]@{
+                presetId       = [string]$e.presetId
+                customPresetId = [string]$e.customPresetId
+                autoCreatedId  = [string]$e.autoCreatedId
+                updatedUtc     = [string]$e.updatedUtc
+                changes        = $e.changes
+            }
+        }
+    }
+    $payload = [ordered]@{
+        schemaVersion = 1
+        globalChanges = if ($Data.globalChanges) { $Data.globalChanges } else { [ordered]@{} }
+        entries       = $outEntries
+    }
+    Write-ProfileTextAtomic -FilePath $path -Content ($payload | ConvertTo-Json -Depth 6)
+}
+
+function ConvertFrom-F10SyncFile([string]$SyncFilePath) {
+    $out = [PSCustomObject]@{ Ok = $false; Globals = [ordered]@{}; Changes = [ordered]@{} }
+    if ([string]::IsNullOrWhiteSpace($SyncFilePath) -or -not (Test-Path -LiteralPath $SyncFilePath -PathType Leaf)) { return $out }
+    try {
+        $j = [System.IO.File]::ReadAllText($SyncFilePath) | ConvertFrom-Json -ErrorAction Stop
+        if (-not $j -or -not $j.PSObject.Properties['changes'] -or -not $j.changes) { return $out }
+        foreach ($prop in $j.changes.PSObject.Properties) {
+            $k = ([string]$prop.Name).Trim().ToLowerInvariant()
+            $v = ([string]$prop.Value).Trim()
+            if (-not $k -or -not (Test-SafeIniValue $v)) { continue }
+            if ($k -eq "perf_overlay") {
+                $out.Globals[$k] = $v
+            } elseif (Test-AllowedPresetOverrideKey $k) {
+                $out.Changes[$k] = $v
+            }
+        }
+        $out.Ok = ($out.Globals.Count -gt 0 -or $out.Changes.Count -gt 0)
+        return $out
+    } catch {
+        return $out
+    }
+}
+
+function Merge-F10SyncIntoPending {
+    param(
+        [Parameter(Mandatory = $true)][string]$DataDir,
+        [Parameter(Mandatory = $true)][string]$PresetId,
+        [string]$CustomPresetId = "",
+        [string]$SyncFilePath = "",
+        $ParsedGlobals = $null,
+        $ParsedChanges = $null
+    )
+    $globals = [ordered]@{}
+    $changes = [ordered]@{}
+    if ($null -ne $ParsedGlobals -or $null -ne $ParsedChanges) {
+        if ($ParsedGlobals) { foreach ($k in $ParsedGlobals.Keys) { $globals[$k] = [string]$ParsedGlobals[$k] } }
+        if ($ParsedChanges) { foreach ($k in $ParsedChanges.Keys) { $changes[$k] = [string]$ParsedChanges[$k] } }
+    } elseif ($SyncFilePath) {
+        $p = ConvertFrom-F10SyncFile -SyncFilePath $SyncFilePath
+        if (-not $p.Ok) { return 0 }
+        $globals = $p.Globals
+        $changes = $p.Changes
+    }
+    $data = Get-PendingF10SyncData -DataDir $DataDir
+    $added = 0
+    foreach ($gk in $globals.Keys) {
+        $data.globalChanges[$gk] = [string]$globals[$gk]
+        $added++
+    }
+    if ($changes.Count -gt 0) {
+        $scopeKey = if (-not [string]::IsNullOrWhiteSpace($CustomPresetId)) { "custom:$CustomPresetId" } else { "std:$($PresetId.Trim().ToLowerInvariant())" }
+        $merged = [ordered]@{}
+        if ($data.entries.Contains($scopeKey) -and $data.entries[$scopeKey].changes) {
+            foreach ($ek in $data.entries[$scopeKey].changes.Keys) {
+                $merged[$ek] = [string]$data.entries[$scopeKey].changes[$ek]
+            }
+        }
+        foreach ($ck in $changes.Keys) {
+            $merged[$ck] = [string]$changes[$ck]
+            $added++
+        }
+        $data.entries[$scopeKey] = [PSCustomObject]@{
+            presetId       = $PresetId.Trim().ToLowerInvariant()
+            customPresetId = $CustomPresetId
+            autoCreatedId  = ""
+            updatedUtc     = ([DateTime]::UtcNow.ToString("o"))
+            changes        = $merged
+        }
+    }
+    Save-PendingF10SyncData -DataDir $DataDir -Data $data
+    return $added
+}
+
+function Get-PendingF10ScopeChanges([string]$DataDir, [string]$PresetId, [string]$CustomPresetId = "") {
+    $data = Get-PendingF10SyncData -DataDir $DataDir
+    $scopeKey = if (-not [string]::IsNullOrWhiteSpace($CustomPresetId)) { "custom:$CustomPresetId" } else { "std:$($PresetId.Trim().ToLowerInvariant())" }
+    if ($data.entries.Contains($scopeKey) -and $data.entries[$scopeKey].changes) {
+        return $data.entries[$scopeKey].changes
+    }
+    return [ordered]@{}
+}
+
+function Clear-PendingF10SyncEntry([string]$DataDir, [string]$ScopeKey) {
+    $data = Get-PendingF10SyncData -DataDir $DataDir
+    if ($data.entries.Contains($ScopeKey)) {
+        $data.entries.Remove($ScopeKey)
+        Save-PendingF10SyncData -DataDir $DataDir -Data $data
+    }
+}
+
+function Clear-PendingF10Globals([string]$DataDir) {
+    $data = Get-PendingF10SyncData -DataDir $DataDir
+    if ($data.globalChanges.Count -gt 0) {
+        $data.globalChanges = [ordered]@{}
+        Save-PendingF10SyncData -DataDir $DataDir -Data $data
+    }
+}
+
+function Apply-F10SyncToCustomPreset([string]$RootDir, [string]$CustomPresetId, $ChangesDict) {
+    if ([string]::IsNullOrWhiteSpace($CustomPresetId) -or -not $ChangesDict) {
+        return [PSCustomObject]@{ Ok = $false; AppliedCount = 0; PresetName = "" }
+    }
+    $reg = Get-CustomPresetsRegistry -RootDir $RootDir
+    $target = $null
+    foreach ($cp in @($reg.presets)) {
+        if ($cp.id -eq $CustomPresetId) { $target = $cp; break }
+    }
+    if (-not $target) {
+        return [PSCustomObject]@{ Ok = $false; AppliedCount = 0; PresetName = "" }
+    }
+    $baseFlat = Get-FlatPresetDefaultMap -BasePresetId $target.basePreset
+    $ov = ConvertTo-CleanOverrideHashtable $target.overrides
+    $cleanNew = ConvertTo-CleanOverrideHashtable $ChangesDict
+    $applied = 0
+    foreach ($k in $cleanNew.Keys) {
+        if ($script:BcF10GlobalIgnoreKeys -contains $k) { continue }
+        $newVal = [string]$cleanNew[$k]
+        $baseVal = if ($baseFlat.ContainsKey($k)) { [string]$baseFlat[$k] } else { "default" }
+        if ($baseVal.Equals($newVal, [System.StringComparison]::OrdinalIgnoreCase)) {
+            if ($ov.Contains($k)) { $ov.Remove($k); $applied++ }
+        } else {
+            if (-not $ov.Contains($k) -or [string]$ov[$k] -ne $newVal) {
+                $ov[$k] = $newVal
+                $applied++
+            }
+        }
+    }
+    if ($applied -gt 0) {
+        [void](Update-CustomPresetOverrides -RootDir $RootDir -PresetId $CustomPresetId -Overrides $ov)
+    }
+    return [PSCustomObject]@{ Ok = $true; AppliedCount = $applied; PresetName = [string]$target.name }
+}
+
+function Get-StandardPresetDisplayName([string]$PresetId) {
+    switch (([string]$PresetId).Trim().ToLowerInvariant()) {
+        "vram4gb"     { return "4 GB VRAM Survival" }
+        "uma"         { return "UMA Auto (APU)" }
+        "gtx1080"     { return "GTX 1080 / Legacy" }
+        "maxfps"      { return "Max FPS" }
+        "seriess"     { return "Standard Series S" }
+        "balanced"    { return "Balanced (1440p)" }
+        "seriesx"     { return "Standard Series X" }
+        "ps5pro"      { return "PS5 Pro Look" }
+        "maxsettings" { return "PC Max Settings" }
+        "ingame"      { return "In-Game F10 (Unlocked)" }
+        default       { return $PresetId }
+    }
+}
+
+function Get-F10PresetForkDiffs([string]$BasePresetId, $ChangesDict) {
+    $cleanNew = ConvertTo-CleanOverrideHashtable $ChangesDict
+    $filtered = [ordered]@{}
+    foreach ($k in $cleanNew.Keys) {
+        if ($script:BcF10GlobalIgnoreKeys -contains $k) { continue }
+        $filtered[$k] = [string]$cleanNew[$k]
+    }
+    if ($filtered.Count -eq 0) { return [PSCustomObject]@{ Filtered = $filtered; Diffs = @() } }
+    $diffs = @(Get-PresetDiffList -BasePresetId $BasePresetId -Overrides $filtered)
+    return [PSCustomObject]@{ Filtered = $filtered; Diffs = $diffs }
+}

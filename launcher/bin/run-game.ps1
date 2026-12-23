@@ -60,6 +60,9 @@ param(
     [switch]$SteadierSound,
     [switch]$NoGpuCrashAuto,
     [string]$PresetOverridesFile = "",
+    [string]$CustomPresetId = "",
+    [ValidateSet("prompt", "auto")]
+    [string]$F10SyncMode = "prompt",
     [switch]$LauncherManaged,
     [switch]$NoLaunch,
 
@@ -75,6 +78,11 @@ $modsHelperScript = Join-Path $binDir "mods.ps1"
 if (Test-Path -LiteralPath $modsHelperScript -PathType Leaf) {
     $prevModsEap = $ErrorActionPreference
     try { . $modsHelperScript } catch {} finally { $ErrorActionPreference = $prevModsEap }
+}
+$profilesHelperScript = Join-Path $binDir "profiles.ps1"
+if (Test-Path -LiteralPath $profilesHelperScript -PathType Leaf) {
+    $prevProfEap = $ErrorActionPreference
+    try { . $profilesHelperScript } catch {} finally { $ErrorActionPreference = $prevProfEap }
 }
 $isDiag = ($Channel -eq "diag")
 $exeCandidates = if ($isDiag) { @("ButterCream-diag.exe", "larp-diag.exe") } else { @("ButterCream.exe", "larp.exe") }
@@ -706,6 +714,7 @@ foreach ($varName in @(
     "LARP_SAVES_DIR",
     "LARP_LAUNCHER_SYNC",
     "LARP_F10_SYNC_PATH",
+    "LARP_SETTINGS_PATH",
     "LARP_RT_MINIMIZE_MEMORY",
     "LARP_DLSS_PRESET",
     "LARP_OVERLAY_THEME",
@@ -1184,16 +1193,36 @@ if ($Preset -ne "ingame") {
         }
     }
     # Optional sparse preset override JSON (from Custom Presets or modified Standard drafts in Workbench V2)
+    $ovSources = New-Object System.Collections.Generic.List[object]
     if (-not [string]::IsNullOrWhiteSpace($PresetOverridesFile) -and (Test-Path -LiteralPath $PresetOverridesFile -PathType Leaf)) {
         try {
             $ovJson = ([System.IO.File]::ReadAllText($PresetOverridesFile)) | ConvertFrom-Json -ErrorAction Stop
-            $ovPairs = @{}
+            $ovPairsFile = @{}
             if ($ovJson -and $ovJson.PSObject -and $ovJson.PSObject.Properties) {
                 foreach ($op in $ovJson.PSObject.Properties) {
                     $ok = ([string]$op.Name).Trim().ToLowerInvariant()
                     $ov = ([string]$op.Value).Trim()
-                    if ($ok -and $ov -and $ov -match '^[A-Za-z0-9._%+\- ]{1,48}$') { $ovPairs[$ok] = $ov }
+                    if ($ok -and $ov -and $ov -match '^[A-Za-z0-9._%+\- ]{1,48}$') { $ovPairsFile[$ok] = $ov }
                 }
+            }
+            if ($ovPairsFile.Count -gt 0) { $ovSources.Add($ovPairsFile) }
+        } catch {}
+    }
+    # Re-apply any pending F10 edits recorded on this exact preset during prior headless/shortcut launches
+    if (-not $NoLaunch -and [string]::IsNullOrWhiteSpace($CustomPresetId) -and (Get-Command Get-PendingF10ScopeChanges -ErrorAction SilentlyContinue)) {
+        $pendCh = Get-PendingF10ScopeChanges -DataDir $dataDir -PresetId $Preset -CustomPresetId ""
+        if ($pendCh -and $pendCh.Count -gt 0) {
+            $ovPairsPend = @{}
+            foreach ($pk in $pendCh.Keys) { $ovPairsPend[[string]$pk] = [string]$pendCh[$pk] }
+            $ovSources.Add($ovPairsPend)
+            $tuningNotes.Add("PendingF10=$($ovPairsPend.Count)")
+        }
+    }
+    if ($ovSources.Count -gt 0) {
+        try {
+            $ovPairs = @{}
+            foreach ($srcMap in $ovSources) {
+                foreach ($ok in $srcMap.Keys) { $ovPairs[$ok] = $srcMap[$ok] }
             }
             $picAllow = @(
                 "resolution","monitor","language","hdr","hdr_tonemap",
@@ -1562,13 +1591,54 @@ if ($rx9000Rt.Apply) {
     $rx9000LogNote = $rx9000Rt.Note
 }
 
-# Apply preset settings.ini updates (unlocked F10 upscaler_mode + PS5 Pro / UMA / W8E-1 / RX 9000 keys)
-$settingsIniPath = Join-Path $dataDir "7952987A\settings.ini"
-if (-not $NoLaunch -and ($presetPictureIni.Count -gt 0 -or $presetUntestedIni.Count -gt 0)) {
+# Isolated per-preset settings.ini (Option 1: LARP_SETTINGS_PATH when supported; Option 2 fallback: backup/restore shared settings.ini)
+$sharedSettingsIniPath = Join-Path $dataDir "7952987A\settings.ini"
+$settingsIniPath = $sharedSettingsIniPath
+$usedLegacyIniSwap = $false
+if (-not $NoLaunch -and (Get-Command Restore-LegacySharedSettingsIni -ErrorAction SilentlyContinue)) {
     try {
-        [void](Write-SettingsIniAtomic -IniPath $settingsIniPath -PictureUpdates $presetPictureIni -UntestedUpdates $presetUntestedIni)
-    } catch {
-        $startupWarnings.Add("Could not update settings.ini before launch: $($_.Exception.Message)")
+        if (Restore-LegacySharedSettingsIni -SettingsIniPath $sharedSettingsIniPath) {
+            $startupWarnings.Add("Recovered shared settings.ini from an interrupted prior session.")
+        }
+    } catch {}
+}
+if ($Preset -ne "ingame") {
+    $isoIniPath = if (Get-Command Get-PresetRuntimeIniPath -ErrorAction SilentlyContinue) {
+        Get-PresetRuntimeIniPath -DataDir $dataDir -PresetId $Preset -CustomPresetId $CustomPresetId
+    } else {
+        Join-Path $dataDir ("runtime\std-" + $Preset + "\settings.ini")
+    }
+    if ($NoLaunch) {
+        $env:LARP_SETTINGS_PATH = $isoIniPath
+        $settingsIniPath = $isoIniPath
+    } elseif ((Get-Command Test-ExeSupportsSettingsPath -ErrorAction SilentlyContinue) -and (Test-ExeSupportsSettingsPath $larpExe)) {
+        $env:LARP_SETTINGS_PATH = $isoIniPath
+        $settingsIniPath = $isoIniPath
+        try {
+            if (Get-Command Write-CleanPresetSettingsIni -ErrorAction SilentlyContinue) {
+                [void](Write-CleanPresetSettingsIni -IniPath $isoIniPath -PictureUpdates $presetPictureIni -UntestedUpdates $presetUntestedIni)
+            } else {
+                [void](Write-SettingsIniAtomic -IniPath $isoIniPath -PictureUpdates $presetPictureIni -UntestedUpdates $presetUntestedIni)
+            }
+            $tuningNotes.Add("SettingsIso=LARP_SETTINGS_PATH")
+        } catch {
+            $startupWarnings.Add("Could not write isolated preset settings.ini: $($_.Exception.Message)")
+        }
+    } else {
+        try {
+            if (Get-Command Backup-LegacySharedSettingsIni -ErrorAction SilentlyContinue) {
+                [void](Backup-LegacySharedSettingsIni -SettingsIniPath $sharedSettingsIniPath)
+                $usedLegacyIniSwap = $true
+            }
+            if (Get-Command Write-CleanPresetSettingsIni -ErrorAction SilentlyContinue) {
+                [void](Write-CleanPresetSettingsIni -IniPath $sharedSettingsIniPath -PictureUpdates $presetPictureIni -UntestedUpdates $presetUntestedIni)
+            } elseif ($presetPictureIni.Count -gt 0 -or $presetUntestedIni.Count -gt 0) {
+                [void](Write-SettingsIniAtomic -IniPath $sharedSettingsIniPath -PictureUpdates $presetPictureIni -UntestedUpdates $presetUntestedIni)
+            }
+            $tuningNotes.Add("SettingsIso=LegacySwap")
+        } catch {
+            $startupWarnings.Add("Could not prepare legacy isolated settings.ini: $($_.Exception.Message)")
+        }
     }
 }
 if ($Preset -ne "ingame" -and -not [string]::IsNullOrWhiteSpace($OverlayTheme)) {
@@ -2084,6 +2154,7 @@ try {
         Write-Both ("DRYRUN_ENV=" + ($larpVars -join ";")) Gray
         Write-Both ("DRYRUN_VIPER_ENV=" + ($viperVars -join ";")) Gray
         Write-Both ("DRYRUN_SETTINGS_INI=" + ($iniPairs -join ";")) Gray
+        Write-Both ("DRYRUN_SETTINGS_PATH=" + [string]$env:LARP_SETTINGS_PATH) Gray
         $exitCode = 0
     } else {
         # Ensure native stderr (INFO/WARN tracing from larp.exe) never triggers a
@@ -2269,6 +2340,48 @@ namespace ButterCream {
         } while ($exitCode -eq 82)
     }
 } finally {
+    if (-not $NoLaunch) {
+        if ($usedLegacyIniSwap -and (Get-Command Restore-LegacySharedSettingsIni -ErrorAction SilentlyContinue)) {
+            try { [void](Restore-LegacySharedSettingsIni -SettingsIniPath $sharedSettingsIniPath) } catch {}
+        }
+        if ($Preset -ne "ingame" -and $f10SyncPath -and (Test-Path -LiteralPath $f10SyncPath -PathType Leaf)) {
+            try {
+                if (Get-Command ConvertFrom-F10SyncFile -ErrorAction SilentlyContinue) {
+                    $parsedSync = ConvertFrom-F10SyncFile -SyncFilePath $f10SyncPath
+                    if ($parsedSync.Ok) {
+                        if (-not [string]::IsNullOrWhiteSpace($CustomPresetId)) {
+                            $cpRes = Apply-F10SyncToCustomPreset -RootDir $rootDir -CustomPresetId $CustomPresetId -ChangesDict $parsedSync.Changes
+                            if ($parsedSync.Globals.Count -gt 0) {
+                                [void](Merge-F10SyncIntoPending -DataDir $dataDir -PresetId $Preset -CustomPresetId $CustomPresetId -ParsedGlobals $parsedSync.Globals)
+                            }
+                            if ($cpRes.Ok -and $cpRes.AppliedCount -gt 0) {
+                                Write-Both ("[F10 Sync] Saved $($cpRes.AppliedCount) in-game F10 change(s) to custom preset '$($cpRes.PresetName)'.") Cyan
+                            }
+                        } elseif ($F10SyncMode -eq "auto") {
+                            if ($parsedSync.Globals.Count -gt 0) {
+                                [void](Merge-F10SyncIntoPending -DataDir $dataDir -PresetId $Preset -ParsedGlobals $parsedSync.Globals)
+                            }
+                            $forkChk = Get-F10PresetForkDiffs -BasePresetId $Preset -ChangesDict $parsedSync.Changes
+                            if ($forkChk.Diffs.Count -gt 0) {
+                                $baseFriendly = if (Get-Command Get-StandardPresetDisplayName -ErrorAction SilentlyContinue) { Get-StandardPresetDisplayName $Preset } else { $Preset }
+                                $autoNm = Get-NextCustomPresetName -RootDir $rootDir -BaseName $baseFriendly
+                                $newCp = New-CustomPreset -RootDir $rootDir -Name $autoNm -BasePreset $Preset -Overrides $forkChk.Filtered
+                                if ($newCp.Ok) {
+                                    Write-Both ("[F10 Sync] Auto-created custom preset '$($newCp.Preset.name)' from $($forkChk.Diffs.Count) F10 change(s) (standard '$baseFriendly' unchanged).") Cyan
+                                }
+                            }
+                        } else {
+                            $queued = Merge-F10SyncIntoPending -DataDir $dataDir -PresetId $Preset -ParsedGlobals $parsedSync.Globals -ParsedChanges $parsedSync.Changes
+                            if ($queued -gt 0) {
+                                Write-Both ("[F10 Sync] Queued $queued in-game F10 change(s) for '$Preset' (kept for re-launch; next Launcher open lets you save as Custom or Discard).") Cyan
+                            }
+                        }
+                    }
+                }
+            } catch {}
+            Remove-Item -LiteralPath $f10SyncPath -Force -ErrorAction SilentlyContinue
+        }
+    }
     if ($writer) {
         $writer.Flush()
         $writer.Dispose()

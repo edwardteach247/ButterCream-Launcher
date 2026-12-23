@@ -788,6 +788,7 @@ function Load-Prefs {
         compact6Gb           = $false
         activeCustomPresetId = ""
         presetDrafts         = [PSCustomObject]@{}
+        f10SyncMode          = "prompt"
         showPrereleases      = $false
         overlayTheme         = "buttercream"
         bypassSetupTab       = $false
@@ -861,6 +862,7 @@ function Load-Prefs {
             if ($null -ne $parsed.compact6Gb) { $defaults.compact6Gb = [bool]$parsed.compact6Gb }
             if ($parsed.PSObject.Properties['activeCustomPresetId'] -and $null -ne $parsed.activeCustomPresetId) { $defaults.activeCustomPresetId = [string]$parsed.activeCustomPresetId }
             if ($parsed.PSObject.Properties['presetDrafts'] -and $null -ne $parsed.presetDrafts) { $defaults.presetDrafts = $parsed.presetDrafts }
+            if ($parsed.PSObject.Properties['f10SyncMode'] -and ($parsed.f10SyncMode -in @("prompt", "auto"))) { $defaults.f10SyncMode = [string]$parsed.f10SyncMode }
             if ($null -ne $parsed.showPrereleases) { $defaults.showPrereleases = [bool]$parsed.showPrereleases }
             if ($parsed.overlayTheme -in @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")) { $defaults.overlayTheme = [string]$parsed.overlayTheme }
             if ($null -ne $parsed.bypassSetupTab) { $defaults.bypassSetupTab = [bool]$parsed.bypassSetupTab }
@@ -971,6 +973,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curSteadierSnd = if ($p.PSObject.Properties['steadierSound']) { [bool]$p.steadierSound } else { $false }
         $curResAspect = if ($p.PSObject.Properties['resAspect'] -and ($p.resAspect -in @("all", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2"))) { [string]$p.resAspect } else { "all" }
         $curGpuCrashAuto = if ($p.PSObject.Properties['gpuCrashAuto']) { [bool]$p.gpuCrashAuto } else { $true }
+        $curF10SyncMode = if ($p.PSObject.Properties['f10SyncMode'] -and ($p.f10SyncMode -in @("prompt", "auto"))) { [string]$p.f10SyncMode } else { "prompt" }
         $obj = [PSCustomObject]@{
             preset               = $SelectedPreset
             pipelineMode         = $SelectedPipelineMode
@@ -996,6 +999,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             compact6Gb           = [bool]($p.PSObject.Properties['compact6Gb'] -and $p.compact6Gb)
             activeCustomPresetId = if ($p.PSObject.Properties['activeCustomPresetId'] -and $p.activeCustomPresetId) { [string]$p.activeCustomPresetId } else { "" }
             presetDrafts         = if ($p.PSObject.Properties['presetDrafts'] -and $p.presetDrafts) { $p.presetDrafts } else { [PSCustomObject]@{} }
+            f10SyncMode          = $curF10SyncMode
             showPrereleases      = [bool]$p.showPrereleases
             overlayTheme         = $curTheme
             bypassSetupTab       = $curBypass
@@ -4974,60 +4978,124 @@ function Test-ForeignVodkaCacheDir([string]$PathToCheck) {
 }
 
 function Import-F10SyncChanges {
-    $syncFile = (Get-ActiveProfilePaths).F10SyncFile
-    if (-not (Test-Path -LiteralPath $syncFile -PathType Leaf)) { return 0 }
-    if ($script:selectedPreset -eq "ingame") {
-        # In-game menu mode uses larp's own settings.ini + menu.ini directly; never trap F10 changes as Launcher locks.
+    if ($script:f10SyncDialogOpen) { return 0 }
+    $ap = Get-ActiveProfilePaths
+    $syncFile = $ap.F10SyncFile
+    $dataDirPath = if (-not [string]::IsNullOrWhiteSpace($ap.DataDir)) { $ap.DataDir } else { Join-Path $rootDir "data" }
+    $curCustomId = if ($script:wbState -and $script:wbState.Initialized) {
+        $am = Get-WbActiveMeta
+        if ($am.Kind -eq "custom") { [string]$am.Id } else { "" }
+    } elseif ($script:prefs -and $script:prefs.PSObject.Properties['activeCustomPresetId']) {
+        [string]$script:prefs.activeCustomPresetId
+    } else { "" }
+
+    # Legacy/raw f10-sync.json fallback (e.g., if an older run-game.ps1 left it behind)
+    if (Test-Path -LiteralPath $syncFile -PathType Leaf) {
+        if ($script:selectedPreset -eq "ingame") {
+            Remove-Item -LiteralPath $syncFile -Force -ErrorAction SilentlyContinue
+            return 0
+        }
+        if (Get-Command Merge-F10SyncIntoPending -ErrorAction SilentlyContinue) {
+            [void](Merge-F10SyncIntoPending -DataDir $dataDirPath -PresetId $script:selectedPreset -CustomPresetId $curCustomId -SyncFilePath $syncFile)
+        }
         Remove-Item -LiteralPath $syncFile -Force -ErrorAction SilentlyContinue
-        return 0
     }
+
+    if (-not (Get-Command Get-PendingF10SyncData -ErrorAction SilentlyContinue)) { return 0 }
+    $pending = Get-PendingF10SyncData -DataDir $dataDirPath
     $applied = 0
-    try {
-        $j = Get-Content -LiteralPath $syncFile -Raw | ConvertFrom-Json
-        if ($j -and $j.changes -and $script:prefs) {
-            $ch = $j.changes
-            foreach ($prop in $ch.PSObject.Properties) {
-                $k = [string]$prop.Name
-                $v = [string]$prop.Value
-                switch ($k) {
-                    "resolution" {
-                        if ($v -eq "" -or $v -eq "default") { $script:prefs.resolution = "default"; $applied++ }
-                        elseif ($v -match '^\d+x\d+$') { $script:prefs.resolution = $v; $applied++ }
-                    }
-                    "fov_third_on_foot" {
-                        if ($v -match '^\d+$') { $script:prefs.fov = [int]$v; $applied++ }
-                    }
-                    "draw_scale" {
-                        if ($v -match '^(\d+)%?$') { $script:prefs.drawScale = [Math]::Max(50, [Math]::Min(200, [int]$Matches[1])); $applied++ }
-                    }
-                    "crowd_density" {
-                        if ($v -match '^(\d+)%?$') { $script:prefs.crowdDensity = [Math]::Max(0, [Math]::Min(150, [int]$Matches[1])); $applied++ }
-                    }
-                    "traffic_density" {
-                        if ($v -match '^(\d+)%?$') { $script:prefs.trafficDensity = [Math]::Max(0, [Math]::Min(150, [int]$Matches[1])); $applied++ }
-                    }
-                    "texture_cache" {
-                        if ($v -eq "" -or $v -eq "default" -or $v -eq "auto") { $script:prefs.keptMipsMb = "auto"; $applied++ }
-                        elseif ($v -match '^(\d+)') { $script:prefs.keptMipsMb = $Matches[1]; $applied++ }
-                    }
-                    "mfg_unlocker" {
-                        $script:prefs.enableMfgUnlocker = ($v -in @("1", "on", "true"))
-                        $applied++
-                    }
-                    "perf_overlay" {
-                        $on = ($v -in @("1", "on", "true"))
-                        $script:prefs.perfOverlay = $on
-                        if ($chkOverlay) { $chkOverlay.Checked = $on }
-                        $applied++
-                    }
+
+    # 1. Global non-graphics prefs (never fork a graphics Custom Preset)
+    if ($pending.globalChanges -and $pending.globalChanges.Count -gt 0) {
+        if ($pending.globalChanges.Contains("perf_overlay") -and $script:prefs) {
+            $on = ([string]$pending.globalChanges["perf_overlay"] -in @("1", "on", "true"))
+            $script:prefs.perfOverlay = $on
+            if ($chkOverlay) { $chkOverlay.Checked = $on }
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $script:prefs.perfOverlay $script:prefs.setHighPerfGpu
+            $applied++
+        }
+        Clear-PendingF10Globals -DataDir $dataDirPath
+    }
+
+    if (-not $pending.entries -or $pending.entries.Count -eq 0) { return $applied }
+
+    $uiReadyForPrompt = ($script:wbState -and $script:wbState.Initialized -and $form -and $form.Visible -and -not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir))
+    $syncMode = if ($script:prefs -and $script:prefs.PSObject.Properties['f10SyncMode'] -and $script:prefs.f10SyncMode -eq "auto") { "auto" } else { "prompt" }
+    $needWbRefresh = $false
+
+    foreach ($sk in @($pending.entries.Keys)) {
+        $entry = $pending.entries[$sk]
+        if (-not $entry -or -not $entry.changes -or $entry.changes.Count -eq 0) {
+            Clear-PendingF10SyncEntry -DataDir $dataDirPath -ScopeKey $sk
+            continue
+        }
+        if (-not [string]::IsNullOrWhiteSpace($entry.customPresetId)) {
+            $cpRes = Apply-F10SyncToCustomPreset -RootDir $rootDir -CustomPresetId $entry.customPresetId -ChangesDict $entry.changes
+            Clear-PendingF10SyncEntry -DataDir $dataDirPath -ScopeKey $sk
+            if ($cpRes.Ok -and $cpRes.AppliedCount -gt 0) {
+                $applied += $cpRes.AppliedCount
+                $needWbRefresh = $true
+            }
+            continue
+        }
+
+        $baseId = ([string]$entry.presetId).Trim().ToLowerInvariant()
+        if ([string]::IsNullOrWhiteSpace($baseId) -or $baseId -eq "ingame") {
+            Clear-PendingF10SyncEntry -DataDir $dataDirPath -ScopeKey $sk
+            continue
+        }
+        $forkChk = Get-F10PresetForkDiffs -BasePresetId $baseId -ChangesDict $entry.changes
+        if ($forkChk.Diffs.Count -eq 0) {
+            Clear-PendingF10SyncEntry -DataDir $dataDirPath -ScopeKey $sk
+            continue
+        }
+        $baseTitle = Get-StandardPresetDisplayName $baseId
+        $defNm = Get-NextCustomPresetName -RootDir $rootDir -BaseName $baseTitle
+        if ($syncMode -eq "auto") {
+            $newCp = New-CustomPreset -RootDir $rootDir -Name $defNm -BasePreset $baseId -Overrides $forkChk.Filtered
+            Clear-PendingF10SyncEntry -DataDir $dataDirPath -ScopeKey $sk
+            if ($newCp.Ok) {
+                $applied += $forkChk.Diffs.Count
+                if ($script:wbState -and $script:wbState.Initialized) {
+                    Refresh-WbCustomList
+                    Select-WbPreset -ItemId $newCp.Preset.id
                 }
             }
-            if ($applied -gt 0) {
-                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $script:prefs.perfOverlay $script:prefs.setHighPerfGpu
-            }
+            continue
         }
-    } catch {}
-    Remove-Item -LiteralPath $syncFile -Force -ErrorAction SilentlyContinue
+        if (-not $uiReadyForPrompt) {
+            # Keep safely queued in pending-f10-sync.json until the main launcher window is visible!
+            continue
+        }
+        $script:f10SyncDialogOpen = $true
+        try {
+            $pickedName = Prompt-WbTextDialog `
+                -Title "Keep In-Game F10 Changes?" `
+                -Prompt "You changed $($forkChk.Diffs.Count) setting(s) in F10 during '$baseTitle' (standard stays unchanged). Save as Custom Preset:" `
+                -DefaultText $defNm `
+                -DiffItems $forkChk.Diffs `
+                -OkText "Create Custom Preset" `
+                -CancelText "Discard"
+            if ($pickedName) {
+                $newCp = New-CustomPreset -RootDir $rootDir -Name $pickedName -BasePreset $baseId -Overrides $forkChk.Filtered
+                if ($newCp.Ok) {
+                    $applied += $forkChk.Diffs.Count
+                    Refresh-WbCustomList
+                    Select-WbPreset -ItemId $newCp.Preset.id
+                } else {
+                    [System.Windows.Forms.MessageBox]::Show($form, $newCp.Error, "Save F10 Changes", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                }
+            }
+            Clear-PendingF10SyncEntry -DataDir $dataDirPath -ScopeKey $sk
+        } finally {
+            $script:f10SyncDialogOpen = $false
+        }
+    }
+
+    if ($needWbRefresh -and $script:wbState -and $script:wbState.Initialized) {
+        Refresh-WbCustomList
+        Render-WbAll
+    }
     return $applied
 }
 
@@ -8474,14 +8542,21 @@ function Start-SelectedGame(
         if ($p.PSObject.Properties['compact6Gb'] -and $p.compact6Gb) { $argList += "-Compact6Gb" }
         if (Get-Command Get-WbLaunchOverridesForRunGame -ErrorAction SilentlyContinue) {
             $wbOv = Get-WbLaunchOverridesForRunGame
-            if ($wbOv -and $wbOv.Overrides -and $wbOv.Overrides.Count -gt 0) {
-                $ovTmpPath = Join-Path $rootDir "logs\active-preset-overrides.json"
-                $ovDir = Split-Path -Parent $ovTmpPath
-                if (-not (Test-Path -LiteralPath $ovDir -PathType Container)) { New-Item -ItemType Directory -Path $ovDir -Force | Out-Null }
-                [System.IO.File]::WriteAllText($ovTmpPath, ($wbOv.Overrides | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
-                $argList += @("-PresetOverridesFile", "`"$ovTmpPath`"")
+            if ($wbOv) {
+                if ($wbOv.PSObject.Properties['CustomPresetId'] -and -not [string]::IsNullOrWhiteSpace($wbOv.CustomPresetId)) {
+                    $argList += @("-CustomPresetId", "`"$($wbOv.CustomPresetId)`"")
+                }
+                if ($wbOv.Overrides -and $wbOv.Overrides.Count -gt 0) {
+                    $ovTmpPath = Join-Path $rootDir "logs\active-preset-overrides.json"
+                    $ovDir = Split-Path -Parent $ovTmpPath
+                    if (-not (Test-Path -LiteralPath $ovDir -PathType Container)) { New-Item -ItemType Directory -Path $ovDir -Force | Out-Null }
+                    [System.IO.File]::WriteAllText($ovTmpPath, ($wbOv.Overrides | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
+                    $argList += @("-PresetOverridesFile", "`"$ovTmpPath`"")
+                }
             }
         }
+        $effF10Mode = if ($p.PSObject.Properties['f10SyncMode'] -and $p.f10SyncMode -eq "auto") { "auto" } else { "prompt" }
+        $argList += @("-F10SyncMode", $effF10Mode)
         if ($themeChoice -and $themeChoice -notin @("default", "ingame")) {
             $argList += @("-OverlayTheme", "`"$themeChoice`"")
         }
@@ -8582,6 +8657,24 @@ if (-not [string]::IsNullOrWhiteSpace($Preset)) {
         PerfOverlay    = $(if ($prefs.perfOverlay) { 1 } else { 0 })
         SetHighPerfGpu = [bool]$prefs.setHighPerfGpu
         OverlayTheme   = $prefs.overlayTheme
+        F10SyncMode    = $(if ($prefs.PSObject.Properties['f10SyncMode'] -and $prefs.f10SyncMode -eq "auto") { "auto" } else { "prompt" })
+    }
+    if ($Preset -ne "ingame" -and $prefs.PSObject.Properties['activeCustomPresetId'] -and -not [string]::IsNullOrWhiteSpace($prefs.activeCustomPresetId)) {
+        $regCli = Get-CustomPresetsRegistry -RootDir $rootDir
+        foreach ($cpCli in @($regCli.presets)) {
+            if ($cpCli.id -eq $prefs.activeCustomPresetId -and $cpCli.basePreset -eq $Preset) {
+                $cliRunArgs["CustomPresetId"] = [string]$cpCli.id
+                $ovCli = ConvertTo-CleanOverrideHashtable $cpCli.overrides
+                if ($ovCli.Count -gt 0) {
+                    $ovCliPath = Join-Path $rootDir "logs\active-preset-overrides.json"
+                    $ovCliDir = Split-Path -Parent $ovCliPath
+                    if (-not (Test-Path -LiteralPath $ovCliDir -PathType Container)) { New-Item -ItemType Directory -Path $ovCliDir -Force | Out-Null }
+                    [System.IO.File]::WriteAllText($ovCliPath, ($ovCli | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
+                    $cliRunArgs["PresetOverridesFile"] = $ovCliPath
+                }
+                break
+            }
+        }
     }
     if ($gpu.PSObject.Properties['IsAmdRx9000'] -and $gpu.IsAmdRx9000) { $cliRunArgs["AmdRx9000"] = $true }
     $cliLegacyApplies = ($gpu.PSObject.Properties['LegacyCompat'] -and $gpu.LegacyCompat.Applies) -or ($env:LARP_PRETEND_GPU -match '(?i)^(pascal|nomesh|legacy|polaris|rdna1)$')
@@ -10919,6 +11012,21 @@ $chkAdvBypassSetup.Font = $fontSmall; $chkAdvBypassSetup.ForeColor = $colText
 $chkAdvBypassSetup.Location = New-Object System.Drawing.Point(280, 134); $chkAdvBypassSetup.AutoSize = $true
 $chkAdvBypassSetup.Checked = [bool]$prefs.bypassSetupTab
 $pnlAdvBeh.Controls.Add($chkAdvBypassSetup)
+
+$chkAdvAutoForkF10 = New-Object System.Windows.Forms.CheckBox
+$chkAdvAutoForkF10.UseMnemonic = $false
+$chkAdvAutoForkF10.Text = "Auto-create Custom Preset from in-game F10 edits (skip prompt)"
+$chkAdvAutoForkF10.Font = $fontSmall; $chkAdvAutoForkF10.ForeColor = $colText
+$chkAdvAutoForkF10.Location = New-Object System.Drawing.Point(20, 162); $chkAdvAutoForkF10.AutoSize = $true
+$chkAdvAutoForkF10.Checked = ($prefs.PSObject.Properties['f10SyncMode'] -and $prefs.f10SyncMode -eq "auto")
+$pnlAdvBeh.Controls.Add($chkAdvAutoForkF10)
+if ($script:advToolTip) {
+    $script:advToolTip.SetToolTip($chkAdvAutoForkF10, "Standard presets stay untouched using isolated per-preset settings.ini. Unchecked (default): asks on next launcher open to save F10 edits as '<Name> - new(1)' or Discard (keeps edits for same-shortcut re-launches). Checked: silently creates a Custom Preset automatically on exit.")
+}
+$chkAdvAutoForkF10.Add_Click({
+    $script:prefs.f10SyncMode = if ($chkAdvAutoForkF10.Checked) { "auto" } else { "prompt" }
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+})
 
 $chkAdvRawRefl.Add_Click({
     $script:prefs.rawReflections = [bool]$chkAdvRawRefl.Checked
@@ -27011,6 +27119,14 @@ Start-LauncherUpdateCheckAsync
 Start-GameUpdateCheckAsync
 if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir)) {
     Update-OwnedDesktopShortcuts
+    if (Get-Command Restore-LegacySharedSettingsIni -ErrorAction SilentlyContinue) {
+        try {
+            $apRec = Get-ActiveProfilePaths
+            if (-not (Get-Process -Name "ButterCream","larp" -ErrorAction SilentlyContinue)) {
+                [void](Restore-LegacySharedSettingsIni -SettingsIniPath $apRec.SettingsIni)
+            }
+        } catch {}
+    }
 }
 
 # Run first-start cross-repo save discovery during the reactive loading splash (never on the WinForms Shown UI thread!)

@@ -2644,6 +2644,92 @@ size = 14702080
     Assert-Match $drBoot.Text 'LARP_SHADER_CACHE_MAX_GB=16' "PresetOverridesFile sets LARP_SHADER_CACHE_MAX_GB=16"
     Assert-Match $drBoot.Text 'untested\.ai_behavior_quality=low' "PresetOverridesFile writes ai_behavior_quality=low to settings.ini"
 
+    Write-Host "`n[49] Isolated Per-Preset settings.ini & Full 208-Key F10 Sync" -ForegroundColor Cyan
+    $isoData = Join-Path $tmpRoot "iso-data"
+    $isoRoot = Join-Path $tmpRoot "iso-root"
+    New-Item -ItemType Directory -Path (Join-Path $isoData "7952987A"), $isoRoot -Force | Out-Null
+
+    $stdIni = Get-PresetRuntimeIniPath -DataDir $isoData -PresetId "seriess"
+    Assert-Match $stdIni 'runtime\\std-seriess\\settings\.ini$' "Get-PresetRuntimeIniPath maps standard seriess cleanly"
+    $badIni = Get-PresetRuntimeIniPath -DataDir $isoData -PresetId "../../evil" -CustomPresetId "../escape/test"
+    Assert-True ($badIni.StartsWith((Join-Path $isoData "runtime"), [System.StringComparison]::OrdinalIgnoreCase)) "Get-PresetRuntimeIniPath prevents path traversal"
+
+    # Clean isolated INI writer skips default/empty keys
+    [void](Write-CleanPresetSettingsIni -IniPath $stdIni -PictureUpdates @{ ray_tracing = "off"; upscaler = "default"; frame_rate = "60" } -UntestedUpdates @{ particle_quality = "low"; hair_display_quality = "" })
+    $cleanTxt = [System.IO.File]::ReadAllText($stdIni)
+    Assert-Match $cleanTxt '\[picture\]' "Write-CleanPresetSettingsIni emits [picture]"
+    Assert-Match $cleanTxt 'ray_tracing = off' "Write-CleanPresetSettingsIni writes ray_tracing = off"
+    Assert-True ($cleanTxt -notmatch 'upscaler\s*=') "Write-CleanPresetSettingsIni omits default upscaler"
+    Assert-Match $cleanTxt '\[untested\]' "Write-CleanPresetSettingsIni emits [untested]"
+    Assert-Match $cleanTxt 'particle_quality = low' "Write-CleanPresetSettingsIni writes particle_quality = low"
+
+    # Legacy snapshot/restore (existing file + chained backup safety + absent file)
+    $sharedIni = Join-Path $isoData "7952987A\settings.ini"
+    [System.IO.File]::WriteAllText($sharedIni, "[picture]`r`nray_tracing = full`r`n")
+    Assert-True (Backup-LegacySharedSettingsIni -SettingsIniPath $sharedIni) "Backup-LegacySharedSettingsIni backs up existing settings.ini"
+    [System.IO.File]::WriteAllText($sharedIni, "[picture]`r`nray_tracing = off`r`n")
+    # Chained backup must NOT overwrite original backup!
+    Assert-True (Backup-LegacySharedSettingsIni -SettingsIniPath $sharedIni) "Backup-LegacySharedSettingsIni preserves existing backup on chained call"
+    Assert-True (Restore-LegacySharedSettingsIni -SettingsIniPath $sharedIni) "Restore-LegacySharedSettingsIni restores original settings.ini"
+    Assert-Match ([System.IO.File]::ReadAllText($sharedIni)) 'ray_tracing = full' "Restored settings.ini keeps original value"
+    Assert-True (-not (Restore-LegacySharedSettingsIni -SettingsIniPath $sharedIni)) "Restore-LegacySharedSettingsIni returns false when clean"
+
+    $absentIni = Join-Path $isoData "7952987A\absent-settings.ini"
+    Assert-True (Backup-LegacySharedSettingsIni -SettingsIniPath $absentIni) "Backup-LegacySharedSettingsIni records absent sentinel"
+    [System.IO.File]::WriteAllText($absentIni, "temp")
+    Assert-True (Restore-LegacySharedSettingsIni -SettingsIniPath $absentIni) "Restore-LegacySharedSettingsIni removes temp file created after absent sentinel"
+    Assert-True (-not (Test-Path -LiteralPath $absentIni)) "Absent settings.ini removed after restore"
+
+    # Exe capability probe
+    $fakeOldExe = Join-Path $tmpRoot "old-larp.exe"
+    $fakeNewExe = Join-Path $tmpRoot "new-larp.exe"
+    [System.IO.File]::WriteAllBytes($fakeOldExe, [System.Text.Encoding]::ASCII.GetBytes("MZ" + ("X" * 64) + "LARP_OTHER_FLAG"))
+    [System.IO.File]::WriteAllBytes($fakeNewExe, [System.Text.Encoding]::ASCII.GetBytes("MZ" + ("X" * 64) + "LARP_SETTINGS_PATH"))
+    Assert-True (-not (Test-ExeSupportsSettingsPath $fakeOldExe)) "Test-ExeSupportsSettingsPath returns false for legacy exe"
+    Assert-True (Test-ExeSupportsSettingsPath $fakeNewExe) "Test-ExeSupportsSettingsPath returns true for LARP_SETTINGS_PATH exe"
+
+    # Pending F10 sync queue isolates per preset & keeps perf_overlay global
+    $syncFile = Join-Path $isoData "f10-sync.json"
+    [System.IO.File]::WriteAllText($syncFile, '{"version":1,"changes":{"ray_tracing":"off","particle_quality":"low","perf_overlay":"0","language":"es-MX"}}')
+    $mCnt = Merge-F10SyncIntoPending -DataDir $isoData -PresetId "seriess" -SyncFilePath $syncFile
+    Assert-True ($mCnt -ge 3) "Merge-F10SyncIntoPending queues graphics & global deltas"
+    $ssPend = Get-PendingF10ScopeChanges -DataDir $isoData -PresetId "seriess"
+    $sxPend = Get-PendingF10ScopeChanges -DataDir $isoData -PresetId "seriesx"
+    Assert-Equal $ssPend["ray_tracing"] "off" "Series S pending queue keeps ray_tracing=off"
+    Assert-Equal $ssPend["particle_quality"] "low" "Series S pending queue keeps particle_quality=low"
+    Assert-Equal $sxPend.Count 0 "Series X pending queue has zero bleed from Series S"
+    $pendData = Get-PendingF10SyncData -DataDir $isoData
+    Assert-Equal $pendData.globalChanges["perf_overlay"] "0" "perf_overlay stored in globalChanges (no fork)"
+    $forkCheck = Get-F10PresetForkDiffs -BasePresetId "seriess" -ChangesDict $ssPend
+    Assert-Equal $forkCheck.Diffs.Count 2 "Get-F10PresetForkDiffs ignores language/perf_overlay globals and reports 2 diffs"
+
+    # Apply-F10SyncToCustomPreset merges edits & drops reverted defaults
+    $cpSync = New-CustomPreset -RootDir $isoRoot -Name "F10 Sync Test" -BasePreset "seriess" -Overrides @{ ray_tracing = "off" }
+    $cpSyncRes = Apply-F10SyncToCustomPreset -RootDir $isoRoot -CustomPresetId $cpSync.Preset.id -ChangesDict @{ ray_tracing = "default"; shadow_soft_shadows = "low"; language = "fr-FR" }
+    Assert-True $cpSyncRes.Ok "Apply-F10SyncToCustomPreset succeeds"
+    Assert-Equal $cpSyncRes.AppliedCount 2 "Apply-F10SyncToCustomPreset reverts ray_tracing & adds shadow_soft_shadows (ignores language)"
+    $regAfter = Get-CustomPresetsRegistry -RootDir $isoRoot
+    $cpAfter = $regAfter.presets | Where-Object { $_.id -eq $cpSync.Preset.id } | Select-Object -First 1
+    Assert-True ($null -eq $cpAfter.overrides.PSObject.Properties['ray_tracing']) "Reverted key removed from custom preset overrides"
+    Assert-Equal ([string]$cpAfter.overrides.shadow_soft_shadows) "low" "New F10 key saved into custom preset overrides"
+    Clear-PendingF10SyncEntry -DataDir $isoData -ScopeKey "std:seriess"
+    Clear-PendingF10Globals -DataDir $isoData
+    Assert-True (-not (Test-Path -LiteralPath (Get-PendingF10SyncPath $isoData))) "Empty pending-f10-sync.json deleted cleanly"
+
+    # Dry-run verifies LARP_SETTINGS_PATH set for managed presets and empty for ingame mode
+    $drIsoS = Invoke-RunGameDryRun @("-Preset", "seriess")
+    Assert-Match $drIsoS.Text 'DRYRUN_SETTINGS_PATH=.*runtime\\std-seriess\\settings\.ini' "seriess dry-run isolates DRYRUN_SETTINGS_PATH"
+    $drIsoCp = Invoke-RunGameDryRun @("-Preset", "seriess", "-CustomPresetId", "cp-demo-123456")
+    Assert-Match $drIsoCp.Text 'DRYRUN_SETTINGS_PATH=.*runtime\\cp-demo-123456\\settings\.ini' "custom preset dry-run isolates DRYRUN_SETTINGS_PATH"
+    $drIsoIg = Invoke-RunGameDryRun @("-Preset", "ingame")
+    Assert-Match $drIsoIg.Text 'DRYRUN_SETTINGS_PATH=\s*($|\r|\n)' "ingame dry-run leaves LARP_SETTINGS_PATH empty"
+
+    # f10SyncMode persisted in Save-Prefs
+    $lSrcIso = [System.IO.File]::ReadAllText((Join-Path $repoRoot "launcher\bin\launcher.ps1"))
+    $rgSrcIso = [System.IO.File]::ReadAllText((Join-Path $repoRoot "launcher\bin\run-game.ps1"))
+    Assert-Match $lSrcIso 'f10SyncMode\s*=\s*\$curF10SyncMode' "Save-Prefs persists f10SyncMode"
+    Assert-Match $rgSrcIso 'LARP_SETTINGS_PATH' "run-game.ps1 wiring sets LARP_SETTINGS_PATH"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

@@ -405,11 +405,14 @@ function Get-WbVramEstimateForMeta($Meta, [double]$GpuVramGb) {
 
 function Get-WbLaunchOverridesForRunGame {
     $m = Get-WbActiveMeta
-    if ($m.Kind -eq "unlocked" -or $m.Overrides.Count -eq 0) { return $null }
+    if ($m.Kind -eq "unlocked") { return $null }
     return [PSCustomObject]@{
-        Name      = $m.Name
-        BaseId    = $m.BaseId
-        Overrides = $m.Overrides
+        Kind           = $m.Kind
+        Id             = $m.Id
+        Name           = $m.Name
+        BaseId         = $m.BaseId
+        CustomPresetId = if ($m.Kind -eq "custom") { $m.Id } else { "" }
+        Overrides      = $m.Overrides
     }
 }
 
@@ -422,7 +425,7 @@ function Get-WbFooterLaunchLine {
     return "Launching: $($m.Name) (default - unchanged)"
 }
 
-function Prompt-WbTextDialog([string]$Title, [string]$Prompt, [string]$DefaultText = "", $DiffItems = @(), [string]$CaptureTo = "", [string]$OkText = "Save") {
+function Prompt-WbTextDialog([string]$Title, [string]$Prompt, [string]$DefaultText = "", $DiffItems = @(), [string]$CaptureTo = "", [string]$OkText = "Save", [string]$CancelText = "Cancel") {
     $d = New-Object System.Windows.Forms.Form
     $d.Text = $Title
     $d.ClientSize = New-Object System.Drawing.Size(492, $(if ($DiffItems -and @($DiffItems).Count -gt 0) { 276 } else { 154 }))
@@ -466,7 +469,7 @@ function Prompt-WbTextDialog([string]$Title, [string]$Prompt, [string]$DefaultTe
     $ok.BackColor = $colLaunch; $ok.ForeColor = $colAccentFg; $ok.Cursor = [System.Windows.Forms.Cursors]::Hand
     $d.Controls.Add($ok); $d.AcceptButton = $ok
     $cn = New-Object System.Windows.Forms.Button
-    $cn.Text = "Cancel"; $cn.Font = $fontBtn; $cn.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $cn.Text = $CancelText; $cn.Font = $fontBtn; $cn.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
     $cn.Location = New-Object System.Drawing.Point(376, $by); $cn.Size = New-Object System.Drawing.Size(98, 34)
     $cn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $cn.FlatAppearance.BorderColor = $colBorder
     $cn.BackColor = $colBtnSec; $cn.ForeColor = $colText; $cn.Cursor = [System.Windows.Forms.Cursors]::Hand
