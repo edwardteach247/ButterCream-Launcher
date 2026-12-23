@@ -951,6 +951,7 @@ switch ($Preset) {
         $presetPictureIni["frame_generation"] = "off"
         $presetPictureIni["motion_blur"] = "off"
         $presetPictureIni["texture_detail"] = if ($LowVramGpu) { "1 level down" } else { "full" }
+        $presetPictureIni["full_size_reflections"] = "on"
         $ps5ProUntested = @{
             bvh_quality                                = "ultra"
             rt_directional_shadows                     = "medium"
@@ -958,7 +959,6 @@ switch ($Preset) {
             rt_dynamic_shadows                         = "on"
             global_illumination_quality                = "high"
             reflection_quality                         = "ultra"
-            full_reflections                           = "on"
             mirror_quality                             = "high"
             directional_shadow_quality                 = "medium"
             local_shadow_quality                       = "low"
@@ -1195,17 +1195,40 @@ if ($Preset -ne "ingame") {
                     if ($ok -and $ov -and $ov -match '^[A-Za-z0-9._%+\- ]{1,48}$') { $ovPairs[$ok] = $ov }
                 }
             }
-            $picAllow = @("resolution","monitor","hdr","hdr_tonemap","upscaler","upscaler_mode","upscaler_sharpening","frame_rate","frame_cap","frame_pacing","frame_generation","frame_generator","reflex","anti_lag2","graphics","ray_tracing","reflection_resolution","distant_rt_shadows","texture_detail","texture_cache","first_person","motion_blur","fov_third_on_foot","fov_third_vehicle","fov_first_on_foot","fov_first_vehicle","draw_scale","crowd_density","traffic_density","hud_placement","hud_scale")
+            $picAllow = @(
+                "resolution","monitor","language","hdr","hdr_tonemap",
+                "hdr_peak_brightness","hdr_black_level","hdr_brightness",
+                "hdr_paper_white","hdr_max_nits","hdr_full_frame_nits","hdr_min_nits",
+                "hdr_peak_nits","hdr_game_nits","hdr_black_floor",
+                "hdr_highlights","hdr_shadows","hdr_contrast","hdr_saturation","hdr_vignette",
+                "exposure","gamma",
+                "upscaler","fsr_version","upscaler_mode","upscaler_sharpening",
+                "scaling_mode","taa","sync_interval",
+                "frame_rate","frame_cap","frame_pacing",
+                "frame_generation","frame_generator","dlss_mfg_unlock","reflex","anti_lag2",
+                "graphics","ray_tracing","reflection_resolution","full_size_reflections","distant_rt_shadows",
+                "fsr4_int8","ray_reconstruction","wronggpu_sr","nvapi_cvv",
+                "texture_detail","texture_cache","heat_haze",
+                "first_person","motion_blur","motion_blur_limit","motion_blur_scale",
+                "fov_third_on_foot","fov_third_vehicle","fov_first_on_foot","fov_first_vehicle",
+                "draw_scale","crowd_density","traffic_density",
+                "hud_placement","hud_scale","key_icons","exit_game","ds_trigger_strength"
+            )
             $untAllow = @(
                 "directional_shadow_quality","global_illumination_quality","reflection_quality","volumetrics_quality",
                 "ambient_lighting_quality","particle_lighting_quality","volumetrics_lighting_quality",
                 "volumetrics_raymarch_quality","volumetrics_raymarch_resolution_unclamped",
                 "rt_local_shadows","rt_directional_shadows","rt_lod_light_shadows","rt_dynamic_shadows",
-                "bvh_quality","full_reflections","raw_reflections","mirror_quality",
+                "bvh_quality","raw_reflections","mirror_quality",
                 "local_shadow_quality","shadow_soft_shadows","shadow_long_shadows",
                 "shadow_grass_shadows","shadow_particle_shadows","shadow_alpha_shadow_quality","shadow_alpha_tinted_shadows",
+                "directional_screen_space_shadow_quality","world_height_shadow_quality",
                 "lighting_quality","particle_quality","subsurface_scatter_quality",
+                "alpha_transmission","decoration_resolution_shift","terrain_virtual_texture_quality",
+                "lens_flares_screen_res_div_exponent",
                 "tessellation","texture_quality","texture_streaming_quality","max_tex_upgrades_per_frame",
+                "tex_lod_scale_global","tex_lod_scale_buildings","tex_lod_scale_objects",
+                "tex_lod_scale_hd","tex_lod_scale_lod",
                 "water_quality","water_lighting_quality","water_simulation_quality",
                 "water_surface_wave_sim_quality","water_tessellation_quality",
                 "water_reflection_res_x","water_reflection_res_y","water_reflection_ssr",
@@ -1214,7 +1237,7 @@ if ($Preset -ne "ingame") {
                 "tree_quality","tree_tessellation_enabled","imposter_quality",
                 "grass_lod","lod_scale","small_cull_threshold","pom_quality","ssro_sample_count",
                 "ped_max_texture_quality","ped_prop_max_texture_quality",
-                "vehicle_max_texture_quality","vehicle_hd_count","weapon_max_texture_quality",
+                "vehicle_max_texture_quality","vehicle_lod_bias","vehicle_hd_count","weapon_max_texture_quality",
                 "map_msaa","vrs_enabled","timecycle_quality","manual_mip_bias",
                 "internal_sharpen","sharpen_intensity","async_compute_enabled","transfer_queues_enabled",
                 "ai_behavior_quality","ai_components_quality","ai_motion_quality","ai_timeslicing_quality","physics_quality"
@@ -1236,6 +1259,18 @@ if ($Preset -ne "ingame") {
                 "mouse_thread"       = "LARP_MOUSE_THREAD"
                 "fast_play"          = "LARP_FAST_PLAY"
                 "max_settings"       = "LARP_MAX_SETTINGS"
+                "fg_hudless"         = "LARP_FG_HUDLESS"
+                "fg_pace_made"       = "LARP_FG_PACE_MADE"
+                "amd_glass_prepass"  = "LARP_AMD_GLASS_PREPASS"
+                "skip_intro"         = "LARP_SKIP_INTRO"
+                "motion_blur_zero"   = "LARP_MOTION_BLUR_ZERO"
+                "keyboard_driving"   = "LARP_KEYBOARD_DRIVING"
+                "map_mouse"          = "LARP_MAP_MOUSE"
+                "stretch"            = "LARP_STRETCH"
+                "panel_small_detail" = "LARP_PANEL_SMALL_DETAIL"
+                "ds_triggers"        = "LARP_DS_TRIGGERS"
+                "native_input"       = "LARP_NATIVE_INPUT"
+                "phone_touch"        = "LARP_PHONE_TOUCH"
             }
             foreach ($k in $ovPairs.Keys) {
                 $v = $ovPairs[$k]
@@ -1315,6 +1350,54 @@ if ($Preset -ne "ingame") {
                 }
                 elseif ($k -eq "prompts" -and $vl -in @("auto","xbox","playstation","nintendo","keys")) {
                     $env:LARP_PROMPTS = $vl; $ovApplied++
+                }
+                elseif ($k -eq "full_reflections" -and $vl -in @("on", "off")) {
+                    $presetPictureIni["full_size_reflections"] = $vl; $ovApplied++
+                }
+                elseif ($k -eq "fg_backend" -and $vl -in @("ngx", "streamline")) {
+                    $env:LARP_FG_BACKEND = $vl; $ovApplied++
+                }
+                elseif ($k -eq "preload_threads" -and $vl -in @("low", "medium", "high", "max")) {
+                    $env:LARP_PRELOAD_THREADS = $vl; $ovApplied++
+                }
+                elseif ($k -eq "dstorage_workers" -and $v -match '^\d+$' -and [int]$v -ge 1 -and [int]$v -le 64) {
+                    $env:LARP_DSTORAGE_WORKERS = $v; $ovApplied++
+                }
+                elseif ($k -eq "dstorage_staging_mb" -and $v -match '^\d+$' -and [int]$v -ge 16 -and [int]$v -le 512) {
+                    $env:LARP_DSTORAGE_STAGING_MB = $v; $ovApplied++
+                }
+                elseif ($k -eq "pipeline_wait_ms" -and $v -match '^\d+$' -and [int]$v -ge 0 -and [int]$v -le 50) {
+                    $env:LARP_PIPELINE_WAIT_MS = $v; $ovApplied++
+                }
+                elseif ($k -eq "skip_bink" -and $vl -in @("0", "1", "all")) {
+                    $env:LARP_SKIP_BINK = $vl; $ovApplied++
+                }
+                elseif ($k -eq "vehicle_auto_center" -and $vl -in @("on", "off", "auto", "1", "0")) {
+                    $env:LARP_VEHICLE_AUTO_CENTER = switch ($vl) { "on" { "1" } "off" { "0" } default { $vl } }; $ovApplied++
+                }
+                elseif ($k -eq "mouse_camera_direct" -and $vl -in @("direct", "on", "1")) {
+                    $env:LARP_MOUSE_CAMERA = "direct"; $ovApplied++
+                }
+                elseif ($k -eq "advisor" -and $vl -in @("on", "off", "1", "0")) {
+                    $env:LARP_NO_ADVISOR = if ($vl -in @("off", "0")) { "1" } else { "0" }; $ovApplied++
+                }
+                elseif ($k -eq "panel_scale" -and $v -in @("75", "100", "125", "150")) {
+                    $env:LARP_PANEL_SCALE = $v; $ovApplied++
+                }
+                elseif ($k -eq "panel_opacity" -and $v -in @("0", "25", "50", "75", "90")) {
+                    $env:LARP_PANEL_OPACITY = $v; $ovApplied++
+                }
+                elseif ($k -eq "panel_color" -and $vl -in @("buttercream","black","plum","graphite","navy","petrol","forest","wine","violet","brown","midnight")) {
+                    $env:LARP_PANEL_COLOR = $vl; $ovApplied++
+                }
+                elseif ($k -eq "upscaler_sharpener" -and $vl -in @("rcas", "cas", "nis")) {
+                    $env:LARP_SHARPEN_MODE = $vl; $ovApplied++
+                }
+                elseif ($k -eq "texture_sharpness" -and $vl -in @("sharp", "soft", "off")) {
+                    $env:LARP_TEXTURE_SHARPNESS = $vl; $ovApplied++
+                }
+                elseif ($k -eq "color_filter" -and $v -match '^\d+$' -and [int]$v -ge 0 -and [int]$v -le 100) {
+                    $env:LARP_COLOR_FILTER = $v; $ovApplied++
                 }
                 elseif ($envToggleMap.ContainsKey($k)) {
                     $envName = $envToggleMap[$k]

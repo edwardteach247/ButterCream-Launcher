@@ -25,16 +25,23 @@ $script:BcGlobalPrefKeys = @(
 )
 
 $script:BcAllowedPictureKeys = @(
-    "resolution", "monitor", "hdr", "hdr_tonemap",
-    "upscaler", "upscaler_mode", "upscaler_sharpening",
+    "resolution", "monitor", "language", "hdr", "hdr_tonemap",
+    "hdr_peak_brightness", "hdr_black_level", "hdr_brightness",
+    "hdr_paper_white", "hdr_max_nits", "hdr_full_frame_nits", "hdr_min_nits",
+    "hdr_peak_nits", "hdr_game_nits", "hdr_black_floor",
+    "hdr_highlights", "hdr_shadows", "hdr_contrast", "hdr_saturation", "hdr_vignette",
+    "exposure", "gamma",
+    "upscaler", "fsr_version", "upscaler_mode", "upscaler_sharpening",
+    "scaling_mode", "taa", "sync_interval",
     "frame_rate", "frame_cap", "frame_pacing",
-    "frame_generation", "frame_generator", "reflex", "anti_lag2",
-    "graphics", "ray_tracing", "reflection_resolution", "distant_rt_shadows",
-    "texture_detail", "texture_cache",
-    "first_person", "motion_blur",
+    "frame_generation", "frame_generator", "dlss_mfg_unlock", "reflex", "anti_lag2",
+    "graphics", "ray_tracing", "reflection_resolution", "full_size_reflections", "distant_rt_shadows",
+    "fsr4_int8", "ray_reconstruction", "wronggpu_sr", "nvapi_cvv",
+    "texture_detail", "texture_cache", "heat_haze",
+    "first_person", "motion_blur", "motion_blur_limit", "motion_blur_scale",
     "fov_third_on_foot", "fov_third_vehicle", "fov_first_on_foot", "fov_first_vehicle",
     "draw_scale", "crowd_density", "traffic_density",
-    "hud_placement", "hud_scale"
+    "hud_placement", "hud_scale", "key_icons", "exit_game", "ds_trigger_strength"
 )
 
 $script:BcAllowedUntestedKeys = @(
@@ -48,8 +55,13 @@ $script:BcAllowedUntestedKeys = @(
     "local_shadow_quality", "shadow_soft_shadows", "shadow_long_shadows",
     "shadow_grass_shadows", "shadow_particle_shadows",
     "shadow_alpha_shadow_quality", "shadow_alpha_tinted_shadows",
+    "directional_screen_space_shadow_quality", "world_height_shadow_quality",
     "lighting_quality", "particle_quality", "subsurface_scatter_quality",
+    "alpha_transmission", "decoration_resolution_shift", "terrain_virtual_texture_quality",
+    "lens_flares_screen_res_div_exponent",
     "tessellation", "texture_quality", "texture_streaming_quality", "max_tex_upgrades_per_frame",
+    "tex_lod_scale_global", "tex_lod_scale_buildings", "tex_lod_scale_objects",
+    "tex_lod_scale_hd", "tex_lod_scale_lod",
     "water_quality", "water_lighting_quality", "water_simulation_quality",
     "water_surface_wave_sim_quality", "water_tessellation_quality",
     "water_reflection_res_x", "water_reflection_res_y", "water_reflection_ssr",
@@ -58,7 +70,7 @@ $script:BcAllowedUntestedKeys = @(
     "tree_quality", "tree_tessellation_enabled", "imposter_quality",
     "grass_lod", "lod_scale", "small_cull_threshold", "pom_quality", "ssro_sample_count",
     "ped_max_texture_quality", "ped_prop_max_texture_quality",
-    "vehicle_max_texture_quality", "vehicle_hd_count", "weapon_max_texture_quality",
+    "vehicle_max_texture_quality", "vehicle_lod_bias", "vehicle_hd_count", "weapon_max_texture_quality",
     "map_msaa", "vrs_enabled", "timecycle_quality", "manual_mip_bias",
     "internal_sharpen", "sharpen_intensity",
     "async_compute_enabled", "transfer_queues_enabled",
@@ -67,8 +79,10 @@ $script:BcAllowedUntestedKeys = @(
 )
 
 $script:BcAllowedMenuKeys = @(
-    "console", "display_mode", "overlay_theme",
-    "panel_style", "panel_corner", "prompts"
+    "console", "display_mode", "stretch", "overlay_theme",
+    "panel_style", "panel_corner", "panel_scale", "panel_opacity", "panel_color", "panel_small_detail",
+    "prompts", "advisor", "ds_triggers", "upscaler_sharpener", "texture_sharpness", "color_filter",
+    "native_input", "phone_touch"
 )
 
 function Write-ProfileTextAtomic([string]$FilePath, [string]$Content) {
@@ -489,8 +503,8 @@ function Get-InGameBasePresetValues {
             $pic.upscaler_mode = "quality"
             $pic.frame_rate = "60"
             $pic.texture_detail = "full"
+            $pic.full_size_reflections = "on"
             $unt.reflection_quality = "ultra"
-            $unt.full_reflections = "on"
             $unt.volumetrics_quality = "high"
             $unt.texture_streaming_quality = "high"
             $unt.ped_max_texture_quality = "ultra"
@@ -760,9 +774,13 @@ $script:BcAllowedExtraPresetKeys = @(
     "rt_minimize_memory", "low_vram_mode", "uma_mode", "slim_vram_reserve", "vram_trim",
     "stream_budget_mb", "ram_budget_mb",
     "dlss_preset", "rr_raw", "dlss_nr", "dlss_nr_scale", "mfg_unlocker", "compact_8gb_amd",
+    "fg_backend", "fg_hudless", "fg_pace_made", "amd_glass_prepass",
     "legacy_bary", "skip_shadow_mesh", "legacy_skip_grass", "nan_scrub",
     "keep_game_taa", "frame_warp", "audio_buffer_ms", "audio_mmcss",
     "mouse_thread", "game_language", "shader_cache_max_gb",
+    "preload_threads", "dstorage_workers", "dstorage_staging_mb", "pipeline_wait_ms",
+    "skip_intro", "skip_bink", "motion_blur_zero",
+    "vehicle_auto_center", "keyboard_driving", "map_mouse", "mouse_camera_direct",
     "fast_play", "d3d12_dred", "max_settings", "larp_fov"
 )
 

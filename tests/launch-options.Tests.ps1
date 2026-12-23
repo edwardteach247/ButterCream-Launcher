@@ -2427,6 +2427,30 @@ size = 14702080
     Assert-Match $qsTxt47 'https://fluxer\.gg/umf5T7Qd' "README-QUICKSTART.txt includes Fluxer invite URL"
     Assert-Match $rdTxt47 'https://fluxer\.gg/umf5T7Qd' "Launcher README.md includes Fluxer invite URL"
 
+    Write-Host "`n[48] Preset Workbench V2 full F10 + Vendor/HW + Boot option parity" -ForegroundColor Cyan
+    . (Join-Path $launcherBinDir "profiles.ps1")
+    . (Join-Path $launcherBinDir "presets-ui.ps1")
+    Assert-True ($script:BcWorkbenchSettingsSchema.Count -ge 180) "Workbench schema exposes >=180 real F10/Vendor/Boot options (got $($script:BcWorkbenchSettingsSchema.Count))"
+    $badWbKeys = New-Object System.Collections.Generic.List[string]
+    $emptyImpacts = New-Object System.Collections.Generic.List[string]
+    $wbKeySet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($it in $script:BcWorkbenchSettingsSchema) {
+        [void]$wbKeySet.Add([string]$it.Key)
+        if (-not (Test-AllowedPresetOverrideKey ([string]$it.Key))) { $badWbKeys.Add([string]$it.Key) }
+        if ([string]::IsNullOrWhiteSpace([string]$it.Impact)) { $emptyImpacts.Add([string]$it.Key) }
+    }
+    Assert-Equal $badWbKeys.Count 0 ("All Workbench keys pass Test-AllowedPresetOverrideKey (bad: " + ($badWbKeys -join ',') + ")")
+    Assert-Equal $emptyImpacts.Count 0 ("All Workbench rows include Impact hover tooltip (missing: " + ($emptyImpacts -join ',') + ")")
+    Assert-True ($wbKeySet.Contains("full_size_reflections") -and -not $wbKeySet.Contains("full_reflections")) "Workbench uses real Rust key full_size_reflections"
+    Assert-True ($script:BcAllowedPictureKeys -contains "full_size_reflections") "profiles.ps1 allowlists full_size_reflections under picture"
+    foreach ($reqK in @("fsr_version", "exposure", "hdr_paper_white", "scaling_mode", "taa", "sync_interval", "nvapi_cvv", "dlss_mfg_unlock", "fg_backend", "fsr4_int8", "ray_reconstruction", "wronggpu_sr", "amd_glass_prepass", "preload_threads", "dstorage_workers", "dstorage_staging_mb", "pipeline_wait_ms", "fg_hudless", "fg_pace_made", "skip_intro", "skip_bink", "motion_blur_zero", "alpha_transmission", "terrain_virtual_texture_quality", "tex_lod_scale_global", "vehicle_lod_bias", "language", "panel_scale", "ds_triggers", "advisor")) {
+        Assert-True ($wbKeySet.Contains($reqK)) "Workbench exposes real option '$reqK'"
+    }
+    $rg48 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "run-game.ps1"))
+    foreach ($envK in @("LARP_FG_BACKEND", "LARP_AMD_GLASS_PREPASS", "LARP_PRELOAD_THREADS", "LARP_DSTORAGE_WORKERS", "LARP_DSTORAGE_STAGING_MB", "LARP_PIPELINE_WAIT_MS", "LARP_NO_ADVISOR", "full_size_reflections")) {
+        Assert-Match $rg48 ([regex]::Escape($envK)) "run-game.ps1 wires '$envK'"
+    }
+
     Write-Host "`n[42] Dual-repo mirror failover (GitHub -> git.gtahub.st Forgejo) & dual publisher" -ForegroundColor Cyan
     $gbPath = Join-Path $launcherBinDir "get-build.ps1"
     $applyPath = Join-Path $launcherBinDir "apply-launcher-update.ps1"
