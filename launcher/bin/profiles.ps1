@@ -358,7 +358,7 @@ function Remove-LauncherProfile {
 function Get-InGameBasePresetValues {
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet("maxfps", "balanced", "seriess", "seriesx", "ps5pro", "maxsettings", "uma", "gtx1080")]
+        [ValidateSet("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "ps5pro", "maxsettings", "uma", "gtx1080")]
         [string]$PresetId
     )
     $pic = @{
@@ -406,6 +406,38 @@ function Get-InGameBasePresetValues {
     }
 
     switch ($PresetId) {
+        "vram4gb" {
+            $menu.console = "series-s"
+            $pic.resolution = "1280x720"
+            $pic.upscaler = "fsr"
+            $pic.upscaler_mode = "performance"
+            $pic.frame_rate = "30"
+            $pic.frame_cap = "30"
+            $pic.frame_generation = "off"
+            $pic.ray_tracing = "off"
+            $pic.reflection_resolution = "half"
+            $pic.distant_rt_shadows = "off"
+            $pic.texture_detail = "2 levels down"
+            $pic.texture_cache = "256mb"
+            $pic.draw_scale = "30%"
+            $pic.crowd_density = "25%"
+            $pic.traffic_density = "25%"
+            $pic.motion_blur = "off"
+            $unt.directional_shadow_quality = "low"
+            $unt.global_illumination_quality = "low"
+            $unt.reflection_quality = "low"
+            $unt.volumetrics_quality = "low"
+            $unt.ambient_lighting_quality = "low"
+            $unt.particle_lighting_quality = "low"
+            $unt.volumetrics_raymarch_quality = "low"
+            $unt.volumetrics_raymarch_resolution_unclamped = "off"
+            $ov.resolution = "1280x720"
+            $ov.keptMipsMb = "256"
+            $ov.drawScale = 50
+            $ov.crowdDensity = 25
+            $ov.trafficDensity = 25
+            $ov.compact6Gb = $true
+        }
         "maxfps" {
             $menu.console = "series-s"
             $pic.resolution = "1280x720"
@@ -580,6 +612,7 @@ function Export-UserSettingsBundle {
             ultrawideEdgeHud  = [bool](& $getP "ultrawideEdgeHud" $false)
             enableMfgUnlocker = [bool](& $getP "enableMfgUnlocker" $false)
             compact8GbAmd     = [bool](& $getP "compact8GbAmd" $false)
+            compact6Gb        = [bool](& $getP "compact6Gb" $false)
         }
         inGame        = [ordered]@{
             picture  = $picOut
@@ -603,7 +636,7 @@ function Import-UserSettingsBundle([string]$JsonText) {
     if (-not $obj -or [string]$obj.format -ne "buttercream-user-settings") {
         return (& $fail "Not a ButterCream user settings file (expected format='buttercream-user-settings').")
     }
-    $validPresets = @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "ingame")
+    $validPresets = @("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
@@ -647,7 +680,7 @@ function Import-UserSettingsBundle([string]$JsonText) {
             if ($validThemes -notcontains $tv) { return (& $fail "Invalid overlayTheme '$tv'.") }
             $prefsOut["overlayTheme"] = $tv
         }
-        foreach ($bk in @("ultimateEdition", "viceCityPack", "ultrawideEdgeHud", "enableMfgUnlocker", "compact8GbAmd")) {
+        foreach ($bk in @("ultimateEdition", "viceCityPack", "ultrawideEdgeHud", "enableMfgUnlocker", "compact8GbAmd", "compact6Gb")) {
             if ($null -ne $ov.$bk) { $prefsOut[$bk] = [bool]$ov.$bk }
         }
     }
@@ -694,4 +727,333 @@ function Import-UserSettingsBundle([string]$JsonText) {
         Menu     = $menuOut
         Summary  = ($sumParts -join "  |  ")
     }
+}
+
+# ==============================================================================
+# Custom Graphics Presets, Sparse Draft Overrides & BC2 Share Codes (V2)
+# Standard presets are immutable; user tweaks are stored sparsely against a base.
+# ==============================================================================
+$script:BcMaxCustomPresets = 32
+$script:BcStandardPresetIds = @("vram4gb", "uma", "gtx1080", "maxfps", "seriess", "balanced", "seriesx", "ps5pro", "maxsettings")
+$script:BcAllowedExtraPresetKeys = @("rt_minimize_memory", "low_vram_mode", "stream_budget_mb")
+
+function Get-CustomPresetsPath([string]$RootDir) {
+    return (Join-Path $RootDir "custom-presets.json")
+}
+
+function ConvertTo-CustomPresetSlug([string]$DisplayName) {
+    $raw = ([string]$DisplayName).Trim().ToLowerInvariant()
+    $slug = ($raw -replace '[^a-z0-9]+', '-').Trim('-')
+    if ([string]::IsNullOrWhiteSpace($slug)) { $slug = "custom" }
+    if ($slug.Length -gt 20) { $slug = $slug.Substring(0, 20).Trim('-') }
+    $suffix = [guid]::NewGuid().ToString("N").Substring(0, 6)
+    return "cp-$slug-$suffix"
+}
+
+function Test-AllowedPresetOverrideKey([string]$Key) {
+    if ([string]::IsNullOrWhiteSpace($Key)) { return $false }
+    $k = $Key.Trim().ToLowerInvariant()
+    return ($script:BcAllowedPictureKeys -contains $k) -or ($script:BcAllowedUntestedKeys -contains $k) -or ($script:BcAllowedMenuKeys -contains $k) -or ($script:BcAllowedExtraPresetKeys -contains $k)
+}
+
+function ConvertTo-CleanOverrideHashtable($RawObj) {
+    $out = [ordered]@{}
+    if ($null -eq $RawObj) { return $out }
+    $pairs = @()
+    if ($RawObj -is [System.Collections.IDictionary]) {
+        foreach ($k in $RawObj.Keys) { $pairs += @{ K = [string]$k; V = [string]$RawObj[$k] } }
+    } elseif ($RawObj.PSObject -and $RawObj.PSObject.Properties) {
+        foreach ($p in $RawObj.PSObject.Properties) { $pairs += @{ K = [string]$p.Name; V = [string]$p.Value } }
+    }
+    foreach ($pr in $pairs) {
+        $k = $pr.K.Trim().ToLowerInvariant()
+        $v = $pr.V.Trim()
+        if ((Test-AllowedPresetOverrideKey $k) -and (Test-SafeIniValue $v)) {
+            $out[$k] = $v
+        }
+    }
+    return $out
+}
+
+function Get-CustomPresetsRegistry([string]$RootDir) {
+    $path = Get-CustomPresetsPath $RootDir
+    $empty = [PSCustomObject]@{ schemaVersion = 1; presets = @() }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $empty }
+    try {
+        $parsed = ([System.IO.File]::ReadAllText($path)) | ConvertFrom-Json
+        if (-not $parsed -or -not $parsed.presets) { return $empty }
+        $list = New-Object System.Collections.Generic.List[object]
+        $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($cp in @($parsed.presets)) {
+            $id = if ($cp.id) { ([string]$cp.id).Trim().ToLowerInvariant() } else { "" }
+            if ([string]::IsNullOrWhiteSpace($id) -or $id -notmatch '^cp-[a-z0-9\-_]{1,40}$') { continue }
+            if (-not $seen.Add($id)) { continue }
+            $baseId = if ($cp.basePreset) { ([string]$cp.basePreset).Trim().ToLowerInvariant() } else { "seriess" }
+            if ($script:BcStandardPresetIds -notcontains $baseId) { $baseId = "seriess" }
+            $nm = Normalize-ProfileDisplayName ([string]$cp.name)
+            if ([string]::IsNullOrWhiteSpace($nm)) { $nm = "Custom Preset" }
+            $ov = ConvertTo-CleanOverrideHashtable $cp.overrides
+            $list.Add([PSCustomObject]@{
+                id         = $id
+                name       = $nm
+                basePreset = $baseId
+                overrides  = $ov
+                updatedAt  = if ($cp.updatedAt) { [string]$cp.updatedAt } else { (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ") }
+            })
+        }
+        return [PSCustomObject]@{ schemaVersion = 1; presets = $list.ToArray() }
+    } catch {
+        return $empty
+    }
+}
+
+function Save-CustomPresetsRegistry([string]$RootDir, $Registry) {
+    $path = Get-CustomPresetsPath $RootDir
+    $json = $Registry | ConvertTo-Json -Depth 6
+    Write-ProfileTextAtomic -FilePath $path -Content $json
+}
+
+function New-CustomPreset {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDir,
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$BasePreset,
+        $Overrides = @{}
+    )
+    $cleanName = Normalize-ProfileDisplayName $Name
+    if ([string]::IsNullOrWhiteSpace($cleanName)) {
+        return [PSCustomObject]@{ Ok = $false; Error = "Preset name cannot be empty."; Preset = $null }
+    }
+    $bId = $BasePreset.Trim().ToLowerInvariant()
+    if ($script:BcStandardPresetIds -notcontains $bId) {
+        return [PSCustomObject]@{ Ok = $false; Error = "Invalid base preset '$bId'."; Preset = $null }
+    }
+    $reg = Get-CustomPresetsRegistry $RootDir
+    if (@($reg.presets).Count -ge $script:BcMaxCustomPresets) {
+        return [PSCustomObject]@{ Ok = $false; Error = "Maximum of $($script:BcMaxCustomPresets) custom presets reached."; Preset = $null }
+    }
+    foreach ($ex in @($reg.presets)) {
+        if ($ex.name.Equals($cleanName, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return [PSCustomObject]@{ Ok = $false; Error = "A custom preset named '$cleanName' already exists."; Preset = $null }
+        }
+    }
+    $cleanOv = ConvertTo-CleanOverrideHashtable $Overrides
+    $entry = [PSCustomObject]@{
+        id         = ConvertTo-CustomPresetSlug $cleanName
+        name       = $cleanName
+        basePreset = $bId
+        overrides  = $cleanOv
+        updatedAt  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    }
+    $list = New-Object System.Collections.Generic.List[object]
+    foreach ($ex in @($reg.presets)) { $list.Add($ex) }
+    $list.Add($entry)
+    $reg.presets = $list.ToArray()
+    Save-CustomPresetsRegistry -RootDir $RootDir -Registry $reg
+    return [PSCustomObject]@{ Ok = $true; Error = ""; Preset = $entry }
+}
+
+function Update-CustomPresetOverrides {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDir,
+        [Parameter(Mandatory = $true)][string]$PresetId,
+        $Overrides = @{}
+    )
+    $reg = Get-CustomPresetsRegistry $RootDir
+    $found = $null
+    foreach ($cp in @($reg.presets)) {
+        if ($cp.id -eq $PresetId) { $found = $cp; break }
+    }
+    if (-not $found) { return [PSCustomObject]@{ Ok = $false; Error = "Custom preset not found." } }
+    $found.overrides = ConvertTo-CleanOverrideHashtable $Overrides
+    $found.updatedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    Save-CustomPresetsRegistry -RootDir $RootDir -Registry $reg
+    return [PSCustomObject]@{ Ok = $true; Error = ""; Preset = $found }
+}
+
+function Rename-CustomPreset {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDir,
+        [Parameter(Mandatory = $true)][string]$PresetId,
+        [Parameter(Mandatory = $true)][string]$NewName
+    )
+    $cleanName = Normalize-ProfileDisplayName $NewName
+    if ([string]::IsNullOrWhiteSpace($cleanName)) {
+        return [PSCustomObject]@{ Ok = $false; Error = "Preset name cannot be empty." }
+    }
+    $reg = Get-CustomPresetsRegistry $RootDir
+    $target = $null
+    foreach ($cp in @($reg.presets)) {
+        if ($cp.id -eq $PresetId) { $target = $cp; continue }
+        if ($cp.name.Equals($cleanName, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return [PSCustomObject]@{ Ok = $false; Error = "Another custom preset named '$cleanName' already exists." }
+        }
+    }
+    if (-not $target) { return [PSCustomObject]@{ Ok = $false; Error = "Custom preset not found." } }
+    $target.name = $cleanName
+    $target.updatedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    Save-CustomPresetsRegistry -RootDir $RootDir -Registry $reg
+    return [PSCustomObject]@{ Ok = $true; Error = "" }
+}
+
+function Remove-CustomPreset {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDir,
+        [Parameter(Mandatory = $true)][string]$PresetId
+    )
+    $reg = Get-CustomPresetsRegistry $RootDir
+    $remaining = New-Object System.Collections.Generic.List[object]
+    $removed = $null
+    foreach ($cp in @($reg.presets)) {
+        if ($cp.id -eq $PresetId) { $removed = $cp } else { $remaining.Add($cp) }
+    }
+    if (-not $removed) { return [PSCustomObject]@{ Ok = $false; Error = "Custom preset not found." } }
+    $reg.presets = $remaining.ToArray()
+    Save-CustomPresetsRegistry -RootDir $RootDir -Registry $reg
+    return [PSCustomObject]@{ Ok = $true; Error = ""; BasePreset = $removed.basePreset }
+}
+
+function Get-FlatPresetDefaultMap([string]$BasePresetId) {
+    $effId = if ($script:BcStandardPresetIds -contains $BasePresetId) { $BasePresetId } else { "seriesx" }
+    $bp = Get-InGameBasePresetValues -PresetId $effId
+    $flat = @{}
+    foreach ($k in $bp.Picture.Keys)  { $flat[$k] = [string]$bp.Picture[$k] }
+    foreach ($k in $bp.Untested.Keys) { $flat[$k] = [string]$bp.Untested[$k] }
+    foreach ($k in $bp.Menu.Keys)     { $flat[$k] = [string]$bp.Menu[$k] }
+    $flat["rt_minimize_memory"] = if ($effId -in @("vram4gb", "uma")) { "on" } else { "off" }
+    $flat["low_vram_mode"]      = if ($effId -eq "vram4gb") { "on" } else { "auto" }
+    $flat["stream_budget_mb"]   = "0"
+    if (-not $flat.ContainsKey("overlay_theme")) { $flat["overlay_theme"] = "buttercream" }
+    if (-not $flat.ContainsKey("panel_style"))   { $flat["panel_style"] = "sleek" }
+    if (-not $flat.ContainsKey("panel_corner"))  { $flat["panel_corner"] = "top-left" }
+    if (-not $flat.ContainsKey("prompts"))       { $flat["prompts"] = "auto" }
+    if (-not $flat.ContainsKey("motion_blur"))   { $flat["motion_blur"] = "default" }
+    if (-not $flat.ContainsKey("first_person"))  { $flat["first_person"] = "default" }
+    if (-not $flat.ContainsKey("hdr"))           { $flat["hdr"] = "default" }
+    if (-not $flat.ContainsKey("hud_placement")) { $flat["hud_placement"] = "default" }
+    if (-not $flat.ContainsKey("hud_scale"))     { $flat["hud_scale"] = "default" }
+    if (-not $flat.ContainsKey("anti_lag2"))     { $flat["anti_lag2"] = "default" }
+    if (-not $flat.ContainsKey("frame_generator")) { $flat["frame_generator"] = "default" }
+    return $flat
+}
+
+function Get-PresetDiffList {
+    param(
+        [Parameter(Mandatory = $true)][string]$BasePresetId,
+        $Overrides = @{}
+    )
+    $baseFlat = Get-FlatPresetDefaultMap -BasePresetId $BasePresetId
+    $cleanOv = ConvertTo-CleanOverrideHashtable $Overrides
+    $items = New-Object System.Collections.Generic.List[object]
+    foreach ($k in $cleanOv.Keys) {
+        $baseVal = if ($baseFlat.ContainsKey($k)) { [string]$baseFlat[$k] } else { "default" }
+        $newVal = [string]$cleanOv[$k]
+        if (-not $baseVal.Equals($newVal, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $items.Add([PSCustomObject]@{ Key = $k; BaseValue = $baseVal; Value = $newVal })
+        }
+    }
+    return $items.ToArray()
+}
+
+function Export-PresetShareCode {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$BasePreset,
+        $Overrides = @{}
+    )
+    $bId = $BasePreset.Trim().ToLowerInvariant()
+    if ($script:BcStandardPresetIds -notcontains $bId) { $bId = "seriess" }
+    $cleanName = Normalize-ProfileDisplayName $Name
+    if ([string]::IsNullOrWhiteSpace($cleanName)) { $cleanName = "Shared Preset" }
+    $cleanOv = ConvertTo-CleanOverrideHashtable $Overrides
+    $payload = [ordered]@{
+        v    = 3
+        name = $cleanName
+        base = $bId
+        ov   = $cleanOv
+    }
+    $json = $payload | ConvertTo-Json -Compress -Depth 4
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+    $b64 = [System.Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+    return "BC2:$b64"
+}
+
+function Export-CustomPresetJsonBundle {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$BasePreset,
+        $Overrides = @{}
+    )
+    $bId = $BasePreset.Trim().ToLowerInvariant()
+    if ($script:BcStandardPresetIds -notcontains $bId) { $bId = "seriess" }
+    $cleanName = Normalize-ProfileDisplayName $Name
+    if ([string]::IsNullOrWhiteSpace($cleanName)) { $cleanName = "Shared Preset" }
+    $cleanOv = ConvertTo-CleanOverrideHashtable $Overrides
+    $bundle = [ordered]@{
+        schemaVersion = 3
+        format        = "buttercream-preset"
+        name          = $cleanName
+        basePreset    = $bId
+        overrides     = $cleanOv
+    }
+    return ($bundle | ConvertTo-Json -Depth 4)
+}
+
+function Import-PresetAnyFormat([string]$RawText) {
+    $fail = { param([string]$Msg) [PSCustomObject]@{ Ok = $false; Error = $Msg; Format = ""; Name = ""; BasePreset = ""; Overrides = [ordered]@{}; Diffs = @() } }
+    if ([string]::IsNullOrWhiteSpace($RawText)) { return (& $fail "Input is empty.") }
+    $t = $RawText.Trim()
+    if ($t.Length -gt 65536) { return (& $fail "Preset data too large (max 64 KB).") }
+
+    if ($t.StartsWith("BC2:", [System.StringComparison]::OrdinalIgnoreCase)) {
+        $b64 = $t.Substring(4).Trim().Replace('-', '+').Replace('_', '/')
+        switch ($b64.Length % 4) { 2 { $b64 += "==" }; 3 { $b64 += "=" }; 1 { return (& $fail "Malformed BC2 base64 length.") } }
+        try {
+            $json = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($b64))
+            $obj = $json | ConvertFrom-Json -ErrorAction Stop
+        } catch {
+            return (& $fail "Invalid BC2 share code payload.")
+        }
+        $bId = if ($obj.base) { ([string]$obj.base).Trim().ToLowerInvariant() } else { "" }
+        if ($script:BcStandardPresetIds -notcontains $bId) { return (& $fail "Unknown base preset '$bId'.") }
+        $nm = Normalize-ProfileDisplayName ([string]$obj.name)
+        if ([string]::IsNullOrWhiteSpace($nm)) { $nm = "Imported Preset" }
+        $ov = ConvertTo-CleanOverrideHashtable $obj.ov
+        $diffs = Get-PresetDiffList -BasePresetId $bId -Overrides $ov
+        return [PSCustomObject]@{ Ok = $true; Error = ""; Format = "BC2"; Name = $nm; BasePreset = $bId; Overrides = $ov; Diffs = $diffs }
+    }
+
+    if ($t.StartsWith("{")) {
+        try {
+            $obj = $t | ConvertFrom-Json -ErrorAction Stop
+        } catch {
+            return (& $fail "Invalid JSON syntax.")
+        }
+        if ([string]$obj.format -eq "buttercream-preset") {
+            $bId = if ($obj.basePreset) { ([string]$obj.basePreset).Trim().ToLowerInvariant() } else { "" }
+            if ($script:BcStandardPresetIds -notcontains $bId) { return (& $fail "Unknown basePreset '$bId'.") }
+            $nm = Normalize-ProfileDisplayName ([string]$obj.name)
+            if ([string]::IsNullOrWhiteSpace($nm)) { $nm = "Imported Preset" }
+            $ov = ConvertTo-CleanOverrideHashtable $obj.overrides
+            $diffs = Get-PresetDiffList -BasePresetId $bId -Overrides $ov
+            return [PSCustomObject]@{ Ok = $true; Error = ""; Format = "JSON-v3"; Name = $nm; BasePreset = $bId; Overrides = $ov; Diffs = $diffs }
+        }
+        if ([string]$obj.format -eq "buttercream-user-settings") {
+            $bRes = Import-UserSettingsBundle -JsonText $t
+            if (-not $bRes.Ok) { return (& $fail $bRes.Error) }
+            $bId = if ($bRes.Prefs.ContainsKey("preset") -and ($script:BcStandardPresetIds -contains $bRes.Prefs["preset"])) { $bRes.Prefs["preset"] } else { "seriess" }
+            $ov = [ordered]@{}
+            foreach ($k in $bRes.Picture.Keys)  { $ov[$k] = [string]$bRes.Picture[$k] }
+            foreach ($k in $bRes.Untested.Keys) { $ov[$k] = [string]$bRes.Untested[$k] }
+            foreach ($k in $bRes.Menu.Keys)     { $ov[$k] = [string]$bRes.Menu[$k] }
+            if ($bRes.Prefs.ContainsKey("compact6Gb") -and $bRes.Prefs["compact6Gb"]) { $ov["rt_minimize_memory"] = "on" }
+            if ($bRes.Prefs.ContainsKey("streamBudgetMb") -and [int]$bRes.Prefs["streamBudgetMb"] -gt 0) { $ov["stream_budget_mb"] = [string]$bRes.Prefs["streamBudgetMb"] }
+            $cleanOv = ConvertTo-CleanOverrideHashtable $ov
+            $diffs = Get-PresetDiffList -BasePresetId $bId -Overrides $cleanOv
+            return [PSCustomObject]@{ Ok = $true; Error = ""; Format = "JSON-v2"; Name = "Imported v2 Settings"; BasePreset = $bId; Overrides = $cleanOv; Diffs = $diffs }
+        }
+        return (& $fail "Unrecognized JSON format (expected buttercream-preset or buttercream-user-settings).")
+    }
+
+    return (& $fail "Paste a BC2:... code or load a ButterCream preset .json file.")
 }

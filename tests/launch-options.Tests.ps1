@@ -2546,6 +2546,58 @@ size = 14702080
     Assert-True (Test-Path -LiteralPath (Join-Path $gbIsoBin "ButterCream.exe") -PathType Leaf) "bin\ButterCream.exe installed cleanly"
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $gbIsoBin "larp.exe") -PathType Leaf)) "Stale bin\larp.exe removed automatically after ButterCream.exe install"
 
+    # V2 Preset Workbench, 4 GB VRAM preset, compact6Gb regression, and BC2/JSON-v3 round-trip tests
+    Write-Host "=== Preset Workbench V2, vram4gb & compact6Gb Regression ===" -ForegroundColor Cyan
+    . (Join-Path $launcherBinDir "profiles.ps1")
+
+    $dr4g = Invoke-RunGameDryRun @("-Preset", "vram4gb")
+    Assert-Equal $dr4g.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for preset 'vram4gb'"
+    Assert-Match $dr4g.Text '--console series-s' "vram4gb selects series-s"
+    Assert-Match $dr4g.Text 'LARP_RAY_TRACING=off' "vram4gb turns ray tracing off"
+    Assert-Match $dr4g.Text 'LARP_RT_MINIMIZE_MEMORY=1' "vram4gb enables RT MINIMIZE_MEMORY"
+    Assert-Match $dr4g.Text 'LARP_LOW_VRAM=1' "vram4gb sets LARP_LOW_VRAM=1"
+    Assert-Match $dr4g.Text 'LARP_TEXTURE_DETAIL=2' "vram4gb sets texture detail 2 levels down"
+    Assert-Match $dr4g.Text 'LARP_KEPT_MIPS_MB=256' "vram4gb caps kept mips at 256 MB"
+    Assert-Match $dr4g.Text 'picture\.upscaler_mode=performance' "vram4gb sets FSR performance mode"
+
+    # Sparse PresetOverridesFile test
+    $ovFile = Join-Path $tmpRoot "ov-test.json"
+    [System.IO.File]::WriteAllText($ovFile, '{"frame_rate":"60","ray_tracing":"reduced","texture_detail":"1 level down","rt_minimize_memory":"on"}')
+    $drOv = Invoke-RunGameDryRun @("-Preset", "seriess", "-PresetOverridesFile", $ovFile)
+    Assert-Equal $drOv.ExitCode 0 "run-game.ps1 accepts -PresetOverridesFile"
+    Assert-Match $drOv.Text 'LARP_FRAME_RATE=60' "PresetOverridesFile applies frame_rate=60"
+    Assert-Match $drOv.Text 'LARP_RAY_TRACING=reduced' "PresetOverridesFile applies ray_tracing=reduced"
+    Assert-Match $drOv.Text 'LARP_RT_MINIMIZE_MEMORY=1' "PresetOverridesFile applies rt_minimize_memory=on"
+
+    # compact6Gb must exist in Load-Prefs & Save-Prefs (regression for UMA + Trim to Fit crash)
+    $lSrc = [System.IO.File]::ReadAllText($launcherPath)
+    Assert-Match $lSrc 'compact6Gb\s*=\s*\$false' "Load-Prefs declares compact6Gb property"
+    Assert-Match $lSrc 'compact6Gb\s*=\s*\[bool\]\(\$p\.PSObject\.Properties\[''compact6Gb''\]' "Save-Prefs persists compact6Gb property"
+
+    # gtx1080 & vram4gb accepted by Import-UserSettingsBundle
+    $impGtx = Import-UserSettingsBundle -JsonText '{"schemaVersion":2,"format":"buttercream-user-settings","preset":"gtx1080","overrides":{"compact6Gb":true}}'
+    Assert-True $impGtx.Ok "Import-UserSettingsBundle accepts gtx1080 preset"
+    Assert-True ([bool]$impGtx.Prefs["compact6Gb"]) "Import-UserSettingsBundle parses compact6Gb"
+    $imp4g = Import-UserSettingsBundle -JsonText '{"schemaVersion":2,"format":"buttercream-user-settings","preset":"vram4gb"}'
+    Assert-True $imp4g.Ok "Import-UserSettingsBundle accepts vram4gb preset"
+
+    # Custom Presets CRUD + BC2 / JSON-v3 round-trip
+    $cpRoot = Join-Path $tmpRoot "cp-root"
+    New-Item -ItemType Directory -Path $cpRoot -Force | Out-Null
+    $cpNew = New-CustomPreset -RootDir $cpRoot -Name "My Series S (60)" -BasePreset "seriess" -Overrides @{ frame_rate = "60"; ray_tracing = "reduced" }
+    Assert-True $cpNew.Ok "New-CustomPreset succeeds"
+    $cpCode = Export-PresetShareCode -Name $cpNew.Preset.name -BasePreset $cpNew.Preset.basePreset -Overrides $cpNew.Preset.overrides
+    Assert-Match $cpCode '^BC2:' "Export-PresetShareCode emits BC2: prefix"
+    $cpImp = Import-PresetAnyFormat -RawText $cpCode
+    Assert-True $cpImp.Ok "Import-PresetAnyFormat decodes BC2 share code"
+    Assert-Equal $cpImp.BasePreset "seriess" "BC2 round-trip preserves basePreset"
+    Assert-Equal $cpImp.Diffs.Count 2 "BC2 round-trip reports exact 2 diffs"
+    $cpJson = Export-CustomPresetJsonBundle -Name $cpNew.Preset.name -BasePreset $cpNew.Preset.basePreset -Overrides $cpNew.Preset.overrides
+    $cpJImp = Import-PresetAnyFormat -RawText $cpJson
+    Assert-True $cpJImp.Ok "Import-PresetAnyFormat decodes JSON-v3 preset bundle"
+    $cpRm = Remove-CustomPreset -RootDir $cpRoot -PresetId $cpNew.Preset.id
+    Assert-True $cpRm.Ok "Remove-CustomPreset removes custom preset cleanly"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

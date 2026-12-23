@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
+    [ValidateSet("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
     [string]$Preset,
 
     [Parameter(Mandatory = $true)]
@@ -59,6 +59,7 @@ param(
     [string]$RawReflections = "",
     [switch]$SteadierSound,
     [switch]$NoGpuCrashAuto,
+    [string]$PresetOverridesFile = "",
     [switch]$LauncherManaged,
     [switch]$NoLaunch,
 
@@ -859,6 +860,49 @@ $presetPictureIni = @{}
 $presetUntestedIni = @{}
 
 switch ($Preset) {
+    "vram4gb" {
+        # Best-effort <= 4 GB VRAM survival preset (uses real verified engine levers; unmeasured on real 4 GB HW).
+        $consoleArg = "series-s"
+        $env:LARP_RESOLUTION = "1280x720"
+        $env:LARP_FRAME_RATE = "30"
+        $env:LARP_FRAME_CAP = "30"
+        $env:LARP_RAY_TRACING = "off"
+        $env:LARP_RT_MINIMIZE_MEMORY = "1"
+        $env:LARP_LOW_VRAM = "1"
+        $env:LARP_TEXTURE_DETAIL = "2"
+        $env:LARP_KEPT_MIPS_MB = "256"
+        $presetPictureIni["upscaler"] = "fsr"
+        $presetPictureIni["upscaler_mode"] = "performance"
+        $presetPictureIni["frame_generation"] = "off"
+        $presetPictureIni["reflection_resolution"] = "half"
+        $presetPictureIni["distant_rt_shadows"] = "off"
+        $presetPictureIni["texture_detail"] = "2 levels down"
+        $presetPictureIni["texture_cache"] = "256mb"
+        $presetPictureIni["draw_scale"] = "30%"
+        $presetPictureIni["crowd_density"] = "25%"
+        $presetPictureIni["traffic_density"] = "25%"
+        $presetPictureIni["motion_blur"] = "off"
+        $vram4Untested = @{
+            directional_shadow_quality                = "low"
+            global_illumination_quality               = "low"
+            reflection_quality                        = "low"
+            volumetrics_quality                       = "low"
+            volumetrics_lighting_quality              = "low"
+            volumetrics_raymarch_quality              = "low"
+            volumetrics_raymarch_resolution_unclamped = "off"
+            ambient_lighting_quality                  = "low"
+            particle_lighting_quality                 = "low"
+            water_reflection_res_x                    = "256"
+            water_reflection_res_y                    = "128"
+            water_reflection_ssr                      = "off"
+            hair_gpu_memory_budget                    = "low"
+            vehicle_hd_count                          = "0"
+            map_msaa                                  = "off"
+        }
+        foreach ($vk in $vram4Untested.Keys) { $presetUntestedIni[$vk] = $vram4Untested[$vk] }
+        $presetTitle = "4 GB VRAM Survival (Experimental)"
+        $presetSummary = "--console series-s | 1280x720 FSR Perf | RT=off + MinMem + LowVRAM | Tex -2 / 256mb | 30% Draw | 30 FPS"
+    }
     "maxfps" {
         $consoleArg = "series-s"
         $env:LARP_RESOLUTION = "1280x720"
@@ -1138,6 +1182,59 @@ if ($Preset -ne "ingame") {
                 $tuningNotes.Add("$($w8ePair.Lbl)=$cleanW8")
             }
         }
+    }
+    # Optional sparse preset override JSON (from Custom Presets or modified Standard drafts in Workbench V2)
+    if (-not [string]::IsNullOrWhiteSpace($PresetOverridesFile) -and (Test-Path -LiteralPath $PresetOverridesFile -PathType Leaf)) {
+        try {
+            $ovJson = ([System.IO.File]::ReadAllText($PresetOverridesFile)) | ConvertFrom-Json -ErrorAction Stop
+            $ovPairs = @{}
+            if ($ovJson -and $ovJson.PSObject -and $ovJson.PSObject.Properties) {
+                foreach ($op in $ovJson.PSObject.Properties) {
+                    $ok = ([string]$op.Name).Trim().ToLowerInvariant()
+                    $ov = ([string]$op.Value).Trim()
+                    if ($ok -and $ov -and $ov -match '^[A-Za-z0-9._%+\- ]{1,48}$') { $ovPairs[$ok] = $ov }
+                }
+            }
+            $picAllow = @("resolution","monitor","hdr","hdr_tonemap","upscaler","upscaler_mode","upscaler_sharpening","frame_rate","frame_cap","frame_pacing","frame_generation","frame_generator","reflex","anti_lag2","graphics","ray_tracing","reflection_resolution","distant_rt_shadows","texture_detail","texture_cache","first_person","motion_blur","draw_scale","crowd_density","traffic_density","hud_placement","hud_scale")
+            $untAllow = @("directional_shadow_quality","global_illumination_quality","reflection_quality","volumetrics_quality","ambient_lighting_quality","particle_lighting_quality","volumetrics_raymarch_quality","volumetrics_raymarch_resolution_unclamped","rt_local_shadows")
+            $ovApplied = 0
+            foreach ($k in $ovPairs.Keys) {
+                $v = $ovPairs[$k]
+                if ($k -eq "console" -and $v -in @("series-s", "series-x")) { $consoleArg = $v; $ovApplied++ }
+                elseif ($k -eq "resolution" -and $v -ne "default" -and $v -match '^\d{3,4}x\d{3,4}$') { $env:LARP_RESOLUTION = $v; $ovApplied++ }
+                elseif ($k -eq "frame_rate" -and $v -ne "default") { $env:LARP_FRAME_RATE = $v; $ovApplied++ }
+                elseif ($k -eq "ray_tracing" -and $v -ne "default") { $env:LARP_RAY_TRACING = $v; $ovApplied++ }
+                elseif ($k -eq "texture_detail" -and $v -ne "default") {
+                    $env:LARP_TEXTURE_DETAIL = switch ($v.ToLowerInvariant()) { "full" { "0" } "1 level down" { "1" } "2 levels down" { "2" } default { $v } }
+                    $presetPictureIni["texture_detail"] = $v
+                    $ovApplied++
+                }
+                elseif ($k -eq "texture_cache" -and $v -ne "default") {
+                    $env:LARP_KEPT_MIPS_MB = switch ($v.ToLowerInvariant()) { "256mb" { "256" } "512mb" { "512" } "1gb" { "1024" } "2gb" { "2048" } "4gb" { "4096" } "no cap" { "-1" } default { $v } }
+                    $presetPictureIni["texture_cache"] = $v
+                    $ovApplied++
+                }
+                elseif ($k -eq "rt_minimize_memory") {
+                    if ($v -eq "on" -or $v -eq "1") { $env:LARP_RT_MINIMIZE_MEMORY = "1" } else { [Environment]::SetEnvironmentVariable("LARP_RT_MINIMIZE_MEMORY", $null, "Process") }
+                    $ovApplied++
+                }
+                elseif ($k -eq "low_vram_mode") {
+                    if ($v -eq "on" -or $v -eq "1") { $env:LARP_LOW_VRAM = "1" } else { [Environment]::SetEnvironmentVariable("LARP_LOW_VRAM", $null, "Process") }
+                    $ovApplied++
+                }
+                elseif ($k -eq "stream_budget_mb" -and $v -match '^\d+$' -and [int]$v -gt 0) {
+                    $ExtraArgs = @("--stream-budget", "$v") + @($ExtraArgs)
+                    $ovApplied++
+                }
+                elseif ($k -eq "overlay_theme" -and $v -in @("buttercream","velvet","midnight","obsidian","frosting")) {
+                    $env:LARP_OVERLAY_THEME = $v
+                    $ovApplied++
+                }
+                elseif ($picAllow -contains $k) { $presetPictureIni[$k] = $v; $ovApplied++ }
+                elseif ($untAllow -contains $k) { $presetUntestedIni[$k] = $v; $ovApplied++ }
+            }
+            if ($ovApplied -gt 0) { $tuningNotes.Add("PresetOverrides=$ovApplied") }
+        } catch {}
     }
 }
 $viperSessionActive = $false

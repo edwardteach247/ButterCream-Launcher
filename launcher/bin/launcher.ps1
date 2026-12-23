@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet("", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
+    [ValidateSet("", "vram4gb", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
     [string]$Preset = "",
     [ValidateSet("", "precompile", "fast")]
     [string]$PipelineMode = "",
@@ -13,7 +13,8 @@ param(
     [string]$CaptureDir = "",
     [double]$MockVramGb = 0.0,
     [string]$MockGameUpdateTag = "",
-    [switch]$MockLegacyGpu
+    [switch]$MockLegacyGpu,
+    [switch]$CaptureWorkbench
 )
 
 $ErrorActionPreference = "Stop"
@@ -68,6 +69,7 @@ $getDllsScript = Join-Path $binDir "get-dlls.ps1"
 $getBuildScript = Join-Path $binDir "get-build.ps1"
 $savesHelperScript = Join-Path $binDir "saves.ps1"
 $profilesHelperScript = Join-Path $binDir "profiles.ps1"
+$presetsUiScript = Join-Path $binDir "presets-ui.ps1"
 $buildViewScript = Join-Path $binDir "buildview.ps1"
 $hdrShotsScript = Join-Path $binDir "hdrshots.ps1"
 $controlsEditorScript = Join-Path $binDir "controls-editor.ps1"
@@ -89,7 +91,7 @@ $engineSwitchesFile = Join-Path $binDir "engine-switches.txt"
 $script:legacyGpuCompatCertified = $true
 
 # Dot-source optional modular helpers if present
-foreach ($modScript in @($savesHelperScript, $profilesHelperScript, $buildViewScript, $hdrShotsScript, $controlsEditorScript, $modsHelperScript, $playReportScript, $benchShareScript)) {
+foreach ($modScript in @($savesHelperScript, $profilesHelperScript, $presetsUiScript, $buildViewScript, $hdrShotsScript, $controlsEditorScript, $modsHelperScript, $playReportScript, $benchShareScript)) {
     if (Test-Path -LiteralPath $modScript -PathType Leaf) {
         try { . $modScript } catch {}
     }
@@ -783,6 +785,9 @@ function Load-Prefs {
         cacheDir             = ""
         streamBudgetMb       = 0
         compact8GbAmd        = $false
+        compact6Gb           = $false
+        activeCustomPresetId = ""
+        presetDrafts         = [PSCustomObject]@{}
         showPrereleases      = $false
         overlayTheme         = "buttercream"
         bypassSetupTab       = $false
@@ -824,7 +829,7 @@ function Load-Prefs {
     if (Test-Path -LiteralPath $activePrefsPath -PathType Leaf) {
         try {
             $parsed = (Read-TextFileWithRetry -FilePath $activePrefsPath -MaxWaitMs 2000) | ConvertFrom-Json
-            if ($parsed.preset -in @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")) { $defaults.preset = $parsed.preset }
+            if ($parsed.preset -in @("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")) { $defaults.preset = $parsed.preset }
             if ($parsed.pipelineMode -in @("precompile", "fast")) { $defaults.pipelineMode = $parsed.pipelineMode }
             if ($null -ne $parsed.perfOverlay) { $defaults.perfOverlay = [bool]$parsed.perfOverlay }
             if ($null -ne $parsed.setHighPerfGpu) { $defaults.setHighPerfGpu = [bool]$parsed.setHighPerfGpu }
@@ -853,6 +858,9 @@ function Load-Prefs {
             }
             if ($null -ne $parsed.streamBudgetMb) { $defaults.streamBudgetMb = [Math]::Max(0, [int]$parsed.streamBudgetMb) }
             if ($null -ne $parsed.compact8GbAmd) { $defaults.compact8GbAmd = [bool]$parsed.compact8GbAmd }
+            if ($null -ne $parsed.compact6Gb) { $defaults.compact6Gb = [bool]$parsed.compact6Gb }
+            if ($parsed.PSObject.Properties['activeCustomPresetId'] -and $null -ne $parsed.activeCustomPresetId) { $defaults.activeCustomPresetId = [string]$parsed.activeCustomPresetId }
+            if ($parsed.PSObject.Properties['presetDrafts'] -and $null -ne $parsed.presetDrafts) { $defaults.presetDrafts = $parsed.presetDrafts }
             if ($null -ne $parsed.showPrereleases) { $defaults.showPrereleases = [bool]$parsed.showPrereleases }
             if ($parsed.overlayTheme -in @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")) { $defaults.overlayTheme = [string]$parsed.overlayTheme }
             if ($null -ne $parsed.bypassSetupTab) { $defaults.bypassSetupTab = [bool]$parsed.bypassSetupTab }
@@ -985,6 +993,9 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             cacheDir             = $curCacheDir
             streamBudgetMb       = [int]$p.streamBudgetMb
             compact8GbAmd        = [bool]$p.compact8GbAmd
+            compact6Gb           = [bool]($p.PSObject.Properties['compact6Gb'] -and $p.compact6Gb)
+            activeCustomPresetId = if ($p.PSObject.Properties['activeCustomPresetId'] -and $p.activeCustomPresetId) { [string]$p.activeCustomPresetId } else { "" }
+            presetDrafts         = if ($p.PSObject.Properties['presetDrafts'] -and $p.presetDrafts) { $p.presetDrafts } else { [PSCustomObject]@{} }
             showPrereleases      = [bool]$p.showPrereleases
             overlayTheme         = $curTheme
             bypassSetupTab       = $curBypass
@@ -1020,7 +1031,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             resAspect                    = $curResAspect
             gpuCrashAuto                 = $curGpuCrashAuto
         }
-        $json = $obj | ConvertTo-Json -Depth 3
+        $json = $obj | ConvertTo-Json -Depth 6
         $activeProf = Get-ActiveProfilePaths
         [void](Write-TextFileAtomicWithRetry -FilePath $activeProf.PrefsFile -Content $json -MaxWaitMs 2000)
         # Keep launcher-wide setup/prompt flags mirrored to root launcher-prefs.json across profile switches
@@ -1068,7 +1079,7 @@ function Export-LauncherProfileCode($PrefsObj) {
         if ($Obj.PSObject.Properties[$Name] -and $null -ne $Obj.$Name) { return $Obj.$Name }
         return $Fallback
     }
-    $validPresets = @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
+    $validPresets = @("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
@@ -1131,7 +1142,7 @@ function Import-LauncherProfileCode([string]$Code) {
         return (& $fail "Profile payload is empty or contains invalid control characters.")
     }
 
-    $validPresets = @("maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
+    $validPresets = @("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
@@ -5033,6 +5044,14 @@ function Get-HardwareAutoProfile($GpuInfo) {
             Note          = "Recommended for Unified Memory APU / Handheld (UMA): UMA Auto Mode (Series S, Reduced RT, RT Minimize Memory, Texture Drop 1)."
         }
     }
+    if ($vram -gt 0 -and $vram -le 4.5) {
+        return [PSCustomObject]@{
+            Preset        = "vram4gb"
+            Compact8GbAmd = $false
+            Compact6Gb    = $true
+            Note          = "Recommended for <=4 GB VRAM GPU: 4 GB VRAM Survival (Experimental - Series S 720p FSR Perf, RT off, Tex -2, 256mb cache)."
+        }
+    }
     if ($vram -gt 0 -and $vram -le 6.5) {
         return [PSCustomObject]@{
             Preset        = "maxfps"
@@ -7298,6 +7317,7 @@ function Parse-ResolutionSpec([string]$ResText, [string]$FallbackRes = "1920x108
 
 function Get-FriendlyPresetName([string]$PresetId) {
     switch ($PresetId) {
+        "vram4gb"     { return "4 GB VRAM Survival (Experimental)" }
         "maxfps"      { return "Max FPS" }
         "balanced"    { return "Balanced (1440p)" }
         "seriess"     { return "Standard Series S" }
@@ -7385,6 +7405,21 @@ function Get-PresetVramEstimate {
     $untestedDeltaMb = 0.0
 
     switch ($PresetId) {
+        "vram4gb" {
+            $console = "series-s"
+            $resStr = "1280x720"
+            $upscaler = "fsr"
+            $scale = 0.5
+            $rtMode = "off"
+            $distRtOff = $true
+            $texDetail = "2"
+            $keptMips = "256"
+            $drawPct = 30
+            $crowdPct = 25
+            $trafficPct = 25
+            $compact6 = $true
+            $untestedDeltaMb = -120.0
+        }
         "maxfps" {
             $console = "series-s"
             $resStr = "1280x720"
@@ -7498,6 +7533,17 @@ function Get-PresetVramEstimate {
             $isMaxPreset = $false
         }
         if ($ov.compact6Gb) { $compact6 = $true }
+        if ($ov.PSObject.Properties['rayTracing'] -and $ov.rayTracing -and $ov.rayTracing -ne "default") { $rtMode = [string]$ov.rayTracing }
+        if ($ov.PSObject.Properties['textureDetail'] -and $ov.textureDetail -and $ov.textureDetail -ne "default") { $texDetail = [string]$ov.textureDetail }
+        if ($ov.PSObject.Properties['upscalerMode'] -and $ov.upscalerMode -and $ov.upscalerMode -ne "default") {
+            $scale = Get-ModelLookupNumber $m.upscalerModeScales ([string]$ov.upscalerMode) $scale
+        }
+        if ($ov.PSObject.Properties['upscaler'] -and $ov.upscaler -and $ov.upscaler -ne "default") {
+            $upscaler = [string]$ov.upscaler
+            if ($upscaler -eq "off") { $scale = 1.0 }
+        }
+        if ($ov.PSObject.Properties['console'] -and $ov.console -in @("series-s", "series-x")) { $console = [string]$ov.console }
+        if ($ov.PSObject.Properties['frameGeneration'] -and $ov.frameGeneration -and $ov.frameGeneration -ne "default") { $fgMode = [string]$ov.frameGeneration }
     }
 
     # 1. Console base memory pool (streamed geo/textures + BVH + shader/driver heaps)
@@ -7628,18 +7674,18 @@ function Get-PresetVramEstimate {
             streamBudgetMb = 0; enableMfgUnlocker = $false; compact8GbAmd = $false; compact6Gb = $false
         }
         $picked = $null
-        foreach ($cand in @("maxsettings", "seriesx", "balanced", "seriess", "maxfps")) {
+        foreach ($cand in @("maxsettings", "seriesx", "balanced", "seriess", "maxfps", "vram4gb")) {
             $ce = Get-PresetVramEstimate -PresetId $cand -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
             if ($ce.Ratio -le [double]$m.thresholds.safeRatio) { $picked = $ce; break }
         }
         if (-not $picked) {
-            foreach ($cand in @("seriesx", "balanced", "seriess", "maxfps")) {
+            foreach ($cand in @("seriesx", "balanced", "seriess", "maxfps", "vram4gb")) {
                 $ce = Get-PresetVramEstimate -PresetId $cand -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
                 if ($ce.Ratio -le [double]$m.thresholds.warnRatio) { $picked = $ce; break }
             }
         }
         if (-not $picked) {
-            $picked = Get-PresetVramEstimate -PresetId "maxfps" -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
+            $picked = Get-PresetVramEstimate -PresetId $(if ($GpuVramGb -le 4.5) { "vram4gb" } else { "maxfps" }) -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
         }
         $recPreset = $picked.PresetId
         $recGb = $picked.TotalGb
@@ -8426,6 +8472,16 @@ function Start-SelectedGame(
         if ($p.streamBudgetMb -gt 0) { $argList += @("-StreamBudgetMb", "$($p.streamBudgetMb)") }
         if ($p.compact8GbAmd) { $argList += "-Compact8GbAmd" }
         if ($p.PSObject.Properties['compact6Gb'] -and $p.compact6Gb) { $argList += "-Compact6Gb" }
+        if (Get-Command Get-WbLaunchOverridesForRunGame -ErrorAction SilentlyContinue) {
+            $wbOv = Get-WbLaunchOverridesForRunGame
+            if ($wbOv -and $wbOv.Overrides -and $wbOv.Overrides.Count -gt 0) {
+                $ovTmpPath = Join-Path $rootDir "logs\active-preset-overrides.json"
+                $ovDir = Split-Path -Parent $ovTmpPath
+                if (-not (Test-Path -LiteralPath $ovDir -PathType Container)) { New-Item -ItemType Directory -Path $ovDir -Force | Out-Null }
+                [System.IO.File]::WriteAllText($ovTmpPath, ($wbOv.Overrides | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
+                $argList += @("-PresetOverridesFile", "`"$ovTmpPath`"")
+            }
+        }
         if ($themeChoice -and $themeChoice -notin @("default", "ingame")) {
             $argList += @("-OverlayTheme", "`"$themeChoice`"")
         }
@@ -11912,8 +11968,15 @@ function Invoke-VramTrimToFit {
         $checkPreset = Get-PresetVramEstimate -PresetId $script:selectedPreset -GpuVramGb $gpuGb
         if ($checkPreset.Severity -eq "over") {
             $nextPreset = if ($checkPreset.RecommendedPreset) { $checkPreset.RecommendedPreset } else { "maxfps" }
-            if ($gpuGb -le 6.5) { $script:prefs.compact6Gb = $true }
+            if ($gpuGb -le 6.5) {
+                if ($script:prefs.PSObject.Properties['compact6Gb']) {
+                    $script:prefs.compact6Gb = $true
+                } else {
+                    $script:prefs | Add-Member -NotePropertyName "compact6Gb" -NotePropertyValue $true -Force
+                }
+            }
             Update-PresetCards $nextPreset
+            if ($script:wbState -and $script:wbState.Initialized) { Select-WbPreset $nextPreset }
         }
         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     }
@@ -11931,7 +11994,11 @@ function Invoke-VramUndoTrim {
     $script:prefs.crowdDensity = $snap.CrowdDensity
     $script:prefs.trafficDensity = $snap.TrafficDensity
     $script:prefs.enableMfgUnlocker = $snap.EnableMfgUnlocker
-    if ($script:prefs.PSObject.Properties['compact6Gb']) { $script:prefs.compact6Gb = $snap.Compact6Gb }
+    if ($script:prefs.PSObject.Properties['compact6Gb']) {
+        $script:prefs.compact6Gb = $snap.Compact6Gb
+    } else {
+        $script:prefs | Add-Member -NotePropertyName "compact6Gb" -NotePropertyValue ([bool]$snap.Compact6Gb) -Force
+    }
     if ($snap.Preset -eq "ingame" -and $snap.InGamePicture) {
         try {
             Save-SettingsIniSections -PictureUpdates $snap.InGamePicture -UntestedUpdates @{}
@@ -11974,7 +12041,11 @@ function Update-VramBudgetUi {
         }
     }
 
-    $est = Get-PresetVramEstimate -PresetId $script:selectedPreset -GpuVramGb $gpuGb -OverridesObj $ov -InGameMap $ig
+    $est = if ($script:wbState -and $script:wbState.Initialized -and (Get-Command Get-WbVramEstimateForMeta -ErrorAction SilentlyContinue)) {
+        Get-WbVramEstimateForMeta -Meta (Get-WbActiveMeta) -GpuVramGb $gpuGb
+    } else {
+        Get-PresetVramEstimate -PresetId $script:selectedPreset -GpuVramGb $gpuGb -OverridesObj $ov -InGameMap $ig
+    }
     $script:lastVramEst = $est
     $obsVram = Get-ObservedVramInfo -RootDir $rootDir -BinDir $binDir -GpuVramGb $gpuGb
     $script:lastObservedVram = $obsVram
@@ -12284,7 +12355,15 @@ function Update-SetupReadinessState {
         $btnGoPlay.FlatAppearance.BorderColor = $colBorder
     }
 
-    $presetFriendly = Get-FriendlyPresetName $script:selectedPreset
+    $presetFriendly = if ($script:wbState -and $script:wbState.Initialized -and (Get-Command Get-WbActiveMeta -ErrorAction SilentlyContinue)) {
+        $wmFoot = Get-WbActiveMeta
+        if ($wmFoot.Kind -eq "unlocked") { "In-Game F10 (Unlocked)" }
+        elseif ($wmFoot.Kind -eq "custom") { "$($wmFoot.Name) [CUSTOM, $($wmFoot.DiffCount) tweaks]" }
+        elseif ($wmFoot.DiffCount -gt 0) { "$($wmFoot.Name) [MODIFIED: $($wmFoot.DiffCount)]" }
+        else { "$($wmFoot.Name) [DEFAULT]" }
+    } else {
+        Get-FriendlyPresetName $script:selectedPreset
+    }
     $pipeFriendly = if ($script:selectedPipelineMode -eq "fast") { "Fast Mode" } else { "Pre-compile" }
     $vWarnPrefix = ""
     if ($script:lastVramEst -and $script:lastVramEst.Severity -eq "over" -and $script:lastVramEst.GpuVramGb -gt 0) {
@@ -26888,6 +26967,9 @@ $initBuild = Update-BuildStatus
 $initStatus = Update-GameFolderStatus
 $initDlls = Update-DllStatus
 Update-SystemBar
+if (Get-Command Initialize-PresetWorkbenchV2 -ErrorAction SilentlyContinue) {
+    Initialize-PresetWorkbenchV2
+}
 Update-VramBudgetUi
 Refresh-FooterProfilePicker
 Set-BootSplashStatus "Loading mods & finishing up..."
@@ -26956,7 +27038,69 @@ $form.Add_Shown({
     }
 })
 
-if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
+if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
+    $form.Add_Shown({
+        New-Item -ItemType Directory -Path $CaptureDir -Force | Out-Null
+        Select-LauncherTab "play"
+
+        # 1. Default 4 GB VRAM Survival preset
+        Select-WbPreset "vram4gb"
+        [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 150
+        $b1 = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+        $form.DrawToBitmap($b1, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+        $b1.Save((Join-Path $CaptureDir "01-wb-vram4gb.png"), [System.Drawing.Imaging.ImageFormat]::Png); $b1.Dispose()
+
+        # 2. Standard Series S with 3 live draft tweaks (MODIFIED pill + Modified filter + diff bars)
+        Select-WbPreset "seriess"
+        Apply-WbSettingValue -Key "frame_rate" -Value "60"
+        Apply-WbSettingValue -Key "ray_tracing" -Value "reduced"
+        Apply-WbSettingValue -Key "texture_detail" -Value "1 level down"
+        $script:wbState.Category = "quick"
+        Render-WbAll
+        [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 150
+        $b2 = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+        $form.DrawToBitmap($b2, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+        $b2.Save((Join-Path $CaptureDir "02-wb-seriess-modified.png"), [System.Drawing.Imaging.ImageFormat]::Png); $b2.Dispose()
+
+        # 3. Modified-only filter view
+        $script:wbState.Category = "modified"
+        Render-WbInspector
+        [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
+        $b2m = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+        $form.DrawToBitmap($b2m, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+        $b2m.Save((Join-Path $CaptureDir "02b-wb-modified-filter.png"), [System.Drawing.Imaging.ImageFormat]::Png); $b2m.Dispose()
+
+        # 4. Saved Custom Preset (created only in temp capture session, removed after)
+        $demoCp = New-CustomPreset -RootDir $rootDir -Name "My Series S (60 FPS)" -BasePreset "seriess" -Overrides @{ frame_rate = "60"; ray_tracing = "reduced"; texture_detail = "1 level down" }
+        if ($demoCp.Ok) {
+            if ($script:wbState.Drafts.ContainsKey("seriess")) { $script:wbState.Drafts.Remove("seriess") }
+            Refresh-WbCustomList
+            $script:wbState.Category = "quick"
+            Select-WbPreset $demoCp.Preset.id
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 150
+            $b3 = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($b3, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $b3.Save((Join-Path $CaptureDir "03-wb-custom-preset.png"), [System.Drawing.Imaging.ImageFormat]::Png); $b3.Dispose()
+
+            Show-WbExportDialog -CaptureTo (Join-Path $CaptureDir "04-wb-export.png")
+            $bc2Sample = Export-PresetShareCode -Name "Crisp 4 GB Laptop" -BasePreset "vram4gb" -Overrides @{ upscaler_mode = "balanced"; texture_detail = "1 level down"; frame_rate = "40" }
+            Show-WbImportDialog -PrefillText $bc2Sample -CaptureTo (Join-Path $CaptureDir "05-wb-import.png")
+
+            [void](Remove-CustomPreset -RootDir $rootDir -PresetId $demoCp.Preset.id)
+            $cpPath = Get-CustomPresetsPath $rootDir
+            if (Test-Path -LiteralPath $cpPath -PathType Leaf) { Remove-Item -LiteralPath $cpPath -Force -ErrorAction SilentlyContinue }
+        }
+
+        # 5. Cleaned-up Tab 3: Tools & System
+        Select-LauncherTab "advanced"
+        [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 150
+        $b4 = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+        $form.DrawToBitmap($b4, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+        $b4.Save((Join-Path $CaptureDir "06-tab-tools-system.png"), [System.Drawing.Imaging.ImageFormat]::Png); $b4.Dispose()
+
+        $form.Close()
+    })
+} elseif (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
     $form.Add_Shown({
         New-Item -ItemType Directory -Path $CaptureDir -Force | Out-Null
         $origPreset = $script:selectedPreset
