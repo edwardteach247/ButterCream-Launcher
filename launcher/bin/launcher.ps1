@@ -10389,7 +10389,12 @@ $onInGameWheel = {
 $pnlInGameScroll.Add_MouseWheel($onInGameWheel)
 
 $script:advToolTip = New-Object System.Windows.Forms.ToolTip
-$script:advToolTip.AutoPopDelay = 12000
+$script:advToolTip.AutoPopDelay = 16000
+$script:advToolTip.InitialDelay = 180
+$script:advToolTip.ReshowDelay = 40
+$script:advToolTip.ShowAlways = $true
+$script:advToolTip.UseFading = $false
+$script:advToolTip.UseAnimation = $false
 
 $script:allResolutions24 = @(
     "5120x2160", "5120x1440", "3840x2400", "3840x2160", "3840x1600", "3840x1080",
@@ -12013,13 +12018,15 @@ function Invoke-VramUndoTrim {
 }
 
 function Update-VramBudgetUi {
+    param([switch]$ForceRefreshObserved)
     if (-not $pnlVramBar) { return }
     $gpuGb = if ($script:gpuInfo) { [double]$script:gpuInfo.VramGb } else { 0.0 }
     $ov = Get-LivePresetOverridesObj
     $ig = Get-LiveInGameSelectionMap
+    $wbActive = ($script:wbState -and $script:wbState.Initialized)
 
-    # Update all preset card VRAM pills at once so the user can compare every preset at a glance
-    if ($script:cardMap) {
+    # Update legacy preset card VRAM pills only when the legacy card pane is active (hidden under Workbench V2)
+    if (-not $wbActive -and $script:cardMap) {
         foreach ($pidKey in $script:cardMap.Keys) {
             $cEntry = $script:cardMap[$pidKey]
             if (-not $cEntry.PSObject.Properties['Vram'] -or -not $cEntry.Vram) { continue }
@@ -12041,22 +12048,42 @@ function Update-VramBudgetUi {
         }
     }
 
-    $est = if ($script:wbState -and $script:wbState.Initialized -and (Get-Command Get-WbVramEstimateForMeta -ErrorAction SilentlyContinue)) {
+    $est = if ($wbActive -and (Get-Command Get-WbVramEstimateForMeta -ErrorAction SilentlyContinue)) {
         Get-WbVramEstimateForMeta -Meta (Get-WbActiveMeta) -GpuVramGb $gpuGb
     } else {
         Get-PresetVramEstimate -PresetId $script:selectedPreset -GpuVramGb $gpuGb -OverridesObj $ov -InGameMap $ig
     }
     $script:lastVramEst = $est
-    $obsVram = Get-ObservedVramInfo -RootDir $rootDir -BinDir $binDir -GpuVramGb $gpuGb
-    $script:lastObservedVram = $obsVram
+
+    $nowUtc = [DateTime]::UtcNow
+    $needObs = $ForceRefreshObserved -or ($null -eq $script:lastObservedVram) -or ($null -eq $script:lastObservedVramAt) -or (($nowUtc - $script:lastObservedVramAt).TotalSeconds -ge 10.0)
+    if ($needObs) {
+        $obsVram = Get-ObservedVramInfo -RootDir $rootDir -BinDir $binDir -GpuVramGb $gpuGb
+        $script:lastObservedVram = $obsVram
+        $script:lastObservedVramAt = $nowUtc
+    } else {
+        $obsVram = $script:lastObservedVram
+    }
 
     $lblVramMeta.Text = $est.SummaryLine
     $int8Tip = Get-Int8RrAdvice -GpuInfo $script:gpuInfo -InGameMap $ig
     $lblVramStatus.Text = if ($int8Tip) { "$($est.StatusLine) | RTX 20/30: Enable DLSS INT8 RR in F10" } else { $est.StatusLine }
-    if ($int8Tip -and $script:advToolTip) { $script:advToolTip.SetToolTip($lblVramStatus, $int8Tip) }
+    if ($int8Tip -and $script:advToolTip -and $script:lastVramStatusTip -ne $int8Tip) {
+        $script:advToolTip.SetToolTip($lblVramStatus, $int8Tip)
+        $script:lastVramStatusTip = $int8Tip
+    }
     if ($lblVramLastRun) {
         if ($obsVram.Found) {
-            $lblVramLastRun.Text = $obsVram.BadgeText
+            if ($lblVramLastRun.Text -ne $obsVram.BadgeText) {
+                $lblVramLastRun.Text = $obsVram.BadgeText
+                $badgeSz = [System.Windows.Forms.TextRenderer]::MeasureText($obsVram.BadgeText, $fontCardTag)
+                $badgeW = [Math]::Max(104, [Math]::Min(164, ($badgeSz.Width + 14)))
+                $lblVramLastRun.Location = New-Object System.Drawing.Point(130, 5)
+                $lblVramLastRun.Size = New-Object System.Drawing.Size($badgeW, 19)
+                $metaX = 130 + $badgeW + 10
+                $lblVramMeta.Location = New-Object System.Drawing.Point($metaX, 7)
+                $lblVramMeta.Size = New-Object System.Drawing.Size(([Math]::Max(120, (720 - $metaX))), 17)
+            }
             $obsCol = switch ($obsVram.Severity) {
                 "ok"    { $colOkFg }
                 "warn"  { $colWarnFg }
@@ -12065,15 +12092,11 @@ function Update-VramBudgetUi {
             }
             $lblVramLastRun.ForeColor = $obsCol
             $lblVramLastRun.BackColor = $colBtnSec
-            $badgeSz = [System.Windows.Forms.TextRenderer]::MeasureText($obsVram.BadgeText, $fontCardTag)
-            $badgeW = [Math]::Max(104, [Math]::Min(164, ($badgeSz.Width + 14)))
-            $lblVramLastRun.Location = New-Object System.Drawing.Point(130, 5)
-            $lblVramLastRun.Size = New-Object System.Drawing.Size($badgeW, 19)
             $lblVramLastRun.Visible = $true
-            $metaX = 130 + $badgeW + 10
-            $lblVramMeta.Location = New-Object System.Drawing.Point($metaX, 7)
-            $lblVramMeta.Size = New-Object System.Drawing.Size(([Math]::Max(120, (720 - $metaX))), 17)
-            if ($script:advToolTip) { $script:advToolTip.SetToolTip($lblVramLastRun, $obsVram.DetailLine) }
+            if ($script:advToolTip -and $script:lastVramObsTip -ne $obsVram.DetailLine) {
+                $script:advToolTip.SetToolTip($lblVramLastRun, $obsVram.DetailLine)
+                $script:lastVramObsTip = $obsVram.DetailLine
+            }
         } else {
             $lblVramLastRun.Visible = $false
             $lblVramMeta.Location = New-Object System.Drawing.Point(130, 7)

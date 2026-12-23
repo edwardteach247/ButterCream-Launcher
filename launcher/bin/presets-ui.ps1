@@ -709,12 +709,585 @@ function Show-WbImportDialog([string]$PrefillText = "", [string]$CaptureTo = "")
     [void]$dlg.ShowDialog($form); $dlg.Dispose()
 }
 
+function Dispose-WbChildControls($Container) {
+    if (-not $Container) { return }
+    while ($Container.Controls.Count -gt 0) {
+        $c = $Container.Controls[0]
+        $Container.Controls.RemoveAt(0)
+        if ($script:wbImpactMap) { [void]$script:wbImpactMap.Remove($c) }
+        if ($c.Controls -and $c.Controls.Count -gt 0) {
+            Dispose-WbChildControls $c
+        }
+        try { $c.Dispose() } catch {}
+    }
+}
+
+function Set-WbImpactBinding($Control, [string]$ImpactText, [string]$TooltipText = "") {
+    if (-not $Control) { return }
+    if ($script:wbImpactMap) {
+        $already = $script:wbImpactMap.ContainsKey($Control)
+        $script:wbImpactMap[$Control] = $ImpactText
+        if (-not $already) {
+            $Control.Add_MouseEnter($script:wbOnHoverEnter)
+            if ($Control -is [System.Windows.Forms.ComboBox]) {
+                $Control.Add_Enter($script:wbOnHoverEnter)
+            }
+        }
+    }
+    if ($script:wbToolTip -and -not [string]::IsNullOrEmpty($TooltipText)) {
+        $script:wbToolTip.SetToolTip($Control, $TooltipText)
+    }
+}
+
+function Get-WbOverrideSig($Overrides) {
+    if (-not $Overrides -or $Overrides.Count -eq 0) { return "" }
+    $parts = New-Object System.Collections.Generic.List[string]
+    foreach ($k in ($Overrides.Keys | Sort-Object)) {
+        $parts.Add("$k=$($Overrides[$k])")
+    }
+    return ($parts -join "|")
+}
+
+function Get-WbCardVramCached($Meta, [string]$ItemId, [double]$GpuGb) {
+    if (-not $script:wbVramCardCache) { $script:wbVramCardCache = @{} }
+    $ovSig = Get-WbOverrideSig $Meta.Overrides
+    $cacheKey = "$ItemId|$($Meta.BaseId)|$GpuGb|$ovSig"
+    if ($script:wbVramCardCache.ContainsKey($cacheKey)) {
+        return $script:wbVramCardCache[$cacheKey]
+    }
+    $est = Get-WbVramEstimateForMeta $Meta $GpuGb
+    $script:wbVramCardCache[$cacheKey] = $est
+    return $est
+}
+
+function Get-WbMetaForItemId([string]$ItemId) {
+    if ($ItemId -eq "ingame") {
+        return [PSCustomObject]@{ Kind = "unlocked"; Id = "ingame"; Name = "In-Game F10 (Unlocked)"; BaseId = "ingame"; Overrides = [ordered]@{} }
+    }
+    foreach ($cpx in @($script:wbState.CustomList)) {
+        if ($cpx.id -eq $ItemId) {
+            return [PSCustomObject]@{ Kind = "custom"; Id = $cpx.id; Name = $cpx.name; BaseId = $cpx.basePreset; Overrides = (ConvertTo-CleanOverrideHashtable $cpx.overrides) }
+        }
+    }
+    $ovX = if ($script:wbState.Drafts.ContainsKey($ItemId)) { $script:wbState.Drafts[$ItemId] } else { [ordered]@{} }
+    return [PSCustomObject]@{ Kind = "standard"; Id = $ItemId; Name = (Get-WbStdMeta $ItemId).Title; BaseId = $ItemId; Overrides = $ovX }
+}
+
+function Get-WbCardListSignature {
+    $parts = New-Object System.Collections.Generic.List[string]
+    foreach ($sm in $script:BcStandardPresetMeta) { $parts.Add("s:$($sm.Id)") }
+    foreach ($cp in @($script:wbState.CustomList)) { $parts.Add("c:$($cp.id):$($cp.name):$($cp.basePreset)") }
+    $parts.Add("u:ingame")
+    return ($parts -join ";")
+}
+
+function Update-WbCardEntry($Entry, [bool]$IsSelected, [double]$GpuGb, [bool]$RefreshVram = $false) {
+    if (-not $Entry) { return }
+    $itemId = $Entry.ItemId
+    $pillText = $Entry.DefaultPill
+    $pillCol = $Entry.DefaultPillCol
+    $kind = $Entry.BaseKind
+    $sub = $Entry.DefaultSub
+    $ovCnt = 0
+
+    if ($itemId -eq "ingame") {
+        $kind = "unlocked"
+    } elseif ($Entry.BaseKind -eq "custom") {
+        $cpMatch = $null
+        foreach ($cpx in @($script:wbState.CustomList)) { if ($cpx.id -eq $itemId) { $cpMatch = $cpx; break } }
+        if ($cpMatch) {
+            $bm = Get-WbStdMeta $cpMatch.basePreset
+            $ovH = ConvertTo-CleanOverrideHashtable $cpMatch.overrides
+            $ovCnt = $ovH.Count
+            $sub = "Base: $($bm.Title) - $ovCnt tweak$(if ($ovCnt -eq 1) { '' } else { 's' })"
+            if ($Entry.Title.Text -ne $cpMatch.name) { $Entry.Title.Text = $cpMatch.name }
+        }
+    } else {
+        $ovCnt = if ($script:wbState.Drafts.ContainsKey($itemId)) { $script:wbState.Drafts[$itemId].Count } else { 0 }
+        if ($ovCnt -gt 0) {
+            $pillText = "MOD ($ovCnt)"
+            $pillCol = $colWarnFg
+            $kind = "mod"
+        } else {
+            $pillText = "DEFAULT"
+            $pillCol = $colOkFg
+            $kind = "default"
+        }
+    }
+
+    $bg = if ($IsSelected) { $colCardSel } else { $colCard }
+    if ($Entry.Card.BackColor -ne $bg) { $Entry.Card.BackColor = $bg }
+    $barVis = ($IsSelected -or $kind -eq "mod")
+    $barCol = if ($kind -eq "custom") { $colAccent2 } elseif ($kind -eq "mod") { $colWarnFg } else { $colAccent }
+    if ($Entry.Bar.Visible -ne $barVis) { $Entry.Bar.Visible = $barVis }
+    if ($barVis -and $Entry.Bar.BackColor -ne $barCol) { $Entry.Bar.BackColor = $barCol }
+    $titCol = if ($IsSelected) { $(if ($kind -eq "custom") { $script:colWbCustomTit } else { $colAccent }) } else { $colText }
+    if ($Entry.Title.ForeColor -ne $titCol) { $Entry.Title.ForeColor = $titCol }
+
+    if ($Entry.Pill.Text -ne $pillText) {
+        $Entry.Pill.Text = $pillText
+        $pw = [Math]::Max(58, [Math]::Min(88, ($pillText.Length * 7 + 12)))
+        $Entry.Pill.Location = New-Object System.Drawing.Point(($Entry.CardWidth - $pw - 6), 5)
+        $Entry.Pill.Size = New-Object System.Drawing.Size($pw, 16)
+        $Entry.Title.Size = New-Object System.Drawing.Size(($Entry.CardWidth - $pw - 18), 18)
+    }
+    if ($Entry.Pill.ForeColor -ne $pillCol) { $Entry.Pill.ForeColor = $pillCol }
+    if ($Entry.Sub.Text -ne $sub) { $Entry.Sub.Text = $sub }
+
+    if ($RefreshVram -or -not $Entry.HasVram) {
+        $tmpMeta = Get-WbMetaForItemId $itemId
+        $est = Get-WbCardVramCached $tmpMeta $itemId $GpuGb
+        $vTxt = "~$($est.TotalGb) GB"
+        $vCol = switch ($est.Severity) { "ok" { $colOkFg } "warn" { $colWarnFg } "over" { $colErrFg } default { $colMuted } }
+        if ($Entry.Vram.Text -ne $vTxt) { $Entry.Vram.Text = $vTxt }
+        if ($Entry.Vram.ForeColor -ne $vCol) { $Entry.Vram.ForeColor = $vCol }
+        $Entry.HasVram = $true
+    }
+}
+
+function Update-WbHeaderChrome($Meta) {
+    $script:wbInspTitle.Text = $Meta.Name
+    $script:wbInspTitle.ForeColor = if ($Meta.Kind -eq "custom") { $script:colWbCustomTit } else { $colAccent }
+
+    if ($Meta.Kind -eq "unlocked") {
+        $script:wbInspBadge.Text = "UNLOCKED F10"
+        $script:wbInspBadge.ForeColor = $colMuted
+        $script:wbInspLineage.Text = $Meta.Desc
+    } elseif ($Meta.Kind -eq "custom") {
+        $script:wbInspBadge.Text = "CUSTOM ($($Meta.DiffCount))"
+        $script:wbInspBadge.ForeColor = $colAccent2
+        $script:wbInspLineage.Text = "Based on $($Meta.BaseName) - $($Meta.DiffCount) override$(if ($Meta.DiffCount -eq 1) { '' } else { 's' }) saved in custom-presets.json (hover any option for impact)"
+    } elseif ($Meta.DiffCount -gt 0) {
+        $script:wbInspBadge.Text = "MODIFIED ($($Meta.DiffCount))"
+        $script:wbInspBadge.ForeColor = $colWarnFg
+        $script:wbInspLineage.Text = "Standard recipe untouched - $($Meta.DiffCount) tweak(s) active. Click Save as Custom... to name & keep!"
+    } else {
+        $script:wbInspBadge.Text = "DEFAULT"
+        $script:wbInspBadge.ForeColor = $colOkFg
+        $script:wbInspLineage.Text = "$($Meta.Desc)  (Editing any option forks '$($Meta.Name) - new(1)')"
+    }
+    $script:wbInspExp.Visible = ($Meta.Exp -and $Meta.Kind -ne "unlocked")
+
+    $script:wbBtnReset.Visible      = ($Meta.Kind -ne "unlocked")
+    $script:wbBtnReset.Enabled      = ($Meta.DiffCount -gt 0)
+    $script:wbBtnReset.Text         = if ($Meta.Kind -eq "custom") { "Reset to Base" } else { "Reset Default" }
+    $script:wbBtnSaveCustom.Visible = ($Meta.Kind -eq "standard")
+    $script:wbBtnRename.Visible     = ($Meta.Kind -eq "custom")
+    $script:wbBtnDelete.Visible     = ($Meta.Kind -eq "custom")
+
+    $script:wbChipModified.Text = "Diff ($($Meta.DiffCount))"
+    foreach ($cPair in $script:wbCatChips) {
+        $isAct = ($cPair.Cat -eq $script:wbState.Category)
+        if ($isAct) {
+            $bg = if ($cPair.Cat -eq "modified") { $colWarnCard } else { $colBtnBlue }
+            $fg = if ($cPair.Cat -eq "modified") { $colWarnFg } else { $colAccent }
+            $bd = if ($cPair.Cat -eq "modified") { $colWarnFg } else { $colAccent }
+        } else {
+            $bg = $colBtnSec
+            $fg = if ($cPair.Cat -eq "modified" -and $Meta.DiffCount -gt 0) { $colWarnFg } else { $colMuted }
+            $bd = if ($cPair.Cat -eq "modified" -and $Meta.DiffCount -gt 0) { $colWarnFg } else { $colBorder }
+        }
+        if ($cPair.Btn.BackColor -ne $bg) { $cPair.Btn.BackColor = $bg }
+        if ($cPair.Btn.ForeColor -ne $fg) { $cPair.Btn.ForeColor = $fg }
+        if ($cPair.Btn.FlatAppearance.BorderColor -ne $bd) { $cPair.Btn.FlatAppearance.BorderColor = $bd }
+    }
+}
+
+function Update-WbQuickBanner($BannerObj, $Meta) {
+    if (-not $BannerObj) { return }
+    $noticeTxt = ""; $noticeBg = $colCard; $noticeFg = $colMuted
+    if ($Meta.Id -eq "vram4gb") {
+        $noticeTxt = "4 GB VRAM Survival (Experimental): RT off, MinMem, LowVRAM=1, Tex -2, 256mb cache, 30% draw, 30 FPS. Unmeasured on real 4 GB HW."
+        $noticeBg = $colWarnCard; $noticeFg = $colWarnFg
+    } elseif ($Meta.Kind -eq "custom") {
+        $noticeTxt = "Editing custom preset '$($Meta.Name)' (based on $($Meta.BaseName)). Changes auto-save here without touching standard presets."
+        $noticeBg = $script:colWbCustomBannerBg; $noticeFg = $script:colWbCustomBannerFg
+    } elseif ($Meta.Kind -eq "unlocked") {
+        $noticeTxt = "In-Game F10 (Unlocked): launcher passes no graphics locks. Changes write straight to settings.ini."
+        $noticeBg = $colCard; $noticeFg = $colMuted
+    } else {
+        $noticeTxt = "Standard preset '$($Meta.Name)' stays untouched. Editing any option prompts to create '$($Meta.Name) - new(1)'."
+        $noticeBg = $colCard; $noticeFg = $colMuted
+    }
+    if ($BannerObj.Panel.BackColor -ne $noticeBg) { $BannerObj.Panel.BackColor = $noticeBg }
+    if ($BannerObj.Label.ForeColor -ne $noticeFg) { $BannerObj.Label.ForeColor = $noticeFg }
+    if ($BannerObj.Label.Text -ne $noticeTxt) { $BannerObj.Label.Text = $noticeTxt }
+}
+
+function Update-WbAspectBarButtons($AspButtons) {
+    if (-not $AspButtons) { return }
+    foreach ($abItem in $AspButtons) {
+        $isAsp = ($script:wbAspectFilter -eq $abItem.Asp)
+        $bg = if ($isAsp) { $colAccent } else { $colBtnSec }
+        $fg = if ($isAsp) { $colAccentFg } else { $colMuted }
+        $bd = if ($isAsp) { $colAccent } else { $colBorder }
+        if ($abItem.Btn.BackColor -ne $bg) { $abItem.Btn.BackColor = $bg }
+        if ($abItem.Btn.ForeColor -ne $fg) { $abItem.Btn.ForeColor = $fg }
+        if ($abItem.Btn.FlatAppearance.BorderColor -ne $bd) { $abItem.Btn.FlatAppearance.BorderColor = $bd }
+    }
+}
+
+function Sync-WbRowObject($Row, $Meta, $Eff, $BaseFlat, [bool]$ForceResItems = $false) {
+    if (-not $Row) { return }
+    $def = $Row.Def
+    $isMod = $Meta.Overrides.Contains($def.Key)
+    $baseVal = if ($BaseFlat.ContainsKey($def.Key)) { [string]$BaseFlat[$def.Key] } else { [string]$def.Opts[0] }
+    $curVal = if ($Eff.ContainsKey($def.Key)) { [string]$eff[$def.Key] } else { $baseVal }
+    $Row.BaseVal = $baseVal
+
+    $needResRebuild = $false
+    if ($def.Key -eq "resolution") {
+        $idxExisting = $Row.Combo.Items.IndexOf($curVal)
+        $needResRebuild = $ForceResItems -or ($Row.LastAspect -ne $script:wbAspectFilter) -or ($Row.HasExtraVal -and $idxExisting -lt 0) -or ($idxExisting -lt 0)
+    }
+
+    if ($Row.LastCurVal -eq $curVal -and $Row.LastBaseVal -eq $baseVal -and $Row.LastIsMod -eq $isMod -and -not $needResRebuild) {
+        return
+    }
+
+    if ($Row.LastIsMod -ne $isMod) {
+        $Row.Panel.BackColor = if ($isMod) { $script:colWbModRowBg } else { $colBg }
+        $Row.ModBar.Visible = $isMod
+        $Row.Label.Font = if ($isMod) { $script:wbFontRowBold } else { $script:wbFontRow }
+        $Row.Combo.ForeColor = if ($isMod) { $colAccent } else { $colText }
+        $Row.ResetBtn.Enabled = $isMod
+        $Row.ResetBtn.BackColor = if ($isMod) { $colWarnCard } else { $colBg }
+        $Row.ResetBtn.ForeColor = if ($isMod) { $colWarnFg } else { $script:colWbSubtle }
+        $Row.ResetBtn.FlatAppearance.BorderColor = if ($isMod) { $colWarnFg } else { $colBorder }
+        $Row.ResetBtn.Cursor = if ($isMod) { [System.Windows.Forms.Cursors]::Hand } else { [System.Windows.Forms.Cursors]::Default }
+    }
+
+    $capTxt = if ($isMod) { "base: $baseVal" } elseif ($Row.VendorStatus) { $Row.VendorStatus } else { [string]$def.Hint }
+    if ($Row.Cap.Text -ne $capTxt) { $Row.Cap.Text = $capTxt }
+    $capCol = if ($isMod) { $colWarnFg } elseif ($Row.VendorIsMatch) { $colOkFg } else { $script:colWbSubtle }
+    if ($Row.Cap.ForeColor -ne $capCol) { $Row.Cap.ForeColor = $capCol }
+
+    $prevSup = $script:wbState.SuppressUi
+    $script:wbState.SuppressUi = $true
+    try {
+        if ($needResRebuild) {
+            $effOpts = Get-WbResOptsForAspect $script:wbAspectFilter
+            $Row.Combo.BeginUpdate()
+            try {
+                $Row.Combo.Items.Clear()
+                $selIdx = 0
+                $hasExtra = $false
+                for ($oi = 0; $oi -lt $effOpts.Count; $oi++) {
+                    [void]$Row.Combo.Items.Add([string]$effOpts[$oi])
+                    if (([string]$effOpts[$oi]).Equals($curVal, [System.StringComparison]::OrdinalIgnoreCase)) { $selIdx = $oi }
+                }
+                if ($Row.Combo.Items.IndexOf($curVal) -lt 0 -and -not [string]::IsNullOrWhiteSpace($curVal)) {
+                    [void]$Row.Combo.Items.Add($curVal)
+                    $selIdx = $Row.Combo.Items.Count - 1
+                    $hasExtra = $true
+                }
+                $Row.Combo.SelectedIndex = $selIdx
+                $Row.LastAspect = $script:wbAspectFilter
+                $Row.HasExtraVal = $hasExtra
+            } finally {
+                $Row.Combo.EndUpdate()
+            }
+        } elseif ($Row.LastCurVal -ne $curVal -or [string]$Row.Combo.SelectedItem -ne $curVal) {
+            $foundIdx = -1
+            for ($oi = 0; $oi -lt $Row.Combo.Items.Count; $oi++) {
+                if (([string]$Row.Combo.Items[$oi]).Equals($curVal, [System.StringComparison]::OrdinalIgnoreCase)) { $foundIdx = $oi; break }
+            }
+            if ($foundIdx -lt 0 -and -not [string]::IsNullOrWhiteSpace($curVal)) {
+                [void]$Row.Combo.Items.Add($curVal)
+                $foundIdx = $Row.Combo.Items.Count - 1
+                $Row.HasExtraVal = $true
+            }
+            if ($foundIdx -ge 0 -and $Row.Combo.SelectedIndex -ne $foundIdx) {
+                $Row.Combo.SelectedIndex = $foundIdx
+            }
+        }
+    } finally {
+        $script:wbState.SuppressUi = $prevSup
+    }
+
+    $impactLine = "$($def.Label) [$($def.Key)] (base: $baseVal)  --  $($def.Impact)"
+    $tipTxt = "$($def.Label) [$($def.Key)]`r`nDefault/base: $baseVal`r`n$($def.Impact)"
+    if ($Row.LastTipText -ne $tipTxt) {
+        $Row.LastTipText = $tipTxt
+        $Row.ImpactLine = $impactLine
+        foreach ($rc in $Row.HoverControls) {
+            $script:wbImpactMap[$rc] = $impactLine
+            if ($script:wbToolTip) { $script:wbToolTip.SetToolTip($rc, $tipTxt) }
+        }
+    }
+    $rstTip = if ($isMod) { "Reset $($def.Label) back to '$baseVal'" } else { "$($def.Label) already matches base '$baseVal'" }
+    $rstImpact = if ($isMod) { "Click to reset $($def.Label) back to base '$baseVal'.  --  $($def.Impact)" } else { $impactLine }
+    if ($Row.LastRstTip -ne $rstTip) {
+        $Row.LastRstTip = $rstTip
+        $script:wbImpactMap[$Row.ResetBtn] = $rstImpact
+        if ($script:wbToolTip) { $script:wbToolTip.SetToolTip($Row.ResetBtn, $rstTip) }
+    }
+
+    $Row.LastCurVal = $curVal
+    $Row.LastBaseVal = $baseVal
+    $Row.LastIsMod = $isMod
+}
+
+function Build-WbTabPanel([string]$TabKey, $RowsDef, $Meta, $Eff, $BaseFlat) {
+    $panel = New-Object System.Windows.Forms.Panel
+    $panel.Location = New-Object System.Drawing.Point(0, 94)
+    $panel.Size = New-Object System.Drawing.Size(806, 298)
+    $panel.BackColor = $colCard
+    $panel.AutoScroll = $true
+    $panel.HorizontalScroll.Enabled = $false; $panel.HorizontalScroll.Visible = $false
+    $panel.Visible = $false
+    Set-DoubleBuffered $panel
+    $panel.Add_MouseWheel($script:wbSettingsWheel)
+
+    $sw = 768
+    $y = 6
+    $bannerObj = $null
+    $aspButtons = $null
+    $panel.SuspendLayout()
+
+    if ($TabKey -in @("quick", "vendor", "boot")) {
+        $nb = New-Object System.Windows.Forms.Panel
+        $nb.Location = New-Object System.Drawing.Point(8, $y); $nb.Size = New-Object System.Drawing.Size($sw, 28)
+        $nb.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+        $nl = New-Object System.Windows.Forms.Label
+        $nl.UseMnemonic = $false; $nl.AutoEllipsis = $true
+        $nl.Font = $script:wbFontBanner
+        $nl.Location = New-Object System.Drawing.Point(10, 5); $nl.Size = New-Object System.Drawing.Size(($sw - 20), 17)
+        if ($TabKey -eq "vendor") {
+            $nb.BackColor = $colBtnBlue; $nl.ForeColor = $colAccent
+            $nl.Text = "Hardware / Vendor Opt-In Flags: hover each row for GPU/VRAM/CPU impact. Non-matching vendor flags are still exportable for other PCs."
+        } elseif ($TabKey -eq "boot") {
+            $nb.BackColor = $colCard; $nl.ForeColor = $colMuted
+            $nl.Text = "Advanced Boot Variables: optional real engine env flags passed only at launch (engine-switches.txt / user.env still take priority)."
+        } else {
+            $nb.BackColor = $colCard; $nl.ForeColor = $colMuted
+        }
+        $nb.Controls.Add($nl); $nb.Add_MouseWheel($script:wbSettingsWheel)
+        $panel.Controls.Add($nb)
+        $bannerObj = [PSCustomObject]@{ Panel = $nb; Label = $nl }
+        if ($TabKey -eq "quick") { Update-WbQuickBanner $bannerObj $Meta }
+        $y += 34
+    }
+
+    if ($TabKey -in @("quick", "display")) {
+        $ab = New-Object System.Windows.Forms.Panel
+        $ab.Location = New-Object System.Drawing.Point(8, $y); $ab.Size = New-Object System.Drawing.Size($sw, 26)
+        $ab.BackColor = $colBg; $ab.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+        $al = New-Object System.Windows.Forms.Label
+        $al.UseMnemonic = $false; $al.Text = "Resolution Aspect Filter (24 modes):"
+        $al.Font = $script:wbFontBanner; $al.ForeColor = $colMuted
+        $al.Location = New-Object System.Drawing.Point(10, 5); $al.AutoSize = $true
+        $ab.Controls.Add($al)
+        $ax = 210
+        $aspList = @()
+        foreach ($asp in @("all", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2")) {
+            $apBtn = New-Object System.Windows.Forms.Button; $apBtn.UseMnemonic = $false
+            $apBtn.Text = if ($asp -eq "all") { "All (24)" } else { $asp }
+            $apBtn.Font = $script:wbFontAsp
+            $apBtn.Tag = $asp; $apBtn.Location = New-Object System.Drawing.Point($ax, 3)
+            $apBtn.Size = New-Object System.Drawing.Size($(if ($asp -eq "all") { 62 } else { 52 }), 19)
+            $apBtn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+            $apBtn.Cursor = [System.Windows.Forms.Cursors]::Hand
+            $apBtn.Add_Click({
+                $script:wbAspectFilter = [string]$this.Tag
+                foreach ($tk in @("quick", "display")) {
+                    if ($script:wbTabCache.ContainsKey($tk)) {
+                        Update-WbAspectBarButtons $script:wbTabCache[$tk].AspButtons
+                    }
+                }
+                if ($script:wbRowsByKey.ContainsKey("resolution")) {
+                    $mNow = Get-WbActiveMeta
+                    $eNow = Get-WbEffectiveValues $mNow
+                    $bNow = if ($mNow.Kind -eq "unlocked") { $eNow } else { Get-FlatPresetDefaultMap $mNow.BaseId }
+                    foreach ($rObj in $script:wbRowsByKey["resolution"]) {
+                        Sync-WbRowObject -Row $rObj -Meta $mNow -Eff $eNow -BaseFlat $bNow -ForceResItems $true
+                    }
+                }
+            })
+            $ab.Controls.Add($apBtn)
+            $aspList += [PSCustomObject]@{ Asp = $asp; Btn = $apBtn }
+            $ax += $(if ($asp -eq "all") { 66 } else { 56 })
+        }
+        Update-WbAspectBarButtons $aspList
+        $aspButtons = $aspList
+        $ab.Add_MouseWheel($script:wbSettingsWheel)
+        $panel.Controls.Add($ab)
+        $y += 32
+    }
+
+    $rowObjects = New-Object System.Collections.Generic.List[object]
+    if (-not $RowsDef -or $RowsDef.Count -eq 0) {
+        $em = New-Object System.Windows.Forms.Label
+        $em.UseMnemonic = $false; $em.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+        $em.Text = if ($TabKey -eq "__modified") { "Unchanged - matches base preset 100%!" } else { "No matching settings." }
+        $em.Font = $fontSmall; $em.ForeColor = $script:colWbSubtle
+        $em.Location = New-Object System.Drawing.Point(8, ($y + 24)); $em.Size = New-Object System.Drawing.Size($sw, 28)
+        $panel.Controls.Add($em)
+    } else {
+        $colW = [int][Math]::Floor(($sw - 10) / 2)
+        for ($i = 0; $i -lt $RowsDef.Count; $i++) {
+            $def = $RowsDef[$i]
+            $colIdx = $i % 2
+            $rx = 8 + ($colIdx * ($colW + 10))
+            $vStat = if ($def.ContainsKey('Vendor')) { Get-WbVendorTagStatus ([string]$def.Vendor) } else { "" }
+            $vMatch = ($vStat -match 'MATCH|APPLIES|RECOMMENDED')
+            $baseVal = if ($BaseFlat.ContainsKey($def.Key)) { [string]$BaseFlat[$def.Key] } else { [string]$def.Opts[0] }
+            $curVal = if ($Eff.ContainsKey($def.Key)) { [string]$Eff[$def.Key] } else { $baseVal }
+            $isMod = $Meta.Overrides.Contains($def.Key)
+
+            $rp = New-Object System.Windows.Forms.Panel
+            $rp.Location = New-Object System.Drawing.Point($rx, $y)
+            $rp.Size = New-Object System.Drawing.Size($colW, 42)
+            $rp.BackColor = if ($isMod) { $script:colWbModRowBg } else { $colBg }
+            $rp.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+            $rp.Add_MouseWheel($script:wbSettingsWheel)
+
+            $mb = New-Object System.Windows.Forms.Panel
+            $mb.Location = New-Object System.Drawing.Point(0, 0); $mb.Size = New-Object System.Drawing.Size(3, 42)
+            $mb.BackColor = $colWarnFg; $mb.Visible = $isMod
+            $rp.Controls.Add($mb)
+
+            $rl = New-Object System.Windows.Forms.Label
+            $rl.UseMnemonic = $false; $rl.AutoEllipsis = $true; $rl.Text = $def.Label
+            $rl.Font = if ($isMod) { $script:wbFontRowBold } else { $script:wbFontRow }
+            $rl.ForeColor = $colText
+            $rl.Location = New-Object System.Drawing.Point(9, 4)
+            $rl.Size = New-Object System.Drawing.Size(($colW - 180), 17)
+            $rl.Add_MouseWheel($script:wbSettingsWheel)
+            $rp.Controls.Add($rl)
+
+            $rcap = New-Object System.Windows.Forms.Label
+            $rcap.UseMnemonic = $false; $rcap.AutoEllipsis = $true
+            $rcap.Text = if ($isMod) { "base: $baseVal" } elseif ($vStat) { $vStat } else { [string]$def.Hint }
+            $rcap.Font = $script:wbFontCap
+            $rcap.ForeColor = if ($isMod) { $colWarnFg } elseif ($vMatch) { $colOkFg } else { $script:colWbSubtle }
+            $rcap.Location = New-Object System.Drawing.Point(9, 22)
+            $rcap.Size = New-Object System.Drawing.Size(($colW - 180), 15)
+            $rcap.Add_MouseWheel($script:wbSettingsWheel)
+            $rp.Controls.Add($rcap)
+
+            $effOpts = if ($def.Key -eq "resolution") { Get-WbResOptsForAspect $script:wbAspectFilter } else { @($def.Opts) }
+            $cb = New-Object System.Windows.Forms.ComboBox
+            $cb.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+            $cb.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+            $cb.Font = $script:wbFontCombo
+            $cb.BackColor = $colInputBg
+            $cb.ForeColor = if ($isMod) { $colAccent } else { $colText }
+            $cb.Location = New-Object System.Drawing.Point(($colW - 166), 9)
+            $cb.Size = New-Object System.Drawing.Size(134, 22)
+            $cb.Tag = $def.Key
+            $selIdx = 0
+            $hasExtra = $false
+            for ($oi = 0; $oi -lt $effOpts.Count; $oi++) {
+                [void]$cb.Items.Add([string]$effOpts[$oi])
+                if (([string]$effOpts[$oi]).Equals($curVal, [System.StringComparison]::OrdinalIgnoreCase)) { $selIdx = $oi }
+            }
+            if ($cb.Items.IndexOf($curVal) -lt 0 -and -not [string]::IsNullOrWhiteSpace($curVal)) {
+                [void]$cb.Items.Add($curVal)
+                $selIdx = $cb.Items.Count - 1
+                $hasExtra = $true
+            }
+            $cb.SelectedIndex = $selIdx
+            $cb.Add_MouseWheel($script:wbSettingsWheel)
+            $cb.Add_SelectedIndexChanged({
+                if ($script:wbState.SuppressUi) { return }
+                Apply-WbSettingValue -Key ([string]$this.Tag) -Value ([string]$this.SelectedItem)
+            })
+            $rp.Controls.Add($cb)
+
+            $rb = New-Object System.Windows.Forms.Button
+            $rb.UseMnemonic = $false; $rb.Text = [string][char]0x21B6
+            $rb.Font = $script:wbFontRst
+            $rb.Location = New-Object System.Drawing.Point(($colW - 28), 9)
+            $rb.Size = New-Object System.Drawing.Size(22, 23)
+            $rb.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+            $rb.Enabled = $isMod
+            $rb.BackColor = if ($isMod) { $colWarnCard } else { $colBg }
+            $rb.ForeColor = if ($isMod) { $colWarnFg } else { $script:colWbSubtle }
+            $rb.FlatAppearance.BorderColor = if ($isMod) { $colWarnFg } else { $colBorder }
+            $rb.Cursor = if ($isMod) { [System.Windows.Forms.Cursors]::Hand } else { [System.Windows.Forms.Cursors]::Default }
+            $rb.Add_Click({
+                $r = $this.Tag
+                Apply-WbSettingValue -Key ([string]$r.Key) -Value ([string]$r.BaseVal)
+            })
+            $rp.Controls.Add($rb)
+
+            $impactLine = "$($def.Label) [$($def.Key)] (base: $baseVal)  --  $($def.Impact)"
+            $tipTxt = "$($def.Label) [$($def.Key)]`r`nDefault/base: $baseVal`r`n$($def.Impact)"
+            $hoverCtls = @($rp, $rl, $rcap, $cb)
+            foreach ($hc in $hoverCtls) { Set-WbImpactBinding -Control $hc -ImpactText $impactLine -TooltipText $tipTxt }
+            $rstTip = if ($isMod) { "Reset $($def.Label) back to '$baseVal'" } else { "$($def.Label) already matches base '$baseVal'" }
+            $rstImpact = if ($isMod) { "Click to reset $($def.Label) back to base '$baseVal'.  --  $($def.Impact)" } else { $impactLine }
+            Set-WbImpactBinding -Control $rb -ImpactText $rstImpact -TooltipText $rstTip
+
+            $rowObj = [PSCustomObject]@{
+                TabKey        = $TabKey
+                Key           = $def.Key
+                Def           = $def
+                Panel         = $rp
+                ModBar        = $mb
+                Label         = $rl
+                Cap           = $rcap
+                Combo         = $cb
+                ResetBtn      = $rb
+                HoverControls = $hoverCtls
+                VendorStatus  = $vStat
+                VendorIsMatch = $vMatch
+                BaseVal       = $baseVal
+                LastCurVal    = $curVal
+                LastBaseVal   = $baseVal
+                LastIsMod     = $isMod
+                LastAspect    = if ($def.Key -eq "resolution") { $script:wbAspectFilter } else { "" }
+                HasExtraVal   = $hasExtra
+                LastTipText   = $tipTxt
+                LastRstTip    = $rstTip
+                ImpactLine    = $impactLine
+            }
+            $rb.Tag = $rowObj
+            $rowObjects.Add($rowObj)
+
+            if ($TabKey -notin @("__modified", "__search")) {
+                if (-not $script:wbRowsByKey.ContainsKey($def.Key)) {
+                    $script:wbRowsByKey[$def.Key] = New-Object System.Collections.Generic.List[object]
+                }
+                $script:wbRowsByKey[$def.Key].Add($rowObj)
+            }
+
+            $panel.Controls.Add($rp)
+            if ($colIdx -eq 1 -or $i -eq ($RowsDef.Count - 1)) { $y += 48 }
+        }
+    }
+
+    $panel.ResumeLayout($true)
+    $script:wbRightPane.Controls.Add($panel)
+
+    return [PSCustomObject]@{
+        TabKey     = $TabKey
+        Panel      = $panel
+        Banner     = $bannerObj
+        AspButtons = $aspButtons
+        Rows       = $rowObjects.ToArray()
+        Dirty      = $false
+        Sig        = ""
+    }
+}
+
 function Apply-WbSettingValue([string]$Key, [string]$Value) {
     $m = Get-WbActiveMeta
     if ($m.Kind -eq "unlocked") {
         Set-InGameControlValue -Key $Key -Value $Value
         [void](Save-InGameSettingsFromControls -SwitchToInGamePreset -SilentError)
-        Render-WbAll
+        $mNow = Get-WbActiveMeta
+        $eNow = Get-WbEffectiveValues $mNow
+        if ($script:wbRowsByKey.ContainsKey($Key)) {
+            foreach ($rObj in $script:wbRowsByKey[$Key]) {
+                Sync-WbRowObject -Row $rObj -Meta $mNow -Eff $eNow -BaseFlat $eNow
+            }
+        }
+        Update-WbHeaderChrome $mNow
+        if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
+        $fl = Get-WbFooterLaunchLine
+        if ($lblFooterStatus -and $fl) { $lblFooterStatus.Text = $fl }
         return
     }
     $baseFlat = Get-FlatPresetDefaultMap $m.BaseId
@@ -729,7 +1302,25 @@ function Apply-WbSettingValue([string]$Key, [string]$Value) {
     if ($m.Kind -eq "custom") {
         [void](Update-CustomPresetOverrides -RootDir $rootDir -PresetId $m.Id -Overrides $ov)
         Refresh-WbCustomList
-        Render-WbAll
+        $mNow = Get-WbActiveMeta
+        $eNow = Get-WbEffectiveValues $mNow
+        $bNow = Get-FlatPresetDefaultMap $mNow.BaseId
+        if ($script:wbRowsByKey.ContainsKey($Key)) {
+            foreach ($rObj in $script:wbRowsByKey[$Key]) {
+                Sync-WbRowObject -Row $rObj -Meta $mNow -Eff $eNow -BaseFlat $bNow
+            }
+        }
+        if ($script:wbCardPool -and $script:wbCardPool.ContainsKey($mNow.Id)) {
+            $gpuGb = if ($script:gpuInfo) { [double]$script:gpuInfo.VramGb } else { 0.0 }
+            Update-WbCardEntry -Entry $script:wbCardPool[$mNow.Id] -IsSelected $true -GpuGb $gpuGb -RefreshVram $true
+        }
+        Update-WbHeaderChrome $mNow
+        if ($script:wbState.Category -eq "modified" -or -not [string]::IsNullOrWhiteSpace([string]$script:wbState.Search)) {
+            Render-WbInspector
+        }
+        if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
+        $fl = Get-WbFooterLaunchLine
+        if ($lblFooterStatus -and $fl) { $lblFooterStatus.Text = $fl }
         return
     }
     # Editing a Standard Preset auto-prompts to fork into a new Custom Preset ("<Base Name> - new(1)")!
@@ -743,8 +1334,13 @@ function Apply-WbSettingValue([string]$Key, [string]$Value) {
             -DiffItems $diffPreview `
             -OkText "Create Custom Preset"
         if (-not $pickedName) {
-            # Cancelled -> revert UI cleanly without leaving a surprise draft
-            Render-WbAll
+            # Cancelled -> revert ONLY this row cleanly without rebuilding the pane!
+            $eNow = Get-WbEffectiveValues $m
+            if ($script:wbRowsByKey.ContainsKey($Key)) {
+                foreach ($rObj in $script:wbRowsByKey[$Key]) {
+                    Sync-WbRowObject -Row $rObj -Meta $m -Eff $eNow -BaseFlat $baseFlat
+                }
+            }
             return
         }
         $created = New-CustomPreset -RootDir $rootDir -Name $pickedName -BasePreset $m.Id -Overrides $ov
@@ -757,7 +1353,12 @@ function Apply-WbSettingValue([string]$Key, [string]$Value) {
             Select-WbPreset -ItemId $created.Preset.id
         } else {
             [System.Windows.Forms.MessageBox]::Show($form, $created.Error, "Create Custom Preset", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
-            Render-WbAll
+            $eNow = Get-WbEffectiveValues $m
+            if ($script:wbRowsByKey.ContainsKey($Key)) {
+                foreach ($rObj in $script:wbRowsByKey[$Key]) {
+                    Sync-WbRowObject -Row $rObj -Meta $m -Eff $eNow -BaseFlat $baseFlat
+                }
+            }
         }
         return
     }
@@ -765,10 +1366,28 @@ function Apply-WbSettingValue([string]$Key, [string]$Value) {
     else { if ($script:wbState.Drafts.ContainsKey($m.Id)) { $script:wbState.Drafts.Remove($m.Id) } }
     Save-WbDraftsToPrefs
     Save-Prefs $m.Id $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-    Render-WbAll
+    $mNow = Get-WbActiveMeta
+    $eNow = Get-WbEffectiveValues $mNow
+    if ($script:wbRowsByKey.ContainsKey($Key)) {
+        foreach ($rObj in $script:wbRowsByKey[$Key]) {
+            Sync-WbRowObject -Row $rObj -Meta $mNow -Eff $eNow -BaseFlat $baseFlat
+        }
+    }
+    if ($script:wbCardPool -and $script:wbCardPool.ContainsKey($mNow.Id)) {
+        $gpuGb = if ($script:gpuInfo) { [double]$script:gpuInfo.VramGb } else { 0.0 }
+        Update-WbCardEntry -Entry $script:wbCardPool[$mNow.Id] -IsSelected $true -GpuGb $gpuGb -RefreshVram $true
+    }
+    Update-WbHeaderChrome $mNow
+    if ($script:wbState.Category -eq "modified" -or -not [string]::IsNullOrWhiteSpace([string]$script:wbState.Search)) {
+        Render-WbInspector
+    }
+    if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
+    $fl = Get-WbFooterLaunchLine
+    if ($lblFooterStatus -and $fl) { $lblFooterStatus.Text = $fl }
 }
 
 function Select-WbPreset([string]$ItemId) {
+    $prevId = $script:wbState.ActiveItemId
     $script:wbState.ActiveItemId = $ItemId
     $m = Get-WbActiveMeta
     $baseIdForPrefs = if ($m.Kind -eq "unlocked") { "ingame" } else { $m.BaseId }
@@ -781,16 +1400,57 @@ function Select-WbPreset([string]$ItemId) {
         }
     }
     Save-Prefs $baseIdForPrefs $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    $sigNow = Get-WbCardListSignature
+    if ($script:wbCardPool -and $script:wbCardListSig -eq $sigNow) {
+        $gpuGb = if ($script:gpuInfo) { [double]$script:gpuInfo.VramGb } else { 0.0 }
+        if ($prevId -and $prevId -ne $ItemId -and $script:wbCardPool.ContainsKey($prevId)) {
+            Update-WbCardEntry -Entry $script:wbCardPool[$prevId] -IsSelected $false -GpuGb $gpuGb -RefreshVram $false
+        }
+        if ($script:wbCardPool.ContainsKey($ItemId)) {
+            Update-WbCardEntry -Entry $script:wbCardPool[$ItemId] -IsSelected $true -GpuGb $gpuGb -RefreshVram $false
+            $script:wbSelectedCard = $script:wbCardPool[$ItemId].Card
+            if ($script:wbLastScrolledItemId -ne $ItemId -and $script:wbListScroll.IsHandleCreated) {
+                $script:wbLastScrolledItemId = $ItemId
+                try { $script:wbListScroll.ScrollControlIntoView($script:wbSelectedCard) } catch {}
+            }
+        }
+        $prevSup = $script:wbState.SuppressUi
+        $script:wbState.SuppressUi = $true
+        try { Render-WbInspector } finally { $script:wbState.SuppressUi = $prevSup }
+        if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
+        $fl = Get-WbFooterLaunchLine
+        if ($lblFooterStatus -and $fl) { $lblFooterStatus.Text = $fl }
+        return
+    }
     Render-WbAll
 }
 
 function Render-WbPresetList {
     if (-not $script:wbListScroll) { return }
     $gpuGb = if ($script:gpuInfo) { [double]$script:gpuInfo.VramGb } else { 0.0 }
+    $sigNow = Get-WbCardListSignature
+
+    if ($script:wbCardPool -and $script:wbCardListSig -eq $sigNow) {
+        $script:wbSelectedCard = $null
+        foreach ($idKey in $script:wbCardPool.Keys) {
+            $isSel = ($script:wbState.ActiveItemId -eq $idKey)
+            Update-WbCardEntry -Entry $script:wbCardPool[$idKey] -IsSelected $isSel -GpuGb $gpuGb -RefreshVram $true
+            if ($isSel) { $script:wbSelectedCard = $script:wbCardPool[$idKey].Card }
+        }
+        $totalCnt = $script:BcStandardPresetMeta.Count + @($script:wbState.CustomList).Count + 1
+        $script:wbListCountLbl.Text = "$totalCnt presets"
+        if ($null -ne $script:wbSelectedCard -and $script:wbLastScrolledItemId -ne $script:wbState.ActiveItemId -and $script:wbListScroll.IsHandleCreated) {
+            $script:wbLastScrolledItemId = $script:wbState.ActiveItemId
+            try { $script:wbListScroll.ScrollControlIntoView($script:wbSelectedCard) } catch {}
+        }
+        return
+    }
+
     $script:wbListScroll.AutoScrollPosition = New-Object System.Drawing.Point(0, 0)
     $script:wbListScroll.SuspendLayout()
-    Invoke-LockedRedraw $script:wbListScroll {
-        $script:wbListScroll.Controls.Clear()
+    try {
+        Dispose-WbChildControls $script:wbListScroll
+        $script:wbCardPool = @{}
         $script:wbListY = 6
         $script:wbSelectedCard = $null
         $sbW = [System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth
@@ -801,7 +1461,7 @@ function Render-WbPresetList {
             param([string]$Txt, [string]$Cnt)
             $gh = New-Object System.Windows.Forms.Label
             $gh.UseMnemonic = $false; $gh.Text = "$Txt ($Cnt)"
-            $gh.Font = New-Object System.Drawing.Font("Segoe UI", 7.25, [System.Drawing.FontStyle]::Bold)
+            $gh.Font = $script:wbFontGroup
             $gh.ForeColor = $script:colWbSubtle; $gh.Location = New-Object System.Drawing.Point(8, $script:wbListY)
             $gh.Size = New-Object System.Drawing.Size(($cw - 4), 16)
             $gh.Add_MouseWheel($script:wbListWheel)
@@ -810,51 +1470,29 @@ function Render-WbPresetList {
         }
 
         $addCard = {
-            param([string]$ItemId, [string]$Title, [string]$Sub, [string]$PillText, $PillColor, [string]$Kind)
-            $isSel = ($script:wbState.ActiveItemId -eq $ItemId)
-            $bg = if ($isSel) { $colCardSel } else { $colCard }
-            $barCol = if ($Kind -eq "custom") { $colAccent2 } elseif ($Kind -eq "mod") { $colWarnFg } else { $colAccent }
-
-            $tmpMeta = $null
-            if ($ItemId -eq "ingame") {
-                $tmpMeta = [PSCustomObject]@{ Kind = "unlocked"; BaseId = "ingame"; Overrides = [ordered]@{} }
-            } else {
-                $foundC = $null
-                foreach ($cpx in @($script:wbState.CustomList)) { if ($cpx.id -eq $ItemId) { $foundC = $cpx; break } }
-                if ($foundC) {
-                    $tmpMeta = [PSCustomObject]@{ Kind = "custom"; BaseId = $foundC.basePreset; Overrides = (ConvertTo-CleanOverrideHashtable $foundC.overrides) }
-                } else {
-                    $ovX = if ($script:wbState.Drafts.ContainsKey($ItemId)) { $script:wbState.Drafts[$ItemId] } else { [ordered]@{} }
-                    $tmpMeta = [PSCustomObject]@{ Kind = "standard"; BaseId = $ItemId; Overrides = $ovX }
-                }
-            }
-            $est = Get-WbVramEstimateForMeta $tmpMeta $gpuGb
-            $vCol = switch ($est.Severity) { "ok" { $colOkFg } "warn" { $colWarnFg } "over" { $colErrFg } default { $colMuted } }
-
+            param([string]$ItemId, [string]$Title, [string]$Sub, [string]$PillText, $PillColor, [string]$BaseKind)
             $card = New-Object System.Windows.Forms.Panel
             $card.Location = New-Object System.Drawing.Point(6, $script:wbListY)
             $card.Size = New-Object System.Drawing.Size($cw, 45)
-            $card.BackColor = $bg
+            $card.BackColor = $colCard
             $card.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
             $card.Cursor = [System.Windows.Forms.Cursors]::Hand
             $card.Tag = $ItemId
             Set-DoubleBuffered $card
             $card.Add_MouseWheel($script:wbListWheel)
 
-            if ($isSel -or $Kind -eq "mod") {
-                $bar = New-Object System.Windows.Forms.Panel
-                $bar.Location = New-Object System.Drawing.Point(0, 0)
-                $bar.Size = New-Object System.Drawing.Size(3, 45)
-                $bar.BackColor = $barCol
-                $bar.Tag = $ItemId
-                $card.Controls.Add($bar)
-            }
+            $bar = New-Object System.Windows.Forms.Panel
+            $bar.Location = New-Object System.Drawing.Point(0, 0)
+            $bar.Size = New-Object System.Drawing.Size(3, 45)
+            $bar.BackColor = $colAccent; $bar.Visible = $false
+            $bar.Tag = $ItemId
+            $card.Controls.Add($bar)
 
             $pw = [Math]::Max(58, [Math]::Min(88, ($PillText.Length * 7 + 12)))
             $lt = New-Object System.Windows.Forms.Label
             $lt.UseMnemonic = $false; $lt.AutoEllipsis = $true; $lt.Text = $Title
-            $lt.Font = New-Object System.Drawing.Font("Segoe UI", 9.0, [System.Drawing.FontStyle]::Bold)
-            $lt.ForeColor = if ($isSel) { $(if ($Kind -eq "custom") { [System.Drawing.Color]::FromArgb(255, 168, 200) } else { $colAccent }) } else { $colText }
+            $lt.Font = $script:wbFontCardTit
+            $lt.ForeColor = $colText
             $lt.Location = New-Object System.Drawing.Point(9, 4)
             $lt.Size = New-Object System.Drawing.Size(($cw - $pw - 18), 18)
             $lt.Tag = $ItemId; $lt.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -863,9 +1501,9 @@ function Render-WbPresetList {
 
             $lp = New-Object System.Windows.Forms.Label
             $lp.UseMnemonic = $false; $lp.Text = $PillText; $lp.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-            $lp.Font = New-Object System.Drawing.Font("Segoe UI", 6.75, [System.Drawing.FontStyle]::Bold)
+            $lp.Font = $script:wbFontPill
             $lp.ForeColor = $PillColor
-            $lp.BackColor = [System.Drawing.Color]::FromArgb(20, 15, 13)
+            $lp.BackColor = $script:colWbPillBg
             $lp.Location = New-Object System.Drawing.Point(($cw - $pw - 6), 5)
             $lp.Size = New-Object System.Drawing.Size($pw, 16)
             $lp.Tag = $ItemId; $lp.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -873,10 +1511,10 @@ function Render-WbPresetList {
             $card.Controls.Add($lp)
 
             $lv = New-Object System.Windows.Forms.Label
-            $lv.UseMnemonic = $false; $lv.Text = "~$($est.TotalGb) GB"
+            $lv.UseMnemonic = $false; $lv.Text = "-- GB"
             $lv.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-            $lv.Font = New-Object System.Drawing.Font("Segoe UI", 7.25, [System.Drawing.FontStyle]::Bold)
-            $lv.ForeColor = $vCol
+            $lv.Font = $script:wbFontVram
+            $lv.ForeColor = $colMuted
             $lv.Location = New-Object System.Drawing.Point(($cw - 74), 24)
             $lv.Size = New-Object System.Drawing.Size(68, 16)
             $lv.Tag = $ItemId; $lv.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -885,7 +1523,7 @@ function Render-WbPresetList {
 
             $ls = New-Object System.Windows.Forms.Label
             $ls.UseMnemonic = $false; $ls.AutoEllipsis = $true; $ls.Text = $Sub
-            $ls.Font = New-Object System.Drawing.Font("Segoe UI", 7.5)
+            $ls.Font = $script:wbFontCardSub
             $ls.ForeColor = $colMuted
             $ls.Location = New-Object System.Drawing.Point(9, 24)
             $ls.Size = New-Object System.Drawing.Size(($cw - 84), 16)
@@ -896,19 +1534,32 @@ function Render-WbPresetList {
             $onPick = { Select-WbPreset -ItemId ([string]$this.Tag) }
             $card.Add_Click($onPick)
             foreach ($ch in $card.Controls) { $ch.Add_Click($onPick) }
+
+            $entry = [PSCustomObject]@{
+                ItemId         = $ItemId
+                BaseKind       = $BaseKind
+                DefaultPill    = $PillText
+                DefaultPillCol = $PillColor
+                DefaultSub     = $Sub
+                CardWidth      = $cw
+                Card           = $card
+                Bar            = $bar
+                Title          = $lt
+                Pill           = $lp
+                Vram           = $lv
+                Sub            = $ls
+                HasVram        = $false
+            }
+            Update-WbCardEntry -Entry $entry -IsSelected ($script:wbState.ActiveItemId -eq $ItemId) -GpuGb $gpuGb -RefreshVram $true
+            $script:wbCardPool[$ItemId] = $entry
             $script:wbListScroll.Controls.Add($card)
-            if ($isSel) { $script:wbSelectedCard = $card }
+            if ($script:wbState.ActiveItemId -eq $ItemId) { $script:wbSelectedCard = $card }
             $script:wbListY += 50
         }
 
         & $addGroup "STANDARD PRESETS" $script:BcStandardPresetMeta.Count
         foreach ($sm in $script:BcStandardPresetMeta) {
-            $ovCnt = if ($script:wbState.Drafts.ContainsKey($sm.Id)) { $script:wbState.Drafts[$sm.Id].Count } else { 0 }
-            if ($ovCnt -gt 0) {
-                & $addCard $sm.Id $sm.Title $sm.Sub "MOD ($ovCnt)" $colWarnFg "mod"
-            } else {
-                & $addCard $sm.Id $sm.Title $sm.Sub "DEFAULT" $colOkFg "default"
-            }
+            & $addCard $sm.Id $sm.Title $sm.Sub "DEFAULT" $colOkFg "default"
         }
 
         $script:wbListY += 4
@@ -916,7 +1567,7 @@ function Render-WbPresetList {
         if (@($script:wbState.CustomList).Count -eq 0) {
             $em = New-Object System.Windows.Forms.Label
             $em.UseMnemonic = $false; $em.Text = "Edit any Standard preset to auto-create '<Name> - new(1)'"
-            $em.Font = New-Object System.Drawing.Font("Segoe UI", 7.5, [System.Drawing.FontStyle]::Italic)
+            $em.Font = $script:wbFontCardSubItalic
             $em.ForeColor = $script:colWbSubtle; $em.Location = New-Object System.Drawing.Point(10, $script:wbListY)
             $em.Size = New-Object System.Drawing.Size(($cw - 12), 28)
             $script:wbListScroll.Controls.Add($em)
@@ -934,268 +1585,120 @@ function Render-WbPresetList {
         & $addGroup "MANUAL MODE" "1"
         & $addCard "ingame" "In-Game F10 (Unlocked)" "Hands off - settings.ini persists" "UNLOCKED" $colMuted "unlocked"
 
+        $script:wbCardListSig = $sigNow
         $totalCnt = $script:BcStandardPresetMeta.Count + @($script:wbState.CustomList).Count + 1
         $script:wbListCountLbl.Text = "$totalCnt presets"
+    } finally {
+        $script:wbListScroll.ResumeLayout($true)
+        $script:wbListScroll.PerformLayout()
     }
-    $script:wbListScroll.ResumeLayout($true)
-    $script:wbListScroll.PerformLayout()
     if ($null -ne $script:wbSelectedCard -and $script:wbListScroll.IsHandleCreated) {
+        $script:wbLastScrolledItemId = $script:wbState.ActiveItemId
         try { $script:wbListScroll.ScrollControlIntoView($script:wbSelectedCard) } catch {}
     }
 }
 
 function Render-WbInspector {
-    if (-not $script:wbSettingsScroll) { return }
+    if (-not $script:wbRightPane -or -not $script:wbTabCache) { return }
     $m = Get-WbActiveMeta
     $eff = Get-WbEffectiveValues $m
     $baseFlat = if ($m.Kind -eq "unlocked") { $eff } else { Get-FlatPresetDefaultMap $m.BaseId }
 
-    $script:wbInspTitle.Text = $m.Name
-    $script:wbInspTitle.ForeColor = if ($m.Kind -eq "custom") { [System.Drawing.Color]::FromArgb(255, 168, 200) } else { $colAccent }
+    Update-WbHeaderChrome $m
 
-    if ($m.Kind -eq "unlocked") {
-        $script:wbInspBadge.Text = "UNLOCKED F10"
-        $script:wbInspBadge.ForeColor = $colMuted
-        $script:wbInspLineage.Text = $m.Desc
-    } elseif ($m.Kind -eq "custom") {
-        $script:wbInspBadge.Text = "CUSTOM ($($m.DiffCount))"
-        $script:wbInspBadge.ForeColor = $colAccent2
-        $script:wbInspLineage.Text = "Based on $($m.BaseName) - $($m.DiffCount) override$(if ($m.DiffCount -eq 1) { '' } else { 's' }) saved in custom-presets.json (hover any option for impact)"
-    } elseif ($m.DiffCount -gt 0) {
-        $script:wbInspBadge.Text = "MODIFIED ($($m.DiffCount))"
-        $script:wbInspBadge.ForeColor = $colWarnFg
-        $script:wbInspLineage.Text = "Standard recipe untouched - $($m.DiffCount) tweak(s) active. Click Save as Custom... to name & keep!"
-    } else {
-        $script:wbInspBadge.Text = "DEFAULT"
-        $script:wbInspBadge.ForeColor = $colOkFg
-        $script:wbInspLineage.Text = "$($m.Desc)  (Editing any option forks '$($m.Name) - new(1)')"
+    $q = ([string]$script:wbState.Search).Trim().ToLowerInvariant()
+    $targetKey = if ($q) { "__search" } elseif ($script:wbState.Category -eq "modified") { "__modified" } else { [string]$script:wbState.Category }
+    $ctxSig = "$($m.Id)|$($m.BaseId)|$(Get-WbOverrideSig $m.Overrides)|$($m.DiffCount)"
+    if ($targetKey -eq "__search") { $ctxSig = "$ctxSig|q:$q" }
+
+    # Mark cached static tabs dirty when the active preset context changed
+    if ($script:wbLastCtxSig -ne $ctxSig) {
+        $script:wbLastCtxSig = $ctxSig
+        foreach ($tk in @($script:wbTabCache.Keys)) {
+            if ($tk -notin @("__modified", "__search")) {
+                $script:wbTabCache[$tk].Dirty = $true
+            }
+        }
     }
-    $script:wbInspExp.Visible = ($m.Exp -and $m.Kind -ne "unlocked")
 
-    $script:wbBtnReset.Visible      = ($m.Kind -ne "unlocked")
-    $script:wbBtnReset.Enabled      = ($m.DiffCount -gt 0)
-    $script:wbBtnReset.Text         = if ($m.Kind -eq "custom") { "Reset to Base" } else { "Reset Default" }
-    $script:wbBtnSaveCustom.Visible = ($m.Kind -eq "standard")
-    $script:wbBtnRename.Visible     = ($m.Kind -eq "custom")
-    $script:wbBtnDelete.Visible     = ($m.Kind -eq "custom")
-
-    $script:wbChipModified.Text = "Diff ($($m.DiffCount))"
-    foreach ($cPair in $script:wbCatChips) {
-        $isAct = ($cPair.Cat -eq $script:wbState.Category)
-        if ($isAct) {
-            $cPair.Btn.BackColor = if ($cPair.Cat -eq "modified") { $colWarnCard } else { $colBtnBlue }
-            $cPair.Btn.ForeColor = if ($cPair.Cat -eq "modified") { $colWarnFg } else { $colAccent }
-            $cPair.Btn.FlatAppearance.BorderColor = if ($cPair.Cat -eq "modified") { $colWarnFg } else { $colAccent }
+    $tabObj = $null
+    if ($targetKey -in @("__modified", "__search")) {
+        $needRebuild = (-not $script:wbTabCache.ContainsKey($targetKey)) -or ($script:wbTabCache[$targetKey].Sig -ne $ctxSig)
+        if ($needRebuild) {
+            if ($script:wbTabCache.ContainsKey($targetKey)) {
+                $oldDyn = $script:wbTabCache[$targetKey].Panel
+                $script:wbRightPane.Controls.Remove($oldDyn)
+                Dispose-WbChildControls $oldDyn
+                try { $oldDyn.Dispose() } catch {}
+                $script:wbTabCache.Remove($targetKey)
+            }
+            $rowsDef = @($script:BcWorkbenchSettingsSchema | Where-Object {
+                if ($targetKey -eq "__search") {
+                    $impTxt = if ($_.Impact) { [string]$_.Impact } else { "" }
+                    return ($_.Label.ToLowerInvariant().Contains($q) -or $_.Key.ToLowerInvariant().Contains($q) -or $impTxt.ToLowerInvariant().Contains($q))
+                }
+                return $m.Overrides.Contains($_.Key)
+            })
+            $tabObj = Build-WbTabPanel -TabKey $targetKey -RowsDef $rowsDef -Meta $m -Eff $eff -BaseFlat $baseFlat
+            $tabObj.Sig = $ctxSig
+            $script:wbTabCache[$targetKey] = $tabObj
         } else {
-            $cPair.Btn.BackColor = $colBtnSec
-            $cPair.Btn.ForeColor = if ($cPair.Cat -eq "modified" -and $m.DiffCount -gt 0) { $colWarnFg } else { $colMuted }
-            $cPair.Btn.FlatAppearance.BorderColor = if ($cPair.Cat -eq "modified" -and $m.DiffCount -gt 0) { $colWarnFg } else { $colBorder }
+            $tabObj = $script:wbTabCache[$targetKey]
         }
-    }
-
-    $script:wbSettingsScroll.AutoScrollPosition = New-Object System.Drawing.Point(0, 0)
-    $script:wbSettingsScroll.SuspendLayout()
-    Invoke-LockedRedraw $script:wbSettingsScroll {
-        $script:wbSettingsScroll.Controls.Clear()
-        $y = 6
-        $sw = [Math]::Max(700, ($script:wbSettingsScroll.ClientSize.Width - [System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth - 16))
-        if ($script:wbSettingsScroll.ClientSize.Width -le 0) { $sw = 768 }
-
-        # Context banner + Aspect Filter bar when viewing Display/Quick
-        $noticeTxt = ""; $noticeBg = $colCard; $noticeFg = $colMuted
-        if ($m.Id -eq "vram4gb" -and $script:wbState.Category -eq "quick") {
-            $noticeTxt = "4 GB VRAM Survival (Experimental): RT off, MinMem, LowVRAM=1, Tex -2, 256mb cache, 30% draw, 30 FPS. Unmeasured on real 4 GB HW."
-            $noticeBg = $colWarnCard; $noticeFg = $colWarnFg
-        } elseif ($script:wbState.Category -eq "vendor") {
-            $noticeTxt = "Hardware / Vendor Opt-In Flags: hover each row for GPU/VRAM/CPU impact. Non-matching vendor flags are still exportable for other PCs."
-            $noticeBg = $colBtnBlue; $noticeFg = $colAccent
-        } elseif ($script:wbState.Category -eq "boot") {
-            $noticeTxt = "Advanced Boot Variables: optional real engine env flags passed only at launch (engine-switches.txt / user.env still take priority)."
-            $noticeBg = $colCard; $noticeFg = $colMuted
-        } elseif ($m.Kind -eq "custom" -and $script:wbState.Category -eq "quick") {
-            $noticeTxt = "Editing custom preset '$($m.Name)' (based on $($m.BaseName)). Changes auto-save here without touching standard presets."
-            $noticeBg = [System.Drawing.Color]::FromArgb(44, 21, 31); $noticeFg = [System.Drawing.Color]::FromArgb(255, 199, 218)
-        }
-        if ($noticeTxt) {
-            $nb = New-Object System.Windows.Forms.Panel
-            $nb.Location = New-Object System.Drawing.Point(8, $y); $nb.Size = New-Object System.Drawing.Size($sw, 28)
-            $nb.BackColor = $noticeBg; $nb.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-            $nl = New-Object System.Windows.Forms.Label
-            $nl.UseMnemonic = $false; $nl.Text = $noticeTxt; $nl.AutoEllipsis = $true
-            $nl.Font = New-Object System.Drawing.Font("Segoe UI", 7.5); $nl.ForeColor = $noticeFg
-            $nl.Location = New-Object System.Drawing.Point(10, 5); $nl.Size = New-Object System.Drawing.Size(($sw - 20), 17)
-            $nb.Controls.Add($nl); $nb.Add_MouseWheel($script:wbSettingsWheel)
-            $script:wbSettingsScroll.Controls.Add($nb)
-            $y += 34
-        }
-
-        # Inline Aspect Ratio filter bar for the 24 resolutions on Quick & Display tabs
-        if (-not $script:wbState.Search -and $script:wbState.Category -in @("quick", "display")) {
-            $ab = New-Object System.Windows.Forms.Panel
-            $ab.Location = New-Object System.Drawing.Point(8, $y); $ab.Size = New-Object System.Drawing.Size($sw, 26)
-            $ab.BackColor = $colBg; $ab.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-            $al = New-Object System.Windows.Forms.Label
-            $al.UseMnemonic = $false; $al.Text = "Resolution Aspect Filter (24 modes):"
-            $al.Font = New-Object System.Drawing.Font("Segoe UI", 7.5); $al.ForeColor = $colMuted
-            $al.Location = New-Object System.Drawing.Point(10, 5); $al.AutoSize = $true
-            $ab.Controls.Add($al)
-            $ax = 210
-            foreach ($asp in @("all", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2")) {
-                $apBtn = New-Object System.Windows.Forms.Button; $apBtn.UseMnemonic = $false
-                $apBtn.Text = if ($asp -eq "all") { "All (24)" } else { $asp }
-                $apBtn.Font = New-Object System.Drawing.Font("Segoe UI", 7.0, [System.Drawing.FontStyle]::Bold)
-                $apBtn.Tag = $asp; $apBtn.Location = New-Object System.Drawing.Point($ax, 3)
-                $apBtn.Size = New-Object System.Drawing.Size($(if ($asp -eq "all") { 62 } else { 52 }), 19)
-                $apBtn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-                $isAsp = ($script:wbAspectFilter -eq $asp)
-                $apBtn.BackColor = if ($isAsp) { $colAccent } else { $colBtnSec }
-                $apBtn.ForeColor = if ($isAsp) { $colAccentFg } else { $colMuted }
-                $apBtn.FlatAppearance.BorderColor = if ($isAsp) { $colAccent } else { $colBorder }
-                $apBtn.Cursor = [System.Windows.Forms.Cursors]::Hand
-                $apBtn.Add_Click({ $script:wbAspectFilter = [string]$this.Tag; Render-WbInspector })
-                $ab.Controls.Add($apBtn)
-                $ax += $(if ($asp -eq "all") { 66 } else { 56 })
-            }
-            $ab.Add_MouseWheel($script:wbSettingsWheel)
-            $script:wbSettingsScroll.Controls.Add($ab)
-            $y += 32
-        }
-
-        $q = ([string]$script:wbState.Search).Trim().ToLowerInvariant()
-        $rows = @($script:BcWorkbenchSettingsSchema | Where-Object {
-            if ($q) {
-                $impTxt = if ($_.Impact) { [string]$_.Impact } else { "" }
-                return ($_.Label.ToLowerInvariant().Contains($q) -or $_.Key.ToLowerInvariant().Contains($q) -or $impTxt.ToLowerInvariant().Contains($q))
-            }
-            if ($script:wbState.Category -eq "quick") { return [bool]$_.Quick }
-            if ($script:wbState.Category -eq "modified") { return $m.Overrides.Contains($_.Key) }
-            return ($_.Cat -eq $script:wbState.Category)
+    } elseif (-not $script:wbTabCache.ContainsKey($targetKey)) {
+        $rowsDef = @($script:BcWorkbenchSettingsSchema | Where-Object {
+            if ($targetKey -eq "quick") { return [bool]$_.Quick }
+            return ($_.Cat -eq $targetKey)
         })
-
-        if ($rows.Count -eq 0) {
-            $em = New-Object System.Windows.Forms.Label
-            $em.UseMnemonic = $false; $em.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-            $em.Text = if ($script:wbState.Category -eq "modified") { "Unchanged - matches base preset 100%!" } else { "No matching settings." }
-            $em.Font = $fontSmall; $em.ForeColor = $script:colWbSubtle
-            $em.Location = New-Object System.Drawing.Point(8, ($y + 24)); $em.Size = New-Object System.Drawing.Size($sw, 28)
-            $script:wbSettingsScroll.Controls.Add($em)
-            return
-        }
-
-        $colW = [int][Math]::Floor(($sw - 10) / 2)
-        for ($i = 0; $i -lt $rows.Count; $i++) {
-            $def = $rows[$i]
-            $colIdx = $i % 2
-            $rx = 8 + ($colIdx * ($colW + 10))
-            $isMod = $m.Overrides.Contains($def.Key)
-            $baseVal = if ($baseFlat.ContainsKey($def.Key)) { [string]$baseFlat[$def.Key] } else { [string]$def.Opts[0] }
-            $curVal = if ($eff.ContainsKey($def.Key)) { [string]$eff[$def.Key] } else { $baseVal }
-
-            $rp = New-Object System.Windows.Forms.Panel
-            $rp.Location = New-Object System.Drawing.Point($rx, $y)
-            $rp.Size = New-Object System.Drawing.Size($colW, 42)
-            $rp.BackColor = if ($isMod) { [System.Drawing.Color]::FromArgb(30, 23, 16) } else { $colBg }
-            $rp.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-            $rp.Add_MouseWheel($script:wbSettingsWheel)
-
-            if ($isMod) {
-                $mb = New-Object System.Windows.Forms.Panel
-                $mb.Location = New-Object System.Drawing.Point(0, 0); $mb.Size = New-Object System.Drawing.Size(3, 42)
-                $mb.BackColor = $colWarnFg; $rp.Controls.Add($mb)
+        $tabObj = Build-WbTabPanel -TabKey $targetKey -RowsDef $rowsDef -Meta $m -Eff $eff -BaseFlat $baseFlat
+        $tabObj.Sig = $ctxSig
+        $script:wbTabCache[$targetKey] = $tabObj
+    } else {
+        $tabObj = $script:wbTabCache[$targetKey]
+        if ($tabObj.Dirty) {
+            $prevSup = $script:wbState.SuppressUi
+            $script:wbState.SuppressUi = $true
+            try {
+                if ($targetKey -eq "quick") { Update-WbQuickBanner $tabObj.Banner $m }
+                if ($tabObj.AspButtons) { Update-WbAspectBarButtons $tabObj.AspButtons }
+                foreach ($rObj in $tabObj.Rows) {
+                    Sync-WbRowObject -Row $rObj -Meta $m -Eff $eff -BaseFlat $baseFlat
+                }
+            } finally {
+                $script:wbState.SuppressUi = $prevSup
             }
-
-            $vStat = if ($def.ContainsKey('Vendor')) { Get-WbVendorTagStatus ([string]$def.Vendor) } else { "" }
-            $capTxt = if ($isMod) { "base: $baseVal" } elseif ($vStat) { $vStat } else { [string]$def.Hint }
-
-            $rl = New-Object System.Windows.Forms.Label
-            $rl.UseMnemonic = $false; $rl.AutoEllipsis = $true; $rl.Text = $def.Label
-            $rl.Font = New-Object System.Drawing.Font("Segoe UI", 8.5, $(if ($isMod) { [System.Drawing.FontStyle]::Bold } else { [System.Drawing.FontStyle]::Regular }))
-            $rl.ForeColor = $colText
-            $rl.Location = New-Object System.Drawing.Point(9, 4)
-            $rl.Size = New-Object System.Drawing.Size(($colW - 180), 17)
-            $rl.Add_MouseWheel($script:wbSettingsWheel)
-            $rp.Controls.Add($rl)
-
-            $rcap = New-Object System.Windows.Forms.Label
-            $rcap.UseMnemonic = $false; $rcap.AutoEllipsis = $true; $rcap.Text = $capTxt
-            $rcap.Font = New-Object System.Drawing.Font("Segoe UI", 7.0)
-            $rcap.ForeColor = if ($isMod) { $colWarnFg } elseif ($vStat -match 'MATCH|APPLIES|RECOMMENDED') { $colOkFg } else { $script:colWbSubtle }
-            $rcap.Location = New-Object System.Drawing.Point(9, 22)
-            $rcap.Size = New-Object System.Drawing.Size(($colW - 180), 15)
-            $rcap.Add_MouseWheel($script:wbSettingsWheel)
-            $rp.Controls.Add($rcap)
-
-            $effOpts = if ($def.Key -eq "resolution") { Get-WbResOptsForAspect $script:wbAspectFilter } else { @($def.Opts) }
-            $cb = New-Object System.Windows.Forms.ComboBox
-            $cb.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-            $cb.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-            $cb.Font = New-Object System.Drawing.Font("Segoe UI", 8.0)
-            $cb.BackColor = $colInputBg
-            $cb.ForeColor = if ($isMod) { $colAccent } else { $colText }
-            $cb.Location = New-Object System.Drawing.Point(($colW - 166), 9)
-            $cb.Size = New-Object System.Drawing.Size(134, 22)
-            $cb.Tag = $def.Key
-            $selIdx = 0
-            for ($oi = 0; $oi -lt $effOpts.Count; $oi++) {
-                [void]$cb.Items.Add([string]$effOpts[$oi])
-                if (([string]$effOpts[$oi]).Equals($curVal, [System.StringComparison]::OrdinalIgnoreCase)) { $selIdx = $oi }
-            }
-            if ($cb.Items.IndexOf($curVal) -lt 0 -and -not [string]::IsNullOrWhiteSpace($curVal)) {
-                [void]$cb.Items.Add($curVal)
-                $selIdx = $cb.Items.Count - 1
-            }
-            $cb.SelectedIndex = $selIdx
-            $cb.Add_MouseWheel($script:wbSettingsWheel)
-            $cb.Add_SelectedIndexChanged({
-                if ($script:wbState.SuppressUi) { return }
-                Apply-WbSettingValue -Key ([string]$this.Tag) -Value ([string]$this.SelectedItem)
-            })
-            $rp.Controls.Add($cb)
-
-            $rb = New-Object System.Windows.Forms.Button
-            $rb.UseMnemonic = $false; $rb.Text = [string][char]0x21B6
-            $rb.Font = New-Object System.Drawing.Font("Segoe UI", 9.0, [System.Drawing.FontStyle]::Bold)
-            $rb.Location = New-Object System.Drawing.Point(($colW - 28), 9)
-            $rb.Size = New-Object System.Drawing.Size(22, 23)
-            $rb.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-            $rb.Enabled = $isMod
-            $rb.BackColor = if ($isMod) { $colWarnCard } else { $colBg }
-            $rb.ForeColor = if ($isMod) { $colWarnFg } else { $script:colWbSubtle }
-            $rb.FlatAppearance.BorderColor = if ($isMod) { $colWarnFg } else { $colBorder }
-            $rb.Tag = @{ Key = $def.Key; BaseVal = $baseVal }
-            $rb.Cursor = if ($isMod) { [System.Windows.Forms.Cursors]::Hand } else { [System.Windows.Forms.Cursors]::Default }
-            $rb.Add_Click({
-                $t = $this.Tag
-                Apply-WbSettingValue -Key ([string]$t.Key) -Value ([string]$t.BaseVal)
-            })
-            $rp.Controls.Add($rb)
-
-            # Rich Impact Hover Tooltip across the entire setting row
-            if ($script:advToolTip) {
-                $tipTxt = "$($def.Label) [$($def.Key)]`r`nDefault/base: $baseVal`r`n$($def.Impact)"
-                $script:advToolTip.SetToolTip($rp, $tipTxt)
-                $script:advToolTip.SetToolTip($rl, $tipTxt)
-                $script:advToolTip.SetToolTip($rcap, $tipTxt)
-                $script:advToolTip.SetToolTip($cb, $tipTxt)
-                if ($isMod) { $script:advToolTip.SetToolTip($rb, "Reset $($def.Label) back to '$baseVal'") }
-            }
-
-            $script:wbSettingsScroll.Controls.Add($rp)
-            if ($colIdx -eq 1 -or $i -eq ($rows.Count - 1)) { $y += 48 }
+            $tabObj.Dirty = $false
+            $tabObj.Sig = $ctxSig
         }
     }
-    $script:wbSettingsScroll.ResumeLayout($true)
-    $script:wbSettingsScroll.PerformLayout()
+
+    if ($script:wbActiveTabKey -ne $targetKey) {
+        if ($script:wbActiveTabKey -and $script:wbTabCache.ContainsKey($script:wbActiveTabKey)) {
+            $script:wbTabCache[$script:wbActiveTabKey].Panel.Visible = $false
+        }
+        $tabObj.Panel.Visible = $true
+        $script:wbActiveTabKey = $targetKey
+    } elseif (-not $tabObj.Panel.Visible) {
+        $tabObj.Panel.Visible = $true
+    }
+    $script:wbSettingsScroll = $tabObj.Panel
+
+    if ($script:wbImpactText) {
+        if ($tabObj.Rows -and $tabObj.Rows.Count -gt 0 -and [string]::IsNullOrEmpty($script:wbLastHoverKey)) {
+            $script:wbImpactText.Text = "Hover or focus any option to inspect CPU / GPU / VRAM / RAM impact."
+        }
+    }
 }
 
 function Render-WbAll {
     if (-not $script:wbState.Initialized) { return }
+    $prevSup = $script:wbState.SuppressUi
     $script:wbState.SuppressUi = $true
     try {
         Render-WbPresetList
         Render-WbInspector
     } finally {
-        $script:wbState.SuppressUi = $false
+        $script:wbState.SuppressUi = $prevSup
     }
     if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
     $fl = Get-WbFooterLaunchLine
@@ -1206,7 +1709,74 @@ function Initialize-PresetWorkbenchV2 {
     if ($script:wbState.Initialized) { return }
     if ($null -eq $script:colWbSubtle) {
         $script:colWbSubtle = [System.Drawing.Color]::FromArgb(140, 120, 104) # #8C7868 Cinnamon Mist
+        $script:colWbModRowBg = [System.Drawing.Color]::FromArgb(30, 23, 16)
+        $script:colWbPillBg = [System.Drawing.Color]::FromArgb(20, 15, 13)
+        $script:colWbCustomTit = [System.Drawing.Color]::FromArgb(255, 168, 200)
+        $script:colWbCustomBannerBg = [System.Drawing.Color]::FromArgb(44, 21, 31)
+        $script:colWbCustomBannerFg = [System.Drawing.Color]::FromArgb(255, 199, 218)
+        $script:colWbImpactBg = [System.Drawing.Color]::FromArgb(20, 15, 13)
     }
+
+    # Shared GDI+ fonts allocated ONCE (never per-row/per-render)
+    $script:wbFontRow           = New-Object System.Drawing.Font("Segoe UI", 8.5, [System.Drawing.FontStyle]::Regular)
+    $script:wbFontRowBold       = New-Object System.Drawing.Font("Segoe UI", 8.5, [System.Drawing.FontStyle]::Bold)
+    $script:wbFontCap           = New-Object System.Drawing.Font("Segoe UI", 7.0, [System.Drawing.FontStyle]::Regular)
+    $script:wbFontCombo         = New-Object System.Drawing.Font("Segoe UI", 8.0, [System.Drawing.FontStyle]::Regular)
+    $script:wbFontRst           = New-Object System.Drawing.Font("Segoe UI", 9.0, [System.Drawing.FontStyle]::Bold)
+    $script:wbFontGroup         = New-Object System.Drawing.Font("Segoe UI", 7.25, [System.Drawing.FontStyle]::Bold)
+    $script:wbFontCardTit       = New-Object System.Drawing.Font("Segoe UI", 9.0, [System.Drawing.FontStyle]::Bold)
+    $script:wbFontCardSub       = New-Object System.Drawing.Font("Segoe UI", 7.5, [System.Drawing.FontStyle]::Regular)
+    $script:wbFontCardSubItalic = New-Object System.Drawing.Font("Segoe UI", 7.5, [System.Drawing.FontStyle]::Italic)
+    $script:wbFontPill          = New-Object System.Drawing.Font("Segoe UI", 6.75, [System.Drawing.FontStyle]::Bold)
+    $script:wbFontVram          = New-Object System.Drawing.Font("Segoe UI", 7.25, [System.Drawing.FontStyle]::Bold)
+    $script:wbFontChip          = New-Object System.Drawing.Font("Segoe UI", 7.25, [System.Drawing.FontStyle]::Bold)
+    $script:wbFontBanner        = New-Object System.Drawing.Font("Segoe UI", 7.5, [System.Drawing.FontStyle]::Regular)
+    $script:wbFontAsp           = New-Object System.Drawing.Font("Segoe UI", 7.0, [System.Drawing.FontStyle]::Bold)
+    $script:wbFontInspTitle     = New-Object System.Drawing.Font("Segoe UI", 12.0, [System.Drawing.FontStyle]::Bold)
+    $script:wbFontImpactTag     = New-Object System.Drawing.Font("Segoe UI", 6.75, [System.Drawing.FontStyle]::Bold)
+    $script:wbFontImpact        = New-Object System.Drawing.Font("Segoe UI", 7.25, [System.Drawing.FontStyle]::Regular)
+
+    # Dedicated snappy native ToolTip (attached once per pooled control, zero fading/animation lag)
+    $script:wbToolTip = New-Object System.Windows.Forms.ToolTip
+    $script:wbToolTip.Active = $true
+    $script:wbToolTip.ShowAlways = $true
+    $script:wbToolTip.InitialDelay = 120
+    $script:wbToolTip.ReshowDelay = 30
+    $script:wbToolTip.AutoPopDelay = 18000
+    $script:wbToolTip.UseFading = $false
+    $script:wbToolTip.UseAnimation = $false
+
+    $script:wbImpactMap = New-Object 'System.Collections.Generic.Dictionary[System.Windows.Forms.Control, string]'
+    $script:wbOnHoverEnter = {
+        $txt = $null
+        if ($script:wbImpactMap -and $script:wbImpactMap.TryGetValue($this, [ref]$txt) -and $script:wbImpactText) {
+            if ($script:wbImpactText.Text -ne $txt) { $script:wbImpactText.Text = $txt }
+        }
+    }
+    $script:wbTabCache = @{}
+    $script:wbRowsByKey = @{}
+    $script:wbCardPool = $null
+    $script:wbCardListSig = ""
+    $script:wbVramCardCache = @{}
+    $script:wbActiveTabKey = ""
+    $script:wbLastCtxSig = ""
+    $script:wbLastScrolledItemId = ""
+    $script:wbLastHoverKey = ""
+
+    if ($form) {
+        $form.Add_FormClosed({
+            if ($script:wbToolTip) { try { $script:wbToolTip.Dispose() } catch {}; $script:wbToolTip = $null }
+            foreach ($fObj in @(
+                $script:wbFontRow, $script:wbFontRowBold, $script:wbFontCap, $script:wbFontCombo, $script:wbFontRst,
+                $script:wbFontGroup, $script:wbFontCardTit, $script:wbFontCardSub, $script:wbFontCardSubItalic,
+                $script:wbFontPill, $script:wbFontVram, $script:wbFontChip, $script:wbFontBanner, $script:wbFontAsp,
+                $script:wbFontInspTitle, $script:wbFontImpactTag, $script:wbFontImpact
+            )) {
+                if ($fObj) { try { $fObj.Dispose() } catch {} }
+            }
+        })
+    }
+
     Load-WbDraftsFromPrefs
     Refresh-WbCustomList
 
@@ -1234,7 +1804,7 @@ function Initialize-PresetWorkbenchV2 {
 
     $lh = New-Object System.Windows.Forms.Panel
     $lh.Location = New-Object System.Drawing.Point(0, 0); $lh.Size = New-Object System.Drawing.Size(370, 28)
-    $lh.BackColor = [System.Drawing.Color]::FromArgb(20, 15, 13)
+    $lh.BackColor = $script:colWbPillBg
     $script:wbLeftPane.Controls.Add($lh)
     $ltit = New-Object System.Windows.Forms.Label; $ltit.UseMnemonic = $false; $ltit.Text = "PRESETS"
     $ltit.Font = $fontSecTitle; $ltit.ForeColor = $colAccent; $ltit.Location = New-Object System.Drawing.Point(10, 6); $ltit.AutoSize = $true
@@ -1266,7 +1836,7 @@ function Initialize-PresetWorkbenchV2 {
 
     $lf = New-Object System.Windows.Forms.Panel
     $lf.Location = New-Object System.Drawing.Point(0, 386); $lf.Size = New-Object System.Drawing.Size(370, 38)
-    $lf.BackColor = [System.Drawing.Color]::FromArgb(20, 15, 13)
+    $lf.BackColor = $script:colWbPillBg
     $script:wbLeftPane.Controls.Add($lf)
 
     $bNew = New-Object System.Windows.Forms.Button; $bNew.Text = "+ New"; $bNew.Font = $fontCardTag
@@ -1320,26 +1890,26 @@ function Initialize-PresetWorkbenchV2 {
 
     $rh = New-Object System.Windows.Forms.Panel
     $rh.Location = New-Object System.Drawing.Point(0, 0); $rh.Size = New-Object System.Drawing.Size(806, 58)
-    $rh.BackColor = [System.Drawing.Color]::FromArgb(20, 15, 13)
+    $rh.BackColor = $script:colWbPillBg
     $script:wbRightPane.Controls.Add($rh)
 
     $script:wbInspTitle = New-Object System.Windows.Forms.Label; $script:wbInspTitle.UseMnemonic = $false
     $script:wbInspTitle.AutoEllipsis = $true
-    $script:wbInspTitle.Font = New-Object System.Drawing.Font("Segoe UI", 12.0, [System.Drawing.FontStyle]::Bold)
+    $script:wbInspTitle.Font = $script:wbFontInspTitle
     $script:wbInspTitle.ForeColor = $colAccent
     $script:wbInspTitle.Location = New-Object System.Drawing.Point(14, 7); $script:wbInspTitle.Size = New-Object System.Drawing.Size(250, 24)
     $rh.Controls.Add($script:wbInspTitle)
 
     $script:wbInspBadge = New-Object System.Windows.Forms.Label; $script:wbInspBadge.UseMnemonic = $false
     $script:wbInspBadge.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-    $script:wbInspBadge.Font = New-Object System.Drawing.Font("Segoe UI", 7.25, [System.Drawing.FontStyle]::Bold)
+    $script:wbInspBadge.Font = $script:wbFontChip
     $script:wbInspBadge.BackColor = $colCard; $script:wbInspBadge.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $script:wbInspBadge.Location = New-Object System.Drawing.Point(268, 9); $script:wbInspBadge.Size = New-Object System.Drawing.Size(104, 20)
     $rh.Controls.Add($script:wbInspBadge)
 
     $script:wbInspExp = New-Object System.Windows.Forms.Label; $script:wbInspExp.UseMnemonic = $false
     $script:wbInspExp.Text = "EXPERIMENTAL"; $script:wbInspExp.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-    $script:wbInspExp.Font = New-Object System.Drawing.Font("Segoe UI", 6.75, [System.Drawing.FontStyle]::Bold)
+    $script:wbInspExp.Font = $script:wbFontPill
     $script:wbInspExp.ForeColor = $colWarnFg; $script:wbInspExp.BackColor = $colWarnCard
     $script:wbInspExp.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $script:wbInspExp.Location = New-Object System.Drawing.Point(378, 9); $script:wbInspExp.Size = New-Object System.Drawing.Size(86, 20)
@@ -1454,7 +2024,7 @@ function Initialize-PresetWorkbenchV2 {
     )) {
         $ch = New-Object System.Windows.Forms.Button; $ch.UseMnemonic = $false
         $ch.Text = $catDef.Text; $ch.Tag = $catDef.Cat
-        $ch.Font = New-Object System.Drawing.Font("Segoe UI", 7.25, [System.Drawing.FontStyle]::Bold)
+        $ch.Font = $script:wbFontChip
         $ch.Location = New-Object System.Drawing.Point($cx, 6); $ch.Size = New-Object System.Drawing.Size($catDef.W, 24)
         $ch.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $ch.Cursor = [System.Windows.Forms.Cursors]::Hand
         $ch.Add_Click({
@@ -1478,28 +2048,58 @@ function Initialize-PresetWorkbenchV2 {
         Render-WbInspector
     })
     $cbBar.Controls.Add($script:wbSearchBox)
-    if ($script:advToolTip) { $script:advToolTip.SetToolTip($script:wbSearchBox, "Type to search across all $($script:BcWorkbenchSettingsSchema.Count) options & impact notes.") }
+    if ($script:wbToolTip) { $script:wbToolTip.SetToolTip($script:wbSearchBox, "Type to search across all $($script:BcWorkbenchSettingsSchema.Count) options & impact notes.") }
 
-    # Settings Scroll Panel
-    $script:wbSettingsScroll = New-Object System.Windows.Forms.Panel
-    $script:wbSettingsScroll.Location = New-Object System.Drawing.Point(0, 94)
-    $script:wbSettingsScroll.Size = New-Object System.Drawing.Size(806, 330)
-    $script:wbSettingsScroll.BackColor = $colCard
-    $script:wbSettingsScroll.AutoScroll = $true
-    $script:wbSettingsScroll.HorizontalScroll.Enabled = $false; $script:wbSettingsScroll.HorizontalScroll.Visible = $false
-    Set-DoubleBuffered $script:wbSettingsScroll
+    # Shared mousewheel handler (scrolls whichever cached tab panel is currently active)
+    $script:wbSettingsScroll = $null
     $script:wbSettingsWheel = {
         param($s, $e)
         try {
             if ($s -is [System.Windows.Forms.ComboBox] -and $s.DroppedDown) { return }
+            $activeP = $script:wbSettingsScroll
+            if (-not $activeP) { return }
             $step = -([int]($e.Delta / 120) * 48)
-            $maxV = [Math]::Max(0, $script:wbSettingsScroll.VerticalScroll.Maximum - $script:wbSettingsScroll.VerticalScroll.LargeChange + 1)
-            $nextV = [Math]::Max(0, [Math]::Min($maxV, $script:wbSettingsScroll.VerticalScroll.Value + $step))
-            $script:wbSettingsScroll.AutoScrollPosition = New-Object System.Drawing.Point(0, $nextV)
+            $maxV = [Math]::Max(0, $activeP.VerticalScroll.Maximum - $activeP.VerticalScroll.LargeChange + 1)
+            $nextV = [Math]::Max(0, [Math]::Min($maxV, $activeP.VerticalScroll.Value + $step))
+            $activeP.AutoScrollPosition = New-Object System.Drawing.Point(0, $nextV)
         } catch {}
     }
-    $script:wbSettingsScroll.Add_MouseWheel($script:wbSettingsWheel)
-    $script:wbRightPane.Controls.Add($script:wbSettingsScroll)
+
+    # Bottom 0-ms IMPACT readout bar inside Right Pane (Y=392, H=32 -> exact fit with 94+298=392, 392+32=424)
+    $script:wbImpactBar = New-Object System.Windows.Forms.Panel
+    $script:wbImpactBar.Location = New-Object System.Drawing.Point(0, 392)
+    $script:wbImpactBar.Size = New-Object System.Drawing.Size(806, 32)
+    $script:wbImpactBar.BackColor = $script:colWbImpactBg
+    Set-DoubleBuffered $script:wbImpactBar
+    $impRule = New-Object System.Windows.Forms.Panel
+    $impRule.Location = New-Object System.Drawing.Point(0, 0)
+    $impRule.Size = New-Object System.Drawing.Size(806, 1)
+    $impRule.BackColor = $colBorder
+    $script:wbImpactBar.Controls.Add($impRule)
+
+    $impTag = New-Object System.Windows.Forms.Label
+    $impTag.UseMnemonic = $false; $impTag.Text = "IMPACT"
+    $impTag.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $impTag.Font = $script:wbFontImpactTag
+    $impTag.ForeColor = $colAccent
+    $impTag.BackColor = $colCardSel
+    $impTag.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $impTag.Location = New-Object System.Drawing.Point(8, 8)
+    $impTag.Size = New-Object System.Drawing.Size(50, 17)
+    $script:wbImpactBar.Controls.Add($impTag)
+
+    $script:wbImpactText = New-Object System.Windows.Forms.Label
+    $script:wbImpactText.UseMnemonic = $false
+    $script:wbImpactText.AutoEllipsis = $true
+    $script:wbImpactText.Text = "Hover or focus any option to inspect CPU / GPU / VRAM / RAM impact."
+    $script:wbImpactText.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+    $script:wbImpactText.Font = $script:wbFontImpact
+    $script:wbImpactText.ForeColor = $colText
+    $script:wbImpactText.BackColor = $script:colWbImpactBg
+    $script:wbImpactText.Location = New-Object System.Drawing.Point(66, 2)
+    $script:wbImpactText.Size = New-Object System.Drawing.Size(732, 28)
+    $script:wbImpactBar.Controls.Add($script:wbImpactText)
+    $script:wbRightPane.Controls.Add($script:wbImpactBar)
 
     # Compact existing Pipeline + Quick Options rows beneath the split workbench
     $pnlPipe.Location = New-Object System.Drawing.Point(0, 438)
