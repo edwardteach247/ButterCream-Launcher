@@ -73,6 +73,7 @@ $hdrShotsScript = Join-Path $binDir "hdrshots.ps1"
 $controlsEditorScript = Join-Path $binDir "controls-editor.ps1"
 $modsHelperScript = Join-Path $binDir "mods.ps1"
 $playReportScript = Join-Path $binDir "play-report.ps1"
+$benchShareScript = Join-Path $binDir "bench-share.ps1"
 $configFile = Join-Path $binDir "launcher-config.json"
 $vramModelFile = Join-Path $binDir "vram-estimates.json"
 $buttercreamIcoFile = Join-Path $binDir "buttercream.ico"
@@ -88,7 +89,7 @@ $engineSwitchesFile = Join-Path $binDir "engine-switches.txt"
 $script:legacyGpuCompatCertified = $true
 
 # Dot-source optional modular helpers if present
-foreach ($modScript in @($savesHelperScript, $profilesHelperScript, $buildViewScript, $hdrShotsScript, $controlsEditorScript, $modsHelperScript, $playReportScript)) {
+foreach ($modScript in @($savesHelperScript, $profilesHelperScript, $buildViewScript, $hdrShotsScript, $controlsEditorScript, $modsHelperScript, $playReportScript, $benchShareScript)) {
     if (Test-Path -LiteralPath $modScript -PathType Leaf) {
         try { . $modScript } catch {}
     }
@@ -393,7 +394,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion       = "2.46.1"
+        launcherVersion       = "2.47.0"
         gameRepo              = "edwardteach247/ButterCream"
         launcherRepo          = "edwardteach247/ButterCream-Launcher"
         fallbackGameRepos     = @("https://git.gtahub.st/edwearteach247/ButterCream")
@@ -15061,7 +15062,7 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
 
 function Show-DiagnosticsHubDialog {
     param(
-        [ValidateSet("diag", "fixes", "logs")][string]$InitialTab = "diag",
+        [ValidateSet("diag", "bench", "fixes", "logs")][string]$InitialTab = "diag",
         [string]$CaptureTo = "",
         $MockSafeModeStatus = $null
     )
@@ -15089,23 +15090,33 @@ function Show-DiagnosticsHubDialog {
         try { $ev.Graphics.FillRectangle($barBrush, $barRect) } finally { $barBrush.Dispose() }
     })
 
-    # Unified 3-tab header bar
+    # Unified 4-tab header bar
     $btnTabDiag = New-Object System.Windows.Forms.Button
     $btnTabDiag.UseMnemonic = $false
     $btnTabDiag.Text = "Diagnostics & Traces"
     $btnTabDiag.Font = $fontBtn
     $btnTabDiag.Location = New-Object System.Drawing.Point(20, 14)
-    $btnTabDiag.Size = New-Object System.Drawing.Size(194, 34)
+    $btnTabDiag.Size = New-Object System.Drawing.Size(176, 34)
     $btnTabDiag.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnTabDiag.Cursor = [System.Windows.Forms.Cursors]::Hand
     $hdlg.Controls.Add($btnTabDiag)
+
+    $btnTabBench = New-Object System.Windows.Forms.Button
+    $btnTabBench.UseMnemonic = $false
+    $btnTabBench.Text = "Bench & Share"
+    $btnTabBench.Font = $fontBtn
+    $btnTabBench.Location = New-Object System.Drawing.Point(202, 14)
+    $btnTabBench.Size = New-Object System.Drawing.Size(134, 34)
+    $btnTabBench.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnTabBench.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $hdlg.Controls.Add($btnTabBench)
 
     $btnTabFix = New-Object System.Windows.Forms.Button
     $btnTabFix.UseMnemonic = $false
     $btnTabFix.Text = "Common Fixes"
     $btnTabFix.Font = $fontBtn
-    $btnTabFix.Location = New-Object System.Drawing.Point(222, 14)
-    $btnTabFix.Size = New-Object System.Drawing.Size(150, 34)
+    $btnTabFix.Location = New-Object System.Drawing.Point(342, 14)
+    $btnTabFix.Size = New-Object System.Drawing.Size(134, 34)
     $btnTabFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnTabFix.Cursor = [System.Windows.Forms.Cursors]::Hand
     $hdlg.Controls.Add($btnTabFix)
@@ -15114,8 +15125,8 @@ function Show-DiagnosticsHubDialog {
     $btnTabLogs.UseMnemonic = $false
     $btnTabLogs.Text = "Live Logs"
     $btnTabLogs.Font = $fontBtn
-    $btnTabLogs.Location = New-Object System.Drawing.Point(380, 14)
-    $btnTabLogs.Size = New-Object System.Drawing.Size(124, 34)
+    $btnTabLogs.Location = New-Object System.Drawing.Point(482, 14)
+    $btnTabLogs.Size = New-Object System.Drawing.Size(104, 34)
     $btnTabLogs.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnTabLogs.Cursor = [System.Windows.Forms.Cursors]::Hand
     $hdlg.Controls.Add($btnTabLogs)
@@ -15124,10 +15135,10 @@ function Show-DiagnosticsHubDialog {
     if (Test-Path -LiteralPath $lastCrashFile -PathType Leaf) {
         $btnViewLastCrash = New-Object System.Windows.Forms.Button
         $btnViewLastCrash.UseMnemonic = $false
-        $btnViewLastCrash.Text = "View Last Crash Helper"
+        $btnViewLastCrash.Text = "View Last Crash"
         $btnViewLastCrash.Font = $fontSmall
-        $btnViewLastCrash.Location = New-Object System.Drawing.Point(588, 14)
-        $btnViewLastCrash.Size = New-Object System.Drawing.Size(192, 34)
+        $btnViewLastCrash.Location = New-Object System.Drawing.Point(596, 14)
+        $btnViewLastCrash.Size = New-Object System.Drawing.Size(184, 34)
         $btnViewLastCrash.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
         $btnViewLastCrash.FlatAppearance.BorderColor = $colErrFg
         $btnViewLastCrash.BackColor = $colErrCard
@@ -15618,7 +15629,301 @@ function Show-DiagnosticsHubDialog {
     $pAct2.Controls.Add($btnOpenGuide)
 
     # ------------------------------------------------------------------
-    # TAB 2: Common Fixes (Fast Self-Diagnosis Symptom Cards)
+    # TAB 2: Bench & Share (Local, Privacy-Scrubbed Compat & Perf Bundle)
+    # ------------------------------------------------------------------
+    $pBench = New-Object System.Windows.Forms.Panel
+    $pBench.Location = New-Object System.Drawing.Point(20, 58)
+    $pBench.Size = New-Object System.Drawing.Size(760, 610)
+    $pBench.BackColor = $colBg
+    $pBench.Visible = $false
+    Set-DoubleBuffered $pBench
+    $hdlg.Controls.Add($pBench)
+
+    $pBsTop = New-Object System.Windows.Forms.Panel
+    $pBsTop.Location = New-Object System.Drawing.Point(0, 0)
+    $pBsTop.Size = New-Object System.Drawing.Size(760, 126)
+    $pBsTop.BackColor = $colCard
+    $pBsTop.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pBench.Controls.Add($pBsTop)
+
+    $lblBsHead = New-Object System.Windows.Forms.Label
+    $lblBsHead.UseMnemonic = $false
+    $lblBsHead.Text = "COMMUNITY COMPAT BENCH & SHARE (LOCAL & PRIVACY-SCRUBBED)"
+    $lblBsHead.Font = $fontCardTag
+    $lblBsHead.ForeColor = $colAccent
+    $lblBsHead.Location = New-Object System.Drawing.Point(16, 10)
+    $lblBsHead.AutoSize = $true
+    $pBsTop.Controls.Add($lblBsHead)
+
+    $lblBsDesc = New-Object System.Windows.Forms.Label
+    $lblBsDesc.UseMnemonic = $false
+    $lblBsDesc.Text = "Zero auto-uploads, zero remote access, zero save files. Measures gameplay FPS, 1% / 0.1% lows, hitches, and GPU/driver health using fast normal bin\larp.exe - then saves a scrubbed .zip you inspect before sharing."
+    $lblBsDesc.Font = $fontSmall
+    $lblBsDesc.ForeColor = $colMuted
+    $lblBsDesc.Location = New-Object System.Drawing.Point(16, 32)
+    $lblBsDesc.Size = New-Object System.Drawing.Size(728, 34)
+    $pBsTop.Controls.Add($lblBsDesc)
+
+    $btnBsRun = New-Object System.Windows.Forms.Button
+    $btnBsRun.UseMnemonic = $false
+    $btnBsRun.Text = "Run 2-Min Bench (Normal)"
+    $btnBsRun.Font = $fontBtn
+    $btnBsRun.Location = New-Object System.Drawing.Point(16, 76)
+    $btnBsRun.Size = New-Object System.Drawing.Size(230, 36)
+    $btnBsRun.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnBsRun.FlatAppearance.BorderSize = 0
+    $btnBsRun.BackColor = $colLaunch
+    $btnBsRun.ForeColor = $colAccentFg
+    $btnBsRun.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pBsTop.Controls.Add($btnBsRun)
+
+    $btnBsZip = New-Object System.Windows.Forms.Button
+    $btnBsZip.UseMnemonic = $false
+    $btnBsZip.Text = "Build Share Zip (Latest Log)"
+    $btnBsZip.Font = $fontBtn
+    $btnBsZip.Location = New-Object System.Drawing.Point(256, 76)
+    $btnBsZip.Size = New-Object System.Drawing.Size(256, 36)
+    $btnBsZip.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnBsZip.FlatAppearance.BorderColor = $colAccent
+    $btnBsZip.BackColor = $colBtnBlue
+    $btnBsZip.ForeColor = $colText
+    $btnBsZip.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pBsTop.Controls.Add($btnBsZip)
+
+    $btnBsOpenDir = New-Object System.Windows.Forms.Button
+    $btnBsOpenDir.UseMnemonic = $false
+    $btnBsOpenDir.Text = "Open Bench Folder"
+    $btnBsOpenDir.Font = $fontBtn
+    $btnBsOpenDir.Location = New-Object System.Drawing.Point(522, 76)
+    $btnBsOpenDir.Size = New-Object System.Drawing.Size(222, 36)
+    $btnBsOpenDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnBsOpenDir.FlatAppearance.BorderColor = $colBorder
+    $btnBsOpenDir.BackColor = $colBtnSec
+    $btnBsOpenDir.ForeColor = $colText
+    $btnBsOpenDir.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pBsTop.Controls.Add($btnBsOpenDir)
+
+    $pBsOpt = New-Object System.Windows.Forms.Panel
+    $pBsOpt.Location = New-Object System.Drawing.Point(0, 134)
+    $pBsOpt.Size = New-Object System.Drawing.Size(760, 94)
+    $pBsOpt.BackColor = $colCard
+    $pBsOpt.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pBench.Controls.Add($pBsOpt)
+
+    $lblBsOptHead = New-Object System.Windows.Forms.Label
+    $lblBsOptHead.UseMnemonic = $false
+    $lblBsOptHead.Text = "WHAT GOES INTO THE .ZIP (EXPLICIT OPT-IN)"
+    $lblBsOptHead.Font = $fontCardTag
+    $lblBsOptHead.ForeColor = $colAccent2
+    $lblBsOptHead.Location = New-Object System.Drawing.Point(16, 8)
+    $lblBsOptHead.AutoSize = $true
+    $pBsOpt.Controls.Add($lblBsOptHead)
+
+    $chkBsLog = New-Object System.Windows.Forms.CheckBox
+    $chkBsLog.UseMnemonic = $false; $chkBsLog.Checked = $true
+    $chkBsLog.Text = "Scrubbed log excerpt"
+    $chkBsLog.Font = $fontSmall; $chkBsLog.ForeColor = $colText
+    $chkBsLog.Location = New-Object System.Drawing.Point(16, 28); $chkBsLog.Size = New-Object System.Drawing.Size(200, 22)
+    $pBsOpt.Controls.Add($chkBsLog)
+
+    $chkBsSettings = New-Object System.Windows.Forms.CheckBox
+    $chkBsSettings.UseMnemonic = $false; $chkBsSettings.Checked = $true
+    $chkBsSettings.Text = "Scrubbed settings.ini"
+    $chkBsSettings.Font = $fontSmall; $chkBsSettings.ForeColor = $colText
+    $chkBsSettings.Location = New-Object System.Drawing.Point(228, 28); $chkBsSettings.Size = New-Object System.Drawing.Size(200, 22)
+    $pBsOpt.Controls.Add($chkBsSettings)
+
+    $chkBsShots = New-Object System.Windows.Forms.CheckBox
+    $chkBsShots.UseMnemonic = $false; $chkBsShots.Checked = $false
+    $chkBsShots.Text = "Include up to 6 screenshots (.png)"
+    $chkBsShots.Font = $fontSmall; $chkBsShots.ForeColor = $colWarnFg
+    $chkBsShots.Location = New-Object System.Drawing.Point(440, 28); $chkBsShots.Size = New-Object System.Drawing.Size(304, 22)
+    $pBsOpt.Controls.Add($chkBsShots)
+
+    $lblBsNote = New-Object System.Windows.Forms.Label
+    $lblBsNote.UseMnemonic = $false
+    $lblBsNote.Text = "Optional note:"
+    $lblBsNote.Font = $fontSmall; $lblBsNote.ForeColor = $colMuted
+    $lblBsNote.Location = New-Object System.Drawing.Point(16, 59); $lblBsNote.Size = New-Object System.Drawing.Size(96, 20)
+    $pBsOpt.Controls.Add($lblBsNote)
+
+    $txtBsNote = New-Object System.Windows.Forms.TextBox
+    $txtBsNote.Location = New-Object System.Drawing.Point(116, 56); $txtBsNote.Size = New-Object System.Drawing.Size(628, 24)
+    $txtBsNote.Font = $fontSmall
+    $txtBsNote.BackColor = $colInputBg; $txtBsNote.ForeColor = $colText
+    $txtBsNote.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pBsOpt.Controls.Add($txtBsNote)
+
+    $pBsPrev = New-Object System.Windows.Forms.Panel
+    $pBsPrev.Location = New-Object System.Drawing.Point(0, 236)
+    $pBsPrev.Size = New-Object System.Drawing.Size(760, 326)
+    $pBsPrev.BackColor = $colCard
+    $pBsPrev.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pBench.Controls.Add($pBsPrev)
+
+    $lblBsPrevHead = New-Object System.Windows.Forms.Label
+    $lblBsPrevHead.UseMnemonic = $false
+    $lblBsPrevHead.Text = "INSTANT SCORECARD & BUNDLE PREVIEW"
+    $lblBsPrevHead.Font = $fontCardTag
+    $lblBsPrevHead.ForeColor = $colAccent
+    $lblBsPrevHead.Location = New-Object System.Drawing.Point(16, 8)
+    $lblBsPrevHead.AutoSize = $true
+    $pBsPrev.Controls.Add($lblBsPrevHead)
+
+    $lblBsStatus = New-Object System.Windows.Forms.Label
+    $lblBsStatus.UseMnemonic = $false; $lblBsStatus.AutoEllipsis = $true
+    $lblBsStatus.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+    $lblBsStatus.Text = "Ready"
+    $lblBsStatus.Font = $fontSmall; $lblBsStatus.ForeColor = $colOkFg
+    $lblBsStatus.Location = New-Object System.Drawing.Point(340, 6); $lblBsStatus.Size = New-Object System.Drawing.Size(404, 20)
+    $pBsPrev.Controls.Add($lblBsStatus)
+
+    $txtBsPreview = New-Object System.Windows.Forms.TextBox
+    $txtBsPreview.Location = New-Object System.Drawing.Point(16, 30); $txtBsPreview.Size = New-Object System.Drawing.Size(728, 246)
+    $txtBsPreview.Multiline = $true; $txtBsPreview.ReadOnly = $true; $txtBsPreview.WordWrap = $true
+    $txtBsPreview.ScrollBars = [System.Windows.Forms.ScrollBars]::Vertical
+    $txtBsPreview.Font = New-Object System.Drawing.Font("Consolas", 8.5)
+    $txtBsPreview.BackColor = $colInputBg; $txtBsPreview.ForeColor = $colText
+    $txtBsPreview.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pBsPrev.Controls.Add($txtBsPreview)
+
+    $btnBsCopy = New-Object System.Windows.Forms.Button
+    $btnBsCopy.UseMnemonic = $false; $btnBsCopy.Text = "Copy Scorecard"
+    $btnBsCopy.Font = $fontSmall
+    $btnBsCopy.Location = New-Object System.Drawing.Point(16, 284); $btnBsCopy.Size = New-Object System.Drawing.Size(166, 32)
+    $btnBsCopy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnBsCopy.FlatAppearance.BorderColor = $colAccent
+    $btnBsCopy.BackColor = $colBtnBlue; $btnBsCopy.ForeColor = $colText
+    $btnBsCopy.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pBsPrev.Controls.Add($btnBsCopy)
+
+    $btnBsFluxer = New-Object System.Windows.Forms.Button
+    $btnBsFluxer.UseMnemonic = $false; $btnBsFluxer.Text = "Share on Fluxer"
+    $btnBsFluxer.Font = $fontSmall
+    $btnBsFluxer.Location = New-Object System.Drawing.Point(192, 284); $btnBsFluxer.Size = New-Object System.Drawing.Size(166, 32)
+    $btnBsFluxer.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnBsFluxer.FlatAppearance.BorderColor = $colAccent2
+    $btnBsFluxer.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40); $btnBsFluxer.ForeColor = $colText
+    $btnBsFluxer.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pBsPrev.Controls.Add($btnBsFluxer)
+
+    $btnBsGitHub = New-Object System.Windows.Forms.Button
+    $btnBsGitHub.UseMnemonic = $false; $btnBsGitHub.Text = "Open GitHub Issues"
+    $btnBsGitHub.Font = $fontSmall
+    $btnBsGitHub.Location = New-Object System.Drawing.Point(368, 284); $btnBsGitHub.Size = New-Object System.Drawing.Size(184, 32)
+    $btnBsGitHub.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnBsGitHub.FlatAppearance.BorderColor = $colBorder
+    $btnBsGitHub.BackColor = $colBtnSec; $btnBsGitHub.ForeColor = $colText
+    $btnBsGitHub.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pBsPrev.Controls.Add($btnBsGitHub)
+
+    $btnBsRefresh = New-Object System.Windows.Forms.Button
+    $btnBsRefresh.UseMnemonic = $false; $btnBsRefresh.Text = "Refresh Preview"
+    $btnBsRefresh.Font = $fontSmall
+    $btnBsRefresh.Location = New-Object System.Drawing.Point(562, 284); $btnBsRefresh.Size = New-Object System.Drawing.Size(182, 32)
+    $btnBsRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnBsRefresh.FlatAppearance.BorderColor = $colBorder
+    $btnBsRefresh.BackColor = $colBtnSec; $btnBsRefresh.ForeColor = $colText
+    $btnBsRefresh.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pBsPrev.Controls.Add($btnBsRefresh)
+
+    $lblBsFoot = New-Object System.Windows.Forms.Label
+    $lblBsFoot.UseMnemonic = $false
+    $lblBsFoot.Text = "Always saves locally to runs\bench-share\ and excludes save files, usernames, PC names, user paths, IPs, and tokens. Review the .zip before sharing."
+    $lblBsFoot.Font = $fontSmall; $lblBsFoot.ForeColor = $colMuted
+    $lblBsFoot.Location = New-Object System.Drawing.Point(2, 570); $lblBsFoot.Size = New-Object System.Drawing.Size(756, 32)
+    $pBench.Controls.Add($lblBsFoot)
+
+    $script:benchShareLastState = $null
+    $refreshBenchShareUi = {
+        if (-not (Get-Command Get-BenchShareSystemSummary -ErrorAction SilentlyContinue)) {
+            $lblBsStatus.Text = "Module bin\bench-share.ps1 missing"
+            $lblBsStatus.ForeColor = $colErrFg
+            $txtBsPreview.Text = "Bench & Share module (bin\bench-share.ps1) is missing. Re-extract the latest ButterCream Launcher."
+            $btnBsZip.Enabled = $false
+            return
+        }
+        $bsBuild = Get-InstalledBuildState
+        $btnBsRun.Enabled = [bool]$bsBuild.HasNormal
+        if ($bsBuild.HasNormal) {
+            $btnBsRun.BackColor = $colLaunch; $btnBsRun.ForeColor = $colAccentFg; $btnBsRun.FlatAppearance.BorderSize = 0
+        } else {
+            $btnBsRun.BackColor = $colBtnSec; $btnBsRun.ForeColor = $colMuted; $btnBsRun.FlatAppearance.BorderSize = 1; $btnBsRun.FlatAppearance.BorderColor = $colBorder
+        }
+        $bTag = if ($bsBuild.HasNormal -and $bsBuild.NormalMeta -and $bsBuild.NormalMeta.tag) { [string]$bsBuild.NormalMeta.tag } else { "" }
+        $lVer = if ($script:launcherCfg -and $script:launcherCfg.launcherVersion) { [string]$script:launcherCfg.launcherVersion } else { "" }
+        $curRes = if ($script:prefs -and $script:prefs.PSObject.Properties['resolution']) { [string]$script:prefs.resolution } else { "" }
+        $sysSnap = Get-BenchShareSystemSummary -RootDir $rootDir -GpuInfo $script:gpuInfo -SysAudit $script:sysAudit -Preset $script:selectedPreset -PipelineMode $script:selectedPipelineMode -Resolution $curRes -BuildTag $bTag -LauncherVersion $lVer
+        $sess = Find-LatestBenchShareSession -RootDir $rootDir
+        $met = Get-BenchShareMetrics -LogPath $sess.LogPath -CsvPath $sess.CsvPath
+        $tips = Get-BenchShareHealthTips -SysInfo $sysSnap -Metrics $met
+        $md = Format-BenchShareScorecardMarkdown -SysInfo $sysSnap -Metrics $met -Tips $tips -UserNote $txtBsNote.Text
+        $srcInfo = if ($sess.Found) {
+            "Session: $($sess.Name) ($($sess.Modified.ToString('yyyy-MM-dd HH:mm')))" + $(if ($sess.IsCsv) { " [CSV]" } else { " [log]" })
+        } else {
+            "No local game logs yet - click 'Run 2-Min Bench (Normal)' to record one."
+        }
+        $script:benchShareLastState = [PSCustomObject]@{ Sys = $sysSnap; Session = $sess; Metrics = $met; Tips = $tips; Md = $md }
+        $txtBsPreview.Text = ($md + "`r`n---`r`n" + $srcInfo) -replace "(?<!`r)`n", "`r`n"
+        $lblBsStatus.Text = if ($sess.Found) { if ($sess.IsCsv) { "CSV ready ($($met.frames) frames)" } else { "Log ready (no CSV)" } } else { "No log yet" }
+        $lblBsStatus.ForeColor = if ($sess.Found -and $sess.IsCsv) { $colOkFg } elseif ($sess.Found) { $colWarnFg } else { $colMuted }
+    }
+    $btnBsRefresh.Add_Click({ & $refreshBenchShareUi })
+    $btnBsOpenDir.Add_Click({
+        $bd = Join-Path $rootDir "runs\bench-share"
+        New-Item -ItemType Directory -Path $bd -Force | Out-Null
+        Show-InExplorer -TargetPath $bd
+    })
+    $btnBsCopy.Add_Click({
+        if ($script:benchShareLastState -and $script:benchShareLastState.Md) {
+            try {
+                [System.Windows.Forms.Clipboard]::SetText($script:benchShareLastState.Md)
+                $lblBsStatus.Text = "Scorecard copied to clipboard!"
+                $lblBsStatus.ForeColor = $colOkFg
+            } catch {}
+        }
+    })
+    $btnBsFluxer.Add_Click({
+        $fUrl = if ($script:fluxerInviteUrl) { [string]$script:fluxerInviteUrl } else { "https://fluxer.gg/umf5T7Qd" }
+        try { Start-Process $fUrl } catch {}
+    })
+    $btnBsGitHub.Add_Click({
+        $gRepo = if ($script:launcherCfg -and $script:launcherCfg.gameRepo) { [string]$script:launcherCfg.gameRepo } else { "edwardteach247/ButterCream" }
+        try { Start-Process "https://github.com/$gRepo/issues" } catch {}
+    })
+    $btnBsZip.Add_Click({
+        & $refreshBenchShareUi
+        if (-not $script:benchShareLastState) { return }
+        $st = $script:benchShareLastState
+        $iniCand = Join-Path $rootDir "data\7952987A\settings.ini"
+        if (-not (Test-Path -LiteralPath $iniCand -PathType Leaf)) { $iniCand = Join-Path $rootDir "data\7952987A\options.ini" }
+        try {
+            $bun = New-BenchShareBundle -RootDir $rootDir -SysInfo $st.Sys -Metrics $st.Metrics -Tips $st.Tips `
+                -LogPath $st.Session.LogPath -CsvPath $st.Session.CsvPath -SettingsIniPath $iniCand `
+                -UserNote $txtBsNote.Text -IncludeSettings ([bool]$chkBsSettings.Checked) `
+                -IncludeLog ([bool]$chkBsLog.Checked) -IncludeScreenshots ([bool]$chkBsShots.Checked)
+            if ($bun -and $bun.Ok) {
+                $fileList = ($bun.IncludedFiles -join ", ")
+                $txtBsPreview.Text = ($bun.ScorecardMd + "`r`n---`r`nSaved ZIP: $($bun.ZipPath) ($($bun.SizeKb) KB)`r`nFiles: $fileList") -replace "(?<!`r)`n", "`r`n"
+                $lblBsStatus.Text = "Saved $($bun.SizeKb) KB zip ($(($bun.IncludedFiles).Count) files)"
+                $lblBsStatus.ForeColor = $colOkFg
+                try { [System.Windows.Forms.Clipboard]::SetText($bun.ScorecardMd) } catch {}
+                Show-InExplorer -TargetPath (Split-Path -Parent $bun.ZipPath)
+            }
+        } catch {
+            $lblBsStatus.Text = "Zip failed"
+            $lblBsStatus.ForeColor = $colErrFg
+            [System.Windows.Forms.MessageBox]::Show($hdlg, "Could not create Bench & Share zip: $($_.Exception.Message)", "Bench & Share", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        }
+    })
+    $btnBsRun.Add_Click({
+        $gStatus = & $checkDiagLaunchReady
+        if (-not $gStatus) { return }
+        $ans = [System.Windows.Forms.MessageBox]::Show($hdlg, "Start a clean benchmark session using your Normal build (bin\larp.exe)?`r`n`r`n- Records exact per-frame CSV timings (no heavy diagnostic build needed).`r`n- Play ~2 minutes (driving, city, or night rain), then exit normally.`r`n- Launcher will return straight to this Bench & Share tab with your scorecard ready to pack.", "Run 2-Min Compat Bench", [System.Windows.Forms.MessageBoxButtons]::OKCancel, [System.Windows.Forms.MessageBoxIcon]::Information)
+        if ($ans -ne [System.Windows.Forms.DialogResult]::OK) { return }
+        $script:watchedBenchShare = $true
+        $hdlg.Close()
+        Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $gStatus.Path -OverlayFlag $true -DiagProfile "stutter"
+    })
+
+    # ------------------------------------------------------------------
+    # TAB 3: Common Fixes (Fast Self-Diagnosis Symptom Cards)
     # ------------------------------------------------------------------
     $pFix = New-Object System.Windows.Forms.Panel
     $pFix.Location = New-Object System.Drawing.Point(20, 58)
@@ -15766,11 +16071,13 @@ function Show-DiagnosticsHubDialog {
 
     $selectHubTab = {
         param([string]$TabKey)
-        $pDiag.Visible = ($TabKey -eq "diag")
-        $pFix.Visible  = ($TabKey -eq "fixes")
-        $pLogs.Visible = ($TabKey -eq "logs")
+        $pDiag.Visible  = ($TabKey -eq "diag")
+        $pBench.Visible = ($TabKey -eq "bench")
+        $pFix.Visible   = ($TabKey -eq "fixes")
+        $pLogs.Visible  = ($TabKey -eq "logs")
         foreach ($pair in @(
             @{ K = "diag";  B = $btnTabDiag },
+            @{ K = "bench"; B = $btnTabBench },
             @{ K = "fixes"; B = $btnTabFix },
             @{ K = "logs";  B = $btnTabLogs }
         )) {
@@ -15780,9 +16087,11 @@ function Show-DiagnosticsHubDialog {
                 $pair.B.BackColor = $colBtnSec; $pair.B.ForeColor = $colText; $pair.B.FlatAppearance.BorderColor = $colBorder
             }
         }
+        if ($TabKey -eq "bench") { & $refreshBenchShareUi }
         if ($TabKey -eq "logs") { & $loadLatestLog }
     }
     $btnTabDiag.Add_Click({ & $selectHubTab "diag" })
+    $btnTabBench.Add_Click({ & $selectHubTab "bench" })
     $btnTabFix.Add_Click({ & $selectHubTab "fixes" })
     $btnTabLogs.Add_Click({ & $selectHubTab "logs" })
     $btnLogRefresh.Add_Click({ & $loadLatestLog })
@@ -22384,6 +22693,7 @@ $script:watchedGameProc = $null
 $script:userStoppedGame = $false
 $script:watchedLaunchChannel = "release"
 $script:watchedDiagProfile = "none"
+$script:watchedBenchShare = $false
 $script:autoDiagZipPs = $null
 $script:autoDiagZipHandle = $null
 $script:autoDiagZipTimer = $null
@@ -22535,15 +22845,21 @@ $script:gameWatchTimer.Add_Tick({
 
             # Auto-open GitHub Issue / Bug Report Composer after any custom Lite or Full diagnostics run,
             # and always auto-zip diagnostics runs in the background if not already zipped by the composer.
+            $wasBenchShare = [bool]$script:watchedBenchShare
+            $script:watchedBenchShare = $false
             $isDiagSession = (Test-IsDiagnosticsRun -Channel $launchChan -DiagProfile $launchDiagProfile)
             $autoBugOpt = if ($script:prefs -and $script:prefs.PSObject.Properties['autoOpenBugReportAfterDiag']) { [bool]$script:prefs.autoOpenBugReportAfterDiag } else { $true }
             $didZipAlready = $false
-            if (-not $NoLaunch -and -not $SelfTest -and (Test-ShouldAutoOpenBugReportAfterRun -Channel $launchChan -DiagProfile $launchDiagProfile -AutoOpenEnabled $autoBugOpt -HadCrashDialog $openedCrashDialog)) {
-                $brRes = Invoke-ReportBugHelper -OwnerForm $form -CrashReport $null
-                if ($brRes -and $brRes.Ok) { $didZipAlready = $true }
-            }
-            if (-not $NoLaunch -and -not $SelfTest -and $isDiagSession -and -not $didZipAlready) {
-                Start-AutoDiagZipBackground
+            if ($wasBenchShare -and -not $openedCrashDialog -and -not $NoLaunch -and -not $SelfTest) {
+                Show-DiagnosticsHubDialog -InitialTab "bench"
+            } else {
+                if (-not $NoLaunch -and -not $SelfTest -and (Test-ShouldAutoOpenBugReportAfterRun -Channel $launchChan -DiagProfile $launchDiagProfile -AutoOpenEnabled $autoBugOpt -HadCrashDialog $openedCrashDialog)) {
+                    $brRes = Invoke-ReportBugHelper -OwnerForm $form -CrashReport $null
+                    if ($brRes -and $brRes.Ok) { $didZipAlready = $true }
+                }
+                if (-not $NoLaunch -and -not $SelfTest -and $isDiagSession -and -not $didZipAlready) {
+                    Start-AutoDiagZipBackground
+                }
             }
         }
     } catch {
@@ -26828,6 +27144,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {
             Detail = "Previous run did not exit cleanly: mods, Frame Gen, RT-SER & separate cache active for 1 launch."
         }
         Show-DiagnosticsHubDialog -InitialTab "diag" -MockSafeModeStatus $mockSmArmed -CaptureTo (Join-Path $CaptureDir "19b-diagnostics-safemode-armed.png")
+        Show-DiagnosticsHubDialog -InitialTab "bench" -CaptureTo (Join-Path $CaptureDir "19c-diagnostics-bench-share.png")
         $mockCacheTargets = @(
             [PSCustomObject]@{ Id = "bc_nv_dxcache"; Name = "ButterCream Isolated NVIDIA DXCache"; Path = "C:\ButterCream\cache\nv-dxcache"; Scope = "buttercream"; Note = "ButterCream only - does not affect other games."; Bytes = [int64]6442450944; FileCount = 48; IsReparsePoint = $false },
             [PSCustomObject]@{ Id = "nv_dxcache"; Name = "NVIDIA DXCache"; Path = "C:\Users\<USER>\AppData\Local\NVIDIA\DXCache"; Scope = "system"; Note = "Shared across all DirectX/Vulkan games."; Bytes = [int64]23986176000; FileCount = 194; IsReparsePoint = $false },
