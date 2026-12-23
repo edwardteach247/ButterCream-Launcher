@@ -1882,6 +1882,7 @@ public static class BcNativeProbe {
         public int RaytracingTier;
         public int MeshShaderTier;
         public bool EnhancedBarriers;
+        public bool Options16Ok;
         public bool GpuUploadHeapSupported;
         public bool IsUma;
         public bool FullyCapable;
@@ -2043,7 +2044,7 @@ public static class BcNativeProbe {
                         var descFn = (GetDesc1Delegate)Marshal.GetDelegateForFunctionPointer(GetVtblSlot(adapter, 10), typeof(GetDesc1Delegate));
                         if (descFn(adapter, descBuf) < 0) continue;
 
-                        uint flags = (uint)Marshal.ReadInt32(descBuf, 304);
+                        uint flags = (uint)Marshal.ReadInt32(descBuf, (IntPtr.Size == 8) ? 304 : 292);
                         if ((flags & 2u) != 0) continue; // Skip WARP / DXGI_ADAPTER_FLAG_SOFTWARE
 
                         string name = Marshal.PtrToStringUni(descBuf);
@@ -2093,9 +2094,9 @@ public static class BcNativeProbe {
                                     }
                                 }
 
-                                // ARCHITECTURE1 (18): UMA at offset 8 (exact sizeof = 20)
+                                // ARCHITECTURE1 (16): UMA at offset 8 (exact sizeof = 20)
                                 for (int z = 0; z < 20; z++) Marshal.WriteByte(featBuf, z, 0);
-                                if (chk(dev, 18, featBuf, 20) >= 0) {
+                                if (chk(dev, 16, featBuf, 20) >= 0) {
                                     rep.IsUma = (Marshal.ReadInt32(featBuf, 8) != 0);
                                 }
 
@@ -2126,6 +2127,7 @@ public static class BcNativeProbe {
                                 // OPTIONS16 (45): GPUUploadHeapSupported at offset 4 (size 8) - Resizable BAR
                                 for (int z = 0; z < 8; z++) Marshal.WriteByte(featBuf, z, 0);
                                 if (chk(dev, 45, featBuf, 8) >= 0) {
+                                    rep.Options16Ok = true;
                                     rep.GpuUploadHeapSupported = (Marshal.ReadInt32(featBuf, 4) != 0);
                                 }
                             } finally {
@@ -6468,6 +6470,115 @@ function Format-GpuReqBadgeParts {
     return @($parts)
 }
 
+function Resolve-RebarStatus {
+    param(
+        [bool]$DeviceOk = $false,
+        [bool]$Options16Ok = $false,
+        [bool]$GpuUploadHeapSupported = $false,
+        [uint64]$BarBytes = 0,
+        [string]$BarSource = "",
+        [bool]$IsNvidia = $false,
+        [bool]$IsUma = $false,
+        [int]$OsBuildNum = 0,
+        [bool]$DevModeEnabled = $false
+    )
+    $barMb = if ($BarBytes -gt 0) { [int][math]::Round($BarBytes / 1MB, 0) } else { 0 }
+    $barGb = if ($BarBytes -gt 0) { [math]::Round($BarBytes / 1GB, 1) } else { 0.0 }
+    $szPart = if ($barGb -ge 1) { " ($barGb GB BAR1)" } elseif ($barMb -gt 0) { " ($barMb MiB BAR1)" } else { "" }
+    $optsTxt = if ($Options16Ok) { "OPTIONS16.GPUUploadHeapSupported = FALSE" } else { "OPTIONS16 unsupported by system d3d12.dll" }
+    $effBarSrc = if (-not [string]::IsNullOrWhiteSpace($BarSource)) { $BarSource } else { "PCI BAR1" }
+
+    if ($DeviceOk -and $GpuUploadHeapSupported) {
+        $src = "D3D12 OPTIONS16.GPUUploadHeapSupported"
+        return [PSCustomObject]@{
+            State  = "ON"
+            Source = $src
+            BarMb  = $barMb
+            BarGb  = $barGb
+            Value  = "Enabled$szPart [$src]"
+            Note   = "Active! D3D12 OPTIONS16.GPUUploadHeapSupported = TRUE - unlocks direct ReBAR GPU_UPLOAD heaps (-87% GPU copy-queue stalls)."
+        }
+    }
+    if ($BarBytes -gt [uint64](256MB)) {
+        $note = if ($IsNvidia) {
+            if ($OsBuildNum -gt 0 -and $OsBuildNum -lt 26100) {
+                if ($DevModeEnabled) {
+                    "Enabled in BIOS + Dev Mode ON! larp.exe requests D3D12 GPU_UPLOAD via Agility SDK 1.620 automatically (check play.log for GPUUploadHeapsOnUnsupportedOS), or use 'nvapi_cvv' in F10 (Win11 24H2+ needs no Dev Mode)."
+                } else {
+                    "Enabled in BIOS! On pre-24H2 Windows, turn ON 'Windows Developer Mode' below so larp.exe can request D3D12 GPU_UPLOAD via Agility SDK 1.620, or enable 'nvapi_cvv' in F10 (or upgrade to Win11 24H2+)."
+                }
+            } else {
+                "Enabled in BIOS! D3D12 GPU_UPLOAD is unavailable on this OS/GPU ($optsTxt) - enable 'nvapi_cvv' in F10 (or upgrade to Win11 24H2+) for direct VRAM uploads."
+            }
+        } elseif ($OsBuildNum -gt 0 -and $OsBuildNum -lt 26100) {
+            if ($DevModeEnabled) {
+                "Enabled in BIOS + Dev Mode ON! larp.exe requests D3D12 GPU_UPLOAD via Agility SDK 1.620 automatically (check play.log for GPUUploadHeapsOnUnsupportedOS). Win11 24H2+ enables it natively without Dev Mode."
+            } else {
+                "Enabled in BIOS! On pre-24H2 Windows, turn ON 'Windows Developer Mode' below so larp.exe can request D3D12 GPU_UPLOAD via Agility SDK 1.620 (or upgrade to Win11 24H2+)."
+            }
+        } else {
+            "Enabled in BIOS! D3D12 GPU_UPLOAD is unavailable on this OS/runtime ($optsTxt) - upgrade to Win11 24H2+ to unlock native D3D12 GPU_UPLOAD heaps."
+        }
+        return [PSCustomObject]@{
+            State  = "ON"
+            Source = $effBarSrc
+            BarMb  = $barMb
+            BarGb  = $barGb
+            Value  = "Enabled$szPart [$effBarSrc; GPU_UPLOAD N/A]"
+            Note   = $note
+        }
+    }
+    if ($BarBytes -gt 0) {
+        $src = if ($Options16Ok) { "D3D12 OPTIONS16 + $effBarSrc" } else { $effBarSrc }
+        return [PSCustomObject]@{
+            State  = "OFF"
+            Source = $src
+            BarMb  = $barMb
+            BarGb  = $barGb
+            Value  = "Disabled ($barMb MiB BAR1)"
+            Note   = "CRITICAL PERFORMANCE BOOST: ReBAR is OFF ($barMb MiB BAR1; $optsTxt). Enable 'Above 4G Decoding' + 'Resizable BAR / SAM' in BIOS to eliminate upload stalls."
+        }
+    }
+    if ($IsUma) {
+        return [PSCustomObject]@{
+            State  = "UNKNOWN"
+            Source = "UMA / iGPU"
+            BarMb  = $barMb
+            BarGb  = $barGb
+            Value  = "Integrated GPU (UMA)"
+            Note   = "Integrated GPU shares system memory (UMA); BIOS Resizable BAR toggle does not apply."
+        }
+    }
+    if ($DeviceOk -and $Options16Ok -and $OsBuildNum -ge 26100) {
+        return [PSCustomObject]@{
+            State  = "OFF"
+            Source = "D3D12 OPTIONS16.GPUUploadHeapSupported"
+            BarMb  = $barMb
+            BarGb  = $barGb
+            Value  = "Disabled"
+            Note   = "CRITICAL PERFORMANCE BOOST: ReBAR is OFF (OPTIONS16.GPUUploadHeapSupported = FALSE). Enable 'Above 4G Decoding' + 'Resizable BAR / SAM' in BIOS to eliminate upload stalls."
+        }
+    }
+    if ($DeviceOk -and $Options16Ok) {
+        return [PSCustomObject]@{
+            State  = "UNKNOWN"
+            Source = "D3D12 OPTIONS16 (BAR1 unreadable)"
+            BarMb  = $barMb
+            BarGb  = $barGb
+            Value  = "Could not verify (GPU_UPLOAD N/A)"
+            Note   = "Could not read PCI BAR1 size, and D3D12 OPTIONS16.GPUUploadHeapSupported is FALSE on pre-24H2 Windows. Verify in Device Manager -> GPU -> Resources (look for a multi-GB Large Memory Range) or AMD Adrenalin / NVIDIA Control Panel."
+        }
+    }
+    return [PSCustomObject]@{
+        State  = "UNKNOWN"
+        Source = ""
+        BarMb  = $barMb
+        BarGb  = $barGb
+        Value  = "Could not detect"
+        Note   = "Not required, but recommended if your GPU/motherboard supports Resizable BAR / AMD SAM."
+    }
+}
+
 function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     Ensure-NativeProbe
     $hasNative = ($null -ne ("BcNativeProbe" -as [type]))
@@ -6550,22 +6661,27 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     } else { $null }
     $isMultiGpuOptimus = ($d3dAdapters.Count -ge 2) -and (@($d3dAdapters | Where-Object { $_.IsUma -or $_.VendorId -eq 0x8086 }).Count -gt 0) -and (@($d3dAdapters | Where-Object { -not $_.IsUma -and $_.DedicatedVramBytes -ge 2GB }).Count -gt 0)
 
-    $rebarState = "UNKNOWN"
-    $rebarSource = ""
-    $barGb = 0.0
-    $barMb = 0
-    if ($primaryD3D -and $primaryD3D.DeviceOk) {
-        $rebarState = if ($primaryD3D.GpuUploadHeapSupported) { "ON" } else { "OFF" }
-        $rebarSource = "D3D12 OPTIONS16.GPUUploadHeapSupported"
-    }
+    $pciBarBytes = [uint64]0
+    $pciBarSource = ""
     if ($hasNative) {
         try {
             $vcs = @(Get-CimInstance -ClassName "Win32_VideoController" -ErrorAction SilentlyContinue |
                 Where-Object { $_.PNPDeviceID -match '^PCI\\VEN_(10DE|1002|8086)' })
-            $preferred = @($vcs | Where-Object {
-                ($GpuInfo.IsNvidia -and $_.PNPDeviceID -match 'VEN_10DE') -or
-                ($GpuInfo.Name -and $_.Name -and $_.Name.Trim().Equals($GpuInfo.Name.Trim(), [System.StringComparison]::OrdinalIgnoreCase))
-            })
+            $preferred = @()
+            if ($primaryD3D -and $primaryD3D.VendorId -gt 0 -and $primaryD3D.DeviceId -gt 0) {
+                $pVidHex = ("{0:X4}" -f [uint32]$primaryD3D.VendorId)
+                $pDidHex = ("{0:X4}" -f [uint32]$primaryD3D.DeviceId)
+                $preferred = @($vcs | Where-Object { $_.PNPDeviceID -match ("VEN_" + $pVidHex + "&DEV_" + $pDidHex + "\b") })
+            }
+            if ($preferred.Count -eq 0 -and $primaryD3D -and $primaryD3D.Name) {
+                $preferred = @($vcs | Where-Object { $_.Name -and $_.Name.Trim().Equals($primaryD3D.Name.Trim(), [System.StringComparison]::OrdinalIgnoreCase) })
+            }
+            if ($preferred.Count -eq 0) {
+                $preferred = @($vcs | Where-Object {
+                    ($GpuInfo.IsNvidia -and $_.PNPDeviceID -match 'VEN_10DE') -or
+                    ($GpuInfo.Name -and $_.Name -and $_.Name.Trim().Equals($GpuInfo.Name.Trim(), [System.StringComparison]::OrdinalIgnoreCase))
+                })
+            }
             if ($preferred.Count -eq 0) { $preferred = $vcs }
             [uint64]$bestBytes = 0
             foreach ($vc in $preferred) {
@@ -6573,16 +6689,12 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
                 if ($b -gt $bestBytes) { $bestBytes = $b }
             }
             if ($bestBytes -gt 0) {
-                $barMb = [int][math]::Round($bestBytes / 1MB, 0)
-                $barGb = [math]::Round($bestBytes / 1GB, 1)
-                if ($rebarState -eq "UNKNOWN") {
-                    $rebarState = if ($bestBytes -gt (256MB)) { "ON" } else { "OFF" }
-                    $rebarSource = "PCI BAR1"
-                }
+                $pciBarBytes = $bestBytes
+                $pciBarSource = "PCI BAR1"
             }
         } catch {}
     }
-    if ($rebarState -eq "UNKNOWN" -and $GpuInfo.IsNvidia) {
+    if ($pciBarBytes -eq 0 -and $GpuInfo.IsNvidia) {
         $smi = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
         if (-not $smi) {
             $fb = Join-Path $env:SystemRoot "System32\nvidia-smi.exe"
@@ -6596,16 +6708,32 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
                 foreach ($line in $q) {
                     if ($line -match 'BAR1 Memory Usage') { $inBar1 = $true; continue }
                     if ($inBar1 -and $line -match '^\s*Total\s*:\s*(\d+)\s*MiB') {
-                        $barMb = [int]$Matches[1]
-                        $barGb = [math]::Round($barMb / 1024.0, 1)
-                        $rebarState = if ($barMb -gt 256) { "ON" } else { "OFF" }
-                        $rebarSource = "nvidia-smi BAR1"
+                        $smiMb = [uint64]$Matches[1]
+                        if ($smiMb -gt 0) {
+                            $pciBarBytes = $smiMb * [uint64]1MB
+                            $pciBarSource = "nvidia-smi BAR1"
+                        }
                         break
                     }
                 }
             } catch {}
         }
     }
+    $devMode = Get-WinDevModeStatus
+    $rebarResolved = Resolve-RebarStatus `
+        -DeviceOk ([bool]($primaryD3D -and $primaryD3D.DeviceOk)) `
+        -Options16Ok ([bool]($primaryD3D -and $primaryD3D.Options16Ok)) `
+        -GpuUploadHeapSupported ([bool]($primaryD3D -and $primaryD3D.GpuUploadHeapSupported)) `
+        -BarBytes $pciBarBytes `
+        -BarSource $pciBarSource `
+        -IsNvidia ([bool]$GpuInfo.IsNvidia) `
+        -IsUma ([bool]($primaryD3D -and $primaryD3D.IsUma)) `
+        -OsBuildNum ([int]$buildNum) `
+        -DevModeEnabled ([bool]$devMode.Enabled)
+    $rebarState  = $rebarResolved.State
+    $rebarSource = $rebarResolved.Source
+    $barGb       = $rebarResolved.BarGb
+    $barMb       = $rebarResolved.BarMb
 
     # 5. HAGS, Power Plan, Game Mode
     $hags = Get-HagsStatus -PrimaryAdapter $primaryD3D
@@ -6721,37 +6849,13 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         }
     )
 
-    $rebarValue = switch ($rebarState) {
-        "ON"      {
-            $szPart = if ($barGb -ge 1) { " ($barGb GB BAR1)" } elseif ($barMb -gt 0) { " ($barMb MiB BAR1)" } else { "" }
-            $srcPart = if ($rebarSource) { " [$rebarSource]" } else { "" }
-            "Enabled$szPart$srcPart"
-        }
-        "OFF"     {
-            $szPart = if ($barMb -gt 0) { " ($barMb MiB BAR1)" } else { "" }
-            "Disabled$szPart"
-        }
-        default   { "Could not detect" }
-    }
-    $rebarNote = if ($rebarState -eq "ON") {
-        if ($primaryD3D -and $primaryD3D.GpuUploadHeapSupported) {
-            "Active! D3D12 OPTIONS16.GPUUploadHeapSupported = TRUE - unlocks direct ReBAR GPU_UPLOAD heaps (-87% GPU copy-queue stalls)."
-        } elseif ($GpuInfo.IsNvidia) {
-            "Enabled in BIOS! Enable 'nvapi_cvv' in F10 (or Win11 24H2+) for direct VRAM uploads."
-        } else {
-            "Enabled in BIOS! Upgrade to Win11 24H2+ to unlock native D3D12 GPU_UPLOAD heaps."
-        }
-    } elseif ($rebarState -eq "OFF") {
-        "CRITICAL PERFORMANCE BOOST: ReBAR is OFF (OPTIONS16.GPUUploadHeapSupported = FALSE). Enable 'Above 4G Decoding' + 'Resizable BAR / SAM' in BIOS to eliminate upload stalls."
-    } else {
-        "Not required, but recommended if your GPU/motherboard supports Resizable BAR / AMD SAM."
-    }
+    $rebarValue = $rebarResolved.Value
+    $rebarNote  = $rebarResolved.Note
 
     $storageText = "$($cacheStore.Drive) $($cacheStore.Kind)"
     if ($cacheStore.FreeGb -ge 0) { $storageText += " ($($cacheStore.FreeGb) GB free)" }
     if ($gameStore) { $storageText += " | Game $($gameStore.Drive) $($gameStore.Kind)" }
 
-    $devMode = Get-WinDevModeStatus
     $highPerfGpu = Get-HighPerfGpuStatus
     $gameConfigStore = Get-GameConfigStoreStatus
     $xboxGameBar = Get-XboxGameBarStatus
@@ -21703,7 +21807,7 @@ function Show-RebarWarningDialog {
     $rSub = New-Object System.Windows.Forms.Label
     $rSub.UseMnemonic = $false
     $rSub.AutoEllipsis = $true
-    $rSub.Text = "Detected state: ReBAR OFF (OPTIONS16.GPUUploadHeapSupported = FALSE)"
+    $rSub.Text = "Detected state: ReBAR OFF (<= 256 MiB BAR1 / GPU_UPLOAD unavailable)"
     $rSub.Font = $fontSmall
     $rSub.ForeColor = $colText
     $rSub.Location = New-Object System.Drawing.Point(14, 34)

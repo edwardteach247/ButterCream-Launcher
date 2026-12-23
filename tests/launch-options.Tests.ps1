@@ -1204,18 +1204,61 @@ size = 14702080
     }
 
     Write-Host "`n[17] ReBAR OFF Highlight, One-Time Popup Gate & First-Launch Precompile Prefs" -ForegroundColor Cyan
-    $rbHelperSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Test-ShouldShowRebarWarning")
+    $rbHelperSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Test-ShouldShowRebarWarning", "Resolve-RebarStatus")
     . ([scriptblock]::Create($rbHelperSb.Block))
     Assert-True (Test-ShouldShowRebarWarning -RebarState "OFF" -AlreadyShown $false) "ReBAR OFF shows one-time popup when not yet shown"
     Assert-True (-not (Test-ShouldShowRebarWarning -RebarState "OFF" -AlreadyShown $true)) "ReBAR OFF does not repeat after shown once"
     Assert-True (-not (Test-ShouldShowRebarWarning -RebarState "ON" -AlreadyShown $false)) "ReBAR ON never triggers warning popup"
     Assert-True (-not (Test-ShouldShowRebarWarning -RebarState "UNKNOWN" -AlreadyShown $false)) "ReBAR UNKNOWN never triggers warning popup"
 
+    # Resolve-RebarStatus: Win10 AMD SAM ON (16 GiB BAR1, OPTIONS16 unsupported by inbox d3d12.dll, Dev Mode OFF)
+    $rbWin10AmdUnsup = Resolve-RebarStatus -DeviceOk $true -Options16Ok $false -GpuUploadHeapSupported $false -BarBytes ([uint64]16GB) -BarSource "PCI BAR1" -IsNvidia $false -OsBuildNum 19045 -DevModeEnabled $false
+    Assert-Equal $rbWin10AmdUnsup.State "ON" "Win10 AMD 16GB BAR1 + OPTIONS16 unsupported reports ON"
+    Assert-Match $rbWin10AmdUnsup.Value 'GPU_UPLOAD N/A' "Win10 AMD value notes GPU_UPLOAD N/A"
+    Assert-Match $rbWin10AmdUnsup.Note 'Windows Developer Mode' "Win10 AMD Dev Mode OFF note guides user to enable Developer Mode"
+    Assert-Match $rbWin10AmdUnsup.Note 'Win11 24H2\+' "Win10 AMD note recommends Win11 24H2+"
+    Assert-True (-not (Test-ShouldShowRebarWarning -RebarState $rbWin10AmdUnsup.State -AlreadyShown $false)) "Win10 AMD SAM ON never triggers ReBAR OFF popup"
+
+    # Resolve-RebarStatus: Win10 AMD SAM ON with Dev Mode ON (larp.exe requests GPUUploadHeapsOnUnsupportedOS)
+    $rbWin10AmdDevOn = Resolve-RebarStatus -DeviceOk $true -Options16Ok $false -GpuUploadHeapSupported $false -BarBytes ([uint64]12GB) -BarSource "PCI BAR1" -IsNvidia $false -OsBuildNum 19045 -DevModeEnabled $true
+    Assert-Equal $rbWin10AmdDevOn.State "ON" "Win10 AMD 12GB BAR1 + Dev Mode ON reports ON"
+    Assert-Match $rbWin10AmdDevOn.Note 'GPUUploadHeapsOnUnsupportedOS' "Win10 AMD Dev Mode ON note mentions GPUUploadHeapsOnUnsupportedOS"
+
+    # Resolve-RebarStatus: Win11 24H2+ (Turing RTX 20 style) NVIDIA ReBAR ON (8 GiB BAR1, OPTIONS16 false)
+    $rbNvBarOn = Resolve-RebarStatus -DeviceOk $true -Options16Ok $true -GpuUploadHeapSupported $false -BarBytes ([uint64]8GB) -BarSource "nvidia-smi BAR1" -IsNvidia $true -OsBuildNum 26100
+    Assert-Equal $rbNvBarOn.State "ON" "NVIDIA 8GB BAR1 + OPTIONS16 FALSE reports ON"
+    Assert-Match $rbNvBarOn.Note 'OPTIONS16\.GPUUploadHeapSupported = FALSE' "Win11 24H2+ BAR1-only note cites OPTIONS16 FALSE"
+    Assert-Match $rbNvBarOn.Note 'nvapi_cvv' "NVIDIA BAR1-only note mentions nvapi_cvv"
+
+    # Resolve-RebarStatus: Truly disabled (256 MiB BAR1)
+    $rbOff256 = Resolve-RebarStatus -DeviceOk $true -Options16Ok $false -GpuUploadHeapSupported $false -BarBytes ([uint64]256MB) -BarSource "PCI BAR1" -IsNvidia $false -OsBuildNum 19045
+    Assert-Equal $rbOff256.State "OFF" "256 MiB BAR1 reports OFF even on Win10"
+    Assert-Equal $rbOff256.Value "Disabled (256 MiB BAR1)" "256 MiB BAR1 value shows Disabled (256 MiB BAR1)"
+
+    # Resolve-RebarStatus: Win11 24H2+ OPTIONS16 TRUE
+    $rbNative = Resolve-RebarStatus -DeviceOk $true -Options16Ok $true -GpuUploadHeapSupported $true -BarBytes ([uint64]16GB) -BarSource "PCI BAR1" -IsNvidia $true -OsBuildNum 26200
+    Assert-Equal $rbNative.State "ON" "Win11 24H2+ OPTIONS16 TRUE reports ON"
+    Assert-Match $rbNative.Note 'Active!' "Win11 24H2+ OPTIONS16 TRUE note says Active!"
+
+    # Resolve-RebarStatus: Win10 BAR1 unreadable + OPTIONS16 FALSE -> UNKNOWN (no false BIOS warning)
+    $rbWin10Unk = Resolve-RebarStatus -DeviceOk $true -Options16Ok $true -GpuUploadHeapSupported $false -BarBytes 0 -IsNvidia $false -OsBuildNum 19045
+    Assert-Equal $rbWin10Unk.State "UNKNOWN" "Win10 unreadable BAR1 + OPTIONS16 FALSE reports UNKNOWN"
+
+    # Resolve-RebarStatus: Win11 24H2+ BAR1 unreadable + OPTIONS16 FALSE -> OFF
+    $rbWin11Off = Resolve-RebarStatus -DeviceOk $true -Options16Ok $true -GpuUploadHeapSupported $false -BarBytes 0 -IsNvidia $false -OsBuildNum 26100
+    Assert-Equal $rbWin11Off.State "OFF" "Win11 24H2+ unreadable BAR1 + OPTIONS16 FALSE reports OFF"
+
+    # Resolve-RebarStatus: iGPU / UMA without GPU_UPLOAD -> UNKNOWN (not BIOS ReBAR OFF)
+    $rbUma = Resolve-RebarStatus -DeviceOk $true -Options16Ok $true -GpuUploadHeapSupported $false -BarBytes 0 -IsNvidia $false -IsUma $true -OsBuildNum 26100
+    Assert-Equal $rbUma.State "UNKNOWN" "UMA iGPU without GPU_UPLOAD does not falsely report ReBAR OFF"
+
     $launcherSrc = [System.IO.File]::ReadAllText($launcherPath)
     Assert-Match $launcherSrc 'rebarWarningShown\s*=\s*\$false' "Load-Prefs defines rebarWarningShown default"
     Assert-Match $launcherSrc 'firstLaunchPrecompileInfoShown\s*=\s*\$false' "Load-Prefs defines firstLaunchPrecompileInfoShown default"
     Assert-Match $launcherSrc 'BadgeText\s*=\s*if \(\$rebarState -eq "OFF"\) \{ "\[OFF!\]" \}' "ReBAR OFF sets [OFF!] badge text"
     Assert-Match $launcherSrc 'Highlight\s*=\s*if \(\$rebarState -eq "OFF"\) \{ "danger" \}' "ReBAR OFF sets Highlight=danger (Cherry Glaze)"
+    Assert-Match $launcherSrc 'chk\(dev,\s*16,\s*featBuf,\s*20\)' "BcNativeProbe uses ARCHITECTURE1 enum 16 (not OPTIONS2=18)"
+    Assert-Match $launcherSrc 'rep\.Options16Ok\s*=\s*true;' "BcNativeProbe tracks whether OPTIONS16 query succeeded"
     Assert-Match $launcherSrc 'Reason -eq "no_catalog" -and -not \$script:prefs\.firstLaunchPrecompileInfoShown' "First launch without catalog shows follow-up precompile info dialog"
     Assert-Match $launcherSrc 'Show-RebarWarningIfNeeded -OwnerForm \$bdlg -Context "install"' "Normal build install triggers one-time ReBAR warning"
 
