@@ -41,8 +41,29 @@ $script:BcAllowedUntestedKeys = @(
     "directional_shadow_quality", "global_illumination_quality",
     "reflection_quality", "volumetrics_quality",
     "ambient_lighting_quality", "particle_lighting_quality",
-    "volumetrics_raymarch_quality", "volumetrics_raymarch_resolution_unclamped",
-    "rt_local_shadows"
+    "volumetrics_lighting_quality", "volumetrics_raymarch_quality",
+    "volumetrics_raymarch_resolution_unclamped",
+    "rt_local_shadows", "rt_directional_shadows", "rt_lod_light_shadows", "rt_dynamic_shadows",
+    "bvh_quality", "full_reflections", "raw_reflections", "mirror_quality",
+    "local_shadow_quality", "shadow_soft_shadows", "shadow_long_shadows",
+    "shadow_grass_shadows", "shadow_particle_shadows",
+    "shadow_alpha_shadow_quality", "shadow_alpha_tinted_shadows",
+    "lighting_quality", "particle_quality", "subsurface_scatter_quality",
+    "tessellation", "texture_quality", "texture_streaming_quality", "max_tex_upgrades_per_frame",
+    "water_quality", "water_lighting_quality", "water_simulation_quality",
+    "water_surface_wave_sim_quality", "water_tessellation_quality",
+    "water_reflection_res_x", "water_reflection_res_y", "water_reflection_ssr",
+    "decal_quality", "deepsurface_quality", "damage_models_enabled",
+    "fur_display_quality", "hair_display_quality", "hair_simulation_quality", "hair_gpu_memory_budget",
+    "tree_quality", "tree_tessellation_enabled", "imposter_quality",
+    "grass_lod", "lod_scale", "small_cull_threshold", "pom_quality", "ssro_sample_count",
+    "ped_max_texture_quality", "ped_prop_max_texture_quality",
+    "vehicle_max_texture_quality", "vehicle_hd_count", "weapon_max_texture_quality",
+    "map_msaa", "vrs_enabled", "timecycle_quality", "manual_mip_bias",
+    "internal_sharpen", "sharpen_intensity",
+    "async_compute_enabled", "transfer_queues_enabled",
+    "ai_behavior_quality", "ai_components_quality", "ai_motion_quality", "ai_timeslicing_quality",
+    "physics_quality"
 )
 
 $script:BcAllowedMenuKeys = @(
@@ -735,7 +756,32 @@ function Import-UserSettingsBundle([string]$JsonText) {
 # ==============================================================================
 $script:BcMaxCustomPresets = 32
 $script:BcStandardPresetIds = @("vram4gb", "uma", "gtx1080", "maxfps", "seriess", "balanced", "seriesx", "ps5pro", "maxsettings")
-$script:BcAllowedExtraPresetKeys = @("rt_minimize_memory", "low_vram_mode", "stream_budget_mb")
+$script:BcAllowedExtraPresetKeys = @(
+    "rt_minimize_memory", "low_vram_mode", "uma_mode", "slim_vram_reserve", "vram_trim",
+    "stream_budget_mb", "ram_budget_mb",
+    "dlss_preset", "rr_raw", "dlss_nr", "dlss_nr_scale", "mfg_unlocker", "compact_8gb_amd",
+    "legacy_bary", "skip_shadow_mesh", "legacy_skip_grass", "nan_scrub",
+    "keep_game_taa", "frame_warp", "audio_buffer_ms", "audio_mmcss",
+    "mouse_thread", "game_language", "shader_cache_max_gb",
+    "fast_play", "d3d12_dred", "max_settings", "larp_fov"
+)
+
+function Get-NextCustomPresetName {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDir,
+        [Parameter(Mandatory = $true)][string]$BaseName
+    )
+    $reg = Get-CustomPresetsRegistry $RootDir
+    $taken = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($cp in @($reg.presets)) { [void]$taken.Add([string]$cp.name) }
+    $cleanBase = (Normalize-ProfileDisplayName $BaseName)
+    if ($cleanBase.Length -gt 22) { $cleanBase = $cleanBase.Substring(0, 22).Trim() }
+    for ($n = 1; $n -le 99; $n++) {
+        $cand = "$cleanBase - new($n)"
+        if (-not $taken.Contains($cand)) { return $cand }
+    }
+    return "$cleanBase - new"
+}
 
 function Get-CustomPresetsPath([string]$RootDir) {
     return (Join-Path $RootDir "custom-presets.json")

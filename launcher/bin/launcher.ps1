@@ -27042,62 +27042,62 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
     $form.Add_Shown({
         New-Item -ItemType Directory -Path $CaptureDir -Force | Out-Null
         Select-LauncherTab "play"
-
-        # 1. Default 4 GB VRAM Survival preset
-        Select-WbPreset "vram4gb"
-        [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 150
-        $b1 = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
-        $form.DrawToBitmap($b1, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
-        $b1.Save((Join-Path $CaptureDir "01-wb-vram4gb.png"), [System.Drawing.Imaging.ImageFormat]::Png); $b1.Dispose()
-
-        # 2. Standard Series S with 3 live draft tweaks (MODIFIED pill + Modified filter + diff bars)
-        Select-WbPreset "seriess"
-        Apply-WbSettingValue -Key "frame_rate" -Value "60"
-        Apply-WbSettingValue -Key "ray_tracing" -Value "reduced"
-        Apply-WbSettingValue -Key "texture_detail" -Value "1 level down"
-        $script:wbState.Category = "quick"
-        Render-WbAll
-        [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 150
-        $b2 = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
-        $form.DrawToBitmap($b2, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
-        $b2.Save((Join-Path $CaptureDir "02-wb-seriess-modified.png"), [System.Drawing.Imaging.ImageFormat]::Png); $b2.Dispose()
-
-        # 3. Modified-only filter view
-        $script:wbState.Category = "modified"
-        Render-WbInspector
-        [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
-        $b2m = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
-        $form.DrawToBitmap($b2m, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
-        $b2m.Save((Join-Path $CaptureDir "02b-wb-modified-filter.png"), [System.Drawing.Imaging.ImageFormat]::Png); $b2m.Dispose()
-
-        # 4. Saved Custom Preset (created only in temp capture session, removed after)
-        $demoCp = New-CustomPreset -RootDir $rootDir -Name "My Series S (60 FPS)" -BasePreset "seriess" -Overrides @{ frame_rate = "60"; ray_tracing = "reduced"; texture_detail = "1 level down" }
-        if ($demoCp.Ok) {
-            if ($script:wbState.Drafts.ContainsKey("seriess")) { $script:wbState.Drafts.Remove("seriess") }
-            Refresh-WbCustomList
+        $script:wbSkipAutoPrompt = $true
+        try {
+            # 1. Default 4 GB VRAM Survival preset (Quick tab + Aspect bar)
+            Select-WbPreset "vram4gb"
             $script:wbState.Category = "quick"
-            Select-WbPreset $demoCp.Preset.id
+            Render-WbAll
             [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 150
-            $b3 = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
-            $form.DrawToBitmap($b3, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
-            $b3.Save((Join-Path $CaptureDir "03-wb-custom-preset.png"), [System.Drawing.Imaging.ImageFormat]::Png); $b3.Dispose()
+            $b1 = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($b1, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $b1.Save((Join-Path $CaptureDir "01-wb-vram4gb.png"), [System.Drawing.Imaging.ImageFormat]::Png); $b1.Dispose()
 
-            Show-WbExportDialog -CaptureTo (Join-Path $CaptureDir "04-wb-export.png")
-            $bc2Sample = Export-PresetShareCode -Name "Crisp 4 GB Laptop" -BasePreset "vram4gb" -Overrides @{ upscaler_mode = "balanced"; texture_detail = "1 level down"; frame_rate = "40" }
-            Show-WbImportDialog -PrefillText $bc2Sample -CaptureTo (Join-Path $CaptureDir "05-wb-import.png")
+            # 2. Graphics & RT tab (full F10 quality knobs)
+            $script:wbState.Category = "graphics"
+            Render-WbInspector
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
+            $bg = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($bg, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $bg.Save((Join-Path $CaptureDir "02-wb-graphics.png"), [System.Drawing.Imaging.ImageFormat]::Png); $bg.Dispose()
 
-            [void](Remove-CustomPreset -RootDir $rootDir -PresetId $demoCp.Preset.id)
-            $cpPath = Get-CustomPresetsPath $rootDir
-            if (Test-Path -LiteralPath $cpPath -PathType Leaf) { Remove-Item -LiteralPath $cpPath -Force -ErrorAction SilentlyContinue }
+            # 3. Vendor / HW tab (NVIDIA, AMD, Legacy, APU, LowVRAM tags)
+            $script:wbState.Category = "vendor"
+            Render-WbInspector
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
+            $bv = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($bv, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $bv.Save((Join-Path $CaptureDir "03-wb-vendor.png"), [System.Drawing.Imaging.ImageFormat]::Png); $bv.Dispose()
+
+            # 4. Advanced Boot tab (real verified LARP_* engine vars)
+            $script:wbState.Category = "boot"
+            Render-WbInspector
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
+            $bb = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($bb, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $bb.Save((Join-Path $CaptureDir "04-wb-advboot.png"), [System.Drawing.Imaging.ImageFormat]::Png); $bb.Dispose()
+
+            # 5. Auto-fork prompt dialog ("Standard Series S - new(1)")
+            $autoNm = Get-NextCustomPresetName -RootDir $rootDir -BaseName "Standard Series S"
+            [void](Prompt-WbTextDialog -Title "Save as New Custom Preset" -Prompt "Standard 'Standard Series S' stays unchanged. Name your new custom preset:" -DefaultText $autoNm -DiffItems @([PSCustomObject]@{ Key = "ray_tracing"; BaseValue = "default"; Value = "reduced" }) -OkText "Create Custom Preset" -CaptureTo (Join-Path $CaptureDir "05-wb-autoprompt.png"))
+
+            # 6. Custom Preset ("Standard Series S - new(1)") active + Diff tab
+            $demoCp = New-CustomPreset -RootDir $rootDir -Name $autoNm -BasePreset "seriess" -Overrides @{ frame_rate = "60"; ray_tracing = "reduced"; texture_detail = "1 level down" }
+            if ($demoCp.Ok) {
+                Refresh-WbCustomList
+                $script:wbState.Category = "modified"
+                Select-WbPreset $demoCp.Preset.id
+                [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 140
+                $bc = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+                $form.DrawToBitmap($bc, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+                $bc.Save((Join-Path $CaptureDir "06-wb-custom-diff.png"), [System.Drawing.Imaging.ImageFormat]::Png); $bc.Dispose()
+                [void](Remove-CustomPreset -RootDir $rootDir -PresetId $demoCp.Preset.id)
+                $cpPath = Get-CustomPresetsPath $rootDir
+                if (Test-Path -LiteralPath $cpPath -PathType Leaf) { Remove-Item -LiteralPath $cpPath -Force -ErrorAction SilentlyContinue }
+            }
+        } finally {
+            $script:wbSkipAutoPrompt = $false
         }
-
-        # 5. Cleaned-up Tab 3: Tools & System
-        Select-LauncherTab "advanced"
-        [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 150
-        $b4 = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
-        $form.DrawToBitmap($b4, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
-        $b4.Save((Join-Path $CaptureDir "06-tab-tools-system.png"), [System.Drawing.Imaging.ImageFormat]::Png); $b4.Dispose()
-
         $form.Close()
     })
 } elseif (-not [string]::IsNullOrWhiteSpace($CaptureDir)) {

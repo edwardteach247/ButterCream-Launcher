@@ -1195,40 +1195,132 @@ if ($Preset -ne "ingame") {
                     if ($ok -and $ov -and $ov -match '^[A-Za-z0-9._%+\- ]{1,48}$') { $ovPairs[$ok] = $ov }
                 }
             }
-            $picAllow = @("resolution","monitor","hdr","hdr_tonemap","upscaler","upscaler_mode","upscaler_sharpening","frame_rate","frame_cap","frame_pacing","frame_generation","frame_generator","reflex","anti_lag2","graphics","ray_tracing","reflection_resolution","distant_rt_shadows","texture_detail","texture_cache","first_person","motion_blur","draw_scale","crowd_density","traffic_density","hud_placement","hud_scale")
-            $untAllow = @("directional_shadow_quality","global_illumination_quality","reflection_quality","volumetrics_quality","ambient_lighting_quality","particle_lighting_quality","volumetrics_raymarch_quality","volumetrics_raymarch_resolution_unclamped","rt_local_shadows")
+            $picAllow = @("resolution","monitor","hdr","hdr_tonemap","upscaler","upscaler_mode","upscaler_sharpening","frame_rate","frame_cap","frame_pacing","frame_generation","frame_generator","reflex","anti_lag2","graphics","ray_tracing","reflection_resolution","distant_rt_shadows","texture_detail","texture_cache","first_person","motion_blur","fov_third_on_foot","fov_third_vehicle","fov_first_on_foot","fov_first_vehicle","draw_scale","crowd_density","traffic_density","hud_placement","hud_scale")
+            $untAllow = @(
+                "directional_shadow_quality","global_illumination_quality","reflection_quality","volumetrics_quality",
+                "ambient_lighting_quality","particle_lighting_quality","volumetrics_lighting_quality",
+                "volumetrics_raymarch_quality","volumetrics_raymarch_resolution_unclamped",
+                "rt_local_shadows","rt_directional_shadows","rt_lod_light_shadows","rt_dynamic_shadows",
+                "bvh_quality","full_reflections","raw_reflections","mirror_quality",
+                "local_shadow_quality","shadow_soft_shadows","shadow_long_shadows",
+                "shadow_grass_shadows","shadow_particle_shadows","shadow_alpha_shadow_quality","shadow_alpha_tinted_shadows",
+                "lighting_quality","particle_quality","subsurface_scatter_quality",
+                "tessellation","texture_quality","texture_streaming_quality","max_tex_upgrades_per_frame",
+                "water_quality","water_lighting_quality","water_simulation_quality",
+                "water_surface_wave_sim_quality","water_tessellation_quality",
+                "water_reflection_res_x","water_reflection_res_y","water_reflection_ssr",
+                "decal_quality","deepsurface_quality","damage_models_enabled",
+                "fur_display_quality","hair_display_quality","hair_simulation_quality","hair_gpu_memory_budget",
+                "tree_quality","tree_tessellation_enabled","imposter_quality",
+                "grass_lod","lod_scale","small_cull_threshold","pom_quality","ssro_sample_count",
+                "ped_max_texture_quality","ped_prop_max_texture_quality",
+                "vehicle_max_texture_quality","vehicle_hd_count","weapon_max_texture_quality",
+                "map_msaa","vrs_enabled","timecycle_quality","manual_mip_bias",
+                "internal_sharpen","sharpen_intensity","async_compute_enabled","transfer_queues_enabled",
+                "ai_behavior_quality","ai_components_quality","ai_motion_quality","ai_timeslicing_quality","physics_quality"
+            )
             $ovApplied = 0
+            $envToggleMap = @{
+                "rt_minimize_memory" = "LARP_RT_MINIMIZE_MEMORY"
+                "low_vram_mode"      = "LARP_LOW_VRAM"
+                "uma_mode"           = "LARP_UMA_MODE"
+                "slim_vram_reserve"  = "LARP_SLIM_VRAM_RESERVE"
+                "vram_trim"          = "LARP_VRAM_TRIM"
+                "rr_raw"             = "LARP_RR_RAW"
+                "dlss_nr"            = "LARP_DLSS_NR"
+                "legacy_skip_grass"  = "LARP_LEGACY_SKIP_GRASS"
+                "nan_scrub"          = "LARP_NAN_SCRUB"
+                "keep_game_taa"      = "LARP_KEEP_GAME_TAA"
+                "frame_warp"         = "LARP_FRAME_WARP"
+                "audio_mmcss"        = "LARP_AUDIO_MMCSS"
+                "mouse_thread"       = "LARP_MOUSE_THREAD"
+                "fast_play"          = "LARP_FAST_PLAY"
+                "max_settings"       = "LARP_MAX_SETTINGS"
+            }
             foreach ($k in $ovPairs.Keys) {
                 $v = $ovPairs[$k]
-                if ($k -eq "console" -and $v -in @("series-s", "series-x")) { $consoleArg = $v; $ovApplied++ }
-                elseif ($k -eq "resolution" -and $v -ne "default" -and $v -match '^\d{3,4}x\d{3,4}$') { $env:LARP_RESOLUTION = $v; $ovApplied++ }
-                elseif ($k -eq "frame_rate" -and $v -ne "default") { $env:LARP_FRAME_RATE = $v; $ovApplied++ }
-                elseif ($k -eq "ray_tracing" -and $v -ne "default") { $env:LARP_RAY_TRACING = $v; $ovApplied++ }
-                elseif ($k -eq "texture_detail" -and $v -ne "default") {
-                    $env:LARP_TEXTURE_DETAIL = switch ($v.ToLowerInvariant()) { "full" { "0" } "1 level down" { "1" } "2 levels down" { "2" } default { $v } }
+                $vl = $v.ToLowerInvariant()
+                if ($k -eq "console" -and $vl -in @("series-s", "series-x")) { $consoleArg = $vl; $ovApplied++ }
+                elseif ($k -eq "resolution" -and $vl -ne "default" -and $vl -match '^\d{3,4}x\d{3,4}$') { $env:LARP_RESOLUTION = $vl; $ovApplied++ }
+                elseif ($k -eq "frame_rate" -and $vl -ne "default") { $env:LARP_FRAME_RATE = $vl; $ovApplied++ }
+                elseif ($k -eq "ray_tracing" -and $vl -ne "default") { $env:LARP_RAY_TRACING = $vl; $ovApplied++ }
+                elseif ($k -eq "texture_detail" -and $vl -ne "default") {
+                    $env:LARP_TEXTURE_DETAIL = switch ($vl) { "full" { "0" } "1 level down" { "1" } "2 levels down" { "2" } default { $vl } }
                     $presetPictureIni["texture_detail"] = $v
                     $ovApplied++
                 }
-                elseif ($k -eq "texture_cache" -and $v -ne "default") {
-                    $env:LARP_KEPT_MIPS_MB = switch ($v.ToLowerInvariant()) { "256mb" { "256" } "512mb" { "512" } "1gb" { "1024" } "2gb" { "2048" } "4gb" { "4096" } "no cap" { "-1" } default { $v } }
+                elseif ($k -eq "texture_cache" -and $vl -ne "default") {
+                    $env:LARP_KEPT_MIPS_MB = switch ($vl) { "256mb" { "256" } "512mb" { "512" } "1gb" { "1024" } "2gb" { "2048" } "4gb" { "4096" } "no cap" { "-1" } default { $vl } }
                     $presetPictureIni["texture_cache"] = $v
-                    $ovApplied++
-                }
-                elseif ($k -eq "rt_minimize_memory") {
-                    if ($v -eq "on" -or $v -eq "1") { $env:LARP_RT_MINIMIZE_MEMORY = "1" } else { [Environment]::SetEnvironmentVariable("LARP_RT_MINIMIZE_MEMORY", $null, "Process") }
-                    $ovApplied++
-                }
-                elseif ($k -eq "low_vram_mode") {
-                    if ($v -eq "on" -or $v -eq "1") { $env:LARP_LOW_VRAM = "1" } else { [Environment]::SetEnvironmentVariable("LARP_LOW_VRAM", $null, "Process") }
                     $ovApplied++
                 }
                 elseif ($k -eq "stream_budget_mb" -and $v -match '^\d+$' -and [int]$v -gt 0) {
                     $ExtraArgs = @("--stream-budget", "$v") + @($ExtraArgs)
                     $ovApplied++
                 }
-                elseif ($k -eq "overlay_theme" -and $v -in @("buttercream","velvet","midnight","obsidian","frosting")) {
-                    $env:LARP_OVERLAY_THEME = $v
+                elseif ($k -eq "ram_budget_mb" -and $v -match '^\d+$' -and [int]$v -ge 1024) {
+                    $env:LARP_RAM_BUDGET_MB = $v; $ovApplied++
+                }
+                elseif ($k -eq "larp_fov" -and $v -match '^\d+$' -and [int]$v -ge 45 -and [int]$v -le 120) {
+                    $env:LARP_FOV = $v; $ovApplied++
+                }
+                elseif ($k -eq "dlss_preset" -and $vl -notin @("default", "") -and $vl -match '^(auto|[a-o]|\d{1,2})$') {
+                    $env:LARP_DLSS_PRESET = $vl; $ovApplied++
+                }
+                elseif ($k -eq "dlss_nr_scale" -and $v -in @("2", "3", "4")) {
+                    $env:LARP_DLSS_NR_SCALE = $v; $ovApplied++
+                }
+                elseif ($k -eq "legacy_bary" -and $vl -in @("fast", "exact")) {
+                    $env:LARP_LEGACY_BARY = $vl; $ovApplied++
+                }
+                elseif ($k -eq "skip_shadow_mesh" -and $vl -in @("far", "mid")) {
+                    $env:LARP_SKIP_SHADOW_MESH = $vl; $ovApplied++
+                }
+                elseif ($k -eq "audio_buffer_ms" -and $v -match '^\d+$' -and [int]$v -ge 60 -and [int]$v -le 500) {
+                    $env:LARP_AUDIO_BUFFER_MS = $v; $ovApplied++
+                }
+                elseif ($k -eq "game_language" -and $vl -ne "default" -and $v -match '^[A-Za-z]{2}(-[A-Za-z0-9]{2,4})?$') {
+                    $env:LARP_GAME_LANGUAGE = $v; $ovApplied++
+                }
+                elseif ($k -eq "shader_cache_max_gb" -and $v -match '^\d+$' -and [int]$v -ge 1 -and [int]$v -le 128) {
+                    $env:LARP_SHADER_CACHE_MAX_GB = $v; $ovApplied++
+                }
+                elseif ($k -eq "d3d12_dred" -and $vl -in @("hw", "0")) {
+                    $env:LARP_D3D12_DRED = $vl; $ovApplied++
+                }
+                elseif ($k -eq "compact_8gb_amd" -and $vl -in @("on", "1", "true")) {
+                    $env:LARP_RESOLUTION = "1920x1080"
+                    $presetPictureIni["upscaler_mode"] = "performance"
+                    $env:LARP_RAY_TRACING = "reduced"
+                    $env:LARP_TEXTURE_DETAIL = "1"
+                    [Environment]::SetEnvironmentVariable("LARP_ANTILAG2", $null, "Process")
                     $ovApplied++
+                }
+                elseif ($k -eq "mfg_unlocker" -and $vl -in @("on", "1", "true")) {
+                    $mfgDllOv = Join-Path $binDir "mfg\MFGUnlocker.dll"
+                    if (Test-Path -LiteralPath $mfgDllOv -PathType Leaf) {
+                        $env:LARP_MFG_UNLOCKER = "1"
+                        $env:LARP_MFG_UNLOCKER_DLL = $mfgDllOv
+                        $ovApplied++
+                    }
+                }
+                elseif ($k -eq "overlay_theme" -and $vl -in @("buttercream","velvet","midnight","obsidian","frosting")) {
+                    $env:LARP_OVERLAY_THEME = $vl; $ovApplied++
+                }
+                elseif ($k -eq "panel_style" -and $vl -in @("sleek", "classic")) {
+                    $env:LARP_PANEL_STYLE = $vl; $ovApplied++
+                }
+                elseif ($k -eq "panel_corner" -and $vl -in @("top-left","top-right","bottom-left","bottom-right")) {
+                    $env:LARP_PANEL_CORNER = $vl; $ovApplied++
+                }
+                elseif ($k -eq "prompts" -and $vl -in @("auto","xbox","playstation","nintendo","keys")) {
+                    $env:LARP_PROMPTS = $vl; $ovApplied++
+                }
+                elseif ($envToggleMap.ContainsKey($k)) {
+                    $envName = $envToggleMap[$k]
+                    if ($vl -in @("on", "1", "true")) { [Environment]::SetEnvironmentVariable($envName, "1", "Process"); $ovApplied++ }
+                    elseif ($vl -in @("off", "0", "false")) { [Environment]::SetEnvironmentVariable($envName, "0", "Process"); $ovApplied++ }
+                    else { [Environment]::SetEnvironmentVariable($envName, $null, "Process") }
                 }
                 elseif ($picAllow -contains $k) { $presetPictureIni[$k] = $v; $ovApplied++ }
                 elseif ($untAllow -contains $k) { $presetUntestedIni[$k] = $v; $ovApplied++ }

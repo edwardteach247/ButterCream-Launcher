@@ -85,6 +85,7 @@ try {
         "Test-AmdRx9000Gpu",
         "Resolve-Rx9000RtLocalShadows",
         "Get-HardwareFeatureRefusal",
+        "Test-CrashReporterBreakpoint",
         "Test-CrashEntryHasFaultAddress",
         "Select-BestCrashEntry",
         "Get-PrimaryUnhandledException",
@@ -97,7 +98,7 @@ try {
         "Write-SettingsIniAtomic"
     )
     . $sb1.Block
-    Assert-Equal $sb1.Count 13 "Imported 13 testable functions from run-game.ps1"
+    Assert-Equal $sb1.Count 14 "Imported 14 testable functions from run-game.ps1"
 
     $sb2 = Get-FunctionsScriptBlock $launcherPath @(
         "Read-TextFileWithRetry",
@@ -2597,6 +2598,27 @@ size = 14702080
     Assert-True $cpJImp.Ok "Import-PresetAnyFormat decodes JSON-v3 preset bundle"
     $cpRm = Remove-CustomPreset -RootDir $cpRoot -PresetId $cpNew.Preset.id
     Assert-True $cpRm.Ok "Remove-CustomPreset removes custom preset cleanly"
+
+    # Auto-numbering helper ("<BaseName> - new(1)", "new(2)", ...)
+    $nm1 = Get-NextCustomPresetName -RootDir $cpRoot -BaseName "Standard Series S"
+    Assert-Equal $nm1 "Standard Series S - new(1)" "Get-NextCustomPresetName emits new(1) first"
+    $cpA = New-CustomPreset -RootDir $cpRoot -Name $nm1 -BasePreset "seriess" -Overrides @{ frame_rate = "60" }
+    $nm2 = Get-NextCustomPresetName -RootDir $cpRoot -BaseName "Standard Series S"
+    Assert-Equal $nm2 "Standard Series S - new(2)" "Get-NextCustomPresetName skips existing name and emits new(2)"
+    [void](Remove-CustomPreset -RootDir $cpRoot -PresetId $cpA.Preset.id)
+
+    # Vendor/HW & Advanced Boot env flags via -PresetOverridesFile
+    $ovBootFile = Join-Path $tmpRoot "ov-boot.json"
+    [System.IO.File]::WriteAllText($ovBootFile, '{"dlss_preset":"K","audio_buffer_ms":"150","mouse_thread":"on","keep_game_taa":"off","skip_shadow_mesh":"far","shader_cache_max_gb":"16","ai_behavior_quality":"low"}')
+    $drBoot = Invoke-RunGameDryRun @("-Preset", "seriess", "-PresetOverridesFile", $ovBootFile)
+    Assert-Equal $drBoot.ExitCode 0 "run-game.ps1 accepts Vendor/Boot keys in -PresetOverridesFile"
+    Assert-Match $drBoot.Text 'LARP_DLSS_PRESET=K' "PresetOverridesFile sets LARP_DLSS_PRESET=K"
+    Assert-Match $drBoot.Text 'LARP_AUDIO_BUFFER_MS=150' "PresetOverridesFile sets LARP_AUDIO_BUFFER_MS=150"
+    Assert-Match $drBoot.Text 'LARP_MOUSE_THREAD=1' "PresetOverridesFile sets LARP_MOUSE_THREAD=1"
+    Assert-Match $drBoot.Text 'LARP_KEEP_GAME_TAA=0' "PresetOverridesFile sets LARP_KEEP_GAME_TAA=0"
+    Assert-Match $drBoot.Text 'LARP_SKIP_SHADOW_MESH=far' "PresetOverridesFile sets LARP_SKIP_SHADOW_MESH=far"
+    Assert-Match $drBoot.Text 'LARP_SHADER_CACHE_MAX_GB=16' "PresetOverridesFile sets LARP_SHADER_CACHE_MAX_GB=16"
+    Assert-Match $drBoot.Text 'untested\.ai_behavior_quality=low' "PresetOverridesFile writes ai_behavior_quality=low to settings.ini"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
