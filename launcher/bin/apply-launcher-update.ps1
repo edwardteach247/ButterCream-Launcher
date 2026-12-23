@@ -192,6 +192,7 @@ try {
         "bin\apply-launcher-update.ps1",
         "bin\saves.ps1",
         "bin\profiles.ps1",
+        "bin\presets-ui.ps1",
         "bin\buildview.ps1",
         "bin\hdrshots.ps1",
         "bin\controls-editor.ps1",
