@@ -280,10 +280,14 @@ function Parse-PrecompileProgressLine([string]$Line) {
     # Strip ANSI escape codes if any
     $tr = [Regex]::Replace($tr, '\x1B\[[0-9;]*[A-Za-z]', '')
 
-    # Ignore routine tracing INFO/DEBUG timestamp lines; capture WARN/ERROR lines
-    if ($tr -match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}') {
-        if ($tr -match '\b(ERROR|FATAL)\b(.*)$') {
-            return [PSCustomObject]@{ Kind = "error"; Text = $Matches[2].Trim() }
+    # Ignore routine tracing INFO/DEBUG/WARN timestamp lines (even if fields say `error=...`);
+    # only treat an actual ERROR/FATAL log level token as an error.
+    if ($tr -match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\s+') {
+        if ($tr -cmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\s+(?:ERROR|FATAL)\b(?:\s+[\w:]+:)?\s*(.*)$') {
+            $errTxt = $Matches[1].Trim()
+            if (-not [string]::IsNullOrWhiteSpace($errTxt)) {
+                return [PSCustomObject]@{ Kind = "error"; Text = $errTxt }
+            }
         }
         return $null
     }

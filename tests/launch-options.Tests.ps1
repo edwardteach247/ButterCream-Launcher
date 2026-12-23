@@ -2400,6 +2400,22 @@ size = 14702080
     Assert-True ($lnSrc -notmatch 'Precompilation finished \(exit 0\)') "Blocking exit-0 precompile success modal removed"
     Assert-Match $lnSrc 'Precompilation exited with code \$rc\.' "Error popup on non-zero precompile exit preserved"
 
+    Write-Host "`n[46] BuildView ignores WARN error=... fields & cancelled precompile turns button red" -ForegroundColor Cyan
+    $warnDevLine = '2026-12-23T07:29:15.123456Z  WARN larp_gpu::background: ok=false error=The application requested an operation that depends on an SDK component that is missing or mismatched. (0x887A002D) windows_developer_mode=off'
+    Assert-True ($null -eq (Parse-PrecompileProgressLine $warnDevLine)) "BuildView ignores non-fatal WARN line containing error= field"
+    $infoErrField = '2026-12-23T07:29:15.123456Z  INFO larp_gpu::background: ok=true error=none'
+    Assert-True ($null -eq (Parse-PrecompileProgressLine $infoErrField)) "BuildView ignores INFO line containing error= field"
+    $ansiWarnLine = ([char]27 + '[33m2026-12-23T07:29:15Z  WARN larp_gpu::background: error=0x887A002D' + [char]27 + '[0m')
+    Assert-True ($null -eq (Parse-PrecompileProgressLine $ansiWarnLine)) "BuildView ignores ANSI-colored WARN line containing error="
+    $realErrLine = '2026-12-23T07:29:15.123456Z ERROR larp_gpu::pipeline: failed to open catalog'
+    $pRealErr = Parse-PrecompileProgressLine $realErrLine
+    Assert-Equal $pRealErr.Kind "error" "BuildView captures real ERROR level tracing line"
+    Assert-Equal $pRealErr.Text "failed to open catalog" "BuildView strips timestamp, level, and module target cleanly"
+    $psCancel = Get-PrecompileButtonStyle -Freshness ([PSCustomObject]@{ Status = "fresh"; DetailLine = "OK" }) -Cancelled $true
+    Assert-Equal $psCancel.Tone "danger" "Cancelled precompile turns button Cherry Glaze red"
+    Assert-Equal $psCancel.Text "Precompile Needed..." "Cancelled precompile labels button Precompile Needed"
+    Assert-Match $lnSrc '\$scopeUpgrade\s*=\s*\(\$effScope\s+-eq\s+"all"\s+-and\s+\$handledScope\s+-ne\s+"all"\s+-and\s+\$hasCat\)' "Full Catalog shows red when handledScope is empty or used"
+
     Write-Host "`n[42] Dual-repo mirror failover (GitHub -> git.gtahub.st Forgejo) & dual publisher" -ForegroundColor Cyan
     $gbPath = Join-Path $launcherBinDir "get-build.ps1"
     $applyPath = Join-Path $launcherBinDir "apply-launcher-update.ps1"
