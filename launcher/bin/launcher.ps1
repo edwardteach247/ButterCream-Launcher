@@ -393,7 +393,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion       = "2.45.1"
+        launcherVersion       = "2.45.2"
         gameRepo              = "edwardteach247/ButterCream"
         launcherRepo          = "edwardteach247/ButterCream-Launcher"
         fallbackGameRepos     = @("https://git.gtahub.st/edwearteach247/ButterCream")
@@ -5824,7 +5824,7 @@ function Show-PrecompileScopeDialog([string]$InitialScope = "used", [bool]$Preco
 
     $radUsed = New-Object System.Windows.Forms.RadioButton
     $radUsed.UseMnemonic = $false
-    $radUsed.Text = "Used Only (Fast, Recommended)  -  drawn graphics + all compute (~7k)"
+    $radUsed.Text = "Used Only  -  drawn graphics + all compute (~7k)"
     $radUsed.Font = $fontBtn
     $radUsed.ForeColor = $colText
     $radUsed.Location = New-Object System.Drawing.Point(22, 82)
@@ -5834,7 +5834,7 @@ function Show-PrecompileScopeDialog([string]$InitialScope = "used", [bool]$Preco
 
     $lblUsedNote = New-Object System.Windows.Forms.Label
     $lblUsedNote.UseMnemonic = $false
-    $lblUsedNote.Text = "Quickest precompile and boot; launches with LARP_WARM=used_only so unseen pipelines aren't scanned at the menu."
+    $lblUsedNote.Text = "Quicker precompile & boot; launches with LARP_WARM=used_only, but expect brief hitching in new areas as shaders build."
     $lblUsedNote.Font = $fontSmall
     $lblUsedNote.ForeColor = $colMuted
     $lblUsedNote.Location = New-Object System.Drawing.Point(42, 106)
@@ -5843,7 +5843,7 @@ function Show-PrecompileScopeDialog([string]$InitialScope = "used", [bool]$Preco
 
     $radAll = New-Object System.Windows.Forms.RadioButton
     $radAll.UseMnemonic = $false
-    $radAll.Text = "Full Catalog  -  every recorded pipeline (~94k)"
+    $radAll.Text = "Full Catalog (Recommended)  -  every recorded pipeline (~94k)"
     $radAll.Font = $fontBtn
     $radAll.ForeColor = $colText
     $radAll.Location = New-Object System.Drawing.Point(22, 142)
@@ -5856,7 +5856,7 @@ function Show-PrecompileScopeDialog([string]$InitialScope = "used", [bool]$Preco
     $lblAllNote.Text = if ($PrecompileDisabledEnv) {
         "Note: LARP_PIPELINE_PRECOMPILE=0 is active and will be passed to the precompiler."
     } else {
-        "Takes much longer & more disk space, but populates warm-manifest-v2 for every pipeline across the whole world."
+        "Fastest way to smooth, stutter-free play (recommended). Takes longer up front & more disk space, but caches the whole world."
     }
     $lblAllNote.Font = $fontSmall
     $lblAllNote.ForeColor = if ($PrecompileDisabledEnv) { $colWarnFg } else { $colMuted }
@@ -5976,7 +5976,7 @@ function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [strin
 
     $radPcUsed = New-Object System.Windows.Forms.RadioButton
     $radPcUsed.UseMnemonic = $false
-    $radPcUsed.Text = "Used Only (Fast, Recommended) - drawn graphics + all compute"
+    $radPcUsed.Text = "Used Only - drawn graphics + all compute (quicker up front; may hitch)"
     $radPcUsed.Font = $fontSmall
     $radPcUsed.ForeColor = $colText
     $radPcUsed.Location = New-Object System.Drawing.Point(22, 152)
@@ -5987,7 +5987,7 @@ function Show-NewBuildPrecompileDialog([string]$BuildLabel, $CheckResult, [strin
 
     $radPcAll = New-Object System.Windows.Forms.RadioButton
     $radPcAll.UseMnemonic = $false
-    $radPcAll.Text = "Full Catalog - all recorded pipelines (~94k; longer, whole world)"
+    $radPcAll.Text = "Full Catalog (Recommended) - fastest way to smooth play (~94k)"
     $radPcAll.Font = $fontSmall
     $radPcAll.ForeColor = $colText
     $radPcAll.Location = New-Object System.Drawing.Point(22, 176)
@@ -9910,7 +9910,7 @@ $lblPipeScope.UseMnemonic = $false
 $lblPipeScope.Text = "Scope:"
 $lblPipeScope.Font = $fontSmall
 $lblPipeScope.ForeColor = $colMuted
-$lblPipeScope.Location = New-Object System.Drawing.Point(562, 13)
+$lblPipeScope.Location = New-Object System.Drawing.Point(518, 13)
 $lblPipeScope.AutoSize = $true
 $pnlPipe.Controls.Add($lblPipeScope)
 
@@ -9918,18 +9918,18 @@ $btnScopeUsed = New-Object System.Windows.Forms.Button
 $btnScopeUsed.UseMnemonic = $false
 $btnScopeUsed.Text = "Used Only (~7k)"
 $btnScopeUsed.Font = $fontCardTag
-$btnScopeUsed.Location = New-Object System.Drawing.Point(614, 8)
-$btnScopeUsed.Size = New-Object System.Drawing.Size(150, 26)
+$btnScopeUsed.Location = New-Object System.Drawing.Point(568, 8)
+$btnScopeUsed.Size = New-Object System.Drawing.Size(138, 26)
 $btnScopeUsed.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnScopeUsed.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlPipe.Controls.Add($btnScopeUsed)
 
 $btnScopeFull = New-Object System.Windows.Forms.Button
 $btnScopeFull.UseMnemonic = $false
-$btnScopeFull.Text = "Full Catalog (~94k)"
+$btnScopeFull.Text = "Full Catalog (~94k) - Rec"
 $btnScopeFull.Font = $fontCardTag
-$btnScopeFull.Location = New-Object System.Drawing.Point(770, 8)
-$btnScopeFull.Size = New-Object System.Drawing.Size(192, 26)
+$btnScopeFull.Location = New-Object System.Drawing.Point(712, 8)
+$btnScopeFull.Size = New-Object System.Drawing.Size(250, 26)
 $btnScopeFull.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnScopeFull.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlPipe.Controls.Add($btnScopeFull)
@@ -12319,14 +12319,14 @@ function Update-PrecompileScopeButtons {
     }
     if ($script:pipeMap -and $script:pipeMap.ContainsKey("precompile")) {
         $script:pipeMap["precompile"].Desc.Text = if ($isAll) {
-            "Warms the full recorded catalog (~94k) with LARP_WARM=all (manifest skips cached entries)."
+            "Full Catalog (Recommended): fastest way to smooth, stutter-free play (LARP_WARM=all)."
         } else {
-            "Warms drawn graphics + all compute (LARP_WARM=used_only, matching Used Only precompile)."
+            "Used Only: quicker up front (may hitch in new areas). Full Catalog is recommended."
         }
     }
     if ($script:advToolTip) {
-        if ($btnScopeUsed) { $script:advToolTip.SetToolTip($btnScopeUsed, "Fastest precompile & boot: warms drawn graphics + all compute pipelines and launches with LARP_WARM=used_only.") }
-        if ($btnScopeFull) { $script:advToolTip.SetToolTip($btnScopeFull, "Explicit Full Precompile: warms all ~94k recorded pipelines into warm-manifest-v2 and launches with LARP_WARM=all.") }
+        if ($btnScopeUsed) { $script:advToolTip.SetToolTip($btnScopeUsed, "Quicker precompile & boot (LARP_WARM=used_only), but may hitch in new areas as uncached shaders build. Full Catalog is recommended for smooth play.") }
+        if ($btnScopeFull) { $script:advToolTip.SetToolTip($btnScopeFull, "Recommended: fastest way to smooth, stutter-free gameplay. Warms all ~94k recorded pipelines into warm-manifest-v2 (LARP_WARM=all).") }
     }
 }
 

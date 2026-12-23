@@ -2353,7 +2353,7 @@ size = 14702080
     Assert-Equal $siAll.Scope "all" "Get-BcBuildScopeInfo normalizes all scope"
     Assert-True (-not $siAll.IsWarn) "Full Catalog scope does not warn"
     Assert-Match $siAll.BadgeText 'FULL CATALOG' "Full Catalog badge clearly identifies scope"
-    Assert-Match $siAll.Note 'Full Catalog prewarm' "Full Catalog note describes full prewarm"
+    Assert-Match $siAll.Note 'Full Catalog \(Recommended\)' "Full Catalog note describes recommended full prewarm"
     Assert-Match $lnSrc 'Show-BuildView[\s\S]{0,200}-Scope\s+\$script:precompileActiveScope' "Invoke-PrecompileShaders passes active scope to Show-BuildView"
     Assert-Match $lnSrc '\$useFullPost\s*=\s*\(\$script:prefs[\s\S]{0,120}precompileScope\s+-eq\s+"all"\)' "Post-update precompile reads main-menu precompileScope preference"
     $pcScopeCnt = ([regex]::Matches($loadPrefsFn + $savePrefsFn, 'precompileScope\b')).Count
@@ -2368,6 +2368,14 @@ size = 14702080
     Assert-Match $lnSrc '\$btnScopeFull\.Add_Click\(\{[\s\S]{0,200}precompileScopeChosen\s*=\s*\$true' "Clicking Full Catalog marks precompileScopeChosen=true"
     Assert-Match $lnSrc 'if\s*\(-not\s+\$scopeChosen\s+-or\s+\$pcDisabled\)\s*\{\s*\$chosenScope\s*=\s*Show-PrecompileScopeDialog' "Precompile button only prompts if scope was never chosen or disabled via env"
     Assert-Match $lnSrc '\$scopeChosenPost\s*=[\s\S]{0,400}\$useFullPost\s*=\s*\$false[\s\S]{0,200}precompileScope\s*=\s*"used"[\s\S]{0,120}precompileScopeChosen\s*=\s*\$true' "Post-update precompile silently chooses used and marks precompileScopeChosen=true when unset"
+
+    Write-Host "`n[44] Full Catalog marked as fastest way to smooth play (Recommended)" -ForegroundColor Cyan
+    Assert-True ($lnSrc -notmatch 'Used Only \(Fast, Recommended\)') "Used Only is no longer labeled (Fast, Recommended)"
+    Assert-Match $lnSrc 'Full Catalog \(Recommended\)\s+-\s+every recorded pipeline' "Scope picker marks Full Catalog as Recommended"
+    Assert-Match $lnSrc 'Fastest way to smooth, stutter-free play \(recommended\)' "Scope picker explains Full Catalog is fastest way to smooth play"
+    Assert-Match $lnSrc 'Full Catalog \(Recommended\) - fastest way to smooth play' "New-build prompt marks Full Catalog as Recommended"
+    Assert-Match $lnSrc '\$btnScopeFull\.Text\s*=\s*"Full Catalog \(~94k\) - Rec"' "Tab 2 Full Catalog button shows Rec tag"
+    Assert-Match $siUsed.Note 'Full Catalog is recommended' "Precompile screen Used Only note points users to Full Catalog"
 
     Write-Host "`n[42] Dual-repo mirror failover (GitHub -> git.gtahub.st Forgejo) & dual publisher" -ForegroundColor Cyan
     $gbPath = Join-Path $launcherBinDir "get-build.ps1"

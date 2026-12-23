@@ -108,8 +108,9 @@ SHADER PIPELINE MODES & OFFLINE PRECOMPILE
   - Pre-compile at boot (Recommended) : Warms drawn graphics + compute
     so gameplay stays smooth (wait for the top bar to reach 100%).
   - Fast Mode                         : Faster boot, stutters in-game.
-  - Scope (Used Only ~7k vs Full Catalog ~94k) & "Precompile Shaders..."
-    warm pipelines offline before playing.
+  - Scope: Full Catalog (~94k, Recommended - fastest way to smooth,
+    stutter-free play) vs Used Only (~7k, quicker up front, may hitch
+    in new areas). "Precompile Shaders..." warms pipelines offline.
 
 DIAGNOSTICS & DEBUGGING (ONLY WHEN NEEDED)
 ----------------------------------------------------------------------

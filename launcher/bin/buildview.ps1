@@ -99,15 +99,15 @@ function Get-BcBuildScopeInfo([string]$Scope = "used") {
     if ($norm -eq "all") {
         return [PSCustomObject]@{
             Scope     = "all"
-            BadgeText = "FULL CATALOG (~94k)"
-            Note      = "Full Catalog prewarm: builds every recorded pipeline ahead of time to minimize in-game shader hitching."
+            BadgeText = "FULL CATALOG (~94k) - RECOMMENDED"
+            Note      = "Full Catalog (Recommended): fastest way to smooth, stutter-free play across all areas."
             IsWarn    = $false
         }
     }
     return [PSCustomObject]@{
         Scope     = "used"
         BadgeText = "USED ONLY (~7k)"
-        Note      = "Used Only prewarm: expect brief hitching in new areas as uncached shaders build on first visit."
+        Note      = "Used Only prewarm: expect brief hitching in new areas as shaders build. Full Catalog is recommended."
         IsWarn    = $true
     }
 }
