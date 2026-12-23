@@ -2416,6 +2416,16 @@ size = 14702080
     Assert-Equal $psCancel.Text "Precompile Needed..." "Cancelled precompile labels button Precompile Needed"
     Assert-Match $lnSrc '\$scopeUpgrade\s*=\s*\(\$effScope\s+-eq\s+"all"\s+-and\s+\$handledScope\s+-ne\s+"all"\s+-and\s+\$hasCat\)' "Full Catalog shows red when handledScope is empty or used"
 
+    Write-Host "`n[47] Fluxer community invite link in launcher & docs" -ForegroundColor Cyan
+    Assert-Match $lnSrc '\$script:fluxerInviteUrl\s*=\s*"https://fluxer\.gg/umf5T7Qd"' "launcher.ps1 defines Fluxer invite URL"
+    Assert-Match $lnSrc '\$btnFluxer\.Text\s*=\s*"Join Fluxer"' "Header bar includes Join Fluxer button"
+    Assert-Match $lnSrc '\$btnFluxer\.Add_Click\([\s\S]{0,160}Start-Process\s+\$script:fluxerInviteUrl' "Join Fluxer button opens invite URL"
+    Assert-Match $lnSrc 'SetToolTip\(\$btnFluxer,[\s\S]{0,120}bug reports[\s\S]{0,60}new features' "Join Fluxer tooltip invites bug reports and feature discussion"
+    $qsTxt47 = [System.IO.File]::ReadAllText((Join-Path $repoRoot "launcher\README-QUICKSTART.txt"))
+    $rdTxt47 = [System.IO.File]::ReadAllText((Join-Path $repoRoot "README.md"))
+    Assert-Match $qsTxt47 'https://fluxer\.gg/umf5T7Qd' "README-QUICKSTART.txt includes Fluxer invite URL"
+    Assert-Match $rdTxt47 'https://fluxer\.gg/umf5T7Qd' "Launcher README.md includes Fluxer invite URL"
+
     Write-Host "`n[42] Dual-repo mirror failover (GitHub -> git.gtahub.st Forgejo) & dual publisher" -ForegroundColor Cyan
     $gbPath = Join-Path $launcherBinDir "get-build.ps1"
     $applyPath = Join-Path $launcherBinDir "apply-launcher-update.ps1"

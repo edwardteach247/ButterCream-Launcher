@@ -393,7 +393,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion       = "2.46.0"
+        launcherVersion       = "2.46.1"
         gameRepo              = "edwardteach247/ButterCream"
         launcherRepo          = "edwardteach247/ButterCream-Launcher"
         fallbackGameRepos     = @("https://git.gtahub.st/edwearteach247/ButterCream")
@@ -9178,6 +9178,22 @@ $btnPlayReport.BackColor = $colBtnBlue
 $btnPlayReport.ForeColor = $colText
 $btnPlayReport.Cursor = [System.Windows.Forms.Cursors]::Hand
 $form.Controls.Add($btnPlayReport)
+
+$script:fluxerInviteUrl = "https://fluxer.gg/umf5T7Qd"
+$btnFluxer = New-Object System.Windows.Forms.Button
+$btnFluxer.UseMnemonic = $false
+$btnFluxer.Text = "Join Fluxer"
+$btnFluxer.Font = $fontSmall
+$btnFluxer.Location = New-Object System.Drawing.Point(510, 16)
+$btnFluxer.Size = New-Object System.Drawing.Size(98, 28)
+$btnFluxer.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnFluxer.FlatAppearance.BorderSize = 1
+$btnFluxer.FlatAppearance.BorderColor = $colAccent
+$btnFluxer.FlatAppearance.MouseOverBackColor = $colCardSel
+$btnFluxer.BackColor = $colBtnSec
+$btnFluxer.ForeColor = $colAccent
+$btnFluxer.Cursor = [System.Windows.Forms.Cursors]::Hand
+$form.Controls.Add($btnFluxer)
 
 $gpuText = $script:gpuInfo.Name
 if ($script:gpuInfo.VramGb -gt 0) { $gpuText += (" (" + $script:gpuInfo.VramGb + " GB VRAM)") }
@@ -25888,12 +25904,26 @@ $btnLauncherUpd.Add_Click({ Show-LauncherUpdateDialog })
 if ($script:advToolTip) {
     $script:advToolTip.SetToolTip($btnSupportUs, "Support ButterCream development on Ko-fi ($($script:kofiSupportUrl))")
     $script:advToolTip.SetToolTip($btnPlayReport, "Quickly share a no-zip Play Report (FPS, frame times, crash history & feedback) as a pre-filled GitHub issue.")
+    $script:advToolTip.SetToolTip($btnFluxer, "Join our Fluxer community with bug reports or to discuss new features ($($script:fluxerInviteUrl))")
 }
 $btnPlayReport.Add_Click({
     if (Get-Command Show-PlayReportDialog -ErrorAction SilentlyContinue) {
         Show-PlayReportDialog -OwnerForm $form -RootDir $rootDir
     } else {
         [System.Windows.Forms.MessageBox]::Show($form, "Play Report module (bin\play-report.ps1) is missing.", "Play Report", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+    }
+})
+$btnFluxer.Add_Click({
+    try {
+        Start-Process $script:fluxerInviteUrl | Out-Null
+    } catch {
+        [System.Windows.Forms.MessageBox]::Show(
+            $form,
+            "Join our Fluxer community with bug reports or to discuss new features:`r`n`r`n$($script:fluxerInviteUrl)",
+            "Join ButterCream on Fluxer",
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Information
+        ) | Out-Null
     }
 })
 $btnSupportUs.Add_Click({

@@ -43,6 +43,7 @@ LAUNCHER LAYOUT (4 TABS + TOP BAR + FOOTER)
   Top Bar:
     - Support Us (Ko-fi) : Optional donation link.
     - Play Report        : Quick no-zip GitHub report (FPS / frame times).
+    - Join Fluxer        : Community invite for bug reports & new feature ideas.
     - Saves & Import     : Active saves folder, automatic backups,
                            named save sets, and cross-repo / prior-
                            install save importer.
@@ -138,6 +139,11 @@ UPDATE-SAFE CUSTOM OVERRIDES
                               for Play, Precompile, GPU pin & Diag.
   - user.ps1                : Optional PowerShell hook dot-sourced
                               right before launching larp.
+
+COMMUNITY & FEEDBACK (FLUXER)
+----------------------------------------------------------------------
+  Join us on Fluxer with bug reports or to discuss new features:
+    https://fluxer.gg/umf5T7Qd
 
 COMMAND-LINE USAGE
 ----------------------------------------------------------------------
