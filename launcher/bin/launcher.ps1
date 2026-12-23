@@ -795,6 +795,7 @@ function Load-Prefs {
         setupSeen            = $false
         desktopShortcutAsked         = $false
         rebarWarningShown            = $false
+        win10DevModeRebarWarningShown = $false
         vramWarningDismissed         = $false
         precompileHandledBuild       = ""
         firstLaunchPrecompileInfoShown = $false
@@ -869,6 +870,7 @@ function Load-Prefs {
             if ($null -ne $parsed.setupSeen) { $defaults.setupSeen = [bool]$parsed.setupSeen }
             if ($null -ne $parsed.desktopShortcutAsked) { $defaults.desktopShortcutAsked = [bool]$parsed.desktopShortcutAsked }
             if ($null -ne $parsed.rebarWarningShown) { $defaults.rebarWarningShown = [bool]$parsed.rebarWarningShown }
+            if ($null -ne $parsed.win10DevModeRebarWarningShown) { $defaults.win10DevModeRebarWarningShown = [bool]$parsed.win10DevModeRebarWarningShown }
             if ($null -ne $parsed.vramWarningDismissed) { $defaults.vramWarningDismissed = [bool]$parsed.vramWarningDismissed }
             if ($null -ne $parsed.precompileHandledBuild) { $defaults.precompileHandledBuild = [string]$parsed.precompileHandledBuild }
             if ($null -ne $parsed.firstLaunchPrecompileInfoShown) { $defaults.firstLaunchPrecompileInfoShown = [bool]$parsed.firstLaunchPrecompileInfoShown }
@@ -915,7 +917,7 @@ function Load-Prefs {
             $gp = (Read-TextFileWithRetry -FilePath $prefsFile -MaxWaitMs 2000) | ConvertFrom-Json
             foreach ($gk in @(
                 "localReleaseSource", "showPrereleases", "bypassSetupTab", "setupSeen",
-                "desktopShortcutAsked", "rebarWarningShown", "precompileHandledBuild",
+                "desktopShortcutAsked", "rebarWarningShown", "win10DevModeRebarWarningShown", "precompileHandledBuild",
                 "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
                 "ignoredDiagMismatchPair", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
                 "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
@@ -942,6 +944,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curSeen = if ($p.PSObject.Properties['setupSeen']) { [bool]$p.setupSeen } else { $false }
         $curDeskAsked = if ($p.PSObject.Properties['desktopShortcutAsked']) { [bool]$p.desktopShortcutAsked } else { $false }
         $curRebarShown = if ($p.PSObject.Properties['rebarWarningShown']) { [bool]$p.rebarWarningShown } else { $false }
+        $curWin10DmRebarShown = if ($p.PSObject.Properties['win10DevModeRebarWarningShown']) { [bool]$p.win10DevModeRebarWarningShown } else { $false }
         $curVramWarnDismissed = if ($p.PSObject.Properties['vramWarningDismissed']) { [bool]$p.vramWarningDismissed } else { $false }
         $curPcHandled = if ($p.PSObject.Properties['precompileHandledBuild']) { [string]$p.precompileHandledBuild } else { "" }
         $curFirstPcInfo = if ($p.PSObject.Properties['firstLaunchPrecompileInfoShown']) { [bool]$p.firstLaunchPrecompileInfoShown } else { $false }
@@ -1006,6 +1009,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             setupSeen            = $curSeen
             desktopShortcutAsked         = $curDeskAsked
             rebarWarningShown            = $curRebarShown
+            win10DevModeRebarWarningShown = $curWin10DmRebarShown
             vramWarningDismissed         = $curVramWarnDismissed
             precompileHandledBuild       = $curPcHandled
             firstLaunchPrecompileInfoShown = $curFirstPcInfo
@@ -1048,7 +1052,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
                 }
                 foreach ($gk in @(
                     "localReleaseSource", "showPrereleases", "bypassSetupTab", "setupSeen",
-                    "desktopShortcutAsked", "rebarWarningShown", "precompileHandledBuild",
+                    "desktopShortcutAsked", "rebarWarningShown", "win10DevModeRebarWarningShown", "precompileHandledBuild",
                     "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
                     "ignoredDiagMismatchPair", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
                     "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
@@ -2623,17 +2627,36 @@ function Invoke-TdrAction([ValidateSet("raise", "reset")][string]$Mode) {
     return $false
 }
 
-function Get-WinDevModeStatus {
+function Get-WinDevModeStatus([int]$OsBuildNum = 0) {
     $enabled = $false
     try {
         $val = (Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" -Name "AllowDevelopmentWithoutDevLicense" -ErrorAction SilentlyContinue).AllowDevelopmentWithoutDevLicense
         if ($null -ne $val -and [int]$val -ne 0) { $enabled = $true }
     } catch {}
+    $pre24H2 = ($OsBuildNum -gt 0 -and $OsBuildNum -lt 26100)
+    $valueTxt = if ($enabled) {
+        if ($pre24H2) { "Enabled (ReBAR GPU_UPLOAD + BG shaders unlocked)" } else { "Enabled (~3.3-4.2% CPU reclaimed; instant, no reboot)" }
+    } else {
+        if ($pre24H2) { "Disabled (REQUIRED for Win10 ReBAR GPU_UPLOAD!)" } else { "Disabled (~3.3-4.2% CPU lost to BG shader compiles)" }
+    }
+    $noteTxt = if ($enabled) {
+        if ($pre24H2) {
+            "Enabled - lets ButterCream request D3D12 GPU_UPLOAD direct ReBAR heaps via Agility SDK 1.620 on pre-24H2 Windows (check play.log for GPUUploadHeapsOnUnsupportedOS) AND unlocks SetBackgroundProcessingMode (~3.3-4.2% CPU reclaimed; instant, no reboot). Click 'Disable Dev Mode' to revert anytime (Admin UAC)."
+        } else {
+            "Enabled - unlocks D3D12 SetBackgroundProcessingMode (~3.3-4.2% CPU / ~0.94 core reclaimed from nvgpucomp64.dll background shader compiles; ~+2 to +4 FPS CPU-bound & smoother pacing; instant, no reboot). Click 'Disable Dev Mode' to revert anytime (Admin UAC)."
+        }
+    } else {
+        if ($pre24H2) {
+            "MASSIVE PERFORMANCE BOOST on Windows 10 / pre-24H2: Developer Mode is REQUIRED so ButterCream can enable D3D12 GPU_UPLOAD direct ReBAR heaps via Agility SDK 1.620 (-87% GPU copy-queue stalls), PLUS ~3.3-4.2% CPU reclaimed from background shader compiles. Instant, no reboot - click 'Enable Dev Mode' (Admin UAC, reversible anytime)."
+        } else {
+            "Disabled - expected gain: ~3.3-4.2% CPU (~0.94 core) reclaimed from nvgpucomp64.dll background shader compiles (~+2 to +4 FPS CPU-bound & smoother pacing; instant, no reboot). Click 'Enable Dev Mode' (Admin UAC, reversible anytime)."
+        }
+    }
     return [PSCustomObject]@{
         Enabled = $enabled
         Status  = if ($enabled) { "OK" } else { "TIP" }
-        Value   = if ($enabled) { "Enabled (~3.3-4.2% CPU reclaimed; instant, no reboot)" } else { "Disabled (~3.3-4.2% CPU lost to BG shader compiles)" }
-        Note    = if ($enabled) { "Enabled - unlocks D3D12 SetBackgroundProcessingMode (~3.3-4.2% CPU / ~0.94 core reclaimed from nvgpucomp64.dll background shader compiles; ~+2 to +4 FPS CPU-bound & smoother pacing; instant, no reboot). Click 'Disable Dev Mode' to revert anytime (Admin UAC)." } else { "Disabled - expected gain: ~3.3-4.2% CPU (~0.94 core) reclaimed from nvgpucomp64.dll background shader compiles (~+2 to +4 FPS CPU-bound & smoother pacing; instant, no reboot). Click 'Enable Dev Mode' (Admin UAC, reversible anytime)." }
+        Value   = $valueTxt
+        Note    = $noteTxt
     }
 }
 
@@ -6491,91 +6514,105 @@ function Resolve-RebarStatus {
     if ($DeviceOk -and $GpuUploadHeapSupported) {
         $src = "D3D12 OPTIONS16.GPUUploadHeapSupported"
         return [PSCustomObject]@{
-            State  = "ON"
-            Source = $src
-            BarMb  = $barMb
-            BarGb  = $barGb
-            Value  = "Enabled$szPart [$src]"
-            Note   = "Active! D3D12 OPTIONS16.GPUUploadHeapSupported = TRUE - unlocks direct ReBAR GPU_UPLOAD heaps (-87% GPU copy-queue stalls)."
+            State        = "ON"
+            Source       = $src
+            BarMb        = $barMb
+            BarGb        = $barGb
+            NeedsDevMode = $false
+            Value        = "Enabled$szPart [$src]"
+            Note         = "Active! D3D12 OPTIONS16.GPUUploadHeapSupported = TRUE - unlocks direct ReBAR GPU_UPLOAD heaps (-87% GPU copy-queue stalls)."
         }
     }
     if ($BarBytes -gt [uint64](256MB)) {
+        $pre24H2 = ($OsBuildNum -gt 0 -and $OsBuildNum -lt 26100)
+        $needsDev = ($pre24H2 -and -not $DevModeEnabled)
         $note = if ($IsNvidia) {
-            if ($OsBuildNum -gt 0 -and $OsBuildNum -lt 26100) {
+            if ($pre24H2) {
                 if ($DevModeEnabled) {
                     "Enabled in BIOS + Dev Mode ON! larp.exe requests D3D12 GPU_UPLOAD via Agility SDK 1.620 automatically (check play.log for GPUUploadHeapsOnUnsupportedOS), or use 'nvapi_cvv' in F10 (Win11 24H2+ needs no Dev Mode)."
                 } else {
-                    "Enabled in BIOS! On pre-24H2 Windows, turn ON 'Windows Developer Mode' below so larp.exe can request D3D12 GPU_UPLOAD via Agility SDK 1.620, or enable 'nvapi_cvv' in F10 (or upgrade to Win11 24H2+)."
+                    "MASSIVE PERFORMANCE BOOST: ReBAR is ON in BIOS, but Windows 10 / pre-24H2 NEEDS 'Windows Developer Mode' ON to unlock direct D3D12 GPU_UPLOAD heaps via Agility SDK 1.620 (-87% GPU copy-queue stalls), or enable 'nvapi_cvv' in F10. Click 'Enable Dev Mode' (Admin UAC, instant, no reboot)!"
                 }
             } else {
                 "Enabled in BIOS! D3D12 GPU_UPLOAD is unavailable on this OS/GPU ($optsTxt) - enable 'nvapi_cvv' in F10 (or upgrade to Win11 24H2+) for direct VRAM uploads."
             }
-        } elseif ($OsBuildNum -gt 0 -and $OsBuildNum -lt 26100) {
+        } elseif ($pre24H2) {
             if ($DevModeEnabled) {
                 "Enabled in BIOS + Dev Mode ON! larp.exe requests D3D12 GPU_UPLOAD via Agility SDK 1.620 automatically (check play.log for GPUUploadHeapsOnUnsupportedOS). Win11 24H2+ enables it natively without Dev Mode."
             } else {
-                "Enabled in BIOS! On pre-24H2 Windows, turn ON 'Windows Developer Mode' below so larp.exe can request D3D12 GPU_UPLOAD via Agility SDK 1.620 (or upgrade to Win11 24H2+)."
+                "MASSIVE PERFORMANCE BOOST: ReBAR is ON in BIOS, but Windows 10 / pre-24H2 NEEDS 'Windows Developer Mode' ON to unlock direct D3D12 GPU_UPLOAD heaps via Agility SDK 1.620 (-87% GPU copy-queue stalls). Click 'Enable Dev Mode' (Admin UAC, instant, no reboot)!"
             }
         } else {
             "Enabled in BIOS! D3D12 GPU_UPLOAD is unavailable on this OS/runtime ($optsTxt) - upgrade to Win11 24H2+ to unlock native D3D12 GPU_UPLOAD heaps."
         }
+        $valTxt = if ($needsDev) {
+            "Enabled$szPart [Dev Mode needed for GPU_UPLOAD!]"
+        } else {
+            "Enabled$szPart [$effBarSrc; GPU_UPLOAD N/A]"
+        }
         return [PSCustomObject]@{
-            State  = "ON"
-            Source = $effBarSrc
-            BarMb  = $barMb
-            BarGb  = $barGb
-            Value  = "Enabled$szPart [$effBarSrc; GPU_UPLOAD N/A]"
-            Note   = $note
+            State        = "ON"
+            Source       = $effBarSrc
+            BarMb        = $barMb
+            BarGb        = $barGb
+            NeedsDevMode = $needsDev
+            Value        = $valTxt
+            Note         = $note
         }
     }
     if ($BarBytes -gt 0) {
         $src = if ($Options16Ok) { "D3D12 OPTIONS16 + $effBarSrc" } else { $effBarSrc }
         return [PSCustomObject]@{
-            State  = "OFF"
-            Source = $src
-            BarMb  = $barMb
-            BarGb  = $barGb
-            Value  = "Disabled ($barMb MiB BAR1)"
-            Note   = "CRITICAL PERFORMANCE BOOST: ReBAR is OFF ($barMb MiB BAR1; $optsTxt). Enable 'Above 4G Decoding' + 'Resizable BAR / SAM' in BIOS to eliminate upload stalls."
+            State        = "OFF"
+            Source       = $src
+            BarMb        = $barMb
+            BarGb        = $barGb
+            NeedsDevMode = $false
+            Value        = "Disabled ($barMb MiB BAR1)"
+            Note         = "CRITICAL PERFORMANCE BOOST: ReBAR is OFF ($barMb MiB BAR1; $optsTxt). Enable 'Above 4G Decoding' + 'Resizable BAR / SAM' in BIOS to eliminate upload stalls."
         }
     }
     if ($IsUma) {
         return [PSCustomObject]@{
-            State  = "UNKNOWN"
-            Source = "UMA / iGPU"
-            BarMb  = $barMb
-            BarGb  = $barGb
-            Value  = "Integrated GPU (UMA)"
-            Note   = "Integrated GPU shares system memory (UMA); BIOS Resizable BAR toggle does not apply."
+            State        = "UNKNOWN"
+            Source       = "UMA / iGPU"
+            BarMb        = $barMb
+            BarGb        = $barGb
+            NeedsDevMode = $false
+            Value        = "Integrated GPU (UMA)"
+            Note         = "Integrated GPU shares system memory (UMA); BIOS Resizable BAR toggle does not apply."
         }
     }
     if ($DeviceOk -and $Options16Ok -and $OsBuildNum -ge 26100) {
         return [PSCustomObject]@{
-            State  = "OFF"
-            Source = "D3D12 OPTIONS16.GPUUploadHeapSupported"
-            BarMb  = $barMb
-            BarGb  = $barGb
-            Value  = "Disabled"
-            Note   = "CRITICAL PERFORMANCE BOOST: ReBAR is OFF (OPTIONS16.GPUUploadHeapSupported = FALSE). Enable 'Above 4G Decoding' + 'Resizable BAR / SAM' in BIOS to eliminate upload stalls."
+            State        = "OFF"
+            Source       = "D3D12 OPTIONS16.GPUUploadHeapSupported"
+            BarMb        = $barMb
+            BarGb        = $barGb
+            NeedsDevMode = $false
+            Value        = "Disabled"
+            Note         = "CRITICAL PERFORMANCE BOOST: ReBAR is OFF (OPTIONS16.GPUUploadHeapSupported = FALSE). Enable 'Above 4G Decoding' + 'Resizable BAR / SAM' in BIOS to eliminate upload stalls."
         }
     }
     if ($DeviceOk -and $Options16Ok) {
         return [PSCustomObject]@{
-            State  = "UNKNOWN"
-            Source = "D3D12 OPTIONS16 (BAR1 unreadable)"
-            BarMb  = $barMb
-            BarGb  = $barGb
-            Value  = "Could not verify (GPU_UPLOAD N/A)"
-            Note   = "Could not read PCI BAR1 size, and D3D12 OPTIONS16.GPUUploadHeapSupported is FALSE on pre-24H2 Windows. Verify in Device Manager -> GPU -> Resources (look for a multi-GB Large Memory Range) or AMD Adrenalin / NVIDIA Control Panel."
+            State        = "UNKNOWN"
+            Source       = "D3D12 OPTIONS16 (BAR1 unreadable)"
+            BarMb        = $barMb
+            BarGb        = $barGb
+            NeedsDevMode = $false
+            Value        = "Could not verify (GPU_UPLOAD N/A)"
+            Note         = "Could not read PCI BAR1 size, and D3D12 OPTIONS16.GPUUploadHeapSupported is FALSE on pre-24H2 Windows. Verify in Device Manager -> GPU -> Resources (look for a multi-GB Large Memory Range) or AMD Adrenalin / NVIDIA Control Panel."
         }
     }
     return [PSCustomObject]@{
-        State  = "UNKNOWN"
-        Source = ""
-        BarMb  = $barMb
-        BarGb  = $barGb
-        Value  = "Could not detect"
-        Note   = "Not required, but recommended if your GPU/motherboard supports Resizable BAR / AMD SAM."
+        State        = "UNKNOWN"
+        Source       = ""
+        BarMb        = $barMb
+        BarGb        = $barGb
+        NeedsDevMode = $false
+        Value        = "Could not detect"
+        Note         = "Not required, but recommended if your GPU/motherboard supports Resizable BAR / AMD SAM."
     }
 }
 
@@ -6719,7 +6756,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             } catch {}
         }
     }
-    $devMode = Get-WinDevModeStatus
+    $devMode = Get-WinDevModeStatus -OsBuildNum ([int]$buildNum)
     $rebarResolved = Resolve-RebarStatus `
         -DeviceOk ([bool]($primaryD3D -and $primaryD3D.DeviceOk)) `
         -Options16Ok ([bool]($primaryD3D -and $primaryD3D.Options16Ok)) `
@@ -6730,10 +6767,11 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         -IsUma ([bool]($primaryD3D -and $primaryD3D.IsUma)) `
         -OsBuildNum ([int]$buildNum) `
         -DevModeEnabled ([bool]$devMode.Enabled)
-    $rebarState  = $rebarResolved.State
-    $rebarSource = $rebarResolved.Source
-    $barGb       = $rebarResolved.BarGb
-    $barMb       = $rebarResolved.BarMb
+    $rebarState        = $rebarResolved.State
+    $rebarSource       = $rebarResolved.Source
+    $rebarNeedsDevMode = [bool]$rebarResolved.NeedsDevMode
+    $barGb             = $rebarResolved.BarGb
+    $barMb             = $rebarResolved.BarMb
 
     # 5. HAGS, Power Plan, Game Mode
     $hags = Get-HagsStatus -PrimaryAdapter $primaryD3D
@@ -6871,12 +6909,15 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
 
     $perfItems = @(
         [PSCustomObject]@{
-            Name      = "Resizable BAR / AMD SAM"
-            Status    = if ($rebarState -eq "ON") { "OK" } elseif ($rebarState -eq "OFF") { "TIP" } else { "INFO" }
-            BadgeText = if ($rebarState -eq "OFF") { "[OFF!]" } else { "" }
-            Highlight = if ($rebarState -eq "OFF") { "danger" } else { "" }
-            Value     = $rebarValue
-            Note      = $rebarNote
+            Name        = "Resizable BAR / AMD SAM"
+            Status      = if ($rebarState -eq "OFF" -or $rebarNeedsDevMode) { "TIP" } elseif ($rebarState -eq "ON") { "OK" } else { "INFO" }
+            BadgeText   = if ($rebarState -eq "OFF") { "[OFF!]" } elseif ($rebarNeedsDevMode) { "[DEV!]" } else { "" }
+            Highlight   = if ($rebarState -eq "OFF") { "danger" } else { "" }
+            Value       = $rebarValue
+            Note        = $rebarNote
+            ActionId    = if ($rebarNeedsDevMode) { "devmode" } else { "" }
+            ActionLabel = if ($rebarNeedsDevMode) { "Enable Dev Mode" } else { "" }
+            ActionStyle = "enable"
         },
         [PSCustomObject]@{
             Name        = "Windows Developer Mode (BG Shaders)"
@@ -6991,7 +7032,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             Name   = "Windows 11 I/O & GPU_UPLOAD"
             Status = if ($buildNum -ge 26100) { "OK" } elseif ($buildNum -ge 22621) { "OK" } else { "TIP" }
             Value  = if ($buildNum -ge 26100) { "Win11 24H2+ (GPU_UPLOAD + IoRing v3)" } elseif ($buildNum -ge 22621) { "Win11 22H2+ (IoRing v3)" } else { "Windows 10 (Fallback I/O)" }
-            Note   = if ($buildNum -ge 26100) { "Unlocks both native D3D12 GPU_UPLOAD ReBAR heaps and kernel IoRing v3 DirectStorage." } elseif ($buildNum -ge 22621) { "Unlocks kernel IoRing v3 DirectStorage (Win11 24H2+ also adds native GPU_UPLOAD)." } else { "Works fine on Win10; Win11 24H2+ unlocks faster IoRing v3 streaming & GPU_UPLOAD." }
+            Note   = if ($buildNum -ge 26100) { "Unlocks both native D3D12 GPU_UPLOAD ReBAR heaps and kernel IoRing v3 DirectStorage." } elseif ($buildNum -ge 22621) { "Unlocks kernel IoRing v3 DirectStorage. Turn ON Windows Developer Mode above to unlock ReBAR D3D12 GPU_UPLOAD via Agility SDK 1.620 (Win11 24H2+ enables it natively)." } else { "Turn ON Windows Developer Mode above to unlock ReBAR D3D12 GPU_UPLOAD via Agility SDK 1.620 (massive performance boost). Win11 24H2+ adds native GPU_UPLOAD (no Dev Mode) + IoRing v3 streaming." }
         },
         [PSCustomObject]@{
             Name   = "Power Source (AC / Battery)"
@@ -7043,13 +7084,13 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     $reqBadgeParts += @(Format-GpuReqBadgeParts -VramGb ([double]$GpuInfo.VramGb) -IsUnsupportedGtx $isUnsupportedGtx -IsPlaceholderGpu $isPlaceholderGpu -D3dFeatFailed ($d3dFeatStatus -eq "FAIL") -LegacyCompatPass ([bool]$legacyCompatPass))
     if ($pagefile.Status -eq "FAIL") { $reqBadgeParts += "[FAIL] Pagefile" } elseif ($pagefile.Status -eq "WARN") { $reqBadgeParts += "[WARN] Pagefile" }
     $perfBadgeParts = @(
-        ($(if ($rebarState -eq "ON") { "[ON]" } elseif ($rebarState -eq "OFF") { "[OFF!]" } else { "[?]" }) + " ReBAR" + $(if ($rebarState -eq "ON" -and $barGb -ge 1) { " ($([int][math]::Round($barGb))GB)" } else { "" })),
+        ($(if ($rebarState -eq "OFF") { "[OFF!]" } elseif ($rebarNeedsDevMode) { "[DEV!]" } elseif ($rebarState -eq "ON") { "[ON]" } else { "[?]" }) + " ReBAR" + $(if ($rebarState -eq "ON" -and $barGb -ge 1) { " ($([int][math]::Round($barGb))GB)" } else { "" })),
         ($(if (-not $hags.Supported) { "[N/A]" } elseif ($hags.PendingReboot) { "[REBOOT]" } elseif ($hagsOn) { "[ON]" } else { "[OFF]" }) + " HAGS"),
         ($(if ($cacheStore.IsNvme) { "[OK] NVMe" } elseif ($cacheStore.IsSsd) { "[OK] SSD" } elseif ($cacheStore.IsHdd) { "[SLOW] HDD" } else { "[?] Disk" })),
         ($(if ($buildNum -ge 26100) { "[OK] GPU_UPLOAD" } elseif ($buildNum -ge 22621) { "[OK] IoRing" } else { "[Win10]" })),
         ($(if ($hasAvx512) { "[ON] AVX-512" } else { "${threads}T CPU" }))
     )
-    if (-not $devMode.Enabled) { $perfBadgeParts += "[TIP] DevMode Off" }
+    if (-not $devMode.Enabled) { $perfBadgeParts += if ($buildNum -gt 0 -and $buildNum -lt 26100) { "[DEV!] DevMode Off (ReBAR!)" } else { "[TIP] DevMode Off" } }
     if ($batPower.OnBattery) { $perfBadgeParts += "[WARN] Battery" }
     if ($xmpSlow) { $perfBadgeParts += "[SLOW] XMP Off" }
     if ($powerSaver) { $perfBadgeParts += "[TIP] Power Saver" }
@@ -7071,8 +7112,9 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         PerfTips       = $perfTips
         AllReqsOk      = ($reqFailed.Count -eq 0)
         ReqSummary     = "REQ:   " + ($reqBadgeParts -join "  ")
-        PerfSummary    = "BOOST: " + ($perfBadgeParts -join "  ")
-        RebarState     = $rebarState
+        PerfSummary       = "BOOST: " + ($perfBadgeParts -join "  ")
+        RebarState        = $rebarState
+        RebarNeedsDevMode = $rebarNeedsDevMode
         CpuIsaOk       = $cpuIsaOk
         MissingIsa     = $missingIsa
         Pagefile       = $pagefile
@@ -13608,8 +13650,17 @@ function Invoke-PromptToggleWinDevMode {
     )
     $wantEnable = (-not $CurrentlyEnabled)
     $title = if ($wantEnable) { "Enable Windows Developer Mode" } else { "Disable Windows Developer Mode" }
+    $osBuild = [Environment]::OSVersion.Version.Build
+    try {
+        $cv = Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction SilentlyContinue
+        if ($cv.CurrentBuildNumber) { $osBuild = [int]$cv.CurrentBuildNumber }
+    } catch {}
     $msg = if ($wantEnable) {
-        "Enable Windows Developer Mode (requires Admin UAC)?`r`n`r`nExpected gain: ~3.3-4.2% CPU (~0.94 core) reclaimed from nvgpucomp64.dll background shader compiles (~+2 to +4 FPS CPU-bound & smoother pacing).`r`n`r`nTakes effect immediately (no reboot needed) and can be turned back off anytime with this same button."
+        if ($osBuild -gt 0 -and $osBuild -lt 26100) {
+            "Enable Windows Developer Mode (requires Admin UAC)?`r`n`r`nMASSIVE BOOST ON WINDOWS 10 / PRE-24H2: Developer Mode is required for ButterCream to enable D3D12 GPU_UPLOAD direct ReBAR heaps via Agility SDK 1.620 (-87% GPU copy-queue stalls), PLUS ~3.3-4.2% CPU (~0.94 core) reclaimed from background shader compiles.`r`n`r`nTakes effect immediately (no reboot needed) and can be turned back off anytime with this same button."
+        } else {
+            "Enable Windows Developer Mode (requires Admin UAC)?`r`n`r`nExpected gain: ~3.3-4.2% CPU (~0.94 core) reclaimed from nvgpucomp64.dll background shader compiles (~+2 to +4 FPS CPU-bound & smoother pacing).`r`n`r`nTakes effect immediately (no reboot needed) and can be turned back off anytime with this same button."
+        }
     } else {
         "Disable Windows Developer Mode (requires Admin UAC)?`r`n`r`nTurns Windows Developer Mode back OFF immediately (no reboot needed). You can re-enable it anytime with this same button."
     }
@@ -21762,10 +21813,14 @@ function Show-RebarWarningDialog {
     param(
         $OwnerForm = $form,
         [ValidateSet("install", "launch")][string]$Context = "launch",
+        [ValidateSet("bios_off", "win10_devmode")][string]$Mode = "bios_off",
         [string]$CaptureTo = ""
     )
+    $isDevModeMode = ($Mode -eq "win10_devmode")
+    $hdrBg = if ($isDevModeMode) { $colWarnCard } else { $colErrCard }
+    $hdrFg = if ($isDevModeMode) { $colWarnFg } else { $colErrFg }
     $rdlg = New-Object System.Windows.Forms.Form
-    $rdlg.Text = "ButterCream - Resizable BAR / AMD SAM Disabled"
+    $rdlg.Text = if ($isDevModeMode) { "ButterCream - Enable Windows Developer Mode for ReBAR" } else { "ButterCream - Resizable BAR / AMD SAM Disabled" }
     $rdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $rdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $rdlg.ClientSize = New-Object System.Drawing.Size(590, 372)
@@ -21791,15 +21846,15 @@ function Show-RebarWarningDialog {
     $rHdr = New-Object System.Windows.Forms.Panel
     $rHdr.Location = New-Object System.Drawing.Point(20, 16)
     $rHdr.Size = New-Object System.Drawing.Size(550, 62)
-    $rHdr.BackColor = $colErrCard
+    $rHdr.BackColor = $hdrBg
     $rHdr.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $rdlg.Controls.Add($rHdr)
 
     $rTitle = New-Object System.Windows.Forms.Label
     $rTitle.UseMnemonic = $false
-    $rTitle.Text = "Important: Resizable BAR / AMD SAM Is Disabled"
+    $rTitle.Text = if ($isDevModeMode) { "Important: Enable Developer Mode for ReBAR (Win10)" } else { "Important: Resizable BAR / AMD SAM Is Disabled" }
     $rTitle.Font = $fontCardTit
-    $rTitle.ForeColor = $colErrFg
+    $rTitle.ForeColor = $hdrFg
     $rTitle.Location = New-Object System.Drawing.Point(14, 9)
     $rTitle.Size = New-Object System.Drawing.Size(522, 22)
     $rHdr.Controls.Add($rTitle)
@@ -21807,7 +21862,7 @@ function Show-RebarWarningDialog {
     $rSub = New-Object System.Windows.Forms.Label
     $rSub.UseMnemonic = $false
     $rSub.AutoEllipsis = $true
-    $rSub.Text = "Detected state: ReBAR OFF (<= 256 MiB BAR1 / GPU_UPLOAD unavailable)"
+    $rSub.Text = if ($isDevModeMode) { "Detected state: ReBAR ON in BIOS, Windows Developer Mode OFF (pre-24H2)" } else { "Detected state: ReBAR OFF (<= 256 MiB BAR1 / GPU_UPLOAD unavailable)" }
     $rSub.Font = $fontSmall
     $rSub.ForeColor = $colText
     $rSub.Location = New-Object System.Drawing.Point(14, 34)
@@ -21825,7 +21880,7 @@ function Show-RebarWarningDialog {
     $rSecHdr.UseMnemonic = $false
     $rSecHdr.Text = "WHY THIS MATTERS SO MUCH"
     $rSecHdr.Font = $fontSecTitle
-    $rSecHdr.ForeColor = $colErrFg
+    $rSecHdr.ForeColor = $hdrFg
     $rSecHdr.Location = New-Object System.Drawing.Point(14, 10)
     $rSecHdr.AutoSize = $true
     $rBodyCard.Controls.Add($rSecHdr)
@@ -21833,14 +21888,21 @@ function Show-RebarWarningDialog {
     $rBody = New-Object System.Windows.Forms.Label
     $rBody.UseMnemonic = $false
     $rBody.UseCompatibleTextRendering = $false
-    $rBody.Text = (
+    $rBody.Text = if ($isDevModeMode) {
+        "Your Resizable BAR / AMD SAM is ON in BIOS, which is great - but on Windows 10 (and Windows 11 before 24H2), Microsoft blocks D3D12 GPU_UPLOAD direct ReBAR heaps unless Windows Developer Mode is turned ON.`r`n`r`n" +
+        "Turning Developer Mode ON gives a massive performance boost:`r`n" +
+        "  - Unlocks direct ReBAR GPU_UPLOAD heaps via Agility SDK 1.620 (-87% copy stalls)`r`n" +
+        "  - Reclaims ~3.3-4.2% CPU from background shader compiles`r`n" +
+        "  - Takes effect instantly (no reboot; reversible anytime in System Check)`r`n`r`n" +
+        "You can still play with it off. This notice is shown only once."
+    } else {
         "Enabling Resizable BAR (or AMD Smart Access Memory) is one of the biggest stability and smoothness boosts available for ButterCream. Without it, the GPU must copy uploads through a tiny 256 MB window, increasing stutter and upload stalls.`r`n`r`n" +
         "How to enable (takes ~1 minute in motherboard BIOS):`r`n" +
         "  1. Reboot into BIOS/UEFI -> Advanced / PCI Subsystem Settings`r`n" +
         "  2. Turn ON 'Above 4G Decoding' and 'Resizable BAR' (or 'AMD SAM')`r`n" +
         "  3. Save & Exit (note: CSM / Legacy Boot must be OFF)`r`n`r`n" +
         "You can still play with it off. This notice is shown only once."
-    )
+    }
     $rBody.Font = $fontBody
     $rBody.ForeColor = $colText
     $rBody.Location = New-Object System.Drawing.Point(14, 34)
@@ -21849,53 +21911,99 @@ function Show-RebarWarningDialog {
 
     $script:rebarDlgChoice = "cancel"
 
-    $btnRebarOk = New-Object System.Windows.Forms.Button
-    $btnRebarOk.UseMnemonic = $false
-    $btnRebarOk.Text = if ($Context -eq "install") { "Got It" } else { "Continue Launch" }
-    $btnRebarOk.Font = $fontBtn
-    $btnRebarOk.Location = New-Object System.Drawing.Point(20, 318)
-    $btnRebarOk.Size = New-Object System.Drawing.Size(184, 36)
-    $btnRebarOk.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnRebarOk.FlatAppearance.BorderSize = 0
-    $btnRebarOk.BackColor = $colLaunch
-    $btnRebarOk.ForeColor = $colAccentFg
-    $btnRebarOk.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $btnRebarOk.Add_Click({ $script:rebarDlgChoice = "continue"; $rdlg.Close() })
-    $rdlg.Controls.Add($btnRebarOk)
+    if ($isDevModeMode) {
+        $btnRebarOk = New-Object System.Windows.Forms.Button
+        $btnRebarOk.UseMnemonic = $false
+        $btnRebarOk.Text = "Enable Dev Mode (Admin)"
+        $btnRebarOk.Font = $fontBtn
+        $btnRebarOk.Location = New-Object System.Drawing.Point(20, 318)
+        $btnRebarOk.Size = New-Object System.Drawing.Size(210, 36)
+        $btnRebarOk.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnRebarOk.FlatAppearance.BorderSize = 0
+        $btnRebarOk.BackColor = $colLaunch
+        $btnRebarOk.ForeColor = $colAccentFg
+        $btnRebarOk.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnRebarOk.Add_Click({ $script:rebarDlgChoice = "enable_devmode"; $rdlg.Close() })
+        $rdlg.Controls.Add($btnRebarOk)
 
-    $btnRebarSys = New-Object System.Windows.Forms.Button
-    $btnRebarSys.UseMnemonic = $false
-    $btnRebarSys.Text = "Open System Check"
-    $btnRebarSys.Font = $fontBtn
-    $btnRebarSys.Location = New-Object System.Drawing.Point(214, 318)
-    $btnRebarSys.Size = New-Object System.Drawing.Size(176, 36)
-    $btnRebarSys.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnRebarSys.FlatAppearance.BorderColor = $colErrFg
-    $btnRebarSys.BackColor = $colBtnSec
-    $btnRebarSys.ForeColor = $colErrFg
-    $btnRebarSys.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $btnRebarSys.Add_Click({ $script:rebarDlgChoice = "syscheck"; $rdlg.Close() })
-    $rdlg.Controls.Add($btnRebarSys)
+        $btnRebarSys = New-Object System.Windows.Forms.Button
+        $btnRebarSys.UseMnemonic = $false
+        $btnRebarSys.Text = "Open System Check"
+        $btnRebarSys.Font = $fontBtn
+        $btnRebarSys.Location = New-Object System.Drawing.Point(238, 318)
+        $btnRebarSys.Size = New-Object System.Drawing.Size(164, 36)
+        $btnRebarSys.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnRebarSys.FlatAppearance.BorderColor = $hdrFg
+        $btnRebarSys.BackColor = $colBtnSec
+        $btnRebarSys.ForeColor = $hdrFg
+        $btnRebarSys.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnRebarSys.Add_Click({ $script:rebarDlgChoice = "syscheck"; $rdlg.Close() })
+        $rdlg.Controls.Add($btnRebarSys)
 
-    if ($Context -eq "launch") {
-        $btnRebarCancel = New-Object System.Windows.Forms.Button
-        $btnRebarCancel.UseMnemonic = $false
-        $btnRebarCancel.Text = "Cancel"
-        $btnRebarCancel.Font = $fontBtn
-        $btnRebarCancel.Location = New-Object System.Drawing.Point(466, 318)
-        $btnRebarCancel.Size = New-Object System.Drawing.Size(104, 36)
-        $btnRebarCancel.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-        $btnRebarCancel.FlatAppearance.BorderColor = $colBorder
-        $btnRebarCancel.BackColor = $colBtnSec
-        $btnRebarCancel.ForeColor = $colText
-        $btnRebarCancel.Cursor = [System.Windows.Forms.Cursors]::Hand
-        $btnRebarCancel.Add_Click({ $script:rebarDlgChoice = "cancel"; $rdlg.Close() })
-        $rdlg.Controls.Add($btnRebarCancel)
-        $rdlg.CancelButton = $btnRebarCancel
+        $btnRebarCont = New-Object System.Windows.Forms.Button
+        $btnRebarCont.UseMnemonic = $false
+        $btnRebarCont.Text = if ($Context -eq "install") { "Not Now" } else { "Continue Launch" }
+        $btnRebarCont.Font = $fontBtn
+        $btnRebarCont.Location = New-Object System.Drawing.Point(410, 318)
+        $btnRebarCont.Size = New-Object System.Drawing.Size(160, 36)
+        $btnRebarCont.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnRebarCont.FlatAppearance.BorderColor = $colBorder
+        $btnRebarCont.BackColor = $colBtnSec
+        $btnRebarCont.ForeColor = $colText
+        $btnRebarCont.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnRebarCont.Add_Click({ $script:rebarDlgChoice = "continue"; $rdlg.Close() })
+        $rdlg.Controls.Add($btnRebarCont)
+        $rdlg.CancelButton = $btnRebarCont
+        $rdlg.AcceptButton = $btnRebarOk
     } else {
-        $rdlg.CancelButton = $btnRebarOk
+        $btnRebarOk = New-Object System.Windows.Forms.Button
+        $btnRebarOk.UseMnemonic = $false
+        $btnRebarOk.Text = if ($Context -eq "install") { "Got It" } else { "Continue Launch" }
+        $btnRebarOk.Font = $fontBtn
+        $btnRebarOk.Location = New-Object System.Drawing.Point(20, 318)
+        $btnRebarOk.Size = New-Object System.Drawing.Size(184, 36)
+        $btnRebarOk.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnRebarOk.FlatAppearance.BorderSize = 0
+        $btnRebarOk.BackColor = $colLaunch
+        $btnRebarOk.ForeColor = $colAccentFg
+        $btnRebarOk.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnRebarOk.Add_Click({ $script:rebarDlgChoice = "continue"; $rdlg.Close() })
+        $rdlg.Controls.Add($btnRebarOk)
+
+        $btnRebarSys = New-Object System.Windows.Forms.Button
+        $btnRebarSys.UseMnemonic = $false
+        $btnRebarSys.Text = "Open System Check"
+        $btnRebarSys.Font = $fontBtn
+        $btnRebarSys.Location = New-Object System.Drawing.Point(214, 318)
+        $btnRebarSys.Size = New-Object System.Drawing.Size(176, 36)
+        $btnRebarSys.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnRebarSys.FlatAppearance.BorderColor = $hdrFg
+        $btnRebarSys.BackColor = $colBtnSec
+        $btnRebarSys.ForeColor = $hdrFg
+        $btnRebarSys.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnRebarSys.Add_Click({ $script:rebarDlgChoice = "syscheck"; $rdlg.Close() })
+        $rdlg.Controls.Add($btnRebarSys)
+
+        if ($Context -eq "launch") {
+            $btnRebarCancel = New-Object System.Windows.Forms.Button
+            $btnRebarCancel.UseMnemonic = $false
+            $btnRebarCancel.Text = "Cancel"
+            $btnRebarCancel.Font = $fontBtn
+            $btnRebarCancel.Location = New-Object System.Drawing.Point(466, 318)
+            $btnRebarCancel.Size = New-Object System.Drawing.Size(104, 36)
+            $btnRebarCancel.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+            $btnRebarCancel.FlatAppearance.BorderColor = $colBorder
+            $btnRebarCancel.BackColor = $colBtnSec
+            $btnRebarCancel.ForeColor = $colText
+            $btnRebarCancel.Cursor = [System.Windows.Forms.Cursors]::Hand
+            $btnRebarCancel.Add_Click({ $script:rebarDlgChoice = "cancel"; $rdlg.Close() })
+            $rdlg.Controls.Add($btnRebarCancel)
+            $rdlg.CancelButton = $btnRebarCancel
+        } else {
+            $rdlg.CancelButton = $btnRebarOk
+        }
+        $rdlg.AcceptButton = $btnRebarOk
     }
-    $rdlg.AcceptButton = $btnRebarOk
 
     if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
         $rdlg.Add_Shown({
@@ -21921,6 +22029,14 @@ function Test-ShouldShowRebarWarning {
     return (-not $AlreadyShown -and $RebarState -eq "OFF")
 }
 
+function Test-ShouldShowWin10DevModeRebarWarning {
+    param(
+        [bool]$RebarNeedsDevMode = $false,
+        [bool]$AlreadyShown = $false
+    )
+    return (-not $AlreadyShown -and $RebarNeedsDevMode)
+}
+
 function Show-RebarWarningIfNeeded {
     param(
         $OwnerForm = $form,
@@ -21929,16 +22045,39 @@ function Show-RebarWarningIfNeeded {
     if ($NoLaunch -or $SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { return $true }
     $rbState = if ($script:sysAudit) { [string]$script:sysAudit.RebarState } else { "" }
     $shown = if ($script:prefs -and $script:prefs.PSObject.Properties['rebarWarningShown']) { [bool]$script:prefs.rebarWarningShown } else { $false }
-    if (-not (Test-ShouldShowRebarWarning -RebarState $rbState -AlreadyShown $shown)) { return $true }
-
-    $choice = Show-RebarWarningDialog -OwnerForm $OwnerForm -Context $Context
-    $script:prefs.rebarWarningShown = $true
-    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-    if ($choice -eq "syscheck") {
-        Show-SystemCheckDialog
-        return ($Context -eq "install")
+    if (Test-ShouldShowRebarWarning -RebarState $rbState -AlreadyShown $shown) {
+        $choice = Show-RebarWarningDialog -OwnerForm $OwnerForm -Context $Context -Mode "bios_off"
+        $script:prefs.rebarWarningShown = $true
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        if ($choice -eq "syscheck") {
+            Show-SystemCheckDialog
+            return ($Context -eq "install")
+        }
+        if ($choice -eq "cancel" -and $Context -eq "launch") { return $false }
+        return $true
     }
-    if ($choice -eq "cancel" -and $Context -eq "launch") { return $false }
+
+    $needsDm = ($script:sysAudit -and $script:sysAudit.PSObject.Properties['RebarNeedsDevMode'] -and [bool]$script:sysAudit.RebarNeedsDevMode)
+    $dmShown = if ($script:prefs -and $script:prefs.PSObject.Properties['win10DevModeRebarWarningShown']) { [bool]$script:prefs.win10DevModeRebarWarningShown } else { $false }
+    if (Test-ShouldShowWin10DevModeRebarWarning -RebarNeedsDevMode $needsDm -AlreadyShown $dmShown) {
+        $choice = Show-RebarWarningDialog -OwnerForm $OwnerForm -Context $Context -Mode "win10_devmode"
+        $script:prefs.win10DevModeRebarWarningShown = $true
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        if ($choice -eq "enable_devmode") {
+            if (Invoke-SetWinDevMode -Enable $true) {
+                if (Get-Command Update-DevModeButtons -ErrorAction SilentlyContinue) { Update-DevModeButtons }
+                Update-SystemBar -Reprobe
+                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Windows Developer Mode is now ENABLED! (No reboot needed.)", "Enable Windows Developer Mode", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            } else {
+                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Windows Developer Mode was not changed (UAC cancelled or permission denied).", "Enable Windows Developer Mode", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            }
+            return $true
+        }
+        if ($choice -eq "syscheck") {
+            Show-SystemCheckDialog
+            return ($Context -eq "install")
+        }
+    }
     return $true
 }
 
@@ -27542,7 +27681,8 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
         [void](Show-UnsupportedGtxWarningDialog -OwnerForm $form -GtxInfo $mockGtx -CaptureTo (Join-Path $CaptureDir "18-unsupported-gtx-warning.png"))
         $mockLegacyInfo = Get-LegacyGpuCompatInfo -Name "NVIDIA GeForce GTX 1080" -ForceMockLegacy
         [void](Show-LegacyGpuCompatDialog -OwnerForm $form -LegacyInfo $mockLegacyInfo -CaptureTo (Join-Path $CaptureDir "18b-legacy-gpu-options.png"))
-        [void](Show-RebarWarningDialog -OwnerForm $form -Context "launch" -CaptureTo (Join-Path $CaptureDir "21-rebar-warning.png"))
+        [void](Show-RebarWarningDialog -OwnerForm $form -Context "launch" -Mode "bios_off" -CaptureTo (Join-Path $CaptureDir "21-rebar-warning.png"))
+        [void](Show-RebarWarningDialog -OwnerForm $form -Context "launch" -Mode "win10_devmode" -CaptureTo (Join-Path $CaptureDir "21b-win10-devmode-rebar.png"))
         $mockBat = [PSCustomObject]@{ OnBattery = $true; Percent = 64 }
         [void](Show-BatteryWarningDialog -OwnerForm $form -BatteryStatus $mockBat -CaptureTo (Join-Path $CaptureDir "22-battery-warning.png"))
         $savedAuditCap = $script:sysAudit
@@ -27589,6 +27729,44 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
             $rbBmp.Save((Join-Path $CaptureDir "01b-tab-setup-rebar-off.png"), [System.Drawing.Imaging.ImageFormat]::Png)
             $rbBmp.Dispose()
             Show-SystemCheckDialog -CaptureTo (Join-Path $CaptureDir "06b-system-check-rebar-off.png") -SkipInitialReprobe
+            $mockPerfWin10Dm = @($savedAuditCap.PerfItems | ForEach-Object {
+                if ($_.Name -eq "Resizable BAR / AMD SAM") {
+                    [PSCustomObject]@{
+                        Name        = $_.Name
+                        Status      = "TIP"
+                        BadgeText   = "[DEV!]"
+                        Highlight   = ""
+                        Value       = "Enabled (12 GB BAR1) [Dev Mode needed for GPU_UPLOAD!]"
+                        Note        = "MASSIVE PERFORMANCE BOOST: ReBAR is ON in BIOS, but Windows 10 / pre-24H2 NEEDS 'Windows Developer Mode' ON to unlock direct D3D12 GPU_UPLOAD heaps via Agility SDK 1.620 (-87% GPU copy-queue stalls). Click 'Enable Dev Mode' (Admin UAC, instant, no reboot)!"
+                        ActionId    = "devmode"
+                        ActionLabel = "Enable Dev Mode"
+                        ActionStyle = "enable"
+                    }
+                } else { $_ }
+            })
+            $script:sysAudit = [PSCustomObject]@{
+                ReqItems          = $savedAuditCap.ReqItems
+                PerfItems         = $mockPerfWin10Dm
+                ReqFailed         = $savedAuditCap.ReqFailed
+                PerfTips          = @($mockPerfWin10Dm | Where-Object { $_.Status -eq "TIP" })
+                AllReqsOk         = $savedAuditCap.AllReqsOk
+                ReqSummary        = $savedAuditCap.ReqSummary
+                PerfSummary       = ($savedAuditCap.PerfSummary -replace '\[ON\] ReBAR(?:\s*\([^)]+\))?|\[OFF!?\] ReBAR|\[\?\] ReBAR', '[DEV!] ReBAR (12GB)')
+                RebarState        = "ON"
+                RebarNeedsDevMode = $true
+                CpuIsaOk          = $savedAuditCap.CpuIsaOk
+                MissingIsa        = $savedAuditCap.MissingIsa
+                Pagefile          = $savedAuditCap.Pagefile
+                Tdr               = $savedAuditCap.Tdr
+                Conflicts         = $savedAuditCap.Conflicts
+                ShaderAudit       = $savedAuditCap.ShaderAudit
+                ForeignIni        = $savedAuditCap.ForeignIni
+                LargePages        = $savedAuditCap.LargePages
+                OptiScaler        = $savedAuditCap.OptiScaler
+                D3D12Adapters     = $savedAuditCap.D3D12Adapters
+                DevMode           = $savedAuditCap.DevMode
+            }
+            Show-SystemCheckDialog -CaptureTo (Join-Path $CaptureDir "06c-system-check-win10-devmode.png") -SkipInitialReprobe
         } finally {
             $script:sysAudit = $savedAuditCap
             Update-SystemBar

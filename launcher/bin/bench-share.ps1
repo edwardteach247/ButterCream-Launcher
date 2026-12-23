@@ -463,7 +463,7 @@ function Get-BenchShareHealthTips($SysInfo, $Metrics = $null) {
             $tips.Add("Resizable BAR / SAM is OFF - enable Above 4G Decoding + ReBAR in BIOS to cut streaming stalls.")
         }
         if ($SysInfo.dev_mode -match '(?i)OFF|Disabled') {
-            $tips.Add("Windows Developer Mode is OFF - background driver shader threads may steal CPU during play.")
+            $tips.Add("Windows Developer Mode is OFF - REQUIRED on Windows 10 / pre-24H2 for ReBAR GPU_UPLOAD (massive boost), plus saves CPU on background shader compiles.")
         }
         if ($null -ne $SysInfo.nv_shader_heap_mb -and $SysInfo.nv_shader_heap_mb -le 512) {
             $tips.Add("NVIDIA shader heap is capped at $($SysInfo.nv_shader_heap_mb) MiB - click 'Fix GPU Heap / TDR' in Common Fixes to lift to 1024 MiB.")

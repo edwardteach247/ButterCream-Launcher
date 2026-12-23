@@ -30,6 +30,9 @@ FIRST-TIME SETUP (FRESH PC)
        for Resizable BAR/SAM, Developer Mode, HAGS, Pagefile, TDR,
        Xbox Game Bar, and "Restore PC Defaults" (returns PC settings
        changed by the launcher back to your saved baseline / defaults).
+       NOTE (Windows 10 / pre-24H2): Turn ON Windows Developer Mode
+       (1-click, no reboot) so ButterCream can unlock ReBAR GPU_UPLOAD
+       direct VRAM heaps via Agility SDK 1.620 - massive boost!
      - NVIDIA GPUs (first time): Click "Fix NVIDIA Heap" in the
        launcher to raise the shader heap and isolate DXCache (helps
        prevent 0x887A0005 crashes).

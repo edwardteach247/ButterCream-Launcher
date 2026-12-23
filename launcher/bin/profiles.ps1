@@ -10,6 +10,7 @@ $script:BcGlobalPrefKeys = @(
     "setupSeen",
     "desktopShortcutAsked",
     "rebarWarningShown",
+    "win10DevModeRebarWarningShown",
     "precompileHandledBuild",
     "firstLaunchPrecompileInfoShown",
     "skipNewBuildPrecompilePrompt",

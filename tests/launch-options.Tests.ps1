@@ -1204,31 +1204,41 @@ size = 14702080
     }
 
     Write-Host "`n[17] ReBAR OFF Highlight, One-Time Popup Gate & First-Launch Precompile Prefs" -ForegroundColor Cyan
-    $rbHelperSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Test-ShouldShowRebarWarning", "Resolve-RebarStatus")
+    $rbHelperSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Test-ShouldShowRebarWarning", "Test-ShouldShowWin10DevModeRebarWarning", "Resolve-RebarStatus", "Get-WinDevModeStatus")
     . ([scriptblock]::Create($rbHelperSb.Block))
     Assert-True (Test-ShouldShowRebarWarning -RebarState "OFF" -AlreadyShown $false) "ReBAR OFF shows one-time popup when not yet shown"
     Assert-True (-not (Test-ShouldShowRebarWarning -RebarState "OFF" -AlreadyShown $true)) "ReBAR OFF does not repeat after shown once"
     Assert-True (-not (Test-ShouldShowRebarWarning -RebarState "ON" -AlreadyShown $false)) "ReBAR ON never triggers warning popup"
     Assert-True (-not (Test-ShouldShowRebarWarning -RebarState "UNKNOWN" -AlreadyShown $false)) "ReBAR UNKNOWN never triggers warning popup"
+    Assert-True (Test-ShouldShowWin10DevModeRebarWarning -RebarNeedsDevMode $true -AlreadyShown $false) "Win10 ReBAR Dev Mode popup shows when needed and not yet shown"
+    Assert-True (-not (Test-ShouldShowWin10DevModeRebarWarning -RebarNeedsDevMode $true -AlreadyShown $true)) "Win10 ReBAR Dev Mode popup does not repeat after shown once"
+    Assert-True (-not (Test-ShouldShowWin10DevModeRebarWarning -RebarNeedsDevMode $false -AlreadyShown $false)) "Win10 ReBAR Dev Mode popup skipped when not needed"
 
     # Resolve-RebarStatus: Win10 AMD SAM ON (16 GiB BAR1, OPTIONS16 unsupported by inbox d3d12.dll, Dev Mode OFF)
     $rbWin10AmdUnsup = Resolve-RebarStatus -DeviceOk $true -Options16Ok $false -GpuUploadHeapSupported $false -BarBytes ([uint64]16GB) -BarSource "PCI BAR1" -IsNvidia $false -OsBuildNum 19045 -DevModeEnabled $false
     Assert-Equal $rbWin10AmdUnsup.State "ON" "Win10 AMD 16GB BAR1 + OPTIONS16 unsupported reports ON"
-    Assert-Match $rbWin10AmdUnsup.Value 'GPU_UPLOAD N/A' "Win10 AMD value notes GPU_UPLOAD N/A"
+    Assert-True ([bool]$rbWin10AmdUnsup.NeedsDevMode) "Win10 AMD Dev Mode OFF sets NeedsDevMode=true"
+    Assert-Match $rbWin10AmdUnsup.Value 'Dev Mode needed for GPU_UPLOAD!' "Win10 AMD value highlights Dev Mode requirement"
+    Assert-Match $rbWin10AmdUnsup.Note 'MASSIVE PERFORMANCE BOOST' "Win10 AMD Dev Mode OFF note stresses massive performance boost"
     Assert-Match $rbWin10AmdUnsup.Note 'Windows Developer Mode' "Win10 AMD Dev Mode OFF note guides user to enable Developer Mode"
-    Assert-Match $rbWin10AmdUnsup.Note 'Win11 24H2\+' "Win10 AMD note recommends Win11 24H2+"
     Assert-True (-not (Test-ShouldShowRebarWarning -RebarState $rbWin10AmdUnsup.State -AlreadyShown $false)) "Win10 AMD SAM ON never triggers ReBAR OFF popup"
 
     # Resolve-RebarStatus: Win10 AMD SAM ON with Dev Mode ON (larp.exe requests GPUUploadHeapsOnUnsupportedOS)
     $rbWin10AmdDevOn = Resolve-RebarStatus -DeviceOk $true -Options16Ok $false -GpuUploadHeapSupported $false -BarBytes ([uint64]12GB) -BarSource "PCI BAR1" -IsNvidia $false -OsBuildNum 19045 -DevModeEnabled $true
     Assert-Equal $rbWin10AmdDevOn.State "ON" "Win10 AMD 12GB BAR1 + Dev Mode ON reports ON"
+    Assert-True (-not [bool]$rbWin10AmdDevOn.NeedsDevMode) "Win10 AMD Dev Mode ON sets NeedsDevMode=false"
     Assert-Match $rbWin10AmdDevOn.Note 'GPUUploadHeapsOnUnsupportedOS' "Win10 AMD Dev Mode ON note mentions GPUUploadHeapsOnUnsupportedOS"
 
     # Resolve-RebarStatus: Win11 24H2+ (Turing RTX 20 style) NVIDIA ReBAR ON (8 GiB BAR1, OPTIONS16 false)
     $rbNvBarOn = Resolve-RebarStatus -DeviceOk $true -Options16Ok $true -GpuUploadHeapSupported $false -BarBytes ([uint64]8GB) -BarSource "nvidia-smi BAR1" -IsNvidia $true -OsBuildNum 26100
     Assert-Equal $rbNvBarOn.State "ON" "NVIDIA 8GB BAR1 + OPTIONS16 FALSE reports ON"
+    Assert-True (-not [bool]$rbNvBarOn.NeedsDevMode) "Win11 24H2+ never sets NeedsDevMode=true"
     Assert-Match $rbNvBarOn.Note 'OPTIONS16\.GPUUploadHeapSupported = FALSE' "Win11 24H2+ BAR1-only note cites OPTIONS16 FALSE"
     Assert-Match $rbNvBarOn.Note 'nvapi_cvv' "NVIDIA BAR1-only note mentions nvapi_cvv"
+
+    # Get-WinDevModeStatus mentions Win10 ReBAR GPU_UPLOAD when disabled on build < 26100 (or unlocked when enabled)
+    $dmWin10 = Get-WinDevModeStatus -OsBuildNum 19045
+    Assert-Match $dmWin10.Value 'ReBAR GPU_UPLOAD' "Get-WinDevModeStatus highlights ReBAR GPU_UPLOAD on Win10"
 
     # Resolve-RebarStatus: Truly disabled (256 MiB BAR1)
     $rbOff256 = Resolve-RebarStatus -DeviceOk $true -Options16Ok $false -GpuUploadHeapSupported $false -BarBytes ([uint64]256MB) -BarSource "PCI BAR1" -IsNvidia $false -OsBuildNum 19045
