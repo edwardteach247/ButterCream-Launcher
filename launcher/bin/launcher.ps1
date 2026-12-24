@@ -1860,6 +1860,9 @@ public static class BcNativeProbe {
     [DllImport("d3d12.dll")]
     static extern int D3D12CreateDevice(IntPtr pAdapter, uint minFeatureLevel, ref Guid riid, out IntPtr ppDevice);
 
+    [DllImport("d3d12.dll")]
+    static extern int D3D12GetInterface(ref Guid rclsid, ref Guid riid, out IntPtr ppv);
+
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     delegate uint ReleaseDelegate(IntPtr self);
 
@@ -1871,6 +1874,15 @@ public static class BcNativeProbe {
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     delegate int CheckFeatureSupportDelegate(IntPtr device, uint feature, IntPtr data, uint dataSize);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int CreateDeviceFactoryDelegate(IntPtr self, uint sdkVersion, IntPtr sdkPathUtf8, ref Guid riid, out IntPtr ppvFactory);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int FactoryEnableExperimentalDelegate(IntPtr self, uint numFeatures, ref Guid pIIDs, IntPtr pConfigs, IntPtr pConfigSizes);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int FactoryCreateDeviceDelegate(IntPtr self, IntPtr adapter, uint minFeatureLevel, ref Guid riid, out IntPtr ppDevice);
 
     public class D3D12AdapterReport {
         public uint Index;
@@ -1889,6 +1901,11 @@ public static class BcNativeProbe {
         public bool Options16Ok;
         public bool GpuUploadHeapSupported;
         public bool IsUma;
+        public bool TriedAgilitySdk;
+        public bool UsedAgilitySdk;
+        public uint AgilitySdkVersion;
+        public bool ExpUploadHeapsAsked;
+        public bool ExpUploadHeapsOk;
         public bool FullyCapable;
         public string MissingFeatures;
         public uint LuidLow;
@@ -2026,13 +2043,68 @@ public static class BcNativeProbe {
     }
 
     public static D3D12AdapterReport[] ProbeD3D12Adapters() {
+        return ProbeD3D12Adapters(null, 0, false);
+    }
+
+    public static D3D12AdapterReport[] ProbeD3D12Adapters(string agilityDir, uint agilityVersion, bool enableExperimentalUploadHeaps) {
         var list = new System.Collections.Generic.List<D3D12AdapterReport>();
         IntPtr factory = IntPtr.Zero;
+        IntPtr sdkConfig = IntPtr.Zero;
+        IntPtr devFactory = IntPtr.Zero;
+        bool triedAgility = false;
+        bool usedAgility = false;
+        uint usedSdkVer = 0;
+        bool expAsked = false;
+        bool expOk = false;
         try {
+            if (!string.IsNullOrEmpty(agilityDir) && agilityVersion >= 600 && System.IO.Directory.Exists(agilityDir)) {
+                triedAgility = true;
+                try {
+                    Guid clsidSdkCfg = new Guid("7cda6aca-a03e-49c8-9458-0334d20e07ce");
+                    Guid iidSdkCfg1 = new Guid("8aaf9303-ad25-48b9-9a57-d9c37e009d9f");
+                    Guid iidDevFactory = new Guid("61f307d3-d34e-4e7c-8374-3ba4de23cccb");
+                    if (D3D12GetInterface(ref clsidSdkCfg, ref iidSdkCfg1, out sdkConfig) >= 0 && sdkConfig != IntPtr.Zero) {
+                        string dirNorm = agilityDir.EndsWith("\\") ? agilityDir : (agilityDir + "\\");
+                        byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(dirNorm + "\0");
+                        IntPtr pathPtr = Marshal.AllocHGlobal(utf8.Length);
+                        try {
+                            Marshal.Copy(utf8, 0, pathPtr, utf8.Length);
+                            var mkFactory = (CreateDeviceFactoryDelegate)Marshal.GetDelegateForFunctionPointer(GetVtblSlot(sdkConfig, 4), typeof(CreateDeviceFactoryDelegate));
+                            if (mkFactory(sdkConfig, agilityVersion, pathPtr, ref iidDevFactory, out devFactory) >= 0 && devFactory != IntPtr.Zero) {
+                                usedAgility = true;
+                                usedSdkVer = agilityVersion;
+                                if (enableExperimentalUploadHeaps) {
+                                    expAsked = true;
+                                    try {
+                                        var expFn = (FactoryEnableExperimentalDelegate)Marshal.GetDelegateForFunctionPointer(GetVtblSlot(devFactory, 8), typeof(FactoryEnableExperimentalDelegate));
+                                        Guid gUpload = new Guid("45dc51f3-767f-4588-b206-0baa2b16fbae");
+                                        if (expFn(devFactory, 1, ref gUpload, IntPtr.Zero, IntPtr.Zero) >= 0) {
+                                            expOk = true;
+                                        }
+                                    } catch {}
+                                }
+                            }
+                        } finally {
+                            Marshal.FreeHGlobal(pathPtr);
+                        }
+                    }
+                } catch {
+                    SafeRelease(devFactory);
+                    devFactory = IntPtr.Zero;
+                    usedAgility = false;
+                    usedSdkVer = 0;
+                    expOk = false;
+                }
+            }
+
             Guid iidFactory1 = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
             if (CreateDXGIFactory1(ref iidFactory1, out factory) < 0 || factory == IntPtr.Zero) return list.ToArray();
 
             var enumFn = (EnumAdapters1Delegate)Marshal.GetDelegateForFunctionPointer(GetVtblSlot(factory, 12), typeof(EnumAdapters1Delegate));
+            FactoryCreateDeviceDelegate factoryCreateDev = null;
+            if (usedAgility && devFactory != IntPtr.Zero) {
+                factoryCreateDev = (FactoryCreateDeviceDelegate)Marshal.GetDelegateForFunctionPointer(GetVtblSlot(devFactory, 9), typeof(FactoryCreateDeviceDelegate));
+            }
             Guid iidDevice = new Guid("189819f1-1db6-4b57-be54-1821339b85f7");
             const uint D3D_FEATURE_LEVEL_12_0 = 0xC000;
             const uint D3D_FEATURE_LEVEL_11_0 = 0xB000;
@@ -2070,12 +2142,32 @@ public static class BcNativeProbe {
                         rep.LuidLow = (uint)Marshal.ReadInt32(descBuf, luidOff);
                         rep.LuidHigh = Marshal.ReadInt32(descBuf, luidOff + 4);
                         rep.HagsState = QueryHagsByLuid(rep.LuidLow, rep.LuidHigh);
+                        rep.TriedAgilitySdk = triedAgility;
+                        rep.UsedAgilitySdk = usedAgility;
+                        rep.AgilitySdkVersion = usedSdkVer;
+                        rep.ExpUploadHeapsAsked = expAsked;
+                        rep.ExpUploadHeapsOk = expOk;
                         rep.MissingFeatures = "";
 
                         IntPtr dev = IntPtr.Zero;
-                        int hrDev = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, ref iidDevice, out dev);
+                        int hrDev = (factoryCreateDev != null)
+                            ? factoryCreateDev(devFactory, adapter, D3D_FEATURE_LEVEL_12_0, ref iidDevice, out dev)
+                            : D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, ref iidDevice, out dev);
                         if (hrDev < 0 || dev == IntPtr.Zero) {
-                            hrDev = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, ref iidDevice, out dev);
+                            hrDev = (factoryCreateDev != null)
+                                ? factoryCreateDev(devFactory, adapter, D3D_FEATURE_LEVEL_11_0, ref iidDevice, out dev)
+                                : D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, ref iidDevice, out dev);
+                        }
+                        if ((hrDev < 0 || dev == IntPtr.Zero) && factoryCreateDev != null) {
+                            hrDev = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, ref iidDevice, out dev);
+                            if (hrDev < 0 || dev == IntPtr.Zero) {
+                                hrDev = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, ref iidDevice, out dev);
+                            }
+                            if (hrDev >= 0 && dev != IntPtr.Zero) {
+                                rep.UsedAgilitySdk = false;
+                                rep.AgilitySdkVersion = 0;
+                                rep.ExpUploadHeapsOk = false;
+                            }
                         }
                         if (hrDev >= 0 && dev != IntPtr.Zero) {
                             rep.DeviceOk = true;
@@ -2163,6 +2255,8 @@ public static class BcNativeProbe {
         } catch {
         } finally {
             SafeRelease(factory);
+            SafeRelease(devFactory);
+            SafeRelease(sdkConfig);
         }
         return list.ToArray();
     }
@@ -6616,6 +6710,83 @@ function Resolve-RebarStatus {
     }
 }
 
+function Resolve-D3D12FeatureAudit {
+    param(
+        $Adapters = @(),
+        [int]$OsBuildNum = 0,
+        [bool]$HasAgilityDll = $false,
+        [string]$AmdVerTag = "",
+        [bool]$IsMultiGpuOptimus = $false,
+        [bool]$HighPerfAllSet = $false
+    )
+    $list = @($Adapters | Where-Object { $null -ne $_ })
+    if ($list.Count -eq 0) {
+        return [PSCustomObject]@{
+            Status = "INFO"
+            Value  = "D3D12 adapter check unavailable$AmdVerTag"
+            Note   = "Checks SM 6.6, Resource Binding Tier 3, Mesh Shaders, Barycentrics, DXR 1.1 & Enhanced Barriers per GPU."
+        }
+    }
+    $capable = @($list | Where-Object { $_.FullyCapable })
+    $primary = if ($capable.Count -gt 0) {
+        $capable | Sort-Object DedicatedVramBytes -Descending | Select-Object -First 1
+    } else {
+        $list | Sort-Object DedicatedVramBytes -Descending | Select-Object -First 1
+    }
+    $usedAgility = (@($list | Where-Object { $_.PSObject.Properties['UsedAgilitySdk'] -and [bool]$_.UsedAgilitySdk }).Count -gt 0)
+    $agTag = if ($usedAgility -and $primary.PSObject.Properties['AgilitySdkVersion'] -and $primary.AgilitySdkVersion -gt 0) { " [Agility 1.$($primary.AgilitySdkVersion)]" } else { "" }
+
+    if ($capable.Count -gt 0) {
+        $st = if ($IsMultiGpuOptimus -and -not $HighPerfAllSet) { "WARN" } else { "PASS" }
+        $smMaj = ($primary.ShaderModel -shr 4) -band 0xF
+        $smMin = $primary.ShaderModel -band 0xF
+        $val = "$($capable.Count)/$($list.Count) GPU(s) ready (SM $smMaj.$smMin, Tier $($primary.ResourceBindingTier), DXR 1.1, Mesh, EB)$agTag$AmdVerTag"
+        $note = if ($IsMultiGpuOptimus) {
+            "Multi-GPU / Optimus detected ($($list.Count) GPUs: " + (($list | ForEach-Object { "$($_.Name) [$(if ($_.FullyCapable) { 'OK' } else { 'Missing: ' + $_.MissingFeatures })]" }) -join "; ") + "). Use 'Fix Optimus dGPU' to pin dedicated GPU."
+        } else {
+            "All required D3D12 features verified on $($primary.Name): SM $smMaj.$smMin, Binding Tier $($primary.ResourceBindingTier), Mesh Shaders, Barycentrics, DXR 1.1, Enhanced Barriers$agTag.$AmdVerTag"
+        }
+        return [PSCustomObject]@{ Status = $st; Value = $val; Note = $note }
+    }
+
+    # Windows 10's inbox System32\D3D12Core.dll caps at SM 6.5 and lacks Enhanced Barriers.
+    # If every adapter only misses those runtime-gated features while probing without Agility SDK,
+    # do NOT falsely mark the user's GPU/driver as unsupported.
+    $isWin10InboxCap = ($OsBuildNum -gt 0 -and $OsBuildNum -lt 22000 -and -not $usedAgility)
+    if ($isWin10InboxCap) {
+        $onlyWin10Capped = $true
+        foreach ($ad in $list) {
+            if (-not $ad.DeviceOk) { $onlyWin10Capped = $false; break }
+            if ($ad.ResourceBindingTier -lt 3 -or $ad.MeshShaderTier -lt 10 -or -not $ad.Barycentrics -or $ad.RaytracingTier -lt 11) {
+                $onlyWin10Capped = $false; break
+            }
+            if ($ad.ShaderModel -lt 0x65) {
+                $onlyWin10Capped = $false; break
+            }
+        }
+        if ($onlyWin10Capped) {
+            if ($HasAgilityDll) {
+                return [PSCustomObject]@{
+                    Status = "PASS"
+                    Value  = "Agility SDK installed (Win10 system probe caps at SM 6.5)$AmdVerTag"
+                    Note   = "bin\D3D12\D3D12Core.dll is installed! ButterCream (larp.exe) loads it directly for SM 6.6+ and Enhanced Barriers, even though Windows 10's built-in System32\D3D12Core.dll reports SM 6.5. Hardware verified: Tier $($primary.ResourceBindingTier), Mesh Shaders, Barycentrics, DXR 1.1."
+                }
+            }
+            return [PSCustomObject]@{
+                Status = "WARN"
+                Value  = "Win10 system d3d12.dll caps at SM 6.5 (needs Agility SDK 1.620.2)$AmdVerTag"
+                Note   = "Your GPU and driver are NOT rejected! Windows 10's built-in System32\D3D12Core.dll caps at SM 6.5 and lacks Enhanced Barriers. Download D3D12 Agility SDK 1.620.2 in Step 3 so ButterCream uses SM 6.6+ (verified: Tier $($primary.ResourceBindingTier), Mesh Shaders, Barycentrics, DXR 1.1)."
+            }
+        }
+    }
+
+    return [PSCustomObject]@{
+        Status = "FAIL"
+        Value  = "Missing required D3D12 features on $($list.Count) GPU(s)$agTag$AmdVerTag"
+        Note   = (($list | ForEach-Object { "$($_.Name): missing $($_.MissingFeatures)" }) -join " | ") + " - Update your graphics driver first (or select your dedicated GPU on dual-GPU PCs). Supported: NVIDIA RTX 20+, AMD RX 6000+, or Intel Arc (NVIDIA GTX cards are not supported)."
+    }
+}
+
 function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     Ensure-NativeProbe
     $hasNative = ($null -ne ("BcNativeProbe" -as [type]))
@@ -6683,11 +6854,27 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     $gpuOk = ($legacyCompatPass -or (-not $isUnsupportedGtx -and -not $isPlaceholderGpu -and $vramOk))
     $gpuState = if (-not $gpuOk) { "FAIL" } elseif ($vramState -eq "WARN") { "WARN" } else { "PASS" }
 
+    $devMode = Get-WinDevModeStatus -OsBuildNum ([int]$buildNum)
+    $agilityDir = Join-Path $binDir "D3D12"
+    $agilityCore = Join-Path $agilityDir "D3D12Core.dll"
+    $agilityMinor = Get-AgilitySdkMinor $agilityCore
+    $hasAgilityDll = ($null -ne $agilityMinor -and $agilityMinor -ge 600)
+    $wantExpUpload = ($buildNum -gt 0 -and $buildNum -lt 26100 -and $devMode.Enabled)
     $d3dAdapters = @()
     if ($GpuInfo.PSObject.Properties['D3D12Adapters'] -and $GpuInfo.D3D12Adapters) {
-        $d3dAdapters = @($GpuInfo.D3D12Adapters)
-    } elseif ($hasNative) {
-        try { $d3dAdapters = @([BcNativeProbe]::ProbeD3D12Adapters()) } catch {}
+        $cachedTriedAg = (@($GpuInfo.D3D12Adapters | Where-Object { $_.PSObject.Properties['TriedAgilitySdk'] -and [bool]$_.TriedAgilitySdk }).Count -gt 0)
+        $cachedExpAsked = (@($GpuInfo.D3D12Adapters | Where-Object { $_.PSObject.Properties['ExpUploadHeapsAsked'] -and [bool]$_.ExpUploadHeapsAsked }).Count -gt 0)
+        $needReprobe = ($hasAgilityDll -and -not $cachedTriedAg) -or ($hasAgilityDll -and $wantExpUpload -and -not $cachedExpAsked)
+        if (-not $needReprobe) {
+            $d3dAdapters = @($GpuInfo.D3D12Adapters)
+        }
+    }
+    if ($d3dAdapters.Count -eq 0 -and $hasNative) {
+        try {
+            $d3dAdapters = @([BcNativeProbe]::ProbeD3D12Adapters($(if ($hasAgilityDll) { $agilityDir } else { "" }), $(if ($hasAgilityDll) { [uint32]$agilityMinor } else { [uint32]0 }), $wantExpUpload))
+        } catch {
+            try { $d3dAdapters = @([BcNativeProbe]::ProbeD3D12Adapters()) } catch {}
+        }
     }
 
     $capableGpus = @($d3dAdapters | Where-Object { $_.FullyCapable })
@@ -6756,7 +6943,6 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             } catch {}
         }
     }
-    $devMode = Get-WinDevModeStatus -OsBuildNum ([int]$buildNum)
     $rebarResolved = Resolve-RebarStatus `
         -DeviceOk ([bool]($primaryD3D -and $primaryD3D.DeviceOk)) `
         -Options16Ok ([bool]($primaryD3D -and $primaryD3D.Options16Ok)) `
@@ -6827,24 +7013,12 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         $d3dFeatStatus = "FAIL"
         $d3dFeatVal = "Unsupported NVIDIA GeForce GTX (RTX 20+ required)"
         $d3dFeatNote = $gtxDetail
-    } elseif ($d3dAdapters.Count -gt 0) {
-        if ($capableGpus.Count -gt 0) {
-            $d3dFeatStatus = if ($isMultiGpuOptimus -and -not (Get-HighPerfGpuStatus).AllSet) { "WARN" } else { "PASS" }
-            $smMaj = ($primaryD3D.ShaderModel -shr 4) -band 0xF
-            $smMin = $primaryD3D.ShaderModel -band 0xF
-            $d3dFeatVal = "$($capableGpus.Count)/$($d3dAdapters.Count) GPU(s) ready (SM $smMaj.$smMin, Tier $($primaryD3D.ResourceBindingTier), DXR 1.1, Mesh, EB)$amdVerTag"
-            if ($isMultiGpuOptimus) {
-                $d3dFeatNote = "Multi-GPU / Optimus detected ($($d3dAdapters.Count) GPUs: " + (($d3dAdapters | ForEach-Object { "$($_.Name) [$(if ($_.FullyCapable) { 'OK' } else { 'Missing: ' + $_.MissingFeatures })]" }) -join "; ") + "). Use 'Fix Optimus dGPU' to pin dedicated GPU."
-            } else {
-                $d3dFeatNote = "All required D3D12 features verified on $($primaryD3D.Name): SM $smMaj.$smMin, Binding Tier $($primaryD3D.ResourceBindingTier), Mesh Shaders, Barycentrics, DXR 1.1, Enhanced Barriers.$amdVerTag"
-            }
-        } else {
-            $d3dFeatStatus = "FAIL"
-            $d3dFeatVal = "Missing required D3D12 features on $($d3dAdapters.Count) GPU(s)$amdVerTag"
-            $d3dFeatNote = (($d3dAdapters | ForEach-Object { "$($_.Name): missing $($_.MissingFeatures)" }) -join " | ") + " - Update your graphics driver first (or select your dedicated GPU on dual-GPU PCs). Supported: NVIDIA RTX 20+, AMD RX 6000+, or Intel Arc (NVIDIA GTX cards are not supported)."
-        }
-    } elseif ($amdVerTag) {
-        $d3dFeatVal = "D3D12 adapter check unavailable$amdVerTag"
+    } else {
+        $hpAllSet = if ($isMultiGpuOptimus -and $d3dAdapters.Count -gt 0 -and $capableGpus.Count -gt 0) { [bool](Get-HighPerfGpuStatus).AllSet } else { $false }
+        $d3dAudit = Resolve-D3D12FeatureAudit -Adapters $d3dAdapters -OsBuildNum ([int]$buildNum) -HasAgilityDll $hasAgilityDll -AmdVerTag $amdVerTag -IsMultiGpuOptimus $isMultiGpuOptimus -HighPerfAllSet $hpAllSet
+        $d3dFeatStatus = $d3dAudit.Status
+        $d3dFeatVal = $d3dAudit.Value
+        $d3dFeatNote = $d3dAudit.Note
     }
 
     # Build structured Requirement & Nice-to-Have rows
@@ -7165,7 +7339,25 @@ function Get-GpuSummary {
     $d3dAdapters = @()
 
     if ("BcNativeProbe" -as [type]) {
-        try { $d3dAdapters = @([BcNativeProbe]::ProbeD3D12Adapters()) } catch {}
+        $agDir = Join-Path $binDir "D3D12"
+        $agMinor = Get-AgilitySdkMinor (Join-Path $agDir "D3D12Core.dll")
+        $hasAg = ($null -ne $agMinor -and $agMinor -ge 600)
+        $osBld = [Environment]::OSVersion.Version.Build
+        try {
+            $cvBld = Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction SilentlyContinue
+            if ($cvBld.CurrentBuildNumber) { $osBld = [int]$cvBld.CurrentBuildNumber }
+        } catch {}
+        $dmOn = $false
+        try {
+            $dmVal = (Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" -Name "AllowDevelopmentWithoutDevLicense" -ErrorAction SilentlyContinue).AllowDevelopmentWithoutDevLicense
+            if ($null -ne $dmVal -and [int]$dmVal -ne 0) { $dmOn = $true }
+        } catch {}
+        $tryExp = ($osBld -gt 0 -and $osBld -lt 26100 -and $dmOn)
+        try {
+            $d3dAdapters = @([BcNativeProbe]::ProbeD3D12Adapters($(if ($hasAg) { $agDir } else { "" }), $(if ($hasAg) { [uint32]$agMinor } else { [uint32]0 }), $tryExp))
+        } catch {
+            try { $d3dAdapters = @([BcNativeProbe]::ProbeD3D12Adapters()) } catch {}
+        }
     }
     if ($d3dAdapters.Count -gt 0) {
         $bestD3D = $d3dAdapters | Sort-Object @{ Expression = { if ($_.FullyCapable) { 1 } else { 0 } }; Descending = $true }, @{ Expression = { $_.DedicatedVramBytes }; Descending = $true } | Select-Object -First 1

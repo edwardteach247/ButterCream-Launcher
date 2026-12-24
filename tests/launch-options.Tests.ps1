@@ -1259,6 +1259,41 @@ size = 14702080
     $dmWin10 = Get-WinDevModeStatus -OsBuildNum 19045
     Assert-Match $dmWin10.Value 'ReBAR GPU_UPLOAD' "Get-WinDevModeStatus highlights ReBAR GPU_UPLOAD on Win10"
 
+    # Resolve-D3D12FeatureAudit: Win10 inbox d3d12.dll SM 6.5 cap (RX 6700 XT) is NOT falsely marked FAIL
+    $d3dAuditSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Resolve-D3D12FeatureAudit")
+    . ([scriptblock]::Create($d3dAuditSb.Block))
+    $win10Rx6700 = [PSCustomObject]@{
+        Name = "AMD Radeon RX 6700 XT"; DeviceOk = $true; DedicatedVramBytes = [uint64]12GB
+        ShaderModel = 0x65; ResourceBindingTier = 3; MeshShaderTier = 10; Barycentrics = $true
+        RaytracingTier = 11; EnhancedBarriers = $false; UsedAgilitySdk = $false; AgilitySdkVersion = 0
+        FullyCapable = $false; MissingFeatures = "SM 6.6, Enhanced Barriers"
+    }
+    $audNoAg = Resolve-D3D12FeatureAudit -Adapters @($win10Rx6700) -OsBuildNum 19045 -HasAgilityDll $false
+    Assert-Equal $audNoAg.Status "WARN" "Win10 RX 6700 XT without Agility SDK reports WARN (not FAIL)"
+    Assert-Match $audNoAg.Value 'needs Agility SDK' "Win10 no-Agility value directs user to Step 3 Agility SDK"
+    $audHasAg = Resolve-D3D12FeatureAudit -Adapters @($win10Rx6700) -OsBuildNum 19045 -HasAgilityDll $true
+    Assert-Equal $audHasAg.Status "PASS" "Win10 RX 6700 XT with Agility SDK installed reports PASS even if launcher probe fell back"
+    Assert-Match $audHasAg.Note 'larp\.exe' "Win10 Agility-installed note explains larp.exe loads D3D12Core.dll"
+    $audRealFail = Resolve-D3D12FeatureAudit -Adapters @($win10Rx6700) -OsBuildNum 26100 -HasAgilityDll $true
+    Assert-Equal $audRealFail.Status "FAIL" "Win11 24H2+ missing SM 6.6 still reports FAIL"
+    $win10OldCard = [PSCustomObject]@{
+        Name = "NVIDIA GeForce GTX 1080"; DeviceOk = $true; DedicatedVramBytes = [uint64]8GB
+        ShaderModel = 0x65; ResourceBindingTier = 3; MeshShaderTier = 0; Barycentrics = $false
+        RaytracingTier = 0; EnhancedBarriers = $false; UsedAgilitySdk = $false; AgilitySdkVersion = 0
+        FullyCapable = $false; MissingFeatures = "SM 6.6, Mesh Shaders, Barycentrics, DXR 1.1, Enhanced Barriers"
+    }
+    $audOldCard = Resolve-D3D12FeatureAudit -Adapters @($win10OldCard) -OsBuildNum 19045 -HasAgilityDll $false
+    Assert-Equal $audOldCard.Status "FAIL" "Win10 GPU genuinely missing Mesh/Bary/DXR still reports FAIL"
+    $win10AgOk = [PSCustomObject]@{
+        Name = "AMD Radeon RX 6700 XT"; DeviceOk = $true; DedicatedVramBytes = [uint64]12GB
+        ShaderModel = 0x68; ResourceBindingTier = 3; MeshShaderTier = 10; Barycentrics = $true
+        RaytracingTier = 11; EnhancedBarriers = $true; UsedAgilitySdk = $true; AgilitySdkVersion = 620
+        FullyCapable = $true; MissingFeatures = ""
+    }
+    $audAgOk = Resolve-D3D12FeatureAudit -Adapters @($win10AgOk) -OsBuildNum 19045 -HasAgilityDll $true
+    Assert-Equal $audAgOk.Status "PASS" "Win10 Agility-probed RX 6700 XT reports PASS"
+    Assert-Match $audAgOk.Value '\[Agility 1\.620\]' "Agility-probed value tags [Agility 1.620]"
+
     # Resolve-RebarStatus: Truly disabled (256 MiB BAR1)
     $rbOff256 = Resolve-RebarStatus -DeviceOk $true -Options16Ok $false -GpuUploadHeapSupported $false -BarBytes ([uint64]256MB) -BarSource "PCI BAR1" -IsNvidia $false -OsBuildNum 19045
     Assert-Equal $rbOff256.State "OFF" "256 MiB BAR1 reports OFF even on Win10"
