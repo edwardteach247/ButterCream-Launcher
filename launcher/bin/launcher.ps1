@@ -10998,7 +10998,7 @@ $inGameSections = @(
             @{ Store = "picture"; Key = "upscaler_mode";       Label = "Upscaler Mode";   Default = "default"; Opts = @("default", "native", "ultra quality", "quality", "balanced", "performance", "ultra performance") },
             @{ Store = "picture"; Key = "upscaler_sharpening"; Label = "Sharpening";      Default = "default"; Opts = @("default", "off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1") },
             @{ Store = "picture"; Key = "frame_rate";          Label = "Frame Rate";      Default = "default"; Opts = @("default", "30", "40", "60", "72", "90", "120", "144", "165", "240", "uncapped") },
-            @{ Store = "picture"; Key = "frame_cap";           Label = "Frame Cap";       Default = "default"; Opts = @("default", "off", "auto", "60", "90", "120", "144", "165", "240") },
+            @{ Store = "picture"; Key = "frame_cap";           Label = "Frame Cap";       Default = "default"; Opts = @("default", "off", "auto", "30", "60", "90", "120", "144", "165", "240") },
             @{ Store = "picture"; Key = "frame_pacing";        Label = "Frame Pacing";    Default = "default"; Opts = @("default", "cap", "smooth") },
             @{ Store = "picture"; Key = "frame_generation";    Label = "Frame Gen";       Default = "default"; Opts = @("default", "off", "2x", "3x", "4x") },
             @{ Store = "picture"; Key = "frame_generator";     Label = "Frame Generator"; Default = "default"; Opts = @("default", "dlss", "fsr", "mvfg", "ditto", "skodar", "xess") },

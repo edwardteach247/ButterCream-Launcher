@@ -532,7 +532,7 @@ function Get-InGameBasePresetValues {
             foreach ($vk in $vram4Unt.Keys) { $unt[$vk] = $vram4Unt[$vk] }
             $ov.resolution = "960x540"
             $ov.keptMipsMb = "64"
-            $ov.drawScale = 50
+            $ov.drawScale = 20
             $ov.crowdDensity = 0
             $ov.trafficDensity = 0
             $ov.compact6Gb = $true

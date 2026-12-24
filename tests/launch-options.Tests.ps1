@@ -2890,6 +2890,9 @@ size = 14702080
     # profiles.ps1 baseline parity & 960x540/1024x576 + 64mb + tex-3 validation
     $bp4g = Get-InGameBasePresetValues -PresetId "vram4gb"
     Assert-Equal $bp4g.Picture.resolution "960x540" "profiles.ps1 vram4gb resolution=960x540"
+    Assert-Equal $bp4g.Picture.upscaler_mode "ultra performance" "profiles.ps1 vram4gb upscaler_mode=ultra performance"
+    Assert-Equal $bp4g.Picture.draw_scale "20%" "profiles.ps1 vram4gb draw_scale=20%"
+    Assert-Equal $bp4g.Overrides.drawScale 20 "profiles.ps1 vram4gb overrides.drawScale=20"
     Assert-Equal $bp4g.Picture.texture_detail "3 levels down" "profiles.ps1 vram4gb texture_detail=3 levels down"
     Assert-Equal $bp4g.Picture.texture_cache "64mb" "profiles.ps1 vram4gb texture_cache=64mb"
     Assert-Equal $bp4g.Picture.crowd_density "0%" "profiles.ps1 vram4gb crowd_density=0%"
@@ -2901,6 +2904,22 @@ size = 14702080
     Assert-Equal $bp1080.Picture.texture_detail "1 level down" "profiles.ps1 gtx1080 texture_detail=1 level down"
     Assert-Equal $bp1080.Picture.texture_cache "512mb" "profiles.ps1 gtx1080 texture_cache=512mb"
     Assert-Equal $bp1080.Untested.lod_scale "0.15" "profiles.ps1 gtx1080 lod_scale=0.15"
+    foreach ($ovPair in @(@{ Id = "vram4gb"; Bp = $bp4g }, @{ Id = "gtx1080"; Bp = $bp1080 })) {
+        $ovRes = [string]$ovPair.Bp.Overrides.resolution
+        Assert-Equal $ovPair.Bp.Picture.resolution $ovRes "$($ovPair.Id) picture.resolution matches overrides.resolution"
+        $ovDsPct = "$($ovPair.Bp.Overrides.drawScale)%"
+        Assert-Equal $ovPair.Bp.Picture.draw_scale $ovDsPct "$($ovPair.Id) picture.draw_scale matches overrides.drawScale"
+        Assert-Equal $ovPair.Bp.Picture.crowd_density "$($ovPair.Bp.Overrides.crowdDensity)%" "$($ovPair.Id) picture.crowd_density matches overrides.crowdDensity"
+        Assert-Equal $ovPair.Bp.Picture.traffic_density "$($ovPair.Bp.Overrides.trafficDensity)%" "$($ovPair.Id) picture.traffic_density matches overrides.trafficDensity"
+    }
+    $presetsUiRaw = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "presets-ui.ps1"))
+    Assert-Match $presetsUiRaw 'Key = "frame_cap"[^\r\n]+"30"' "presets-ui.ps1 frame_cap includes 30"
+    Assert-Match $presetsUiRaw 'Key = "water_reflection_res_x"[^\r\n]+"128"' "presets-ui.ps1 water_reflection_res_x includes 128"
+    Assert-Match $presetsUiRaw 'Key = "water_reflection_res_y"[^\r\n]+"64"' "presets-ui.ps1 water_reflection_res_y includes 64"
+    Assert-Match $presetsUiRaw 'Key = "lod_scale"[^\r\n]+"0\.15"' "presets-ui.ps1 lod_scale includes 0.15"
+    Assert-Match $presetsUiRaw 'Key = "grass_lod"[^\r\n]+"0\.0"' "presets-ui.ps1 grass_lod includes 0.0"
+    Assert-Match $presetsUiRaw 'Key = "vehicle_lod_bias"[^\r\n]+"2"' "presets-ui.ps1 vehicle_lod_bias includes 2"
+    Assert-Match ([System.IO.File]::ReadAllText($launcherPath)) 'Key = "frame_cap"[^\r\n]+"30"' "launcher.ps1 frame_cap includes 30"
 
     $imp64 = Import-UserSettingsBundle -JsonText '{"schemaVersion":2,"format":"buttercream-user-settings","preset":"vram4gb","overrides":{"resolution":"960x540","keptMipsMb":"64"}}'
     Assert-True $imp64.Ok "Import-UserSettingsBundle accepts 960x540 and keptMipsMb=64"
