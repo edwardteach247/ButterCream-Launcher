@@ -793,7 +793,7 @@ function Get-InGameBasePresetValues {
             $menu.console = "series-s"
             $pic.resolution = "1920x1080"
             $pic.upscaler = "fsr"
-            $pic.upscaler_mode = "performance"
+            $pic.upscaler_mode = "ultra performance"
             $pic.upscaler_sharpening = "0.3"
             $pic.sync_interval = "1"
             $pic.reflex = "on"
@@ -873,7 +873,7 @@ function Get-InGameBasePresetValues {
             foreach ($gk in $gtxUnt.Keys) { $unt[$gk] = $gtxUnt[$gk] }
             $ov.resolution = "1920x1080"
             $ov.keptMipsMb = "512"
-            $ov.drawScale = 50
+            $ov.drawScale = 20
             $ov.crowdDensity = 25
             $ov.trafficDensity = 25
         }
@@ -944,7 +944,7 @@ function Export-UserSettingsBundle {
         overrides     = [ordered]@{
             resolution        = [string](& $getP "resolution" "default")
             keptMipsMb        = [string](& $getP "keptMipsMb" "auto")
-            drawScale         = [Math]::Max(50, [Math]::Min(200, [int](& $getP "drawScale" 100)))
+            drawScale         = [Math]::Max(20, [Math]::Min(200, [int](& $getP "drawScale" 100)))
             crowdDensity      = [Math]::Max(0, [Math]::Min(150, [int](& $getP "crowdDensity" 100)))
             trafficDensity    = [Math]::Max(0, [Math]::Min(150, [int](& $getP "trafficDensity" 100)))
             fov               = [int](& $getP "fov" 0)
@@ -1009,7 +1009,7 @@ function Import-UserSettingsBundle([string]$JsonText) {
             if ($validMips -notcontains $kv) { return (& $fail "Invalid keptMipsMb '$kv'.") }
             $prefsOut["keptMipsMb"] = $kv
         }
-        if ($null -ne $ov.drawScale) { $prefsOut["drawScale"] = [Math]::Max(50, [Math]::Min(200, [int]$ov.drawScale)) }
+        if ($null -ne $ov.drawScale) { $prefsOut["drawScale"] = [Math]::Max(20, [Math]::Min(200, [int]$ov.drawScale)) }
         if ($null -ne $ov.crowdDensity) { $prefsOut["crowdDensity"] = [Math]::Max(0, [Math]::Min(150, [int]$ov.crowdDensity)) }
         if ($null -ne $ov.trafficDensity) { $prefsOut["trafficDensity"] = [Math]::Max(0, [Math]::Min(150, [int]$ov.trafficDensity)) }
         if ($null -ne $ov.fov) {

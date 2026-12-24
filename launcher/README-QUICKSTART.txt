@@ -88,11 +88,11 @@ GRAPHICS PRESETS (TAB 2 - USER-DEFINED FIRST, LOWEST -> HIGHEST VRAM)
        pre-boot in Tab 3 or live in-game via F10 (all choices persist).
   2. UMA Auto Mode (APU / Handheld ONLY)
        For Strix Halo / ROG Ally / Legion Go - not for discrete GPUs.
-  3. GTX 1080 / Legacy (30 FPS Ultra Performance)
-       Opt-in GTX 1060/1070/1080 preset: keeps textures high for 8 GB
-       VRAM, cuts geometry/shadows/foliage/crowds/traffic, and skips
-       far shadow cascades (use Series S or User-Defined for full
-       rendering).
+  3. GTX 1080 / Legacy 1080p (30 FPS)
+       Live-profiled GTX 1060/1070/1080 preset: 1920x1080 FSR 0.333x
+       Ultra-Perf, Tex -1, 512mb cache, 20% draw, 25% crowd/traffic,
+       RT off, low geometry/shadows/grass (use Series S or User-Defined
+       for full rendering).
   4. Performance
        Series S, 1920x1080, 0.58x Balanced DLSS/FSR, full textures,
        70% draw, 50% crowd/traffic, half-res refl, 144 FPS cap (matches

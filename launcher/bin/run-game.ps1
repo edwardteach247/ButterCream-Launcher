@@ -1230,10 +1230,10 @@ switch ($Preset) {
     }
     "gtx1080" {
         # Live-profiled GTX 1080 / Legacy 1080p 30 FPS Ultra-Low preset.
-        # Real 8 GB GTX 1080 explosion+highway: 61.0% <=34.5ms / Med 29.59 FPS (p50=33.80 ms) / Avg 26.63 FPS / 5,713 MiB PeakVRAM.
+        # Real 8 GB GTX 1080 explosion bench: 30.15 Avg FPS at 0.333x Ultra-Perf (0.42x was 25.47 Avg / 28.84 Med on explosion+highway, ~5,713 MiB PeakVRAM baseline).
         $consoleArg = "series-s"
         $env:LARP_RESOLUTION = "1920x1080"
-        $env:LARP_UPSCALER_SCALE = "0.42"
+        $env:LARP_UPSCALER_SCALE = "0.333"
         $env:LARP_FRAME_RATE = "30"
         $env:LARP_FRAME_CAP = "30"
         $env:LARP_RAY_TRACING = "off"
@@ -1243,7 +1243,7 @@ switch ($Preset) {
         $env:LARP_LEGACY_SKIP_GRASS = "1"
         $env:LARP_THIN_FAR = "1"
         $presetPictureIni["upscaler"] = "fsr"
-        $presetPictureIni["upscaler_mode"] = "performance"
+        $presetPictureIni["upscaler_mode"] = "ultra performance"
         $presetPictureIni["upscaler_sharpening"] = "0.3"
         $presetPictureIni["sync_interval"] = "1"
         $presetPictureIni["reflex"] = "on"
@@ -1319,7 +1319,7 @@ switch ($Preset) {
         }
         foreach ($gk in $gtx1080Untested.Keys) { $presetUntestedIni[$gk] = $gtx1080Untested[$gk] }
         $presetTitle = "GTX 1080 / Legacy 1080p (30 FPS)"
-        $presetSummary = "--console series-s | 1920x1080 FSR 0.42x | Tex -1 / 512mb | Low Geo/Shdw/Grass | 30 FPS cap"
+        $presetSummary = "--console series-s | 1920x1080 FSR 0.333x (Ultra-Perf) | Tex -1 / 512mb | Low Geo/Shdw/Grass | 30 FPS cap"
     }
     "ingame" {
         $consoleArg = ""
@@ -1339,7 +1339,7 @@ if ($Preset -ne "ingame") {
         $env:LARP_KEPT_MIPS_MB = $KeptMipsMb.Trim()
         $tuningNotes.Add("KeptMips=" + $env:LARP_KEPT_MIPS_MB + "MB")
     }
-    if ($DrawScale -ne 100 -and $DrawScale -ge 50 -and $DrawScale -le 200) {
+    if ($DrawScale -ne 100 -and $DrawScale -ge 20 -and $DrawScale -le 200) {
         $env:LARP_DRAW_SCALE = ([math]::Round($DrawScale / 100.0, 2)).ToString([System.Globalization.CultureInfo]::InvariantCulture)
         $tuningNotes.Add("Draw=" + $DrawScale + "%")
     }

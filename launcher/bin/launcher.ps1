@@ -839,7 +839,7 @@ function Load-Prefs {
             if ($null -ne $parsed.localReleaseSource) { $defaults.localReleaseSource = [string]$parsed.localReleaseSource }
             if (-not [string]::IsNullOrWhiteSpace($parsed.resolution)) { $defaults.resolution = [string]$parsed.resolution }
             if (-not [string]::IsNullOrWhiteSpace($parsed.keptMipsMb)) { $defaults.keptMipsMb = [string]$parsed.keptMipsMb }
-            if ($null -ne $parsed.drawScale) { $defaults.drawScale = [Math]::Max(50, [Math]::Min(200, [int]$parsed.drawScale)) }
+            if ($null -ne $parsed.drawScale) { $defaults.drawScale = [Math]::Max(20, [Math]::Min(200, [int]$parsed.drawScale)) }
             if ($null -ne $parsed.crowdDensity) { $defaults.crowdDensity = [Math]::Max(0, [Math]::Min(150, [int]$parsed.crowdDensity)) }
             if ($null -ne $parsed.trafficDensity) { $defaults.trafficDensity = [Math]::Max(0, [Math]::Min(150, [int]$parsed.trafficDensity)) }
             if ($null -ne $parsed.fov) { $defaults.fov = [int]$parsed.fov }
@@ -1107,7 +1107,7 @@ function Export-LauncherProfileCode($PrefsObj) {
     if ($res -ne "default" -and $res -notmatch '^\d{3,4}x\d{3,4}$') { $res = "default" }
     $km  = ([string](& $getProp $PrefsObj "keptMipsMb" "auto")).Trim().ToLowerInvariant()
     if ($validMips -notcontains $km) { $km = "auto" }
-    $ds  = [Math]::Max(50, [Math]::Min(200, [int](& $getProp $PrefsObj "drawScale" 100)))
+    $ds  = [Math]::Max(20, [Math]::Min(200, [int](& $getProp $PrefsObj "drawScale" 100)))
     $cd  = [Math]::Max(0, [Math]::Min(150, [int](& $getProp $PrefsObj "crowdDensity" 100)))
     $td  = [Math]::Max(0, [Math]::Min(150, [int](& $getProp $PrefsObj "trafficDensity" 100)))
     $fov = [int](& $getProp $PrefsObj "fov" 0)
@@ -1219,7 +1219,7 @@ function Import-LauncherProfileCode([string]$Code) {
             }
             "ds" {
                 $n = 0
-                if (-not [int]::TryParse($v, [ref]$n) -or $n -lt 50 -or $n -gt 200) { return (& $fail "drawScale out of range (50..200).") }
+                if (-not [int]::TryParse($v, [ref]$n) -or $n -lt 20 -or $n -gt 200) { return (& $fail "drawScale out of range (20..200).") }
                 $vals[$propName] = $n
             }
             { $_ -in @("cd", "td") } {
@@ -5250,7 +5250,7 @@ function Get-HardwareAutoProfile($GpuInfo) {
             Preset        = "gtx1080"
             Compact8GbAmd = $false
             Compact6Gb    = $false
-            Note          = "Recommended for legacy GTX 10-series GPU: GTX 1080 / Legacy 1080p (30 FPS - 1920x1080 FSR 0.42x, Tex -1, 512mb, low geo/shadows/grass)."
+            Note          = "Recommended for legacy GTX 10-series GPU: GTX 1080 / Legacy 1080p (30 FPS - 1920x1080 FSR 0.333x Ultra-Perf, Tex -1, 512mb, low geo/shadows/grass)."
         }
     }
     if ($vram -gt 0 -and $vram -le 6.5) {
@@ -7938,7 +7938,7 @@ function Get-PresetVramEstimate {
             $console = "series-s"
             $resStr = "1920x1080"
             $upscaler = "fsr"
-            $scale = 0.42
+            $scale = 0.333
             $rtMode = "off"
             $distRtOff = $true
             $texDetail = "1"
@@ -8001,9 +8001,7 @@ function Get-PresetVramEstimate {
         if ($ov.PSObject.Properties['rayTracing'] -and $ov.rayTracing -and $ov.rayTracing -ne "default") { $rtMode = [string]$ov.rayTracing }
         if ($ov.PSObject.Properties['textureDetail'] -and $ov.textureDetail -and $ov.textureDetail -ne "default") { $texDetail = [string]$ov.textureDetail }
         if ($ov.PSObject.Properties['upscalerMode'] -and $ov.upscalerMode -and $ov.upscalerMode -ne "default") {
-            if (-not ($PresetId -eq "gtx1080" -and ([string]$ov.upscalerMode).ToLowerInvariant() -eq "performance")) {
-                $scale = Get-ModelLookupNumber $m.upscalerModeScales ([string]$ov.upscalerMode) $scale
-            }
+            $scale = Get-ModelLookupNumber $m.upscalerModeScales ([string]$ov.upscalerMode) $scale
         }
         if ($ov.PSObject.Properties['upscaler'] -and $ov.upscaler -and $ov.upscaler -ne "default") {
             $upscaler = [string]$ov.upscaler
@@ -9129,7 +9127,7 @@ if ($Text) {
         Write-Host "    [7] PS5 Pro Look (50-Option)    (Series X | Curated 50-option 4K Quality profile | Full refl.)"
         Write-Host "    [8] LARP Ultra (1440p->4K)      (Series X | 1440p->4K Quality | Full RT & Refl. | Graphics=ultra)"
         Write-Host "    [9] PCMR Max Settings (4K Nat.) (Series X | 4K Native | BVH ultra+ | 150% dens. | No-cap | Uncapped)"
-        Write-Host "    [0] GTX 1080 / Legacy (30 FPS)  (Opt-in | 720p FSR Perf | High Tex | Low Geo/Shadows)"
+        Write-Host "    [0] GTX 1080 / Legacy (30 FPS)  (1080p FSR 0.333x Ultra-Perf | Tex -1 / 512mb | Low Geo/Shadows)"
         Write-Host "    [B] Max FPS (Benchmark)         (Series S | 720p 0.333x Ultra-Perf | 144 FPS cap)"
         Write-Host ""
         Write-Host "    [S] View Full System Requirements & Performance Boosts Report"
@@ -10374,8 +10372,8 @@ $presetDefs = @(
     [PSCustomObject]@{
         Id    = "gtx1080"
         Title = "GTX 1080 / Legacy 1080p (30 FPS)"
-        Tag   = "LIVE-PROFILED LEGACY  |  SERIES S 1080p FSR 0.42x  |  TEX -1 / 512mb  |  30 FPS"
-        Desc  = "Live-profiled 8 GB legacy preset (Med 29.6 FPS, 61% <=34.5ms, 5,713 MiB PeakVRAM): 1080p FSR 0.42x, Tex -1, 512mb cache, low geo/shadows/grass."
+        Tag   = "LIVE-PROFILED LEGACY  |  SERIES S 1080p FSR 0.333x  |  TEX -1 / 512mb  |  30 FPS"
+        Desc  = "Live-profiled 8 GB legacy preset (30.2 Avg FPS explosion): 1080p FSR 0.333x Ultra-Perf, Tex -1, 512mb, 20% draw, low geo/shadows/grass."
     },
     [PSCustomObject]@{
         Id    = "maxfps"
@@ -11297,7 +11295,7 @@ $pnlAdvOv.Controls.Add($lblAdvDraw)
 
 $numAdvDraw = New-Object System.Windows.Forms.NumericUpDown
 $numAdvDraw.Location = New-Object System.Drawing.Point(80, 107); $numAdvDraw.Size = New-Object System.Drawing.Size(80, 22)
-$numAdvDraw.Minimum = 50; $numAdvDraw.Maximum = 200; $numAdvDraw.Increment = 5
+$numAdvDraw.Minimum = 20; $numAdvDraw.Maximum = 200; $numAdvDraw.Increment = 5
 $numAdvDraw.BackColor = $colInputBg; $numAdvDraw.ForeColor = $colText
 $pnlAdvOv.Controls.Add($numAdvDraw)
 
@@ -12988,7 +12986,7 @@ function Sync-AdvOverridesFromPrefs {
         $curTk = if ($script:prefs.PSObject.Properties['overlayTheme'] -and $script:prefs.overlayTheme) { [string]$script:prefs.overlayTheme } else { "buttercream" }
         $ti = [Array]::IndexOf($script:advThemeKeys, $curTk)
         $cmbAdvTheme.SelectedIndex = if ($ti -ge 0) { $ti } else { 0 }
-        $numAdvDraw.Value = [Math]::Max(50, [Math]::Min(200, [int]$script:prefs.drawScale))
+        $numAdvDraw.Value = [Math]::Max(20, [Math]::Min(200, [int]$script:prefs.drawScale))
         $numAdvCrowd.Value = [Math]::Max(0, [Math]::Min(150, [int]$script:prefs.crowdDensity))
         $numAdvTraffic.Value = [Math]::Max(0, [Math]::Min(150, [int]$script:prefs.trafficDensity))
         $numAdvStream.Value = [Math]::Max(0, [Math]::Min(16384, [int]$script:prefs.streamBudgetMb))
@@ -18410,7 +18408,7 @@ function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
     $lDraw.Text = "Draw Distance Scale (%):"; $lDraw.Font = $fontBody; $lDraw.ForeColor = $colText; $lDraw.Location = New-Object System.Drawing.Point(12, 34); $lDraw.Size = New-Object System.Drawing.Size(190, 22)
     $pPop.Controls.Add($lDraw)
     $numDraw = New-Object System.Windows.Forms.NumericUpDown
-    $numDraw.Location = New-Object System.Drawing.Point(210, 31); $numDraw.Size = New-Object System.Drawing.Size(76, 24); $numDraw.Minimum = 50; $numDraw.Maximum = 200; $numDraw.Increment = 5; $numDraw.Value = [int]$script:prefs.drawScale; $numDraw.BackColor = $colInputBg; $numDraw.ForeColor = $colText
+    $numDraw.Location = New-Object System.Drawing.Point(210, 31); $numDraw.Size = New-Object System.Drawing.Size(76, 24); $numDraw.Minimum = 20; $numDraw.Maximum = 200; $numDraw.Increment = 5; $numDraw.Value = [Math]::Max(20, [Math]::Min(200, [int]$script:prefs.drawScale)); $numDraw.BackColor = $colInputBg; $numDraw.ForeColor = $colText
     $pPop.Controls.Add($numDraw)
 
     $lCrowd = New-Object System.Windows.Forms.Label

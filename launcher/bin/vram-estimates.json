@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "calibratedAgainstBuild": "ButterCream 4.4.0/4.4.1, V6-final & V7 live 3 GB / 8 GB 30 FPS benches",
   "calibratedDate": "2026-12-24",
-  "notes": "Composite VRAM budget model anchored to 4.4.x/V6 Tour-Explosion runs (gamePeak = nvidia-smi peak minus idle desktop start; 6.34 GiB Max FPS series-s, 7.99-8.09 GiB Balanced 1440p series-x) and live 30 FPS hardware benches on 3 GB GTX 970M (vram4gb: 960x540 0.333x, tex=-3, kept=64 MiB, stream_hard_cap=1 -> 3,000 MiB PeakVRAM, 0 OOM) and 8 GB GTX 1080 (gtx1080: 1920x1080 0.42x, tex=-1, kept=512 MiB -> 5,713 MiB PeakVRAM). presetMinGameMb anchors those two measured low-end presets without shifting higher tiers. Units are MiB unless suffixed with Pct/Ratio.",
+  "notes": "Composite VRAM budget model anchored to 4.4.x/V6 Tour-Explosion runs (gamePeak = nvidia-smi peak minus idle desktop start; 6.34 GiB Max FPS series-s, 7.99-8.09 GiB Balanced 1440p series-x) and live 30 FPS hardware benches on 3 GB GTX 970M (vram4gb: 960x540 0.333x, tex=-3, kept=64 MiB, stream_hard_cap=1 -> 3,000 MiB PeakVRAM, 0 OOM) and 8 GB GTX 1080 (gtx1080: 1920x1080 0.333x, tex=-1, kept=512 MiB; anchored to 5,713 MiB PeakVRAM measured at 0.42x baseline). presetMinGameMb anchors those two measured low-end presets without shifting higher tiers. Units are MiB unless suffixed with Pct/Ratio.",
   "osReserveMb": 700,
   "thresholds": {
     "safeRatio": 0.82,

@@ -263,7 +263,7 @@ $script:BcWorkbenchSettingsSchema = @(
 $script:BcStandardPresetMeta = @(
     [PSCustomObject]@{ Id = "vram4gb";     Title = "3-4 GB / GTX 970M";   Sub = "540p Ultra-Low - 30 FPS";       Exp = $false; Desc = "3 GB 970M: 14.7 Avg/17.7 Med, 3,000 MiB, 0 OOM. 540p 0.333x, Tex -3, 64mb." },
     [PSCustomObject]@{ Id = "uma";         Title = "UMA Auto (APU)";      Sub = "APU/Handheld - RT Reduced";     Exp = $false; Desc = "Shared-memory APUs & handhelds (Strix Halo, ROG Ally, Legion Go). Not for discrete GPUs." },
-    [PSCustomObject]@{ Id = "gtx1080";     Title = "GTX 1080 / 1080p";    Sub = "1080p Legacy - 30 FPS";         Exp = $false; Desc = "Real 8 GB GTX 1080: 29.6 Med FPS, 61% <=34.5ms, 5,713 MiB. 1080p FSR 0.42x, Tex -1, 512mb." },
+    [PSCustomObject]@{ Id = "gtx1080";     Title = "GTX 1080 / 1080p";    Sub = "1080p Legacy - 30 FPS";         Exp = $false; Desc = "8 GB GTX 1080: 30.2 Avg FPS (explosion). 1080p FSR 0.333x, Tex -1, 512mb." },
     [PSCustomObject]@{ Id = "maxfps";      Title = "Max FPS (Bench)";     Sub = "Bench - 720p Ultra-Perf";       Exp = $false; Desc = "Internal benchmark preset: Series S at 720p with 0.333x upscaling. Hidden by default under Tools & System." },
     [PSCustomObject]@{ Id = "performance"; Title = "Performance";         Sub = "1080p Bal - 70/50% World";      Exp = $false; Desc = "Vodka-aligned Performance tier: Series S 1080p Balanced (0.58x), full textures, 70% draw, 50% crowd/traffic, half-res refl, 144 FPS cap." },
     [PSCustomObject]@{ Id = "seriess";     Title = "Standard Series S";   Sub = "Series S - 1080p Console";      Exp = $false; Desc = "Clean Xbox Series S baseline with lighter RT/GI/shadow budgets. Great for 6-10 GB GPUs." },
@@ -914,7 +914,7 @@ function Update-WbQuickBanner($BannerObj, $Meta) {
         $noticeTxt = "3-4 GB VRAM / GTX 970M (30 FPS Ultra-Low): 960x540 FSR 0.333x, RT off, Tex -3, 64mb, HardCap (3 GB live: 14.7 Avg / 17.7 Med, 3,000 MiB PeakVRAM)."
         $noticeBg = $colWarnCard; $noticeFg = $colWarnFg
     } elseif ($Meta.Id -eq "gtx1080") {
-        $noticeTxt = "GTX 1080 / Legacy 1080p (30 FPS): 1920x1080 FSR 0.42x, Tex -1, 512mb, low geo/shadows/grass (8 GB live: 29.6 Med FPS, 61% <=34.5ms, 5,713 MiB)."
+        $noticeTxt = "GTX 1080 / Legacy 1080p (30 FPS): 1920x1080 FSR 0.333x, Tex -1, 512mb, 20% draw, low geo/shdw/grass (8 GB: 30.2 Avg FPS explosion)."
         $noticeBg = $colCard; $noticeFg = $colMuted
     } elseif ($Meta.Kind -eq "custom") {
         $noticeTxt = "Editing custom preset '$($Meta.Name)' (based on $($Meta.BaseName)). Changes auto-save here without touching standard presets."
