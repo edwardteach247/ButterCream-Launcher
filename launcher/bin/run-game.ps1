@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
+    [ValidateSet("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
     [string]$Preset,
 
     [Parameter(Mandatory = $true)]
@@ -920,18 +920,38 @@ switch ($Preset) {
         $presetPictureIni["upscaler_mode"] = "ultra performance"
         $presetPictureIni["reflection_resolution"] = "half"
         $env:LARP_REFLEX = "off"
-        $presetTitle = "Max FPS (Series S / 720p Ultra-Performance)"
+        $presetTitle = "Max FPS (Benchmark / Series S / 720p Ultra-Performance)"
         $presetSummary = "--console series-s | 1280x720 | upscaler_mode=ultra performance (F10 unlocked) | half-res refl | 144 FPS cap | Reflex=off"
     }
+    "performance" {
+        # Aligned with Vodka 'performance' scale & density tier (self-contained Series S, FG off)
+        $consoleArg = "series-s"
+        $env:LARP_RESOLUTION = "1920x1080"
+        $env:LARP_FRAME_RATE = "144"
+        $presetPictureIni["upscaler_mode"] = "balanced"
+        $presetPictureIni["texture_detail"] = "full"
+        $presetPictureIni["draw_scale"] = "70%"
+        $presetPictureIni["crowd_density"] = "50%"
+        $presetPictureIni["traffic_density"] = "50%"
+        $presetPictureIni["reflection_resolution"] = "half"
+        $env:LARP_REFLEX = "off"
+        $presetTitle = "Performance (Series S / 1080p Balanced / 70% Draw / 50% Density)"
+        $presetSummary = "--console series-s | 1920x1080 | upscaler_mode=balanced (0.58x, F10 unlocked) | full tex | draw=70% crowd/traffic=50% | half-res refl | 144 FPS cap"
+    }
     "balanced" {
+        # Aligned with Vodka 'balanced' scale & density tier (self-contained Series X, full refl, FG off)
         $consoleArg = "series-x"
         $env:LARP_RESOLUTION = "2560x1440"
-        $presetPictureIni["upscaler_mode"] = "balanced"
+        $presetPictureIni["upscaler_mode"] = "quality"
+        $presetPictureIni["texture_detail"] = "full"
+        $presetPictureIni["draw_scale"] = "80%"
+        $presetPictureIni["crowd_density"] = "75%"
+        $presetPictureIni["traffic_density"] = "75%"
         $presetPictureIni["reflection_resolution"] = "full"
         $env:LARP_FRAME_RATE = "60"
         $env:LARP_REFLEX = "off"
-        $presetTitle = "Balanced (Series X / 1440p Balanced DLSS/FSR / 60 FPS Cap)"
-        $presetSummary = "--console series-x | 2560x1440 | upscaler_mode=balanced (F10 unlocked) | full-res refl | 60 FPS cap | Reflex=off"
+        $presetTitle = "Balanced (Series X / 1440p Quality / 80% Draw / 75% Density / 60 FPS)"
+        $presetSummary = "--console series-x | 2560x1440 | upscaler_mode=quality (0.667x, F10 unlocked) | draw=80% crowd/traffic=75% | full-res refl | 60 FPS cap"
     }
     "seriess" {
         $consoleArg = "series-s"

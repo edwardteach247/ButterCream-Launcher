@@ -93,12 +93,16 @@ GRAPHICS PRESETS (TAB 2 - USER-DEFINED FIRST, LOWEST -> HIGHEST VRAM)
        VRAM, cuts geometry/shadows/foliage/crowds/traffic, and skips
        far shadow cascades (use Series S or User-Defined for full
        rendering).
-  4. Max FPS
-       Series S, 1280x720, 0.333x Ultra-Perf upscaling, 144 FPS cap.
+  4. Performance
+       Series S, 1920x1080, 0.58x Balanced DLSS/FSR, full textures,
+       70% draw, 50% crowd/traffic, half-res refl, 144 FPS cap (matches
+       Vodka 'performance' tier without forced Frame Gen).
   5. Standard Series S
        Series S 1080p console profile, Auto DLSS / FSR (great for 8-10 GB).
   6. Balanced (1440p)
-       Series X, 2560x1440, 0.58x Balanced DLSS / FSR, 60 FPS cap.
+       Series X, 2560x1440, 0.667x Quality DLSS/FSR, 80% draw, 75%
+       crowd/traffic, full-res refl, 60 FPS cap (matches Vodka 'balanced'
+       tier without forced Frame Gen).
   7. Standard Series X
        Series X default profile, Auto DLSS / FSR (12 GB+ baseline).
   8. PS5 Pro Look (50-Option Profile)
@@ -110,6 +114,9 @@ GRAPHICS PRESETS (TAB 2 - USER-DEFINED FIRST, LOWEST -> HIGHEST VRAM)
  10. PCMR Max Settings (4K Native)
        Native 3840x2160, LARP_MAX_SETTINGS=1, BVH ultra+, 150% densities,
        uncapped FPS, no-cap texture cache, Full RT & every tier maxed.
+  *  Max FPS (Benchmark): 720p 0.333x Ultra-Perf preset used for
+       benchmarking; hidden by default (toggle in Tab 3 -> Tools &
+       System, or launch via -Preset maxfps).
 
 SHADER PIPELINE MODES & OFFLINE PRECOMPILE
 ----------------------------------------------------------------------

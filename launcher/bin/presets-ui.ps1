@@ -262,9 +262,10 @@ $script:BcStandardPresetMeta = @(
     [PSCustomObject]@{ Id = "vram4gb";     Title = "4 GB VRAM Survival";  Sub = "<=4 GB - 720p FSR - Tex -2";    Exp = $true;  Desc = "Best-effort for 3-4 GB discrete GPUs (unmeasured on 4 GB HW). Uses RT off, MinMem, LowVRAM, Tex -2, 256mb cache, 30 FPS." },
     [PSCustomObject]@{ Id = "uma";         Title = "UMA Auto (APU)";      Sub = "APU/Handheld - RT Reduced";     Exp = $false; Desc = "Shared-memory APUs & handhelds (Strix Halo, ROG Ally, Legion Go). Not for discrete GPUs." },
     [PSCustomObject]@{ Id = "gtx1080";     Title = "GTX 1080 / Legacy";   Sub = "Legacy 30 FPS - High Tex";      Exp = $false; Desc = "Optional GTX 1060/1070/1080 preset: keeps textures high for 8 GB while lowering geo/shadows/foliage." },
-    [PSCustomObject]@{ Id = "maxfps";      Title = "Max FPS";             Sub = "Series S - 720p Ultra-Perf";    Exp = $false; Desc = "Lighter Series S pools at 720p with 0.333x upscaling for maximum framerate." },
+    [PSCustomObject]@{ Id = "maxfps";      Title = "Max FPS (Bench)";     Sub = "Bench - 720p Ultra-Perf";       Exp = $false; Desc = "Internal benchmark preset: Series S at 720p with 0.333x upscaling. Hidden by default under Tools & System." },
+    [PSCustomObject]@{ Id = "performance"; Title = "Performance";         Sub = "1080p Bal - 70/50% World";      Exp = $false; Desc = "Vodka-aligned Performance tier: Series S 1080p Balanced (0.58x), full textures, 70% draw, 50% crowd/traffic, half-res refl, 144 FPS cap." },
     [PSCustomObject]@{ Id = "seriess";     Title = "Standard Series S";   Sub = "Series S - 1080p Console";      Exp = $false; Desc = "Clean Xbox Series S baseline with lighter RT/GI/shadow budgets. Great for 6-10 GB GPUs." },
-    [PSCustomObject]@{ Id = "balanced";    Title = "Balanced (1440p)";    Sub = "Series X - 1440p - 60 FPS";     Exp = $false; Desc = "Series X visuals at 2560x1440 Balanced DLSS/FSR with a smooth 60 FPS cap." },
+    [PSCustomObject]@{ Id = "balanced";    Title = "Balanced (1440p)";    Sub = "1440p Qual - 80/75% World";     Exp = $false; Desc = "Vodka-aligned Balanced tier: Series X 1440p Quality (0.667x), 80% draw, 75% crowd/traffic, full-res refl, 60 FPS cap." },
     [PSCustomObject]@{ Id = "seriesx";     Title = "Standard Series X";   Sub = "Series X - Console Default";    Exp = $false; Desc = "Standard Xbox Series X visual baseline. Recommended 12 GB+ starting point." },
     [PSCustomObject]@{ Id = "ps5pro";      Title = "PS5 Pro Look";        Sub = "Series X - 4K Qual - 60 FPS";   Exp = $false; Desc = "Curated 50-option quality profile (4K Quality on 10+ GB, 1440p + Tex -1 on 8 GB)." },
     [PSCustomObject]@{ Id = "ultra";       Title = "LARP Ultra";          Sub = "1440p->4K - Full RT + Ultra";   Exp = $false; Desc = "Simpler built-in LARP_GRAPHICS=ultra mode: 4K Quality (0.667x), Full RT & refl, keeps BVH ultra and densities/cache flexible." },
@@ -315,9 +316,16 @@ function Refresh-WbCustomList {
     $script:wbState.CustomList = @($reg.presets)
 }
 
+function Get-WbVisibleStandardPresetMeta {
+    $showBench = ($script:prefs -and $script:prefs.PSObject.Properties['showBenchmarkMaxFps'] -and [bool]$script:prefs.showBenchmarkMaxFps)
+    $keepMaxFps = $showBench -or ($script:selectedPreset -eq "maxfps") -or ($script:wbState -and $script:wbState.ActiveItemId -eq "maxfps")
+    return @($script:BcStandardPresetMeta | Where-Object { $_.Id -ne "maxfps" -or $keepMaxFps })
+}
+
 function Get-WbStdMeta([string]$StdId) {
     foreach ($m in $script:BcStandardPresetMeta) { if ($m.Id -eq $StdId) { return $m } }
-    return $script:BcStandardPresetMeta[6]
+    foreach ($m in $script:BcStandardPresetMeta) { if ($m.Id -eq "seriesx") { return $m } }
+    return $script:BcStandardPresetMeta[0]
 }
 
 function Get-WbVendorTagStatus([string]$Vendor) {
@@ -779,7 +787,7 @@ function Get-WbMetaForItemId([string]$ItemId) {
 
 function Get-WbCardListSignature {
     $parts = New-Object System.Collections.Generic.List[string]
-    foreach ($sm in $script:BcStandardPresetMeta) { $parts.Add("s:$($sm.Id)") }
+    foreach ($sm in (Get-WbVisibleStandardPresetMeta)) { $parts.Add("s:$($sm.Id)") }
     foreach ($cp in @($script:wbState.CustomList)) { $parts.Add("c:$($cp.id):$($cp.name):$($cp.basePreset)") }
     $parts.Add("u:ingame")
     return ($parts -join ";")
@@ -1441,7 +1449,7 @@ function Render-WbPresetList {
             Update-WbCardEntry -Entry $script:wbCardPool[$idKey] -IsSelected $isSel -GpuGb $gpuGb -RefreshVram $true
             if ($isSel) { $script:wbSelectedCard = $script:wbCardPool[$idKey].Card }
         }
-        $totalCnt = $script:BcStandardPresetMeta.Count + @($script:wbState.CustomList).Count + 1
+        $totalCnt = @(Get-WbVisibleStandardPresetMeta).Count + @($script:wbState.CustomList).Count + 1
         $script:wbListCountLbl.Text = "$totalCnt presets"
         if ($null -ne $script:wbSelectedCard -and $script:wbLastScrolledItemId -ne $script:wbState.ActiveItemId -and $script:wbListScroll.IsHandleCreated) {
             $script:wbLastScrolledItemId = $script:wbState.ActiveItemId
@@ -1561,8 +1569,9 @@ function Render-WbPresetList {
             $script:wbListY += 50
         }
 
-        & $addGroup "STANDARD PRESETS" $script:BcStandardPresetMeta.Count
-        foreach ($sm in $script:BcStandardPresetMeta) {
+        $visStd = @(Get-WbVisibleStandardPresetMeta)
+        & $addGroup "STANDARD PRESETS" $visStd.Count
+        foreach ($sm in $visStd) {
             & $addCard $sm.Id $sm.Title $sm.Sub "DEFAULT" $colOkFg "default"
         }
 
@@ -1590,7 +1599,7 @@ function Render-WbPresetList {
         & $addCard "ingame" "In-Game F10 (Unlocked)" "Hands off - settings.ini persists" "UNLOCKED" $colMuted "unlocked"
 
         $script:wbCardListSig = $sigNow
-        $totalCnt = $script:BcStandardPresetMeta.Count + @($script:wbState.CustomList).Count + 1
+        $totalCnt = $visStd.Count + @($script:wbState.CustomList).Count + 1
         $script:wbListCountLbl.Text = "$totalCnt presets"
     } finally {
         $script:wbListScroll.ResumeLayout($true)

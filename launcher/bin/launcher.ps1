@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet("", "vram4gb", "maxfps", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
+    [ValidateSet("", "vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
     [string]$Preset = "",
     [ValidateSet("", "precompile", "fast")]
     [string]$PipelineMode = "",
@@ -792,6 +792,7 @@ function Load-Prefs {
         showPrereleases      = $false
         overlayTheme         = "buttercream"
         bypassSetupTab       = $false
+        showBenchmarkMaxFps  = $false
         setupSeen            = $false
         desktopShortcutAsked         = $false
         rebarWarningShown            = $false
@@ -831,7 +832,7 @@ function Load-Prefs {
     if (Test-Path -LiteralPath $activePrefsPath -PathType Leaf) {
         try {
             $parsed = (Read-TextFileWithRetry -FilePath $activePrefsPath -MaxWaitMs 2000) | ConvertFrom-Json
-            if ($parsed.preset -in @("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")) { $defaults.preset = $parsed.preset }
+            if ($parsed.preset -in @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")) { $defaults.preset = $parsed.preset }
             if ($parsed.pipelineMode -in @("precompile", "fast")) { $defaults.pipelineMode = $parsed.pipelineMode }
             if ($null -ne $parsed.perfOverlay) { $defaults.perfOverlay = [bool]$parsed.perfOverlay }
             if ($null -ne $parsed.setHighPerfGpu) { $defaults.setHighPerfGpu = [bool]$parsed.setHighPerfGpu }
@@ -867,6 +868,7 @@ function Load-Prefs {
             if ($null -ne $parsed.showPrereleases) { $defaults.showPrereleases = [bool]$parsed.showPrereleases }
             if ($parsed.overlayTheme -in @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")) { $defaults.overlayTheme = [string]$parsed.overlayTheme }
             if ($null -ne $parsed.bypassSetupTab) { $defaults.bypassSetupTab = [bool]$parsed.bypassSetupTab }
+            if ($null -ne $parsed.showBenchmarkMaxFps) { $defaults.showBenchmarkMaxFps = [bool]$parsed.showBenchmarkMaxFps }
             if ($null -ne $parsed.setupSeen) { $defaults.setupSeen = [bool]$parsed.setupSeen }
             if ($null -ne $parsed.desktopShortcutAsked) { $defaults.desktopShortcutAsked = [bool]$parsed.desktopShortcutAsked }
             if ($null -ne $parsed.rebarWarningShown) { $defaults.rebarWarningShown = [bool]$parsed.rebarWarningShown }
@@ -924,7 +926,8 @@ function Load-Prefs {
                 "liteDiagCardTimesAll", "liteDiagHeavyD3d12", "diagTraceAdminEtw",
                 "autoOpenBugReportAfterDiag", "carryOverAsk",
                 "prewarmAfterUpdate", "bootAfterUpdatePrecompile",
-                "precompileScope", "precompileScopeChosen", "precompileHandledScope"
+                "precompileScope", "precompileScopeChosen", "precompileHandledScope",
+                "showBenchmarkMaxFps"
             )) {
                 if ($gp.PSObject.Properties[$gk] -and $null -ne $gp.$gk) {
                     $defaults.$gk = $gp.$gk
@@ -977,6 +980,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curResAspect = if ($p.PSObject.Properties['resAspect'] -and ($p.resAspect -in @("all", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2"))) { [string]$p.resAspect } else { "all" }
         $curGpuCrashAuto = if ($p.PSObject.Properties['gpuCrashAuto']) { [bool]$p.gpuCrashAuto } else { $true }
         $curF10SyncMode = if ($p.PSObject.Properties['f10SyncMode'] -and ($p.f10SyncMode -in @("prompt", "auto"))) { [string]$p.f10SyncMode } else { "prompt" }
+        $curShowBenchMax = if ($p.PSObject.Properties['showBenchmarkMaxFps']) { [bool]$p.showBenchmarkMaxFps } else { $false }
         $obj = [PSCustomObject]@{
             preset               = $SelectedPreset
             pipelineMode         = $SelectedPipelineMode
@@ -1006,6 +1010,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             showPrereleases      = [bool]$p.showPrereleases
             overlayTheme         = $curTheme
             bypassSetupTab       = $curBypass
+            showBenchmarkMaxFps  = $curShowBenchMax
             setupSeen            = $curSeen
             desktopShortcutAsked         = $curDeskAsked
             rebarWarningShown            = $curRebarShown
@@ -1059,7 +1064,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
                     "liteDiagCardTimesAll", "liteDiagHeavyD3d12", "diagTraceAdminEtw",
                     "autoOpenBugReportAfterDiag", "carryOverAsk",
                     "prewarmAfterUpdate", "bootAfterUpdatePrecompile",
-                    "precompileScope", "precompileScopeChosen", "precompileHandledScope"
+                    "precompileScope", "precompileScopeChosen", "precompileHandledScope",
+                    "showBenchmarkMaxFps"
                 )) {
                     if ($obj.PSObject.Properties[$gk]) {
                         $gObj | Add-Member -NotePropertyName $gk -NotePropertyValue $obj.$gk -Force
@@ -1087,7 +1093,7 @@ function Export-LauncherProfileCode($PrefsObj) {
         if ($Obj.PSObject.Properties[$Name] -and $null -ne $Obj.$Name) { return $Obj.$Name }
         return $Fallback
     }
-    $validPresets = @("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
+    $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
@@ -1150,7 +1156,7 @@ function Import-LauncherProfileCode([string]$Code) {
         return (& $fail "Profile payload is empty or contains invalid control characters.")
     }
 
-    $validPresets = @("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
+    $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
@@ -5241,15 +5247,15 @@ function Get-HardwareAutoProfile($GpuInfo) {
     }
     if ($vram -gt 0 -and $vram -le 6.5) {
         return [PSCustomObject]@{
-            Preset        = "maxfps"
+            Preset        = "performance"
             Compact8GbAmd = $isAmd
             Compact6Gb    = $true
-            Note          = "Recommended for <=6 GB GPU: Max FPS + RT Minimize Memory + Auto DLSS Preset (Anti-Lag 2 OFF)."
+            Note          = "Recommended for <=6 GB GPU: Performance + RT Minimize Memory + Auto DLSS Preset (Anti-Lag 2 OFF)."
         }
     }
     if ($isAmd -and $vram -gt 0 -and $vram -le 8.5) {
         return [PSCustomObject]@{
-            Preset        = "maxfps"
+            Preset        = "performance"
             Compact8GbAmd = $true
             Compact6Gb    = $false
             Note          = "Recommended for <=8 GB AMD GPU: Compact 1080p FSR Performance, Reduced RT, Texture Drop 1, Anti-Lag 2 OFF."
@@ -5257,10 +5263,10 @@ function Get-HardwareAutoProfile($GpuInfo) {
     }
     if ($vram -gt 0 -and $vram -lt 10.0) {
         return [PSCustomObject]@{
-            Preset        = "maxfps"
+            Preset        = "performance"
             Compact8GbAmd = $false
             Compact6Gb    = $false
-            Note          = "Recommended for <=8 GB VRAM GPU: Max FPS (Series S) with Anti-Lag 2 OFF."
+            Note          = "Recommended for <=8 GB VRAM GPU: Performance (Series S 1080p Balanced) with Anti-Lag 2 OFF."
         }
     }
     if ($vram -ge 24.0) {
@@ -7732,7 +7738,8 @@ function Parse-ResolutionSpec([string]$ResText, [string]$FallbackRes = "1920x108
 function Get-FriendlyPresetName([string]$PresetId) {
     switch ($PresetId) {
         "vram4gb"     { return "4 GB VRAM Survival (Experimental)" }
-        "maxfps"      { return "Max FPS" }
+        "maxfps"      { return "Max FPS (Benchmark)" }
+        "performance" { return "Performance" }
         "balanced"    { return "Balanced (1440p)" }
         "seriess"     { return "Standard Series S" }
         "seriesx"     { return "Standard Series X" }
@@ -7841,11 +7848,25 @@ function Get-PresetVramEstimate {
             $upscaler = "dlss"
             $scale = 0.333
         }
+        "performance" {
+            $console = "series-s"
+            $resStr = "1920x1080"
+            $upscaler = "dlss"
+            $scale = 0.58
+            $texDetail = "full"
+            $drawPct = 70
+            $crowdPct = 50
+            $trafficPct = 50
+        }
         "balanced" {
             $console = "series-x"
             $resStr = "2560x1440"
             $upscaler = "dlss"
-            $scale = 0.58
+            $scale = 0.6667
+            $texDetail = "full"
+            $drawPct = 80
+            $crowdPct = 75
+            $trafficPct = 75
             $reflFull = $true
         }
         "seriess" {
@@ -8101,25 +8122,25 @@ function Get-PresetVramEstimate {
         }
     }
 
-    $recPreset = "maxfps"; $recGb = 0.0
+    $recPreset = "performance"; $recGb = 0.0
     if (-not $SkipRecLookup -and $GpuVramGb -gt 0) {
         $cleanOv = [PSCustomObject]@{
             resolution = "default"; keptMipsMb = "auto"; drawScale = 100; crowdDensity = 100; trafficDensity = 100
             streamBudgetMb = 0; enableMfgUnlocker = $false; compact8GbAmd = $false; compact6Gb = $false
         }
         $picked = $null
-        foreach ($cand in @("maxsettings", "ultra", "seriesx", "balanced", "seriess", "maxfps", "vram4gb")) {
+        foreach ($cand in @("maxsettings", "ultra", "seriesx", "balanced", "seriess", "performance", "vram4gb")) {
             $ce = Get-PresetVramEstimate -PresetId $cand -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
             if ($ce.Ratio -le [double]$m.thresholds.safeRatio) { $picked = $ce; break }
         }
         if (-not $picked) {
-            foreach ($cand in @("ultra", "seriesx", "balanced", "seriess", "maxfps", "vram4gb")) {
+            foreach ($cand in @("ultra", "seriesx", "balanced", "seriess", "performance", "vram4gb")) {
                 $ce = Get-PresetVramEstimate -PresetId $cand -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
                 if ($ce.Ratio -le [double]$m.thresholds.warnRatio) { $picked = $ce; break }
             }
         }
         if (-not $picked) {
-            $picked = Get-PresetVramEstimate -PresetId $(if ($GpuVramGb -le 4.5) { "vram4gb" } else { "maxfps" }) -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
+            $picked = Get-PresetVramEstimate -PresetId $(if ($GpuVramGb -le 4.5) { "vram4gb" } else { "performance" }) -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
         }
         $recPreset = $picked.PresetId
         $recGb = $picked.TotalGb
@@ -9079,15 +9100,16 @@ if ($Text) {
         Write-Host ""
         Write-Host "  Select a preset to launch (User-Defined, then lowest -> highest VRAM):" -ForegroundColor White
         Write-Host "    [1] User-Defined (In-Game)    (Unlocked F10 | Remembers all F10 choices & reboots)"
-        Write-Host "    [2] UMA Auto Mode (APU/iGPU)  (Series S | 720p Perf | Reduced RT + MinMem | Lowest VRAM)"
-        Write-Host "    [3] Max FPS                   (Series S | 720p 0.333x | 144 FPS cap)"
-        Write-Host "    [4] Standard Series S         (Series S | 1080p console defaults | Full refl. | Auto DLSS/FSR)"
-        Write-Host "    [5] Balanced (1440p)          (Series X | 1440p 0.58x Balanced | Full refl. | 60 FPS cap)"
-        Write-Host "    [6] Standard Series X         (Series X | Standard console defaults | Full refl. | Auto DLSS/FSR)"
+        Write-Host "    [2] UMA Auto Mode (APU/iGPU)    (Series S | 720p Perf | Reduced RT + MinMem | Lowest VRAM)"
+        Write-Host "    [3] Performance                 (Series S | 1080p 0.58x Balanced | 70% draw | 50% density | 144 FPS)"
+        Write-Host "    [4] Standard Series S           (Series S | 1080p console defaults | Full refl. | Auto DLSS/FSR)"
+        Write-Host "    [5] Balanced (1440p)            (Series X | 1440p 0.667x Quality | 80% draw | 75% density | 60 FPS)"
+        Write-Host "    [6] Standard Series X           (Series X | Standard console defaults | Full refl. | Auto DLSS/FSR)"
         Write-Host "    [7] PS5 Pro Look (50-Option)    (Series X | Curated 50-option 4K Quality profile | Full refl.)"
         Write-Host "    [8] LARP Ultra (1440p->4K)      (Series X | 1440p->4K Quality | Full RT & Refl. | Graphics=ultra)"
         Write-Host "    [9] PCMR Max Settings (4K Nat.) (Series X | 4K Native | BVH ultra+ | 150% dens. | No-cap | Uncapped)"
         Write-Host "    [0] GTX 1080 / Legacy (30 FPS)  (Opt-in | 720p FSR Perf | High Tex | Low Geo/Shadows)"
+        Write-Host "    [B] Max FPS (Benchmark)         (Series S | 720p 0.333x Ultra-Perf | 144 FPS cap)"
         Write-Host ""
         Write-Host "    [S] View Full System Requirements & Performance Boosts Report"
         Write-Host "    [P] Toggle Pipelines (Pre-compile at boot [Recommended] / Fast Mode)"
@@ -9150,7 +9172,7 @@ if ($Text) {
         $chosenPreset = switch ($pick) {
             "1" { "ingame" }
             "2" { "uma" }
-            "3" { "maxfps" }
+            "3" { "performance" }
             "4" { "seriess" }
             "5" { "balanced" }
             "6" { "seriesx" }
@@ -9158,6 +9180,7 @@ if ($Text) {
             "8" { "ultra" }
             "9" { "maxsettings" }
             "0" { "gtx1080" }
+            "B" { "maxfps" }
             default { "" }
         }
         if ($chosenPreset) {
@@ -10329,9 +10352,15 @@ $presetDefs = @(
     },
     [PSCustomObject]@{
         Id    = "maxfps"
-        Title = "Max FPS"
-        Tag   = "SERIES S  |  720p ULTRA-PERF (0.333x)  |  144 FPS CAP"
-        Desc  = "Lighter Series S RT/GI/shadow budgets at 1280x720 with 0.333x DLSS/FSR upscaling and Reflex off. Built for maximum framerate."
+        Title = "Max FPS (Benchmark)"
+        Tag   = "BENCHMARK  |  SERIES S  |  720p ULTRA-PERF (0.333x)  |  144 FPS CAP"
+        Desc  = "Internal benchmark preset: Series S RT/GI/shadow budgets at 1280x720 with 0.333x upscaling and Reflex off. Hidden by default under Tools & System."
+    },
+    [PSCustomObject]@{
+        Id    = "performance"
+        Title = "Performance"
+        Tag   = "SERIES S  |  1080p BALANCED (0.58x)  |  70% DRAW  |  50% DENSITY  |  144 FPS"
+        Desc  = "Vodka-aligned Performance tier: 1920x1080 Balanced DLSS/FSR, full textures, 70% draw distance, 50% crowd/traffic, half-res reflections, and no forced Frame Gen."
     },
     [PSCustomObject]@{
         Id    = "seriess"
@@ -10342,8 +10371,8 @@ $presetDefs = @(
     [PSCustomObject]@{
         Id    = "balanced"
         Title = "Balanced (1440p)"
-        Tag   = "SERIES X  |  1440p BALANCED (0.58x)  |  FULL REFL.  |  60 FPS CAP"
-        Desc  = "Series X visuals at 2560x1440 with full-res RT reflections, 0.58x Balanced DLSS/FSR upscaling, and a smooth 60 FPS cap."
+        Tag   = "SERIES X  |  1440p QUALITY (0.667x)  |  80% DRAW  |  75% DENSITY  |  60 FPS"
+        Desc  = "Vodka-aligned Balanced tier: 2560x1440 Quality DLSS/FSR, 80% draw distance, 75% crowd/traffic, full-res RT reflections, 60 FPS cap, and no forced Frame Gen."
     },
     [PSCustomObject]@{
         Id    = "seriesx"
@@ -10770,9 +10799,10 @@ $lblBasePreset.Location = New-Object System.Drawing.Point(14, 57)
 $lblBasePreset.Size = New-Object System.Drawing.Size(76, 20)
 $pnlInGame.Controls.Add($lblBasePreset)
 
-$script:basePresetIds = @("maxfps", "balanced", "seriess", "seriesx", "ps5pro", "ultra", "maxsettings", "uma", "gtx1080")
+$script:basePresetIds = @("maxfps", "performance", "balanced", "seriess", "seriesx", "ps5pro", "ultra", "maxsettings", "uma", "gtx1080")
 $script:basePresetLabels = @(
-    "Max FPS (Series S / 720p)",
+    "Max FPS (Benchmark / 720p)",
+    "Performance (Series S / 1080p)",
     "Balanced (Series X / 1440p)",
     "Standard Series S (1080p)",
     "Standard Series X (1440p)",
@@ -11401,6 +11431,26 @@ if ($script:advToolTip) {
 $chkAdvAutoForkF10.Add_Click({
     $script:prefs.f10SyncMode = if ($chkAdvAutoForkF10.Checked) { "auto" } else { "prompt" }
     Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+})
+
+$chkAdvShowBenchMaxFps = New-Object System.Windows.Forms.CheckBox
+$chkAdvShowBenchMaxFps.UseMnemonic = $false
+$chkAdvShowBenchMaxFps.Text = "Show benchmark Max FPS preset (720p 0.333x) in Play & Settings"
+$chkAdvShowBenchMaxFps.Font = $fontSmall; $chkAdvShowBenchMaxFps.ForeColor = $colText
+$chkAdvShowBenchMaxFps.Location = New-Object System.Drawing.Point(20, 184); $chkAdvShowBenchMaxFps.AutoSize = $true
+$chkAdvShowBenchMaxFps.Checked = [bool]($prefs.PSObject.Properties['showBenchmarkMaxFps'] -and $prefs.showBenchmarkMaxFps)
+$pnlAdvBeh.Controls.Add($chkAdvShowBenchMaxFps)
+if ($script:advToolTip) {
+    $script:advToolTip.SetToolTip($chkAdvShowBenchMaxFps, "Reveals the internal 720p 0.333x Max FPS benchmark preset in Tab 2. Always remains available via -Preset maxfps CLI.")
+}
+$chkAdvShowBenchMaxFps.Add_Click({
+    if ($script:prefs.PSObject.Properties['showBenchmarkMaxFps']) {
+        $script:prefs.showBenchmarkMaxFps = [bool]$chkAdvShowBenchMaxFps.Checked
+    } else {
+        $script:prefs | Add-Member -NotePropertyName "showBenchmarkMaxFps" -NotePropertyValue ([bool]$chkAdvShowBenchMaxFps.Checked) -Force
+    }
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    if (Get-Command Render-WbPresetList -ErrorAction SilentlyContinue) { Render-WbPresetList }
 })
 
 $chkAdvRawRefl.Add_Click({
@@ -12455,7 +12505,7 @@ function Invoke-VramTrimToFit {
         Sync-AdvOverridesFromPrefs
         $checkPreset = Get-PresetVramEstimate -PresetId $script:selectedPreset -GpuVramGb $gpuGb
         if ($checkPreset.Severity -eq "over") {
-            $nextPreset = if ($checkPreset.RecommendedPreset) { $checkPreset.RecommendedPreset } else { "maxfps" }
+            $nextPreset = if ($checkPreset.RecommendedPreset) { $checkPreset.RecommendedPreset } else { "performance" }
             if ($gpuGb -le 6.5) {
                 if ($script:prefs.PSObject.Properties['compact6Gb']) {
                     $script:prefs.compact6Gb = $true
@@ -16854,7 +16904,7 @@ function Show-DiagnosticsHubDialog {
             return
         }
         if (-not (Confirm-DiagLaunchVersion -Owner $hdlg -ActionVerb "Run Trace")) { & $refreshDiagUi; return }
-        $modeArg = switch ($script:selectedPreset) { "maxfps" { "maxfps" } "seriess" { "maxfps" } "gtx1080" { "maxfps" } default { "1440p" } }
+        $modeArg = switch ($script:selectedPreset) { "maxfps" { "maxfps" } "performance" { "maxfps" } "seriess" { "maxfps" } "gtx1080" { "maxfps" } default { "1440p" } }
         $cmdArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$profPs1`" -Tool tester -Mode $modeArg -Label tester -GameDir `"$($gStatus.Path)`""
         try {
             if ($chkAdminEtw.Checked) {
@@ -21449,7 +21499,7 @@ function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
             [System.Windows.Forms.MessageBox]::Show($OwnerForm, $res.Message, "Foreign D3D12", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
         }
         "lower_preset" {
-            $targetP = if ($script:gpuInfo -and $script:gpuInfo.VramGb -gt 0 -and $script:gpuInfo.VramGb -lt 10.0) { "maxfps" } else { "seriess" }
+            $targetP = if ($script:gpuInfo -and $script:gpuInfo.VramGb -gt 0 -and $script:gpuInfo.VramGb -lt 10.0) { "performance" } else { "seriess" }
             $targetFriendly = Get-FriendlyPresetName $targetP
             $ans = [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Switch your launcher preset to '$targetFriendly' to reduce VRAM usage and GPU load?", "Switch to Lighter Preset", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
             if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
@@ -27339,7 +27389,7 @@ function Invoke-MainLaunchFlow {
     }
 
     # Pre-launch Guard 1: Series S >1080p warning (maxfps/seriess use Series S 1080p memory targets)
-    if ($script:selectedPreset -in @("maxfps", "seriess", "gtx1080") -and $script:prefs.resolution -match '^(\d+)x(\d+)$') {
+    if ($script:selectedPreset -in @("maxfps", "performance", "seriess", "gtx1080") -and $script:prefs.resolution -match '^(\d+)x(\d+)$') {
         $resH = [int]$Matches[2]
         if ($resH -gt 1080) {
             $ssAns = [System.Windows.Forms.MessageBox]::Show(

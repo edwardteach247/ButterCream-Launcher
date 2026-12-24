@@ -22,7 +22,8 @@ $script:BcGlobalPrefKeys = @(
     "liteDiagGpuCrash",
     "liteDiagHang",
     "autoOpenBugReportAfterDiag",
-    "carryOverAsk"
+    "carryOverAsk",
+    "showBenchmarkMaxFps"
 )
 
 $script:BcAllowedPictureKeys = @(
@@ -394,7 +395,7 @@ function Remove-LauncherProfile {
 function Get-InGameBasePresetValues {
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "ps5pro", "ultra", "maxsettings", "uma", "gtx1080")]
+        [ValidateSet("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ps5pro", "ultra", "maxsettings", "uma", "gtx1080")]
         [string]$PresetId
     )
     $pic = @{
@@ -483,14 +484,37 @@ function Get-InGameBasePresetValues {
             $pic.reflex = "off"
             $ov.resolution = "1280x720"
         }
+        "performance" {
+            $menu.console = "series-s"
+            $pic.resolution = "1920x1080"
+            $pic.upscaler_mode = "balanced"
+            $pic.texture_detail = "full"
+            $pic.draw_scale = "70%"
+            $pic.crowd_density = "50%"
+            $pic.traffic_density = "50%"
+            $pic.reflection_resolution = "half"
+            $pic.frame_rate = "144"
+            $pic.reflex = "off"
+            $ov.resolution = "1920x1080"
+            $ov.drawScale = 70
+            $ov.crowdDensity = 50
+            $ov.trafficDensity = 50
+        }
         "balanced" {
             $menu.console = "series-x"
             $pic.resolution = "2560x1440"
-            $pic.upscaler_mode = "balanced"
+            $pic.upscaler_mode = "quality"
+            $pic.texture_detail = "full"
+            $pic.draw_scale = "80%"
+            $pic.crowd_density = "75%"
+            $pic.traffic_density = "75%"
             $pic.reflection_resolution = "full"
-            $pic.frame_rate = "144"
+            $pic.frame_rate = "60"
             $pic.reflex = "off"
             $ov.resolution = "2560x1440"
+            $ov.drawScale = 80
+            $ov.crowdDensity = 75
+            $ov.trafficDensity = 75
         }
         "seriess" {
             $menu.console = "series-s"
@@ -827,7 +851,7 @@ function Import-UserSettingsBundle([string]$JsonText) {
     if (-not $obj -or [string]$obj.format -ne "buttercream-user-settings") {
         return (& $fail "Not a ButterCream user settings file (expected format='buttercream-user-settings').")
     }
-    $validPresets = @("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
+    $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
@@ -925,7 +949,7 @@ function Import-UserSettingsBundle([string]$JsonText) {
 # Standard presets are immutable; user tweaks are stored sparsely against a base.
 # ==============================================================================
 $script:BcMaxCustomPresets = 32
-$script:BcStandardPresetIds = @("vram4gb", "uma", "gtx1080", "maxfps", "seriess", "balanced", "seriesx", "ps5pro", "ultra", "maxsettings")
+$script:BcStandardPresetIds = @("vram4gb", "uma", "gtx1080", "maxfps", "performance", "seriess", "balanced", "seriesx", "ps5pro", "ultra", "maxsettings")
 $script:BcAllowedExtraPresetKeys = @(
     "rt_minimize_memory", "low_vram_mode", "uma_mode", "slim_vram_reserve", "vram_trim",
     "stream_budget_mb", "ram_budget_mb",
@@ -1603,7 +1627,8 @@ function Get-StandardPresetDisplayName([string]$PresetId) {
         "vram4gb"     { return "4 GB VRAM Survival" }
         "uma"         { return "UMA Auto (APU)" }
         "gtx1080"     { return "GTX 1080 / Legacy" }
-        "maxfps"      { return "Max FPS" }
+        "maxfps"      { return "Max FPS (Benchmark)" }
+        "performance" { return "Performance" }
         "seriess"     { return "Standard Series S" }
         "balanced"    { return "Balanced (1440p)" }
         "seriesx"     { return "Standard Series X" }

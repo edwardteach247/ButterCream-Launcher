@@ -207,7 +207,8 @@ try {
 
     foreach ($pCheck in @(
         @{ Preset = "maxfps";      WantScale = "picture\.upscaler_mode=ultra performance" },
-        @{ Preset = "balanced";    WantScale = "picture\.upscaler_mode=balanced" },
+        @{ Preset = "performance"; WantScale = "picture\.upscaler_mode=balanced" },
+        @{ Preset = "balanced";    WantScale = "picture\.upscaler_mode=quality" },
         @{ Preset = "ultra";       WantScale = "picture\.upscaler_mode=quality" },
         @{ Preset = "maxsettings"; WantScale = "picture\.upscaler_mode=native" },
         @{ Preset = "ps5pro";      WantScale = "picture\.upscaler_mode=quality" },
@@ -218,6 +219,17 @@ try {
         Assert-True ($dr.Text -notmatch 'LARP_UPSCALER_SCALE=') "Preset '$($pCheck.Preset)' NEVER exports LARP_UPSCALER_SCALE (F10 unlocked)"
         Assert-Match $dr.Text $pCheck.WantScale "Preset '$($pCheck.Preset)' writes upscaler_mode to settings.ini [picture]"
     }
+
+    $drPerf = Invoke-RunGameDryRun @("-Preset", "performance")
+    Assert-Equal $drPerf.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for preset 'performance'"
+    Assert-Match $drPerf.Text 'picture\.draw_scale=70%' "Performance preset sets draw_scale=70%"
+    Assert-Match $drPerf.Text 'picture\.crowd_density=50%' "Performance preset sets crowd_density=50%"
+    Assert-Match $drPerf.Text 'picture\.traffic_density=50%' "Performance preset sets traffic_density=50%"
+    $drBal = Invoke-RunGameDryRun @("-Preset", "balanced")
+    Assert-Equal $drBal.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for preset 'balanced'"
+    Assert-Match $drBal.Text 'picture\.draw_scale=80%' "Balanced preset sets draw_scale=80%"
+    Assert-Match $drBal.Text 'picture\.crowd_density=75%' "Balanced preset sets crowd_density=75%"
+    Assert-Match $drBal.Text 'picture\.traffic_density=75%' "Balanced preset sets traffic_density=75%"
 
     # Test ingame preset does NOT override upscaler_mode
     $drInGame = Invoke-RunGameDryRun @("-Preset", "ingame")
@@ -231,6 +243,7 @@ try {
         @{ Preset = "uma";         WantRefl = "half" },
         @{ Preset = "gtx1080";     WantRefl = "half" },
         @{ Preset = "maxfps";      WantRefl = "half" },
+        @{ Preset = "performance"; WantRefl = "half" },
         @{ Preset = "seriess";     WantRefl = "full" },
         @{ Preset = "balanced";    WantRefl = "full" },
         @{ Preset = "seriesx";     WantRefl = "full" },
@@ -2034,6 +2047,16 @@ size = 14702080
     Assert-Equal $bpP.Untested.tree_tessellation_enabled "on" "PS5 Pro base preset sets tree_tessellation_enabled=on"
     Assert-Equal $bpP.Untested.map_msaa "on" "PS5 Pro base preset sets map_msaa=on"
     Assert-Equal $bpP.Untested.timecycle_quality "medium" "PS5 Pro base preset sets timecycle_quality=medium"
+    $bpPerf = Get-InGameBasePresetValues -PresetId "performance"
+    Assert-Equal $bpPerf.Picture.upscaler_mode "balanced" "Performance base preset sets upscaler_mode=balanced"
+    Assert-Equal $bpPerf.Picture.draw_scale "70%" "Performance base preset sets draw_scale=70%"
+    Assert-Equal $bpPerf.Picture.crowd_density "50%" "Performance base preset sets crowd_density=50%"
+    Assert-Equal $bpPerf.Picture.traffic_density "50%" "Performance base preset sets traffic_density=50%"
+    $bpBal = Get-InGameBasePresetValues -PresetId "balanced"
+    Assert-Equal $bpBal.Picture.upscaler_mode "quality" "Balanced base preset sets upscaler_mode=quality"
+    Assert-Equal $bpBal.Picture.draw_scale "80%" "Balanced base preset sets draw_scale=80%"
+    Assert-Equal $bpBal.Picture.crowd_density "75%" "Balanced base preset sets crowd_density=75%"
+    Assert-Equal $bpBal.Picture.traffic_density "75%" "Balanced base preset sets traffic_density=75%"
     $bpU = Get-InGameBasePresetValues -PresetId "ultra"
     Assert-Equal $bpU.Picture.graphics "ultra" "LARP Ultra base preset sets graphics=ultra"
     Assert-Equal $bpU.Picture.upscaler_mode "quality" "LARP Ultra base preset sets upscaler_mode=quality"
@@ -2060,6 +2083,7 @@ size = 14702080
         @{ Preset = "uma";         Want = "half" },
         @{ Preset = "gtx1080";     Want = "half" },
         @{ Preset = "maxfps";      Want = "half" },
+        @{ Preset = "performance"; Want = "half" },
         @{ Preset = "seriess";     Want = "full" },
         @{ Preset = "balanced";    Want = "full" },
         @{ Preset = "seriesx";     Want = "full" },
