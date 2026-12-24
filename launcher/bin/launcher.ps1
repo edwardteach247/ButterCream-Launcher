@@ -396,7 +396,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion       = "2.52.0"
+        launcherVersion       = "2.52.1"
         gameRepo              = "edwardteach247/ButterCream"
         launcherRepo          = "edwardteach247/ButterCream-Launcher"
         fallbackGameRepos     = @("https://git.gtahub.st/edwearteach247/ButterCream")
@@ -9708,27 +9708,11 @@ $lblTitle.Location = New-Object System.Drawing.Point(82, 12)
 $lblTitle.AutoSize = $true
 $form.Controls.Add($lblTitle)
 
-$script:kofiSupportUrl = "https://ko-fi.com/edwardteach247"
-$btnSupportUs = New-Object System.Windows.Forms.Button
-$btnSupportUs.UseMnemonic = $false
-$btnSupportUs.Text = "Support Us (Ko-fi)"
-$btnSupportUs.Font = $fontSmall
-$btnSupportUs.Location = New-Object System.Drawing.Point(232, 16)
-$btnSupportUs.Size = New-Object System.Drawing.Size(142, 28)
-$btnSupportUs.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnSupportUs.FlatAppearance.BorderSize = 1
-$btnSupportUs.FlatAppearance.BorderColor = $colAccent2
-$btnSupportUs.FlatAppearance.MouseOverBackColor = $colCardSel
-$btnSupportUs.BackColor = $colBtnSec
-$btnSupportUs.ForeColor = $colAccent2
-$btnSupportUs.Cursor = [System.Windows.Forms.Cursors]::Hand
-$form.Controls.Add($btnSupportUs)
-
 $btnPlayReport = New-Object System.Windows.Forms.Button
 $btnPlayReport.UseMnemonic = $false
 $btnPlayReport.Text = "Play Report"
 $btnPlayReport.Font = $fontSmall
-$btnPlayReport.Location = New-Object System.Drawing.Point(384, 16)
+$btnPlayReport.Location = New-Object System.Drawing.Point(232, 16)
 $btnPlayReport.Size = New-Object System.Drawing.Size(116, 28)
 $btnPlayReport.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnPlayReport.FlatAppearance.BorderSize = 1
@@ -9744,7 +9728,7 @@ $btnFluxer = New-Object System.Windows.Forms.Button
 $btnFluxer.UseMnemonic = $false
 $btnFluxer.Text = "Join Fluxer"
 $btnFluxer.Font = $fontSmall
-$btnFluxer.Location = New-Object System.Drawing.Point(510, 16)
+$btnFluxer.Location = New-Object System.Drawing.Point(358, 16)
 $btnFluxer.Size = New-Object System.Drawing.Size(98, 28)
 $btnFluxer.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnFluxer.FlatAppearance.BorderSize = 1
@@ -26977,7 +26961,6 @@ if ($script:advToolTip) {
 }
 $btnLauncherUpd.Add_Click({ Show-LauncherUpdateDialog })
 if ($script:advToolTip) {
-    $script:advToolTip.SetToolTip($btnSupportUs, "Support ButterCream development on Ko-fi ($($script:kofiSupportUrl))")
     $script:advToolTip.SetToolTip($btnPlayReport, "Quickly share a no-zip Play Report (FPS, frame times, crash history & feedback) as a pre-filled GitHub issue.")
     $script:advToolTip.SetToolTip($btnFluxer, "Join our Fluxer community with bug reports or to discuss new features ($($script:fluxerInviteUrl))")
 }
@@ -26996,19 +26979,6 @@ $btnFluxer.Add_Click({
             $form,
             "Join our Fluxer community with bug reports or to discuss new features:`r`n`r`n$($script:fluxerInviteUrl)",
             "Join ButterCream on Fluxer",
-            [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Information
-        ) | Out-Null
-    }
-})
-$btnSupportUs.Add_Click({
-    try {
-        Start-Process $script:kofiSupportUrl | Out-Null
-    } catch {
-        [System.Windows.Forms.MessageBox]::Show(
-            $form,
-            "Open this link in your browser to support ButterCream:`r`n`r`n$($script:kofiSupportUrl)",
-            "Support Us on Ko-fi",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Information
         ) | Out-Null

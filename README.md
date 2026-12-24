@@ -10,7 +10,6 @@
   <a href="https://github.com/edwardteach247/ButterCream/releases/latest"><img src="https://img.shields.io/github/v/release/edwardteach247/ButterCream?label=Runtime&labelColor=1B1512&color=F06E9C&style=for-the-badge" alt="Latest Runtime" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-6EE7A8?labelColor=1B1512&style=for-the-badge" alt="GPL-3.0" /></a>
   <a href="https://fluxer.gg/umf5T7Qd"><img src="https://img.shields.io/badge/Community-Fluxer-F4C97A?labelColor=1B1512&style=for-the-badge" alt="Join ButterCream on Fluxer" /></a>
-  <a href="https://ko-fi.com/edwardteach247"><img src="https://img.shields.io/badge/Support-Ko--fi-F06E9C?logo=kofi&logoColor=F4C97A&labelColor=1B1512&style=for-the-badge" alt="Support on Ko-fi" /></a>
 </p>
 
 Dedicated repository ([github.com/edwardteach247/ButterCream-Launcher](https://github.com/edwardteach247/ButterCream-Launcher)) for the portable **ButterCream Launcher** and the unified **Release Package Builder** (`Package-ButterCream-Release.bat` / `Release-Launcher.cmd`).
@@ -89,12 +88,6 @@ Package-Launcher-Update.bat -Tag v2.2.0 -Notes "Launcher update notes"
 ## Community & Feedback
 
 Join us on **[Fluxer](https://fluxer.gg/umf5T7Qd)** to share bug reports or discuss new features!
-
-## Support Development
-
-ButterCream Launcher is free and open source under GPL-3.0-or-later. If you'd like to help support ongoing development, you can optionally donate on Ko-fi:
-
-- **[Support ButterCream on Ko-fi](https://ko-fi.com/edwardteach247)**
 
 ## License & Upstream Credits (GPL-3.0-or-later)
 

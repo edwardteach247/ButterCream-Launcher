@@ -44,7 +44,6 @@ FIRST-TIME SETUP (FRESH PC)
 LAUNCHER LAYOUT (4 TABS + TOP BAR + FOOTER)
 ----------------------------------------------------------------------
   Top Bar:
-    - Support Us (Ko-fi) : Optional donation link.
     - Play Report        : Quick no-zip GitHub report (FPS / frame times).
     - Join Fluxer        : Community invite for bug reports & new feature ideas.
     - Saves & Import     : Active saves folder, automatic backups,
