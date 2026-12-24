@@ -482,6 +482,7 @@ function Get-InGameBasePresetValues {
             $pic.reflection_resolution = "half"
             $pic.frame_rate = "144"
             $pic.reflex = "off"
+            $unt.rt_directional_shadows = "medium"
             $ov.resolution = "1280x720"
         }
         "performance" {
@@ -495,6 +496,7 @@ function Get-InGameBasePresetValues {
             $pic.reflection_resolution = "half"
             $pic.frame_rate = "144"
             $pic.reflex = "off"
+            $unt.rt_directional_shadows = "medium"
             $ov.resolution = "1920x1080"
             $ov.drawScale = 70
             $ov.crowdDensity = 50
@@ -511,6 +513,7 @@ function Get-InGameBasePresetValues {
             $pic.reflection_resolution = "full"
             $pic.frame_rate = "60"
             $pic.reflex = "off"
+            $unt.rt_directional_shadows = "medium"
             $ov.resolution = "2560x1440"
             $ov.drawScale = 80
             $ov.crowdDensity = 75
@@ -520,11 +523,13 @@ function Get-InGameBasePresetValues {
             $menu.console = "series-s"
             $pic.resolution = "1920x1080"
             $pic.reflection_resolution = "full"
+            $unt.rt_directional_shadows = "medium"
         }
         "seriesx" {
             $menu.console = "series-x"
             $pic.resolution = "2560x1440"
             $pic.reflection_resolution = "full"
+            $unt.rt_directional_shadows = "medium"
         }
         "ps5pro" {
             $menu.console = "series-x"

@@ -258,6 +258,31 @@ try {
     }
     Assert-True ($drInGame.Text -notmatch 'picture\.reflection_resolution=') "Preset 'ingame' does not overwrite user reflection_resolution"
 
+    # Test rt_directional_shadows explicit medium defaults on RT-full presets (engine floor removed)
+    foreach ($rtSunCheck in @(
+        @{ Preset = "maxfps";      Want = "medium" },
+        @{ Preset = "performance"; Want = "medium" },
+        @{ Preset = "balanced";    Want = "medium" },
+        @{ Preset = "seriess";     Want = "medium" },
+        @{ Preset = "seriesx";     Want = "medium" },
+        @{ Preset = "ps5pro";      Want = "medium" },
+        @{ Preset = "maxsettings"; Want = "ultra" }
+    )) {
+        $drRtSun = Invoke-RunGameDryRun @("-Preset", $rtSunCheck.Preset)
+        Assert-Equal $drRtSun.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for rt_directional_shadows check '$($rtSunCheck.Preset)'"
+        Assert-Match $drRtSun.Text ("untested\.rt_directional_shadows=" + $rtSunCheck.Want) "Preset '$($rtSunCheck.Preset)' sets untested.rt_directional_shadows=$($rtSunCheck.Want)"
+    }
+    foreach ($rtSunUnset in @("vram4gb", "uma", "gtx1080", "ingame")) {
+        $drRtUnset = Invoke-RunGameDryRun @("-Preset", $rtSunUnset)
+        Assert-Equal $drRtUnset.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for rt_directional_shadows unset check '$rtSunUnset'"
+        Assert-True ($drRtUnset.Text -notmatch 'untested\.rt_directional_shadows=') "Preset '$rtSunUnset' does not force rt_directional_shadows"
+    }
+    $rtSunLowOv = Join-Path $tmpRoot "ov-rtsun-low.json"
+    [System.IO.File]::WriteAllText($rtSunLowOv, '{"rt_directional_shadows":"low"}')
+    $drRtLow = Invoke-RunGameDryRun @("-Preset", "seriesx", "-PresetOverridesFile", $rtSunLowOv)
+    Assert-Equal $drRtLow.ExitCode 0 "run-game.ps1 allows rt_directional_shadows=low override"
+    Assert-Match $drRtLow.Text 'untested\.rt_directional_shadows=low' "PresetOverridesFile overrides rt_directional_shadows to low"
+
     # Test PS5 Pro 50-option preset + -LowVramGpu adaptation
     $drPs5High = Invoke-RunGameDryRun @("-Preset", "ps5pro")
     Assert-Equal $drPs5High.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for PS5 Pro (10+ GB)"
@@ -2094,6 +2119,22 @@ size = 14702080
         $bpR = Get-InGameBasePresetValues -PresetId $rbCheck.Preset
         Assert-Equal $bpR.Picture.reflection_resolution $rbCheck.Want "profiles.ps1 baseline '$($rbCheck.Preset)' reflection_resolution=$($rbCheck.Want)"
     }
+    foreach ($rtbCheck in @(
+        @{ Preset = "maxfps";      Want = "medium" },
+        @{ Preset = "performance"; Want = "medium" },
+        @{ Preset = "balanced";    Want = "medium" },
+        @{ Preset = "seriess";     Want = "medium" },
+        @{ Preset = "seriesx";     Want = "medium" },
+        @{ Preset = "ps5pro";      Want = "medium" },
+        @{ Preset = "maxsettings"; Want = "ultra" }
+    )) {
+        $bpRt = Get-InGameBasePresetValues -PresetId $rtbCheck.Preset
+        Assert-Equal $bpRt.Untested.rt_directional_shadows $rtbCheck.Want "profiles.ps1 baseline '$($rtbCheck.Preset)' rt_directional_shadows=$($rtbCheck.Want)"
+    }
+    foreach ($rtbUnset in @("vram4gb", "uma", "gtx1080")) {
+        $bpRtU = Get-InGameBasePresetValues -PresetId $rtbUnset
+        Assert-True (-not $bpRtU.Untested.ContainsKey("rt_directional_shadows")) "profiles.ps1 baseline '$rtbUnset' does not force rt_directional_shadows"
+    }
 
     $snapBundle = [PSCustomObject]@{
         preset = "ingame"; pipelineMode = "precompile"; perfOverlay = $true
@@ -2631,6 +2672,11 @@ size = 14702080
     Assert-Equal $badWbKeys.Count 0 ("All Workbench keys pass Test-AllowedPresetOverrideKey (bad: " + ($badWbKeys -join ',') + ")")
     Assert-Equal $emptyImpacts.Count 0 ("All Workbench rows include Impact hover tooltip (missing: " + ($emptyImpacts -join ',') + ")")
     Assert-True ($wbKeySet.Contains("full_size_reflections") -and -not $wbKeySet.Contains("full_reflections")) "Workbench uses real Rust key full_size_reflections"
+    $rtSunRow = $script:BcWorkbenchSettingsSchema | Where-Object { $_.Key -eq "rt_directional_shadows" } | Select-Object -First 1
+    Assert-True ($null -ne $rtSunRow) "Workbench exposes rt_directional_shadows"
+    foreach ($opt in @("default", "low", "medium", "high", "ultra")) {
+        Assert-True ($rtSunRow.Opts -contains $opt) "Workbench rt_directional_shadows includes '$opt'"
+    }
     Assert-True ($script:BcAllowedPictureKeys -contains "full_size_reflections") "profiles.ps1 allowlists full_size_reflections under picture"
     foreach ($reqK in @("fsr_version", "exposure", "hdr_paper_white", "scaling_mode", "taa", "sync_interval", "nvapi_cvv", "dlss_mfg_unlock", "fg_backend", "fsr4_int8", "ray_reconstruction", "wronggpu_sr", "amd_glass_prepass", "preload_threads", "dstorage_workers", "dstorage_staging_mb", "pipeline_wait_ms", "fg_hudless", "fg_pace_made", "skip_intro", "skip_bink", "motion_blur_zero", "alpha_transmission", "terrain_virtual_texture_quality", "tex_lod_scale_global", "vehicle_lod_bias", "language", "panel_scale", "ds_triggers", "advisor")) {
         Assert-True ($wbKeySet.Contains($reqK)) "Workbench exposes real option '$reqK'"

@@ -919,6 +919,7 @@ switch ($Preset) {
         $env:LARP_FRAME_RATE = "144"
         $presetPictureIni["upscaler_mode"] = "ultra performance"
         $presetPictureIni["reflection_resolution"] = "half"
+        $presetUntestedIni["rt_directional_shadows"] = "medium"
         $env:LARP_REFLEX = "off"
         $presetTitle = "Max FPS (Benchmark / Series S / 720p Ultra-Performance)"
         $presetSummary = "--console series-s | 1280x720 | upscaler_mode=ultra performance (F10 unlocked) | half-res refl | 144 FPS cap | Reflex=off"
@@ -934,6 +935,7 @@ switch ($Preset) {
         $presetPictureIni["crowd_density"] = "50%"
         $presetPictureIni["traffic_density"] = "50%"
         $presetPictureIni["reflection_resolution"] = "half"
+        $presetUntestedIni["rt_directional_shadows"] = "medium"
         $env:LARP_REFLEX = "off"
         $presetTitle = "Performance (Series S / 1080p Balanced / 70% Draw / 50% Density)"
         $presetSummary = "--console series-s | 1920x1080 | upscaler_mode=balanced (0.58x, F10 unlocked) | full tex | draw=70% crowd/traffic=50% | half-res refl | 144 FPS cap"
@@ -948,6 +950,7 @@ switch ($Preset) {
         $presetPictureIni["crowd_density"] = "75%"
         $presetPictureIni["traffic_density"] = "75%"
         $presetPictureIni["reflection_resolution"] = "full"
+        $presetUntestedIni["rt_directional_shadows"] = "medium"
         $env:LARP_FRAME_RATE = "60"
         $env:LARP_REFLEX = "off"
         $presetTitle = "Balanced (Series X / 1440p Quality / 80% Draw / 75% Density / 60 FPS)"
@@ -956,12 +959,14 @@ switch ($Preset) {
     "seriess" {
         $consoleArg = "series-s"
         $presetPictureIni["reflection_resolution"] = "full"
+        $presetUntestedIni["rt_directional_shadows"] = "medium"
         $presetTitle = "Standard Series S"
         $presetSummary = "--console series-s | Standard Series S console defaults (lighter RT/GI/shadows) | full-res refl | Auto DLSS / FSR"
     }
     "seriesx" {
         $consoleArg = "series-x"
         $presetPictureIni["reflection_resolution"] = "full"
+        $presetUntestedIni["rt_directional_shadows"] = "medium"
         $presetTitle = "Standard Series X"
         $presetSummary = "--console series-x | Standard Series X console defaults | full-res refl | Auto DLSS / FSR"
     }
