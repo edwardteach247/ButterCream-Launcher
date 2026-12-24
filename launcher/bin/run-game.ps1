@@ -1693,6 +1693,10 @@ if ($DisableMods) {
         $env:VIPER_ALLOW_PRIVATE_IMAGE = "1"
         $tuningNotes.Add("VIper=v$($viperStatusAtLaunch.Version)")
     }
+    if ($viperStatusAtLaunch.HasLegacyPadHost) {
+        $legList = ($viperStatusAtLaunch.LegacyPadHostMods -join ", ")
+        $startupWarnings.Add("Legacy VIper mod(s) ($legList) lack VIPER_HOME_DIR support: they ignore viper\viper.toml, may collide with F10, and can hijack Start+Select. Update them in Tab 4 (Mods) when newer versions are released.")
+    }
     if (-not $NoLaunch) {
         try {
             Ensure-ViperSafeDefaults $rootDir

@@ -1792,6 +1792,26 @@ function Remove-NativeMod([string]$RootDir, [string]$FileName) {
     }
 }
 
+function Get-LegacyViperPadHostMods([string]$RootDir) {
+    $vp = Get-ViperPaths $RootDir
+    $found = New-Object System.Collections.Generic.List[string]
+    if (-not (Test-Path -LiteralPath $vp.ViperModsDir -PathType Container)) { return @() }
+    $enc = [System.Text.Encoding]::GetEncoding(28591)
+    $dlls = @(Get-ChildItem -LiteralPath $vp.ViperModsDir -Filter "*.dll" -File -ErrorAction SilentlyContinue | Sort-Object { $_.Name.ToLowerInvariant() })
+    foreach ($f in $dlls) {
+        if ($f.Length -lt 16 -or $f.Length -gt 32MB) { continue }
+        try {
+            $text = [System.IO.File]::ReadAllText($f.FullName, $enc)
+            $hasHomeDir = ($text.IndexOf("VIPER_HOME_DIR", [System.StringComparison]::Ordinal) -ge 0)
+            $hasPadHost = ($text.IndexOf("pad_host", [System.StringComparison]::Ordinal) -ge 0) -or ($text.IndexOf("pad menu:", [System.StringComparison]::Ordinal) -ge 0)
+            if (-not $hasHomeDir -and $hasPadHost) {
+                $found.Add($f.Name)
+            }
+        } catch {}
+    }
+    return @($found.ToArray())
+}
+
 function Get-ViperFrameworkStatus([string]$RootDir, [string]$BinDir) {
     $vp = Get-ViperPaths $RootDir
     $cfg = Get-ViperKeyConfig $BinDir
@@ -1821,6 +1841,7 @@ function Get-ViperFrameworkStatus([string]$RootDir, [string]$BinDir) {
     $anyUiHtml = ($uiHtmlMods.Count -gt 0)
     $activeCount = $enabledNativeMods.Count + $(if ($enabled) { $enabledUserViperMods.Count + $enabledViseMods.Count } else { 0 })
     $orphanViperMods = (-not $enabled) -and (($enabledUserViperMods.Count + $enabledViseMods.Count) -gt 0)
+    $legacyPadHostMods = if ($enabledUserViperMods.Count -gt 0) { @(Get-LegacyViperPadHostMods $RootDir) } else { @() }
     return [PSCustomObject]@{
         Installed            = $corePresent
         Enabled              = $enabled
@@ -1848,6 +1869,8 @@ function Get-ViperFrameworkStatus([string]$RootDir, [string]$BinDir) {
         OrphanViperMods      = $orphanViperMods
         AnyEnabledUiHtml     = $anyUiHtml
         UiHtmlMods           = $uiHtmlMods
+        LegacyPadHostMods    = $legacyPadHostMods
+        HasLegacyPadHost     = ($legacyPadHostMods.Count -gt 0)
         ViperHome            = $vp.ViperHome
         LegacyImport         = (Get-LegacyViperModsInfo $RootDir)
     }

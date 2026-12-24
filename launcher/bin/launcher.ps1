@@ -24280,6 +24280,10 @@ function Refresh-ModsTabUi {
         $btnViperBannerAct.Tag = "open_manager_dlg"
         $btnViperBannerAct.BackColor = $colWarnBg; $btnViperBannerAct.ForeColor = $colWarnFg; $btnViperBannerAct.FlatAppearance.BorderColor = $colWarnFg
         $btnViperBannerAct.Visible = $true
+    } elseif ($st.HasLegacyPadHost) {
+        $lblViperBanner.ForeColor = $colWarnFg
+        $lblViperBanner.Text = "[!] Legacy VIper mod(s) ($($st.LegacyPadHostMods -join ', ')) ignore viper.toml, may collide with F10, and hijack Start+Select - update them when newer builds release."
+        $btnViperBannerAct.Visible = $false
     } elseif ($st.LegacyImport -and $st.LegacyImport.Available -and $st.ViperModCount -le 1) {
         $lblViperBanner.ForeColor = $colAccent
         $lblViperBanner.Text = "Found $($st.LegacyImport.ModCount) mod(s) in %LOCALAPPDATA%\VIper\mods - copy them into this portable launcher?"

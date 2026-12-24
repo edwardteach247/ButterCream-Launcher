@@ -579,6 +579,22 @@ try {
     Set-ViperModEnabled -RootDir $modSandbox -FileName "custom_mod.dll" -Enabled $true
     Assert-True (Test-Path -LiteralPath (Join-Path $vpSb.ViperModsDir "custom_mod.dll") -PathType Leaf) "VIper mod re-enables from .dll.disabled"
 
+    # Legacy VIper mod detection (pre-VIPER_HOME_DIR mods that hijack pad_menu / F10)
+    $legDir = Join-Path $tmpRoot "viper-legacy-detect"
+    $legBin = Join-Path $legDir "bin"
+    New-Item -ItemType Directory -Path $legBin -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $launcherBinDir "viper-keys.json") -Destination (Join-Path $legBin "viper-keys.json") -Force
+    Ensure-ViperSafeDefaults $legDir
+    $vpLeg = Get-ViperPaths $legDir
+    [System.IO.File]::WriteAllBytes((Join-Path $vpLeg.ViperModsDir "viper_mission_selector.dll"), [System.Text.Encoding]::ASCII.GetBytes("MZ__pad_host__pad menu:"))
+    [System.IO.File]::WriteAllBytes((Join-Path $vpLeg.ViperModsDir "viper_trainer.dll"), [System.Text.Encoding]::ASCII.GetBytes("MZ__VIPER_HOME_DIR__pad_host"))
+    [System.IO.File]::WriteAllBytes((Join-Path $vpLeg.ViperModsDir "viper_helper.dll"), [System.Text.Encoding]::ASCII.GetBytes("MZ__no_menu_here__"))
+    [System.IO.File]::WriteAllBytes((Join-Path $vpLeg.ViperModsDir "viper_old.dll.disabled"), [System.Text.Encoding]::ASCII.GetBytes("MZ__pad_host__"))
+    $legFound = @(Get-LegacyViperPadHostMods $legDir)
+    Assert-Equal ($legFound -join ",") "viper_mission_selector.dll" "Get-LegacyViperPadHostMods flags only enabled pre-VIPER_HOME_DIR pad_host DLLs"
+    $stLeg = Get-ViperFrameworkStatus -RootDir $legDir -BinDir $legBin
+    Assert-True $stLeg.HasLegacyPadHost "Get-ViperFrameworkStatus sets HasLegacyPadHost when legacy pad_host mod is enabled"
+
     # Native mod toggle + load-order.txt reorder
     [System.IO.File]::WriteAllBytes((Join-Path $vpSb.NativeModsDir "alpha.dll"), [byte[]]@(0x4D, 0x5A))
     [System.IO.File]::WriteAllBytes((Join-Path $vpSb.NativeModsDir "beta.dll"), [byte[]]@(0x4D, 0x5A))
