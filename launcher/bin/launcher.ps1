@@ -1096,7 +1096,7 @@ function Export-LauncherProfileCode($PrefsObj) {
     $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
-    $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
+    $validMips    = @("auto", "default", "64", "256", "512", "1024", "2048", "4096", "-1")
 
     $p   = ([string](& $getProp $PrefsObj "preset" "seriesx")).Trim().ToLowerInvariant()
     if ($validPresets -notcontains $p) { $p = "seriesx" }
@@ -1159,7 +1159,7 @@ function Import-LauncherProfileCode([string]$Code) {
     $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
-    $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
+    $validMips    = @("auto", "default", "64", "256", "512", "1024", "2048", "4096", "-1")
     $keyMap = @{
         p = "preset"; pm = "pipelineMode"; ov = "perfOverlay"; res = "resolution"; km = "keptMipsMb";
         ds = "drawScale"; cd = "crowdDensity"; td = "trafficDensity"; fov = "fov";
@@ -5242,7 +5242,15 @@ function Get-HardwareAutoProfile($GpuInfo) {
             Preset        = "vram4gb"
             Compact8GbAmd = $false
             Compact6Gb    = $true
-            Note          = "Recommended for <=4 GB VRAM GPU: 4 GB VRAM Survival (Experimental - Series S 720p FSR Perf, RT off, Tex -2, 256mb cache)."
+            Note          = "Recommended for <=4 GB VRAM GPU: 3-4 GB VRAM / GTX 970M (30 FPS Ultra-Low - 960x540 FSR 0.333x, RT off, Tex -3, 64mb, HardCap)."
+        }
+    }
+    if ($GpuInfo -and $GpuInfo.IsNvidia -and $GpuInfo.Name -match '\bGTX\s*10\d{2}\b' -and $vram -gt 4.5) {
+        return [PSCustomObject]@{
+            Preset        = "gtx1080"
+            Compact8GbAmd = $false
+            Compact6Gb    = $false
+            Note          = "Recommended for legacy GTX 10-series GPU: GTX 1080 / Legacy 1080p (30 FPS - 1920x1080 FSR 0.42x, Tex -1, 512mb, low geo/shadows/grass)."
         }
     }
     if ($vram -gt 0 -and $vram -le 6.5) {
@@ -7545,10 +7553,11 @@ function Get-VramEstimateModel {
     $fallbackJson = @'
 {
   "schemaVersion": 1,
-  "calibratedAgainstBuild": "ButterCream 4.4.0/4.4.1 & V6-final (60eecbb, 191d30f, 0d8d5d1)",
-  "calibratedDate": "2026-12-20",
+  "calibratedAgainstBuild": "ButterCream 4.4.0/4.4.1, V6-final & V7 live 3 GB / 8 GB 30 FPS benches",
+  "calibratedDate": "2026-12-24",
   "osReserveMb": 700,
   "thresholds": { "safeRatio": 0.82, "warnRatio": 0.96, "popupGuardRatio": 0.98 },
+  "presetMinGameMb": { "vram4gb": 2200, "gtx1080": 5013 },
   "consoleBaseMb": { "series-s": 6045, "series-x": 7284 },
   "defaultResolution": { "series-s": "1920x1080", "series-x": "3840x2160" },
   "defaultUpscalerScale": { "series-s": 0.6667, "series-x": 0.58 },
@@ -7556,8 +7565,8 @@ function Get-VramEstimateModel {
   "upscalerModeScales": { "native": 1.0, "ultra quality": 0.77, "quality": 0.6667, "balanced": 0.58, "performance": 0.5, "ultra performance": 0.333 },
   "upscalerOverheadMb": { "off": 0, "default": 90, "dlss": 90, "fsr": 90, "xess": 95, "dlss-rr": 280, "dittosr": 120 },
   "rayTracingDeltaMb": { "off": -450, "reduced": -200, "default": 0, "full": 250, "reflectionFullExtraMb": 320, "distantShadowsOffMb": -80, "minimizeMemoryMb": -250 },
-  "textureDetailDeltaMb": { "default": 0, "full": 0, "1": -950, "1 level down": -950, "2": -1550, "2 levels down": -1550 },
-  "keptMipsDeltaMb": { "auto": 0, "default": 0, "256": -150, "256mb": -150, "512": 100, "512mb": 100, "1024": 450, "1gb": 450, "2048": 1200, "2gb": 1200, "4096": 2600, "4gb": 2600, "-1": 1800, "no cap": 1800 },
+  "textureDetailDeltaMb": { "default": 0, "full": 0, "1": -950, "1 level down": -950, "2": -1550, "2 levels down": -1550, "3": -2150, "3 levels down": -2150 },
+  "keptMipsDeltaMb": { "auto": 0, "default": 0, "64": -320, "64mb": -320, "256": -150, "256mb": -150, "512": 100, "512mb": 100, "1024": 450, "1gb": 450, "2048": 1200, "2gb": 1200, "4096": 2600, "4gb": 2600, "-1": 1800, "no cap": 1800 },
   "graphicsTierDeltaMb": { "maxSettingsPresetMb": 2150, "inGameUltraTierMb": 1500 },
   "untestedQualityDeltaMb": { "low": -120, "medium": -50, "default": 0, "high": 0, "ultra": 160 },
   "frameGenDeltaMb": { "off": 0, "default": 0, "2x": 400, "3x": 550, "4x": 700, "mfgUnlockerExtraMb": 350 },
@@ -7737,7 +7746,7 @@ function Parse-ResolutionSpec([string]$ResText, [string]$FallbackRes = "1920x108
 
 function Get-FriendlyPresetName([string]$PresetId) {
     switch ($PresetId) {
-        "vram4gb"     { return "4 GB VRAM Survival (Experimental)" }
+        "vram4gb"     { return "3-4 GB VRAM / GTX 970M (30 FPS Ultra-Low)" }
         "maxfps"      { return "Max FPS (Benchmark)" }
         "performance" { return "Performance" }
         "balanced"    { return "Balanced (1440p)" }
@@ -7747,7 +7756,7 @@ function Get-FriendlyPresetName([string]$PresetId) {
         "maxsettings" { return "PCMR Max Settings (4K Native)" }
         "ps5pro"      { return "PS5 Pro Look (50-Option)" }
         "uma"         { return "UMA Auto Mode (APU/iGPU)" }
-        "gtx1080"     { return "GTX 1080 / Legacy (30 FPS Ultra Perf)" }
+        "gtx1080"     { return "GTX 1080 / Legacy 1080p (30 FPS)" }
         "ingame"      { return "User-Defined (In-Game Menu)" }
         default       { return $PresetId }
     }
@@ -7829,16 +7838,16 @@ function Get-PresetVramEstimate {
     switch ($PresetId) {
         "vram4gb" {
             $console = "series-s"
-            $resStr = "1280x720"
+            $resStr = "960x540"
             $upscaler = "fsr"
-            $scale = 0.5
+            $scale = 0.333
             $rtMode = "off"
             $distRtOff = $true
-            $texDetail = "2"
-            $keptMips = "256"
-            $drawPct = 30
-            $crowdPct = 25
-            $trafficPct = 25
+            $texDetail = "3"
+            $keptMips = "64"
+            $drawPct = 20
+            $crowdPct = 0
+            $trafficPct = 0
             $compact6 = $true
             $untestedDeltaMb = -120.0
         }
@@ -7927,13 +7936,14 @@ function Get-PresetVramEstimate {
         }
         "gtx1080" {
             $console = "series-s"
-            $resStr = "1280x720"
+            $resStr = "1920x1080"
             $upscaler = "fsr"
-            $scale = 0.5
+            $scale = 0.42
             $rtMode = "off"
-            $texDetail = "full"
-            $keptMips = "1024"
-            $drawPct = 30
+            $distRtOff = $true
+            $texDetail = "1"
+            $keptMips = "512"
+            $drawPct = 20
             $crowdPct = 25
             $trafficPct = 25
             $untestedDeltaMb = -120.0
@@ -7991,7 +8001,9 @@ function Get-PresetVramEstimate {
         if ($ov.PSObject.Properties['rayTracing'] -and $ov.rayTracing -and $ov.rayTracing -ne "default") { $rtMode = [string]$ov.rayTracing }
         if ($ov.PSObject.Properties['textureDetail'] -and $ov.textureDetail -and $ov.textureDetail -ne "default") { $texDetail = [string]$ov.textureDetail }
         if ($ov.PSObject.Properties['upscalerMode'] -and $ov.upscalerMode -and $ov.upscalerMode -ne "default") {
-            $scale = Get-ModelLookupNumber $m.upscalerModeScales ([string]$ov.upscalerMode) $scale
+            if (-not ($PresetId -eq "gtx1080" -and ([string]$ov.upscalerMode).ToLowerInvariant() -eq "performance")) {
+                $scale = Get-ModelLookupNumber $m.upscalerModeScales ([string]$ov.upscalerMode) $scale
+            }
         }
         if ($ov.PSObject.Properties['upscaler'] -and $ov.upscaler -and $ov.upscaler -ne "default") {
             $upscaler = [string]$ov.upscaler
@@ -8099,7 +8111,16 @@ function Get-PresetVramEstimate {
         $parts.Add([PSCustomObject]@{ Name = "Compact 6 GB (RT MinMem)"; Mb = [int][math]::Round($c6Mb); Detail = "LARP_RT_MINIMIZE_MEMORY=1 on non-TLAS BLASes" })
     }
 
-    $gameMb = [math]::Max(3200.0, $gameMb)
+    $minGameMb = 3200.0
+    if ($m.PSObject.Properties['presetMinGameMb'] -and $m.presetMinGameMb) {
+        $pFloor = Get-ModelLookupNumber $m.presetMinGameMb $PresetId -1.0
+        if ($pFloor -gt 0.0) { $minGameMb = $pFloor }
+    }
+    $rawGameMb = $gameMb
+    $gameMb = [math]::Max($minGameMb, $gameMb)
+    if ($gameMb -gt $rawGameMb) {
+        $parts.Add([PSCustomObject]@{ Name = "Empirical Floor Calibration"; Mb = [int][math]::Round($gameMb - $rawGameMb); Detail = "Anchored to live 3 GB / 8 GB PeakVRAM benchmarks" })
+    }
     $osMb = [double]$m.osReserveMb
     $totalMb = $gameMb + $osMb
     $parts.Add([PSCustomObject]@{ Name = "Windows Desktop / DWM"; Mb = [int][math]::Round($osMb); Detail = "Typical Win11 OS & driver VRAM reserve (~0.7 GB)" })
@@ -10289,7 +10310,7 @@ $tabPlay.Controls.Add($lblPresetHeader)
 
 $lblPresetScrollHint = New-Object System.Windows.Forms.Label
 $lblPresetScrollHint.UseMnemonic = $false
-$lblPresetScrollHint.Text = "Scroll: User-Defined first, lowest -> highest VRAM (9 presets)"
+$lblPresetScrollHint.Text = "Scroll: User-Defined first, lowest -> highest VRAM (10 presets)"
 $lblPresetScrollHint.Font = $fontSmall
 $lblPresetScrollHint.ForeColor = $colMuted
 $lblPresetScrollHint.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
@@ -10339,6 +10360,12 @@ $presetDefs = @(
         Desc  = $ingameDesc
     },
     [PSCustomObject]@{
+        Id    = "vram4gb"
+        Title = "3-4 GB VRAM / GTX 970M (30 FPS Ultra-Low)"
+        Tag   = "LIVE-PROFILED 3-4 GB  |  SERIES S 960x540 FSR 0.333x  |  TEX -3 / 64mb  |  HARD CAP"
+        Desc  = "Real 3 GB GTX 970M: 14.7 Avg / 17.7 Med FPS, 3,000 MiB PeakVRAM, 0 OOM. RT off, MinMem, LowVRAM, HardCap, grass/shadow-mid skip."
+    },
+    [PSCustomObject]@{
         Id    = "uma"
         Title = "UMA Auto Mode (APU / Handheld ONLY)"
         Tag   = "APU/HANDHELD ONLY  |  SERIES S 720p  |  REDUCED RT + RT MIN-MEM"
@@ -10346,9 +10373,9 @@ $presetDefs = @(
     },
     [PSCustomObject]@{
         Id    = "gtx1080"
-        Title = "GTX 1080 / Legacy (30 FPS Ultra Performance)"
-        Tag   = "OPT-IN LEGACY  |  SERIES S 720p FSR PERF  |  HIGH TEX (8 GB)  |  30 FPS CAP"
-        Desc  = "Optional GTX 1060/1070/1080 preset: keeps textures high (8 GB), trims geo/shadows/foliage/crowds/traffic; far-shadow skip is opt-in in Legacy GPU Options."
+        Title = "GTX 1080 / Legacy 1080p (30 FPS)"
+        Tag   = "LIVE-PROFILED LEGACY  |  SERIES S 1080p FSR 0.42x  |  TEX -1 / 512mb  |  30 FPS"
+        Desc  = "Live-profiled 8 GB legacy preset (Med 29.6 FPS, 61% <=34.5ms, 5,713 MiB PeakVRAM): 1080p FSR 0.42x, Tex -1, 512mb cache, low geo/shadows/grass."
     },
     [PSCustomObject]@{
         Id    = "maxfps"
@@ -10810,7 +10837,7 @@ $script:basePresetLabels = @(
     "LARP Ultra (1440p -> 4K)",
     "PCMR Max Settings (4K Native)",
     "UMA Auto (APU / iGPU)",
-    "GTX 1080 / Legacy (30 FPS Ultra Perf)"
+    "GTX 1080 / Legacy 1080p (30 FPS)"
 )
 $cmbBasePreset = New-Object System.Windows.Forms.ComboBox
 $cmbBasePreset.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
@@ -10898,7 +10925,8 @@ $script:allResolutions24 = @(
     "5120x2160", "5120x1440", "3840x2400", "3840x2160", "3840x1600", "3840x1080",
     "3440x1440", "2880x1920", "2880x1800", "2560x1600", "2560x1440", "2560x1080",
     "2160x1440", "1920x1200", "1920x1080", "1680x1050", "1664x936", "1600x1200",
-    "1600x900", "1440x1080", "1440x900", "1280x960", "1280x800", "1280x720"
+    "1600x900", "1440x1080", "1440x900", "1280x960", "1280x800", "1280x720",
+    "1024x576", "960x540"
 )
 $script:resAspectGroups = @("all", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2")
 
@@ -10987,8 +11015,8 @@ $inGameSections = @(
             @{ Store = "picture";  Key = "ray_tracing";                 Label = "Ray Tracing";      Default = "default"; Opts = @("default", "off", "reduced", "full") },
             @{ Store = "picture";  Key = "reflection_resolution";       Label = "Refl. Resolution"; Default = "default"; Opts = @("default", "half", "full") },
             @{ Store = "picture";  Key = "distant_rt_shadows";          Label = "Distant RT Shdw";  Default = "default"; Opts = @("default", "off", "on") },
-            @{ Store = "picture";  Key = "texture_detail";              Label = "Texture Detail";   Default = "default"; Opts = @("default", "full", "1 level down", "2 levels down") },
-            @{ Store = "picture";  Key = "texture_cache";               Label = "Texture Cache";    Default = "default"; Opts = @("default", "256mb", "512mb", "1gb", "2gb", "4gb", "no cap") },
+            @{ Store = "picture";  Key = "texture_detail";              Label = "Texture Detail";   Default = "default"; Opts = @("default", "full", "1 level down", "2 levels down", "3 levels down") },
+            @{ Store = "picture";  Key = "texture_cache";               Label = "Texture Cache";    Default = "default"; Opts = @("default", "64mb", "256mb", "512mb", "1gb", "2gb", "4gb", "no cap") },
             @{ Store = "untested"; Key = "directional_shadow_quality";   Label = "Shadows Quality";  Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
             @{ Store = "untested"; Key = "global_illumination_quality";  Label = "Global Illum.";    Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
             @{ Store = "untested"; Key = "reflection_quality";           Label = "Refl. Quality";    Default = "default"; Opts = @("default", "low", "medium", "high", "ultra") },
@@ -11009,7 +11037,7 @@ $inGameSections = @(
             @{ Store = "picture"; Key = "fov_third_vehicle"; Label = "FOV 3rd Veh.";    Default = "default";     Opts = @("default", "80", "85", "90", "95", "100", "105", "110", "115", "120") },
             @{ Store = "picture"; Key = "fov_first_on_foot"; Label = "FOV 1st Foot";    Default = "default";     Opts = @("default", "80", "85", "90", "95", "100", "105", "110", "115", "120") },
             @{ Store = "picture"; Key = "fov_first_vehicle"; Label = "FOV 1st Veh.";    Default = "default";     Opts = @("default", "80", "85", "90", "95", "100", "105", "110", "115", "120") },
-            @{ Store = "picture"; Key = "draw_scale";        Label = "Draw Distance";   Default = "default";     Opts = @("default", "50%", "60%", "70%", "80%", "90%", "100%", "125%", "150%") },
+            @{ Store = "picture"; Key = "draw_scale";        Label = "Draw Distance";   Default = "default";     Opts = @("default", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%", "125%", "150%") },
             @{ Store = "picture"; Key = "crowd_density";     Label = "Crowd Density";   Default = "default";     Opts = @("default", "0%", "10%", "25%", "40%", "50%", "65%", "75%", "85%", "100%", "125%", "150%") },
             @{ Store = "picture"; Key = "traffic_density";   Label = "Traffic Density"; Default = "default";     Opts = @("default", "0%", "10%", "25%", "40%", "50%", "65%", "75%", "85%", "100%", "125%", "150%") },
             @{ Store = "picture"; Key = "hud_placement";     Label = "HUD Placement";   Default = "default";     Opts = @("default", "centered", "screen edges") },
@@ -11191,7 +11219,7 @@ $cmbAdvAspect.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
 $cmbAdvAspect.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $cmbAdvAspect.Location = New-Object System.Drawing.Point(100, 29); $cmbAdvAspect.Size = New-Object System.Drawing.Size(82, 22)
 $cmbAdvAspect.Font = $fontSmall; $cmbAdvAspect.BackColor = $colInputBg; $cmbAdvAspect.ForeColor = $colText
-foreach ($asp in @("All (24)", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2")) { [void]$cmbAdvAspect.Items.Add($asp) }
+foreach ($asp in @("All (26)", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2")) { [void]$cmbAdvAspect.Items.Add($asp) }
 $cmbAdvAspect.SelectedIndex = 0
 $pnlAdvOv.Controls.Add($cmbAdvAspect)
 
@@ -11225,7 +11253,7 @@ $cmbAdvMips.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
 $cmbAdvMips.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $cmbAdvMips.Location = New-Object System.Drawing.Point(130, 55); $cmbAdvMips.Size = New-Object System.Drawing.Size(112, 22)
 $cmbAdvMips.Font = $fontSmall; $cmbAdvMips.BackColor = $colInputBg; $cmbAdvMips.ForeColor = $colText
-$script:advMipsItems = @("auto", "256", "512", "1024", "2048", "4096", "-1")
+$script:advMipsItems = @("auto", "64", "256", "512", "1024", "2048", "4096", "-1")
 foreach ($mi in $script:advMipsItems) { [void]$cmbAdvMips.Items.Add($mi) }
 $pnlAdvOv.Controls.Add($cmbAdvMips)
 
@@ -13099,7 +13127,7 @@ function Update-InlineSystemList {
 # UI State Helpers & Missing DLL Modal Dialog
 # ==============================================================================
 function Update-PresetCards([string]$ChosenId) {
-    if (-not $script:cardMap.ContainsKey($ChosenId)) { $ChosenId = "seriesx" }
+    if (-not $script:cardMap.ContainsKey($ChosenId) -and $ChosenId -ne "vram4gb") { $ChosenId = "seriesx" }
     $script:selectedPreset = $ChosenId
     Invoke-LockedRedraw $pnlPresets {
         foreach ($k in $script:cardMap.Keys) {
@@ -13115,7 +13143,7 @@ function Update-PresetCards([string]$ChosenId) {
             }
         }
     }
-    if ($pnlPresets.IsHandleCreated) {
+    if ($pnlPresets.IsHandleCreated -and $script:cardMap.ContainsKey($ChosenId)) {
         try { $pnlPresets.ScrollControlIntoView($script:cardMap[$ChosenId].Panel) } catch {}
     }
     if (Get-Command Update-Rx9000StatusHint -ErrorAction SilentlyContinue) { Update-Rx9000StatusHint }
@@ -18249,7 +18277,7 @@ function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
     $cmbDlgAspect.Font = $fontSmall
     $cmbDlgAspect.BackColor = $colInputBg
     $cmbDlgAspect.ForeColor = $colText
-    foreach ($asp in @("All (24)", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2")) { [void]$cmbDlgAspect.Items.Add($asp) }
+    foreach ($asp in @("All (26)", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2")) { [void]$cmbDlgAspect.Items.Add($asp) }
     $curAspD = if ($script:prefs.PSObject.Properties['resAspect'] -and $script:prefs.resAspect -in $script:resAspectGroups) { [string]$script:prefs.resAspect } else { "all" }
     $cmbDlgAspect.SelectedIndex = [Math]::Max(0, [Array]::IndexOf($script:resAspectGroups, $curAspD))
     $pDisp.Controls.Add($cmbDlgAspect)
@@ -25889,6 +25917,7 @@ $onAdvOverrideChanged = {
     # Mirror into matching Tab 3 In-Game controls so User Defined & VRAM meter stay 100% consistent
     $mipsMapIni = switch ($mipsVal) {
         "auto" { "default" }
+        "64"   { "64mb" }
         "256"  { "256mb" }
         "512"  { "512mb" }
         "1024" { "1gb" }

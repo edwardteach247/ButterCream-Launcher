@@ -445,34 +445,96 @@ function Get-InGameBasePresetValues {
     switch ($PresetId) {
         "vram4gb" {
             $menu.console = "series-s"
-            $pic.resolution = "1280x720"
+            $pic.resolution = "960x540"
             $pic.upscaler = "fsr"
-            $pic.upscaler_mode = "performance"
+            $pic.upscaler_mode = "ultra performance"
             $pic.frame_rate = "30"
             $pic.frame_cap = "30"
             $pic.frame_generation = "off"
             $pic.ray_tracing = "off"
             $pic.reflection_resolution = "half"
             $pic.distant_rt_shadows = "off"
-            $pic.texture_detail = "2 levels down"
-            $pic.texture_cache = "256mb"
-            $pic.draw_scale = "30%"
-            $pic.crowd_density = "25%"
-            $pic.traffic_density = "25%"
+            $pic.texture_detail = "3 levels down"
+            $pic.texture_cache = "64mb"
+            $pic.draw_scale = "20%"
+            $pic.crowd_density = "0%"
+            $pic.traffic_density = "0%"
+            $pic.heat_haze = "off"
             $pic.motion_blur = "off"
-            $unt.directional_shadow_quality = "low"
-            $unt.global_illumination_quality = "low"
-            $unt.reflection_quality = "low"
-            $unt.volumetrics_quality = "low"
-            $unt.ambient_lighting_quality = "low"
-            $unt.particle_lighting_quality = "low"
-            $unt.volumetrics_raymarch_quality = "low"
-            $unt.volumetrics_raymarch_resolution_unclamped = "off"
-            $ov.resolution = "1280x720"
-            $ov.keptMipsMb = "256"
+            $vram4Unt = @{
+                ped_max_texture_quality                   = "low"
+                ped_prop_max_texture_quality              = "low"
+                vehicle_max_texture_quality               = "low"
+                weapon_max_texture_quality                = "low"
+                terrain_virtual_texture_quality           = "low"
+                texture_quality                           = "low"
+                texture_streaming_quality                 = "low"
+                max_tex_upgrades_per_frame                = "2"
+                directional_shadow_quality                = "low"
+                local_shadow_quality                      = "low"
+                shadow_grass_shadows                      = "low"
+                shadow_long_shadows                       = "off"
+                shadow_particle_shadows                   = "off"
+                shadow_alpha_shadow_quality               = "low"
+                shadow_alpha_tinted_shadows               = "off"
+                shadow_soft_shadows                       = "low"
+                directional_screen_space_shadow_quality   = "0"
+                world_height_shadow_quality               = "0"
+                tree_quality                              = "low"
+                tree_tessellation_enabled                 = "off"
+                imposter_quality                          = "low"
+                tessellation                              = "low"
+                water_tessellation_quality                = "low"
+                vehicle_hd_count                          = "0"
+                vehicle_lod_bias                          = "1"
+                grass_lod                                 = "0.25"
+                lod_scale                                 = "0.25"
+                small_cull_threshold                      = "4"
+                ambient_lighting_quality                  = "low"
+                global_illumination_quality               = "low"
+                lighting_quality                          = "low"
+                reflection_quality                        = "low"
+                mirror_quality                            = "low"
+                volumetrics_quality                       = "low"
+                volumetrics_lighting_quality              = "low"
+                volumetrics_raymarch_quality              = "low"
+                volumetrics_raymarch_resolution_unclamped = "off"
+                water_quality                             = "low"
+                water_lighting_quality                    = "low"
+                water_simulation_quality                  = "low"
+                water_surface_wave_sim_quality            = "low"
+                water_reflection_res_x                    = "256"
+                water_reflection_res_y                    = "128"
+                water_reflection_ssr                      = "off"
+                particle_quality                          = "low"
+                particle_lighting_quality                 = "low"
+                subsurface_scatter_quality                = "low"
+                alpha_transmission                        = "low"
+                decal_quality                             = "low"
+                deepsurface_quality                       = "low"
+                damage_models_enabled                     = "off"
+                fur_display_quality                       = "low"
+                hair_display_quality                      = "low"
+                hair_simulation_quality                   = "low"
+                hair_gpu_memory_budget                    = "low"
+                pom_quality                               = "low"
+                ssro_sample_count                         = "1"
+                decoration_resolution_shift               = "3"
+                lens_flares_screen_res_div_exponent       = "4"
+                timecycle_quality                         = "low"
+                map_msaa                                  = "off"
+                tex_lod_scale_global                      = "0.25"
+                tex_lod_scale_buildings                   = "0.25"
+                tex_lod_scale_objects                     = "0.25"
+                tex_lod_scale_hd                          = "0.25"
+                tex_lod_scale_lod                         = "0.5"
+            }
+            foreach ($vk in $vram4Unt.Keys) { $unt[$vk] = $vram4Unt[$vk] }
+            $ov.resolution = "960x540"
+            $ov.keptMipsMb = "64"
             $ov.drawScale = 50
-            $ov.crowdDensity = 25
-            $ov.trafficDensity = 25
+            $ov.crowdDensity = 0
+            $ov.trafficDensity = 0
             $ov.compact6Gb = $true
         }
         "maxfps" {
@@ -729,27 +791,88 @@ function Get-InGameBasePresetValues {
         }
         "gtx1080" {
             $menu.console = "series-s"
-            $pic.resolution = "1280x720"
+            $pic.resolution = "1920x1080"
             $pic.upscaler = "fsr"
             $pic.upscaler_mode = "performance"
+            $pic.upscaler_sharpening = "0.3"
+            $pic.sync_interval = "1"
+            $pic.reflex = "on"
             $pic.frame_rate = "30"
+            $pic.frame_cap = "30"
             $pic.ray_tracing = "off"
+            $pic.distant_rt_shadows = "off"
             $pic.reflection_resolution = "half"
-            $pic.texture_detail = "full"
-            $pic.texture_cache = "1gb"
-            $pic.draw_scale = "30%"
+            $pic.full_size_reflections = "off"
+            $pic.texture_detail = "1 level down"
+            $pic.texture_cache = "512mb"
+            $pic.draw_scale = "20%"
             $pic.crowd_density = "25%"
             $pic.traffic_density = "25%"
-            $unt.directional_shadow_quality = "low"
-            $unt.global_illumination_quality = "low"
-            $unt.reflection_quality = "low"
-            $unt.volumetrics_quality = "low"
-            $unt.ambient_lighting_quality = "low"
-            $unt.particle_lighting_quality = "low"
-            $unt.volumetrics_raymarch_quality = "low"
-            $unt.volumetrics_raymarch_resolution_unclamped = "off"
-            $ov.resolution = "1280x720"
-            $ov.keptMipsMb = "1024"
+            $pic.heat_haze = "off"
+            $pic.motion_blur = "off"
+            $gtxUnt = @{
+                ped_max_texture_quality                   = "medium"
+                ped_prop_max_texture_quality              = "medium"
+                vehicle_max_texture_quality               = "medium"
+                weapon_max_texture_quality                = "medium"
+                terrain_virtual_texture_quality           = "low"
+                directional_shadow_quality                = "low"
+                local_shadow_quality                      = "low"
+                shadow_grass_shadows                      = "off"
+                shadow_long_shadows                       = "off"
+                shadow_particle_shadows                   = "off"
+                shadow_alpha_shadow_quality               = "low"
+                shadow_alpha_tinted_shadows               = "off"
+                shadow_soft_shadows                       = "low"
+                directional_screen_space_shadow_quality   = "0"
+                world_height_shadow_quality               = "0"
+                tree_quality                              = "low"
+                tree_tessellation_enabled                 = "off"
+                imposter_quality                          = "low"
+                tessellation                              = "low"
+                water_tessellation_quality                = "low"
+                vehicle_hd_count                          = "0"
+                vehicle_lod_bias                          = "2"
+                grass_lod                                 = "0.0"
+                lod_scale                                 = "0.15"
+                small_cull_threshold                      = "4"
+                ambient_lighting_quality                  = "low"
+                global_illumination_quality               = "low"
+                lighting_quality                          = "low"
+                reflection_quality                        = "low"
+                mirror_quality                            = "low"
+                volumetrics_quality                       = "low"
+                volumetrics_lighting_quality              = "low"
+                volumetrics_raymarch_quality              = "low"
+                volumetrics_raymarch_resolution_unclamped = "off"
+                water_quality                             = "low"
+                water_lighting_quality                    = "low"
+                water_simulation_quality                  = "low"
+                water_surface_wave_sim_quality            = "low"
+                water_reflection_res_x                    = "128"
+                water_reflection_res_y                    = "64"
+                water_reflection_ssr                      = "off"
+                particle_quality                          = "low"
+                particle_lighting_quality                 = "low"
+                subsurface_scatter_quality                = "low"
+                alpha_transmission                        = "low"
+                decal_quality                             = "low"
+                deepsurface_quality                       = "low"
+                damage_models_enabled                     = "off"
+                fur_display_quality                       = "low"
+                hair_display_quality                      = "low"
+                hair_simulation_quality                   = "low"
+                hair_gpu_memory_budget                    = "low"
+                pom_quality                               = "low"
+                ssro_sample_count                         = "1"
+                decoration_resolution_shift               = "3"
+                lens_flares_screen_res_div_exponent       = "4"
+                timecycle_quality                         = "low"
+                map_msaa                                  = "off"
+            }
+            foreach ($gk in $gtxUnt.Keys) { $unt[$gk] = $gtxUnt[$gk] }
+            $ov.resolution = "1920x1080"
+            $ov.keptMipsMb = "512"
             $ov.drawScale = 50
             $ov.crowdDensity = 25
             $ov.trafficDensity = 25
@@ -859,7 +982,7 @@ function Import-UserSettingsBundle([string]$JsonText) {
     $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
-    $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
+    $validMips    = @("auto", "default", "64", "256", "512", "1024", "2048", "4096", "-1")
 
     $prefsOut = @{}
     if ($obj.preset) {
@@ -1171,6 +1294,8 @@ function Get-FlatPresetDefaultMap([string]$BasePresetId) {
     foreach ($k in $bp.Menu.Keys)     { $flat[$k] = [string]$bp.Menu[$k] }
     $flat["rt_minimize_memory"] = if ($effId -in @("vram4gb", "uma")) { "on" } else { "off" }
     $flat["low_vram_mode"]      = if ($effId -eq "vram4gb") { "on" } else { "auto" }
+    $flat["skip_shadow_mesh"]   = if ($effId -in @("vram4gb", "gtx1080")) { "mid" } else { "default" }
+    $flat["legacy_skip_grass"]  = if ($effId -in @("vram4gb", "gtx1080")) { "on" } else { "default" }
     $flat["stream_budget_mb"]   = "0"
     if (-not $flat.ContainsKey("overlay_theme")) { $flat["overlay_theme"] = "buttercream" }
     if (-not $flat.ContainsKey("panel_style"))   { $flat["panel_style"] = "sleek" }
@@ -1629,9 +1754,9 @@ function Apply-F10SyncToCustomPreset([string]$RootDir, [string]$CustomPresetId, 
 
 function Get-StandardPresetDisplayName([string]$PresetId) {
     switch (([string]$PresetId).Trim().ToLowerInvariant()) {
-        "vram4gb"     { return "4 GB VRAM Survival" }
+        "vram4gb"     { return "3-4 GB VRAM / GTX 970M" }
         "uma"         { return "UMA Auto (APU)" }
-        "gtx1080"     { return "GTX 1080 / Legacy" }
+        "gtx1080"     { return "GTX 1080 / Legacy 1080p" }
         "maxfps"      { return "Max FPS (Benchmark)" }
         "performance" { return "Performance" }
         "seriess"     { return "Standard Series S" }
