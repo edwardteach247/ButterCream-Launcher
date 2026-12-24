@@ -595,6 +595,35 @@ try {
     $stLeg = Get-ViperFrameworkStatus -RootDir $legDir -BinDir $legBin
     Assert-True $stLeg.HasLegacyPadHost "Get-ViperFrameworkStatus sets HasLegacyPadHost when legacy pad_host mod is enabled"
 
+    # VIper mod update checker & per-release Don't Ask Again key logic
+    [System.IO.File]::WriteAllBytes($vpLeg.CoreDll, [byte[]]@(0x4D, 0x5A, 0x90, 0x00))
+    [System.IO.File]::WriteAllBytes($vpLeg.CoreAsiDll, [byte[]]@(0x4D, 0x5A, 0x90, 0x00))
+    Save-ViperStateFile -RootDir $legDir -State ([PSCustomObject]@{ installed = $true; enabled = $true; version = "0.3.12"; tag = "v0.3.12"; abi = 2; allowTelemetry = $false; allowOverlayHost = $false; files = @{} })
+    [System.IO.File]::WriteAllBytes((Join-Path $vpLeg.ViperModsDir "viper_old_custom.dll"), [System.Text.Encoding]::ASCII.GetBytes("MZ____pad_host____"))
+    $mockStore = [PSCustomObject]@{
+        mods = @(
+            [PSCustomObject]@{ id = "viper-mission-selector"; name = "Mission Selector"; version = "0.2.0"; file = "viper_mission_selector.dll"; framework = "viper"; sha256 = ("a" * 64); abi = 2; url = "https://example.com/ms.dll"; size = 100 }
+            [PSCustomObject]@{ id = "viper-trainer-extra"; name = "Extra"; version = "1.0.0"; file = "viper_helper.dll"; framework = "viper"; sha256 = ("b" * 64); abi = 2; url = "https://example.com/h.dll"; size = 100 }
+        )
+    }
+    $mockFw = [PSCustomObject]@{ Version = "0.3.13"; Tag = "v0.3.13" }
+    $updSum = Get-ViperModUpdateSummary -RootDir $legDir -BinDir $legBin -StoreIndex $mockStore -FrameworkManifest $mockFw
+    Assert-Equal $updSum.Updates.Count 2 "Get-ViperModUpdateSummary flags outdated framework + matching legacy store mod (ignores non-legacy untracked helper)"
+    Assert-True ((@($updSum.Updates | Where-Object { $_.Id -eq "viper-mission-selector" -and $_.IsLegacyPadHost })).Count -eq 1) "Matching legacy pad_host mod carries IsLegacyPadHost=true"
+    Assert-Equal $updSum.UnmatchedLegacy.Count 1 "Unmatched legacy pad_host mod reported in UnmatchedLegacy"
+    $ign = Merge-BcDismissedUpdateKeys -Existing @() -AddKeys @("viper-mission-selector@0.2.0", "viper-framework@0.3.13", "legacy:viper_old_custom.dll")
+    $pendSame = Get-PendingViperUpdates -Summary $updSum -IgnoredKeys $ign
+    Assert-True (-not $pendSame.HasActionable) "Get-PendingViperUpdates suppresses dismissed keys for the same release"
+    $mockStoreNext = [PSCustomObject]@{
+        mods = @(
+            [PSCustomObject]@{ id = "viper-mission-selector"; name = "Mission Selector"; version = "0.2.1"; file = "viper_mission_selector.dll"; framework = "viper"; sha256 = ("c" * 64); abi = 2; url = "https://example.com/ms2.dll"; size = 100 }
+        )
+    }
+    $updNext = Get-ViperModUpdateSummary -RootDir $legDir -BinDir $legBin -StoreIndex $mockStoreNext -FrameworkManifest $mockFw
+    $pendNext = Get-PendingViperUpdates -Summary $updNext -IgnoredKeys $ign
+    Assert-True $pendNext.HasActionable "Newer mod release (0.2.1) automatically re-prompts even after 0.2.0 was dismissed"
+    Assert-Equal $pendNext.Updates[0].UpdateKey "viper-mission-selector@0.2.1" "Pending update reports the new release key"
+
     # Native mod toggle + load-order.txt reorder
     [System.IO.File]::WriteAllBytes((Join-Path $vpSb.NativeModsDir "alpha.dll"), [byte[]]@(0x4D, 0x5A))
     [System.IO.File]::WriteAllBytes((Join-Path $vpSb.NativeModsDir "beta.dll"), [byte[]]@(0x4D, 0x5A))

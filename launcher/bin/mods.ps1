@@ -1812,6 +1812,217 @@ function Get-LegacyViperPadHostMods([string]$RootDir) {
     return @($found.ToArray())
 }
 
+function Test-BcUpdateKeyDismissed([string[]]$IgnoredKeys, [string]$Key) {
+    if (-not $IgnoredKeys -or [string]::IsNullOrWhiteSpace($Key)) { return $false }
+    $norm = $Key.Trim().ToLowerInvariant()
+    foreach ($k in $IgnoredKeys) {
+        if ($k -and $k.Trim().ToLowerInvariant() -eq $norm) { return $true }
+    }
+    return $false
+}
+
+function Merge-BcDismissedUpdateKeys([string[]]$Existing, [string[]]$AddKeys) {
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($src in @($Existing, $AddKeys)) {
+        if (-not $src) { continue }
+        foreach ($item in $src) {
+            if ([string]::IsNullOrWhiteSpace($item)) { continue }
+            $t = $item.Trim()
+            if ($seen.Add($t)) { $out.Add($t) }
+        }
+    }
+    return @($out.ToArray())
+}
+
+function Get-ViperModUpdateSummary {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDir,
+        [Parameter(Mandatory = $true)][string]$BinDir,
+        [object]$StoreIndex = $null,
+        [object]$FrameworkManifest = $null
+    )
+    $st = Get-ViperFrameworkStatus -RootDir $RootDir -BinDir $BinDir
+    $legacySet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($lf in @($st.LegacyPadHostMods)) { if ($lf) { [void]$legacySet.Add([string]$lf) } }
+
+    $updates = New-Object System.Collections.Generic.List[object]
+    $matchedLegacy = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+
+    if ($FrameworkManifest -and $FrameworkManifest.Version -and $st.Installed -and $st.Version -and ((Compare-BcSemVer $FrameworkManifest.Version $st.Version) -gt 0)) {
+        $updates.Add([PSCustomObject]@{
+            Kind             = "framework"
+            Id               = "viper-framework"
+            Name             = "VIper Framework (Core + Trainer)"
+            File             = "viper_core.dll"
+            InstalledVersion = [string]$st.Version
+            LatestVersion    = [string]$FrameworkManifest.Version
+            Enabled          = [bool]$st.Enabled
+            IsLegacyPadHost  = $false
+            UpdateKey        = "viper-framework@$($FrameworkManifest.Version)"
+            Entry            = $FrameworkManifest
+        })
+    }
+
+    if ($StoreIndex -and $StoreIndex.mods -and $StoreIndex.mods.Count -gt 0) {
+        $storeById = @{}
+        $storeByFile = @{}
+        foreach ($m in $StoreIndex.mods) {
+            if ($m.id) { $storeById[$m.id.ToLowerInvariant()] = $m }
+            if ($m.file) { $storeByFile[$m.file.ToLowerInvariant()] = $m }
+        }
+        $localViper = Read-ViperStoreLocalState $RootDir
+        foreach ($vm in @(Get-InstalledViperMods $RootDir)) {
+            if ($vm.IsFramework) { continue }
+            $cand = $null
+            if ($vm.StoreId -and $storeById.ContainsKey($vm.StoreId.ToLowerInvariant())) {
+                $cand = $storeById[$vm.StoreId.ToLowerInvariant()]
+            } elseif ($vm.FileName -and $storeByFile.ContainsKey($vm.FileName.ToLowerInvariant())) {
+                $cand = $storeByFile[$vm.FileName.ToLowerInvariant()]
+            }
+            if (-not $cand -or $cand.framework -eq "vise") { continue }
+            $isLeg = $legacySet.Contains([string]$vm.FileName)
+            $instVer = [string]$vm.Version
+            if (-not $instVer -and $localViper.installed.ContainsKey($cand.id)) {
+                $instVer = [string]$localViper.installed[$cand.id].version
+            }
+            $needsUpd = $false
+            if ($cand.version -and $instVer) {
+                $needsUpd = ((Compare-BcSemVer $cand.version $instVer) -gt 0)
+            } elseif ($isLeg -and $cand.sha256) {
+                try {
+                    $curSha = (Get-FileHash -LiteralPath $vm.FullPath -Algorithm SHA256).Hash.ToLowerInvariant()
+                    $needsUpd = ($curSha -ne $cand.sha256.ToLowerInvariant())
+                } catch {}
+            }
+            if ($needsUpd) {
+                if ($isLeg) { [void]$matchedLegacy.Add([string]$vm.FileName) }
+                $updates.Add([PSCustomObject]@{
+                    Kind             = "viper"
+                    Id               = [string]$cand.id
+                    Name             = [string]$cand.name
+                    File             = [string]$cand.file
+                    InstalledVersion = if ($instVer) { $instVer } else { "legacy" }
+                    LatestVersion    = [string]$cand.version
+                    Enabled          = [bool]$vm.Enabled
+                    IsLegacyPadHost  = $isLeg
+                    UpdateKey        = "$($cand.id)@$($cand.version)"
+                    Entry            = $cand
+                })
+            }
+        }
+        if (Get-Command Get-InstalledViseMods -ErrorAction SilentlyContinue) {
+            $localVise = Read-ViseStoreState $RootDir
+            foreach ($im in @(Get-InstalledViseMods $RootDir)) {
+                $candV = $null
+                if ($im.Id -and $storeById.ContainsKey($im.Id.ToLowerInvariant())) {
+                    $candV = $storeById[$im.Id.ToLowerInvariant()]
+                } elseif ($im.FileName -and $storeByFile.ContainsKey($im.FileName.ToLowerInvariant())) {
+                    $candV = $storeByFile[$im.FileName.ToLowerInvariant()]
+                }
+                if (-not $candV -or $candV.framework -ne "vise") { continue }
+                $instV = [string]$im.Version
+                if (-not $instV -and $localVise.ContainsKey($candV.id)) {
+                    $instV = [string]$localVise[$candV.id].version
+                }
+                if ($candV.version -and $instV -and ((Compare-BcSemVer $candV.version $instV) -gt 0)) {
+                    $updates.Add([PSCustomObject]@{
+                        Kind             = "vise"
+                        Id               = [string]$candV.id
+                        Name             = [string]$candV.name
+                        File             = [string]$candV.file
+                        InstalledVersion = $instV
+                        LatestVersion    = [string]$candV.version
+                        Enabled          = [bool]$im.Enabled
+                        IsLegacyPadHost  = $false
+                        UpdateKey        = "$($candV.id)@$($candV.version)"
+                        Entry            = $candV
+                    })
+                }
+            }
+        }
+    }
+
+    $unmatchedLegacy = @()
+    foreach ($lf in @($st.LegacyPadHostMods)) {
+        if (-not $matchedLegacy.Contains([string]$lf)) {
+            $unmatchedLegacy += [PSCustomObject]@{
+                File      = [string]$lf
+                UpdateKey = "legacy:$($lf.ToLowerInvariant())"
+            }
+        }
+    }
+
+    return [PSCustomObject]@{
+        Updates         = @($updates.ToArray())
+        UnmatchedLegacy = @($unmatchedLegacy)
+        Count           = $updates.Count
+        HasLegacyAlert  = ($unmatchedLegacy.Count -gt 0)
+    }
+}
+
+function Get-PendingViperUpdates {
+    param(
+        [object]$Summary,
+        [string[]]$IgnoredKeys = @()
+    )
+    if (-not $Summary) {
+        return [PSCustomObject]@{ Updates = @(); UnmatchedLegacy = @(); AllKeys = @(); HasActionable = $false }
+    }
+    $pendUpd = @($Summary.Updates | Where-Object { -not (Test-BcUpdateKeyDismissed -IgnoredKeys $IgnoredKeys -Key $_.UpdateKey) })
+    $pendLeg = @($Summary.UnmatchedLegacy | Where-Object { -not (Test-BcUpdateKeyDismissed -IgnoredKeys $IgnoredKeys -Key $_.UpdateKey) })
+    $keys = New-Object System.Collections.Generic.List[string]
+    foreach ($u in $pendUpd) { $keys.Add([string]$u.UpdateKey) }
+    foreach ($l in $pendLeg) { $keys.Add([string]$l.UpdateKey) }
+    return [PSCustomObject]@{
+        Updates         = $pendUpd
+        UnmatchedLegacy = $pendLeg
+        AllKeys         = @($keys.ToArray())
+        HasActionable   = (($pendUpd.Count + $pendLeg.Count) -gt 0)
+    }
+}
+
+function Update-ViperModSet {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDir,
+        [Parameter(Mandatory = $true)][string]$BinDir,
+        [Parameter(Mandatory = $true)][object[]]$Items,
+        [scriptblock]$OnProgress = $null
+    )
+    $updated = New-Object System.Collections.Generic.List[string]
+    $failed = New-Object System.Collections.Generic.List[string]
+    $idx = 0
+    $total = $Items.Count
+    foreach ($it in $Items) {
+        $idx++
+        if ($OnProgress) {
+            & $OnProgress ("[$idx/$total] Updating $($it.Name) -> v$($it.LatestVersion)...") ([int]([Math]::Round(($idx - 1) * 100.0 / [Math]::Max(1, $total))))
+        }
+        try {
+            if ($it.Kind -eq "framework") {
+                [void](Install-ViperFramework -RootDir $RootDir -BinDir $BinDir -ManifestOverride $it.Entry -OnProgress $OnProgress)
+            } else {
+                [void](Install-ViperStoreMod -RootDir $RootDir -BinDir $BinDir -ModEntry $it.Entry -OnProgress $OnProgress)
+                if (-not $it.Enabled) {
+                    if ($it.Kind -eq "vise" -and (Get-Command Set-ViseModEnabled -ErrorAction SilentlyContinue)) {
+                        [void](Set-ViseModEnabled -RootDir $RootDir -ModId $it.Id -Enabled $false)
+                    } elseif ($it.Kind -eq "viper") {
+                        [void](Set-ViperModEnabled -RootDir $RootDir -FileName $it.File -Enabled $false)
+                    }
+                }
+            }
+            $updated.Add("$($it.Name) v$($it.LatestVersion)")
+        } catch {
+            $failed.Add("$($it.Name): $($_.Exception.Message)")
+        }
+    }
+    return [PSCustomObject]@{
+        Updated = @($updated.ToArray())
+        Failed  = @($failed.ToArray())
+        Count   = $updated.Count
+    }
+}
+
 function Get-ViperFrameworkStatus([string]$RootDir, [string]$BinDir) {
     $vp = Get-ViperPaths $RootDir
     $cfg = Get-ViperKeyConfig $BinDir

@@ -802,6 +802,7 @@ function Load-Prefs {
         firstLaunchPrecompileInfoShown = $false
         skipNewBuildPrecompilePrompt = $false
         ignoredDiagMismatchPair      = ""
+        ignoredViperUpdateKeys       = @()
         autoLiteDiagAfterCrash       = $false
         pendingLiteDiagProfile       = ""
         lastLiteDiagProfile          = "all"
@@ -878,6 +879,9 @@ function Load-Prefs {
             if ($null -ne $parsed.firstLaunchPrecompileInfoShown) { $defaults.firstLaunchPrecompileInfoShown = [bool]$parsed.firstLaunchPrecompileInfoShown }
             if ($null -ne $parsed.skipNewBuildPrecompilePrompt) { $defaults.skipNewBuildPrecompilePrompt = [bool]$parsed.skipNewBuildPrecompilePrompt }
             if ($null -ne $parsed.ignoredDiagMismatchPair) { $defaults.ignoredDiagMismatchPair = [string]$parsed.ignoredDiagMismatchPair }
+            if ($parsed.PSObject.Properties['ignoredViperUpdateKeys'] -and $null -ne $parsed.ignoredViperUpdateKeys) {
+                $defaults.ignoredViperUpdateKeys = @($parsed.ignoredViperUpdateKeys | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            }
             if ($null -ne $parsed.autoLiteDiagAfterCrash) { $defaults.autoLiteDiagAfterCrash = [bool]$parsed.autoLiteDiagAfterCrash }
             if ($parsed.pendingLiteDiagProfile -and [string]$parsed.pendingLiteDiagProfile -match '^(none|all|(stutter|gpucrash|hang)([,+](stutter|gpucrash|hang))*)$') { $defaults.pendingLiteDiagProfile = [string]$parsed.pendingLiteDiagProfile }
             if ($parsed.lastLiteDiagProfile -and [string]$parsed.lastLiteDiagProfile -match '^(all|(stutter|gpucrash|hang)([,+](stutter|gpucrash|hang))*)$') { $defaults.lastLiteDiagProfile = [string]$parsed.lastLiteDiagProfile }
@@ -921,7 +925,7 @@ function Load-Prefs {
                 "localReleaseSource", "showPrereleases", "bypassSetupTab", "setupSeen",
                 "desktopShortcutAsked", "rebarWarningShown", "win10DevModeRebarWarningShown", "precompileHandledBuild",
                 "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
-                "ignoredDiagMismatchPair", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
+                "ignoredDiagMismatchPair", "ignoredViperUpdateKeys", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
                 "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
                 "liteDiagCardTimesAll", "liteDiagHeavyD3d12", "diagTraceAdminEtw",
                 "autoOpenBugReportAfterDiag", "carryOverAsk",
@@ -953,6 +957,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curFirstPcInfo = if ($p.PSObject.Properties['firstLaunchPrecompileInfoShown']) { [bool]$p.firstLaunchPrecompileInfoShown } else { $false }
         $curSkipPcPrompt = if ($p.PSObject.Properties['skipNewBuildPrecompilePrompt']) { [bool]$p.skipNewBuildPrecompilePrompt } else { $false }
         $curIgnDiagPair = if ($p.PSObject.Properties['ignoredDiagMismatchPair']) { [string]$p.ignoredDiagMismatchPair } else { "" }
+        $curIgnViperKeys = if ($p.PSObject.Properties['ignoredViperUpdateKeys'] -and $null -ne $p.ignoredViperUpdateKeys) { @($p.ignoredViperUpdateKeys | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) } else { @() }
         $curAutoLite = if ($p.PSObject.Properties['autoLiteDiagAfterCrash']) { [bool]$p.autoLiteDiagAfterCrash } else { $false }
         $curPendLite = if ($p.PSObject.Properties['pendingLiteDiagProfile']) { [string]$p.pendingLiteDiagProfile } else { "" }
         $curLastLite = if ($p.PSObject.Properties['lastLiteDiagProfile'] -and $p.lastLiteDiagProfile) { [string]$p.lastLiteDiagProfile } else { "all" }
@@ -1020,6 +1025,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             firstLaunchPrecompileInfoShown = $curFirstPcInfo
             skipNewBuildPrecompilePrompt = $curSkipPcPrompt
             ignoredDiagMismatchPair      = $curIgnDiagPair
+            ignoredViperUpdateKeys       = $curIgnViperKeys
             autoLiteDiagAfterCrash       = $curAutoLite
             pendingLiteDiagProfile       = $curPendLite
             lastLiteDiagProfile          = $curLastLite
@@ -1059,7 +1065,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
                     "localReleaseSource", "showPrereleases", "bypassSetupTab", "setupSeen",
                     "desktopShortcutAsked", "rebarWarningShown", "win10DevModeRebarWarningShown", "precompileHandledBuild",
                     "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
-                    "ignoredDiagMismatchPair", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
+                    "ignoredDiagMismatchPair", "ignoredViperUpdateKeys", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
                     "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
                     "liteDiagCardTimesAll", "liteDiagHeavyD3d12", "diagTraceAdminEtw",
                     "autoOpenBugReportAfterDiag", "carryOverAsk",
@@ -11639,6 +11645,8 @@ $script:advToolTip.SetToolTip($btnAdvDriverCache, "Inspect and safely clean Wind
 # TAB 4: MODS (Portable VIper Framework + Native mods\ + Privacy & Drag-Drop)
 # ==============================================================================
 $script:viperLatestManifest = $null
+$script:viperUpdateSummary = $null
+$script:viperPendingDismissKeys = @()
 $script:viperStatusCache = $null
 $script:modsSubTab = "installed"
 $script:viperStoreCache = $null
@@ -11698,7 +11706,7 @@ $btnViperToggle.UseMnemonic = $false
 $btnViperToggle.Text = "VIper: OFF"
 $btnViperToggle.Font = $fontBtn
 $btnViperToggle.Location = New-Object System.Drawing.Point(232, 56)
-$btnViperToggle.Size = New-Object System.Drawing.Size(118, 34)
+$btnViperToggle.Size = New-Object System.Drawing.Size(102, 34)
 $btnViperToggle.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnViperToggle.FlatAppearance.BorderColor = $colBorder
 $btnViperToggle.BackColor = $colBtnSec
@@ -11710,8 +11718,8 @@ $btnViperPrivacy = New-Object System.Windows.Forms.Button
 $btnViperPrivacy.UseMnemonic = $false
 $btnViperPrivacy.Text = "Privacy: OFFLINE (Safe)"
 $btnViperPrivacy.Font = $fontSmall
-$btnViperPrivacy.Location = New-Object System.Drawing.Point(358, 56)
-$btnViperPrivacy.Size = New-Object System.Drawing.Size(204, 34)
+$btnViperPrivacy.Location = New-Object System.Drawing.Point(340, 56)
+$btnViperPrivacy.Size = New-Object System.Drawing.Size(168, 34)
 $btnViperPrivacy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnViperPrivacy.FlatAppearance.BorderColor = $colOkFg
 $btnViperPrivacy.BackColor = $colOkBg
@@ -11719,12 +11727,26 @@ $btnViperPrivacy.ForeColor = $colOkFg
 $btnViperPrivacy.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlModsTop.Controls.Add($btnViperPrivacy)
 
+$btnModCheckUpdates = New-Object System.Windows.Forms.Button
+$btnModCheckUpdates.UseMnemonic = $false
+$btnModCheckUpdates.Text = "Check / Update Mods"
+$btnModCheckUpdates.Font = $fontSmall
+$btnModCheckUpdates.Location = New-Object System.Drawing.Point(514, 56)
+$btnModCheckUpdates.Size = New-Object System.Drawing.Size(168, 34)
+$btnModCheckUpdates.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnModCheckUpdates.FlatAppearance.BorderColor = $colAccent
+$btnModCheckUpdates.BackColor = $colBtnSec
+$btnModCheckUpdates.ForeColor = $colAccent
+$btnModCheckUpdates.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlModsTop.Controls.Add($btnModCheckUpdates)
+$script:advToolTip.SetToolTip($btnModCheckUpdates, "Check installed VIper Framework & Store mods for newer verified releases and detect legacy pre-VIPER_HOME_DIR mods.")
+
 $btnModAddFile = New-Object System.Windows.Forms.Button
 $btnModAddFile.UseMnemonic = $false
 $btnModAddFile.Text = "+ Add Mod / ZIP..."
 $btnModAddFile.Font = $fontSmall
-$btnModAddFile.Location = New-Object System.Drawing.Point(570, 56)
-$btnModAddFile.Size = New-Object System.Drawing.Size(154, 34)
+$btnModAddFile.Location = New-Object System.Drawing.Point(688, 56)
+$btnModAddFile.Size = New-Object System.Drawing.Size(136, 34)
 $btnModAddFile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModAddFile.FlatAppearance.BorderColor = $colAccent2
 $btnModAddFile.BackColor = $colBtnSec
@@ -11736,8 +11758,8 @@ $btnModHotkeys = New-Object System.Windows.Forms.Button
 $btnModHotkeys.UseMnemonic = $false
 $btnModHotkeys.Text = "Hotkeys..."
 $btnModHotkeys.Font = $fontSmall
-$btnModHotkeys.Location = New-Object System.Drawing.Point(732, 56)
-$btnModHotkeys.Size = New-Object System.Drawing.Size(138, 34)
+$btnModHotkeys.Location = New-Object System.Drawing.Point(830, 56)
+$btnModHotkeys.Size = New-Object System.Drawing.Size(88, 34)
 $btnModHotkeys.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModHotkeys.FlatAppearance.BorderColor = $colAccent
 $btnModHotkeys.BackColor = $colBtnBlue
@@ -11750,8 +11772,8 @@ $btnModEditToml = New-Object System.Windows.Forms.Button
 $btnModEditToml.UseMnemonic = $false
 $btnModEditToml.Text = "Edit viper.toml"
 $btnModEditToml.Font = $fontSmall
-$btnModEditToml.Location = New-Object System.Drawing.Point(878, 56)
-$btnModEditToml.Size = New-Object System.Drawing.Size(144, 34)
+$btnModEditToml.Location = New-Object System.Drawing.Point(924, 56)
+$btnModEditToml.Size = New-Object System.Drawing.Size(116, 34)
 $btnModEditToml.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModEditToml.FlatAppearance.BorderColor = $colBorder
 $btnModEditToml.BackColor = $colBtnSec
@@ -11763,8 +11785,8 @@ $btnModOpenDir = New-Object System.Windows.Forms.Button
 $btnModOpenDir.UseMnemonic = $false
 $btnModOpenDir.Text = "Open Mods Folder"
 $btnModOpenDir.Font = $fontSmall
-$btnModOpenDir.Location = New-Object System.Drawing.Point(1030, 56)
-$btnModOpenDir.Size = New-Object System.Drawing.Size(142, 34)
+$btnModOpenDir.Location = New-Object System.Drawing.Point(1046, 56)
+$btnModOpenDir.Size = New-Object System.Drawing.Size(126, 34)
 $btnModOpenDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModOpenDir.FlatAppearance.BorderColor = $colBorder
 $btnModOpenDir.BackColor = $colBtnSec
@@ -11780,6 +11802,20 @@ $lblViperBanner.ForeColor = $colMuted
 $lblViperBanner.Location = New-Object System.Drawing.Point(20, 99)
 $lblViperBanner.Size = New-Object System.Drawing.Size(940, 20)
 $pnlModsTop.Controls.Add($lblViperBanner)
+
+$btnViperBannerDismiss = New-Object System.Windows.Forms.Button
+$btnViperBannerDismiss.UseMnemonic = $false
+$btnViperBannerDismiss.Text = "Don't ask for this release"
+$btnViperBannerDismiss.Font = $fontSmall
+$btnViperBannerDismiss.Location = New-Object System.Drawing.Point(790, 95)
+$btnViperBannerDismiss.Size = New-Object System.Drawing.Size(174, 27)
+$btnViperBannerDismiss.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnViperBannerDismiss.FlatAppearance.BorderColor = $colBorder
+$btnViperBannerDismiss.BackColor = $colCard
+$btnViperBannerDismiss.ForeColor = $colMuted
+$btnViperBannerDismiss.Visible = $false
+$btnViperBannerDismiss.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlModsTop.Controls.Add($btnViperBannerDismiss)
 
 $btnViperBannerAct = New-Object System.Windows.Forms.Button
 $btnViperBannerAct.UseMnemonic = $false
@@ -23641,6 +23677,9 @@ function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePa
                         if (-not (Invoke-InstallOrUpdateViperUi -SilentConfirm)) { return }
                     }
                 }
+            } elseif ($vstLaunch.Enabled -and ($vstLaunch.EnabledViperModCount -gt 0 -or $vstLaunch.EnabledViseModCount -gt 0 -or $vstLaunch.HasLegacyPadHost)) {
+                $launchUpdOk = Invoke-CheckViperModUpdatesUi -LaunchFlow -OwnerForm $effOwner
+                if (-not $launchUpdOk) { return }
             }
         } catch {}
     }
@@ -24262,9 +24301,37 @@ function Refresh-ModsTabUi {
         $btnViperPrivacy.FlatAppearance.BorderColor = $colOkFg
     }
 
-    # Banner priority: (1) Mandatory VIper warning if orphan VIper mods exist, (2) Legacy %LOCALAPPDATA%\VIper import, (3) Calm portable note
+    # Banner priority: (1) Orphan VIper mods, (2) Visual .ui.html overlay host needed, (3) Outdated/legacy VIper mods (dismissible per release), (4) Legacy %LOCALAPPDATA% import, (5) Calm portable note
     $btnViperBannerAct.Visible = $false
     $btnViperBannerAct.Tag = ""
+    $btnViperBannerDismiss.Visible = $false
+    $lblViperBanner.Size = New-Object System.Drawing.Size(940, 20)
+    $script:viperPendingDismissKeys = @()
+
+    $ignKeys = if ($script:prefs -and $script:prefs.PSObject.Properties['ignoredViperUpdateKeys'] -and $script:prefs.ignoredViperUpdateKeys) { @($script:prefs.ignoredViperUpdateKeys) } else { @() }
+    $pendSum = if ($script:viperUpdateSummary -and (Get-Command Get-PendingViperUpdates -ErrorAction SilentlyContinue)) {
+        Get-PendingViperUpdates -Summary $script:viperUpdateSummary -IgnoredKeys $ignKeys
+    } else { $null }
+    $legUnmatchedKeys = @()
+    if (-not $pendSum -and $st.HasLegacyPadHost -and (Get-Command Test-BcUpdateKeyDismissed -ErrorAction SilentlyContinue)) {
+        foreach ($lf in @($st.LegacyPadHostMods)) {
+            $lk = "legacy:$($lf.ToLowerInvariant())"
+            if (-not (Test-BcUpdateKeyDismissed -IgnoredKeys $ignKeys -Key $lk)) { $legUnmatchedKeys += $lk }
+        }
+    }
+
+    if ($pendSum -and $pendSum.Updates.Count -gt 0) {
+        $btnModCheckUpdates.Text = "Update Mods ($($pendSum.Updates.Count))!"
+        $btnModCheckUpdates.BackColor = $colAccent
+        $btnModCheckUpdates.ForeColor = $colAccentFg
+        $btnModCheckUpdates.FlatAppearance.BorderColor = $colAccent
+    } else {
+        $btnModCheckUpdates.Text = "Check / Update Mods"
+        $btnModCheckUpdates.BackColor = $colBtnSec
+        $btnModCheckUpdates.ForeColor = $colAccent
+        $btnModCheckUpdates.FlatAppearance.BorderColor = $colAccent
+    }
+
     if ($st.OrphanViperMods) {
         $orphanTot = $st.EnabledViperModCount + $st.EnabledViseModCount
         $lblViperBanner.ForeColor = $colWarnFg
@@ -24280,10 +24347,28 @@ function Refresh-ModsTabUi {
         $btnViperBannerAct.Tag = "open_manager_dlg"
         $btnViperBannerAct.BackColor = $colWarnBg; $btnViperBannerAct.ForeColor = $colWarnFg; $btnViperBannerAct.FlatAppearance.BorderColor = $colWarnFg
         $btnViperBannerAct.Visible = $true
-    } elseif ($st.HasLegacyPadHost) {
+    } elseif ($pendSum -and $pendSum.Updates.Count -gt 0) {
+        $script:viperPendingDismissKeys = @($pendSum.AllKeys)
+        $uCnt = $pendSum.Updates.Count
+        $legNote = if ($st.HasLegacyPadHost) { " (fixes legacy F10/Start+Select)" } else { "" }
         $lblViperBanner.ForeColor = $colWarnFg
-        $lblViperBanner.Text = "[!] Legacy VIper mod(s) ($($st.LegacyPadHostMods -join ', ')) ignore viper.toml, may collide with F10, and hijack Start+Select - update them when newer builds release."
-        $btnViperBannerAct.Visible = $false
+        $lblViperBanner.Size = New-Object System.Drawing.Size(760, 20)
+        $lblViperBanner.Text = "[!] $uCnt VIper update(s) available$legNote."
+        $btnViperBannerDismiss.Visible = $true
+        $btnViperBannerAct.Text = "Update Mods ($uCnt)..."
+        $btnViperBannerAct.Tag = "update_viper_mods"
+        $btnViperBannerAct.BackColor = $colAccent; $btnViperBannerAct.ForeColor = $colAccentFg; $btnViperBannerAct.FlatAppearance.BorderColor = $colAccent
+        $btnViperBannerAct.Visible = $true
+    } elseif (($pendSum -and $pendSum.UnmatchedLegacy.Count -gt 0) -or $legUnmatchedKeys.Count -gt 0) {
+        $script:viperPendingDismissKeys = if ($pendSum -and $pendSum.UnmatchedLegacy.Count -gt 0) { @($pendSum.AllKeys) } else { @($legUnmatchedKeys) }
+        $lblViperBanner.ForeColor = $colWarnFg
+        $lblViperBanner.Size = New-Object System.Drawing.Size(760, 20)
+        $lblViperBanner.Text = "[!] Legacy VIper mod(s) ($($st.LegacyPadHostMods -join ', ')) ignore viper.toml, may collide with F10, and hijack Start+Select."
+        $btnViperBannerDismiss.Visible = $true
+        $btnViperBannerAct.Text = "Check for Updates"
+        $btnViperBannerAct.Tag = "check_viper_updates"
+        $btnViperBannerAct.BackColor = $colWarnBg; $btnViperBannerAct.ForeColor = $colWarnFg; $btnViperBannerAct.FlatAppearance.BorderColor = $colWarnFg
+        $btnViperBannerAct.Visible = $true
     } elseif ($st.LegacyImport -and $st.LegacyImport.Available -and $st.ViperModCount -le 1) {
         $lblViperBanner.ForeColor = $colAccent
         $lblViperBanner.Text = "Found $($st.LegacyImport.ModCount) mod(s) in %LOCALAPPDATA%\VIper\mods - copy them into this portable launcher?"
@@ -25664,6 +25749,273 @@ function Render-ViperStoreList {
     }
 }
 
+function Show-ViperModUpdatesDialog {
+    param(
+        [Parameter(Mandatory = $true)][object]$Summary,
+        [switch]$LaunchFlow,
+        $OwnerForm = $null
+    )
+    $owner = if ($null -ne $OwnerForm -and -not $OwnerForm.IsDisposed) { $OwnerForm } else { $form }
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "VIper Mod Updates"
+    $dlg.ClientSize = New-Object System.Drawing.Size(660, 440)
+    $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+    $dlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $dlg.BackColor = $colBg; $dlg.ForeColor = $colText
+    try { Enable-DarkTitleBar $dlg } catch {}
+
+    $stripe = New-Object System.Windows.Forms.Panel
+    $stripe.Location = New-Object System.Drawing.Point(0, 0)
+    $stripe.Size = New-Object System.Drawing.Size(660, 3)
+    $stripe.BackColor = $colAccent
+    $dlg.Controls.Add($stripe)
+
+    $lblHdr = New-Object System.Windows.Forms.Label
+    $lblHdr.UseMnemonic = $false
+    $lblHdr.Text = if ($Summary.Updates.Count -gt 0) { "VIper updates available ($($Summary.Updates.Count))" } else { "Legacy VIper mod notice" }
+    $lblHdr.Font = $fontCardTitle; $lblHdr.ForeColor = $colAccent
+    $lblHdr.Location = New-Object System.Drawing.Point(18, 16); $lblHdr.Size = New-Object System.Drawing.Size(624, 24)
+    $dlg.Controls.Add($lblHdr)
+
+    $lblSub = New-Object System.Windows.Forms.Label
+    $lblSub.UseMnemonic = $false
+    $lblSub.Text = "Updating keeps mods reading .\viper\viper.toml (preventing F10 collisions and Start+Select hijack). Older DLLs are backed up to .\viper\mods\.backups\ automatically."
+    $lblSub.Font = $fontSmall; $lblSub.ForeColor = $colMuted
+    $lblSub.Location = New-Object System.Drawing.Point(18, 42); $lblSub.Size = New-Object System.Drawing.Size(624, 34)
+    $dlg.Controls.Add($lblSub)
+
+    $listPnl = New-Object System.Windows.Forms.Panel
+    $listPnl.Location = New-Object System.Drawing.Point(18, 82)
+    $listPnl.Size = New-Object System.Drawing.Size(624, 250)
+    $listPnl.BackColor = $colCard
+    $listPnl.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $listPnl.AutoScroll = $true
+    $dlg.Controls.Add($listPnl)
+
+    $rowChecks = New-Object System.Collections.Generic.List[object]
+    $ry = 8
+    foreach ($u in @($Summary.Updates)) {
+        $rp = New-Object System.Windows.Forms.Panel
+        $rp.Location = New-Object System.Drawing.Point(8, $ry)
+        $rp.Size = New-Object System.Drawing.Size(588, 52)
+        $rp.BackColor = $colBtnSec
+        $rp.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+        $listPnl.Controls.Add($rp)
+
+        $chk = New-Object System.Windows.Forms.CheckBox
+        $chk.UseMnemonic = $false; $chk.Text = ""; $chk.Checked = $true
+        $chk.Location = New-Object System.Drawing.Point(10, 15); $chk.Size = New-Object System.Drawing.Size(20, 20)
+        $rp.Controls.Add($chk)
+
+        $lT = New-Object System.Windows.Forms.Label
+        $lT.UseMnemonic = $false; $lT.AutoEllipsis = $true
+        $tagTxt = if ($u.IsLegacyPadHost) { "  [Legacy Start+Select/F10 fix]" } elseif ($u.Kind -eq "framework") { "  [Framework]" } else { "  [$($u.Kind.ToUpperInvariant())]" }
+        $lT.Text = "$($u.Name)  $($u.InstalledVersion) -> v$($u.LatestVersion)$tagTxt"
+        $lT.Font = $fontBtn; $lT.ForeColor = if ($u.IsLegacyPadHost) { $colWarnFg } else { $colText }
+        $lT.Location = New-Object System.Drawing.Point(34, 6); $lT.Size = New-Object System.Drawing.Size(544, 19)
+        $rp.Controls.Add($lT)
+
+        $lS = New-Object System.Windows.Forms.Label
+        $lS.UseMnemonic = $false; $lS.AutoEllipsis = $true
+        $lS.Text = "$($u.File)  |  SHA-256 + Ed25519 store verified"
+        $lS.Font = $fontSmall; $lS.ForeColor = $colMuted
+        $lS.Location = New-Object System.Drawing.Point(34, 28); $lS.Size = New-Object System.Drawing.Size(544, 17)
+        $rp.Controls.Add($lS)
+
+        $rowChecks.Add([PSCustomObject]@{ Item = $u; Check = $chk })
+        $ry += 58
+    }
+    foreach ($leg in @($Summary.UnmatchedLegacy)) {
+        $rp = New-Object System.Windows.Forms.Panel
+        $rp.Location = New-Object System.Drawing.Point(8, $ry)
+        $rp.Size = New-Object System.Drawing.Size(588, 48)
+        $rp.BackColor = $colWarnBg
+        $rp.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+        $listPnl.Controls.Add($rp)
+
+        $lT = New-Object System.Windows.Forms.Label
+        $lT.UseMnemonic = $false; $lT.AutoEllipsis = $true
+        $lT.Text = "[!] $($leg.File) - legacy mod without VIPER_HOME_DIR (no newer store release yet)"
+        $lT.Font = $fontSmall; $lT.ForeColor = $colWarnFg
+        $lT.Location = New-Object System.Drawing.Point(10, 8); $lT.Size = New-Object System.Drawing.Size(566, 17)
+        $rp.Controls.Add($lT)
+
+        $lS = New-Object System.Windows.Forms.Label
+        $lS.UseMnemonic = $false; $lS.AutoEllipsis = $true
+        $lS.Text = "Ignores viper.toml, may collide with F10, and hijacks Start+Select. Disable or update manually when available."
+        $lS.Font = $fontSmall; $lS.ForeColor = $colMuted
+        $lS.Location = New-Object System.Drawing.Point(10, 26); $lS.Size = New-Object System.Drawing.Size(566, 16)
+        $rp.Controls.Add($lS)
+        $ry += 54
+    }
+
+    $chkDontAsk = New-Object System.Windows.Forms.CheckBox
+    $chkDontAsk.UseMnemonic = $false
+    $chkDontAsk.Text = "Don't ask again for this release"
+    $chkDontAsk.Font = $fontSmall; $chkDontAsk.ForeColor = $colMuted
+    $chkDontAsk.Location = New-Object System.Drawing.Point(18, 344); $chkDontAsk.Size = New-Object System.Drawing.Size(300, 22)
+    $dlg.Controls.Add($chkDontAsk)
+
+    $lblProg = New-Object System.Windows.Forms.Label
+    $lblProg.UseMnemonic = $false; $lblProg.AutoEllipsis = $true
+    $lblProg.Text = ""
+    $lblProg.Font = $fontSmall; $lblProg.ForeColor = $colAccent
+    $lblProg.Location = New-Object System.Drawing.Point(18, 368); $lblProg.Size = New-Object System.Drawing.Size(624, 18)
+    $dlg.Controls.Add($lblProg)
+
+    $script:vUpdResult = [PSCustomObject]@{ Action = "skip"; Selected = @(); DontAskAgain = $false }
+
+    $btnCancelU = New-Object System.Windows.Forms.Button
+    $btnCancelU.UseMnemonic = $false
+    $btnCancelU.Text = if ($LaunchFlow) { "Cancel Launch" } else { "Close" }
+    $btnCancelU.Font = $fontSmall
+    $btnCancelU.Location = New-Object System.Drawing.Point(18, 392); $btnCancelU.Size = New-Object System.Drawing.Size(124, 34)
+    $btnCancelU.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnCancelU.FlatAppearance.BorderColor = $colBorder
+    $btnCancelU.BackColor = $colBtnSec; $btnCancelU.ForeColor = $colText; $btnCancelU.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnCancelU.Add_Click({
+        $script:vUpdResult = [PSCustomObject]@{ Action = "cancel"; Selected = @(); DontAskAgain = [bool]$chkDontAsk.Checked }
+        $dlg.Close()
+    })
+    $dlg.Controls.Add($btnCancelU)
+
+    $btnSkipU = New-Object System.Windows.Forms.Button
+    $btnSkipU.UseMnemonic = $false
+    $btnSkipU.Text = if ($LaunchFlow) { "Skip & Launch" } else { "Remind Me Later" }
+    $btnSkipU.Font = $fontBtn
+    $btnSkipU.Location = New-Object System.Drawing.Point(312, 392); $btnSkipU.Size = New-Object System.Drawing.Size(156, 34)
+    $btnSkipU.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnSkipU.FlatAppearance.BorderColor = $colBorder
+    $btnSkipU.BackColor = $colBtnSec; $btnSkipU.ForeColor = $colText; $btnSkipU.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnSkipU.Add_Click({
+        $script:vUpdResult = [PSCustomObject]@{ Action = "skip"; Selected = @(); DontAskAgain = [bool]$chkDontAsk.Checked }
+        $dlg.Close()
+    })
+    $dlg.Controls.Add($btnSkipU)
+
+    $btnUpdNow = New-Object System.Windows.Forms.Button
+    $btnUpdNow.UseMnemonic = $false
+    $btnUpdNow.Text = if ($Summary.Updates.Count -gt 0) { "Update Selected" } else { "No Auto-Updates" }
+    $btnUpdNow.Font = $fontBtn
+    $btnUpdNow.Location = New-Object System.Drawing.Point(476, 392); $btnUpdNow.Size = New-Object System.Drawing.Size(166, 34)
+    $btnUpdNow.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnUpdNow.FlatAppearance.BorderColor = $colAccent
+    $btnUpdNow.BackColor = $colAccent; $btnUpdNow.ForeColor = $colAccentFg
+    $btnUpdNow.Enabled = ($Summary.Updates.Count -gt 0)
+    $btnUpdNow.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnUpdNow.Add_Click({
+        $picked = @($rowChecks | Where-Object { $_.Check.Checked } | ForEach-Object { $_.Item })
+        if ($picked.Count -eq 0) {
+            [System.Windows.Forms.MessageBox]::Show($dlg, "Select at least one VIper update to install, or click Skip.", "Nothing Selected", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            return
+        }
+        $script:vUpdResult = [PSCustomObject]@{ Action = "update"; Selected = $picked; DontAskAgain = [bool]$chkDontAsk.Checked }
+        $dlg.Close()
+    })
+    $dlg.Controls.Add($btnUpdNow)
+    $dlg.CancelButton = $btnCancelU
+
+    [void]$dlg.ShowDialog($owner)
+    $dlg.Dispose()
+    return $script:vUpdResult
+}
+
+function Invoke-CheckViperModUpdatesUi {
+    param(
+        [switch]$ForceRefresh,
+        [switch]$LaunchFlow,
+        $OwnerForm = $null
+    )
+    $owner = if ($null -ne $OwnerForm -and -not $OwnerForm.IsDisposed) { $OwnerForm } else { $form }
+    if (-not (Get-Command Get-ViperModUpdateSummary -ErrorAction SilentlyContinue)) { return $true }
+
+    $prevCur = $owner.Cursor
+    $prevBtnTxt = $btnModCheckUpdates.Text
+    try {
+        $owner.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+        if (-not $LaunchFlow) {
+            $btnModCheckUpdates.Enabled = $false
+            $btnModCheckUpdates.Text = "Checking..."
+        }
+        [System.Windows.Forms.Application]::DoEvents()
+
+        $fwMf = $script:viperLatestManifest
+        if ($ForceRefresh -or -not $fwMf) {
+            try { $fwMf = Get-LatestViperFrameworkManifest $binDir; $script:viperLatestManifest = $fwMf } catch {}
+        }
+        $storeRes = $null
+        try {
+            $storeRes = Get-VerifiedViperStoreIndex -RootDir $rootDir -BinDir $binDir -ForceRefresh:$ForceRefresh
+            if ($storeRes -and $storeRes.Ok) { $script:viperStoreCache = $storeRes }
+        } catch {}
+
+        $sum = Get-ViperModUpdateSummary -RootDir $rootDir -BinDir $binDir -StoreIndex $(if ($storeRes -and $storeRes.Ok) { $storeRes.Index } else { $null }) -FrameworkManifest $fwMf
+        $script:viperUpdateSummary = $sum
+    } finally {
+        $owner.Cursor = $prevCur
+        if (-not $LaunchFlow) {
+            $btnModCheckUpdates.Enabled = $true
+            $btnModCheckUpdates.Text = $prevBtnTxt
+        }
+    }
+
+    $ignKeys = if ($script:prefs -and $script:prefs.PSObject.Properties['ignoredViperUpdateKeys'] -and $script:prefs.ignoredViperUpdateKeys) { @($script:prefs.ignoredViperUpdateKeys) } else { @() }
+    $displaySum = if ($LaunchFlow) {
+        $pend = Get-PendingViperUpdates -Summary $sum -IgnoredKeys $ignKeys
+        if (-not $pend.HasActionable) { Refresh-ModsTabUi; return $true }
+        [PSCustomObject]@{ Updates = $pend.Updates; UnmatchedLegacy = $pend.UnmatchedLegacy; Count = $pend.Updates.Count; HasLegacyAlert = ($pend.UnmatchedLegacy.Count -gt 0) }
+    } else {
+        $sum
+    }
+
+    if ($displaySum.Updates.Count -eq 0 -and $displaySum.UnmatchedLegacy.Count -eq 0) {
+        Refresh-ModsTabUi
+        if (-not $LaunchFlow) {
+            $errHint = if ($storeRes -and -not $storeRes.Ok -and $storeRes.Error) { "`r`n`r`nNote: Store check failed ($($storeRes.Error))." } else { "" }
+            [System.Windows.Forms.MessageBox]::Show($owner, "All installed VIper Framework and store mods are up to date (no legacy pre-VIPER_HOME_DIR mods detected).$errHint", "VIper Mods Up to Date", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        }
+        return $true
+    }
+
+    $ans = Show-ViperModUpdatesDialog -Summary $displaySum -LaunchFlow:$LaunchFlow -OwnerForm $owner
+    if ($ans.DontAskAgain) {
+        $addKeys = @(@($displaySum.Updates | ForEach-Object { $_.UpdateKey }) + @($displaySum.UnmatchedLegacy | ForEach-Object { $_.UpdateKey }))
+        $script:prefs.ignoredViperUpdateKeys = Merge-BcDismissedUpdateKeys -Existing $ignKeys -AddKeys $addKeys
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    }
+    if ($ans.Action -eq "cancel") {
+        Refresh-ModsTabUi
+        return $false
+    }
+    if ($ans.Action -eq "update" -and $ans.Selected.Count -gt 0) {
+        if (Test-LarpProcessRunning) {
+            [System.Windows.Forms.MessageBox]::Show($owner, "Close running larp.exe before updating VIper mods.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return $false
+        }
+        $resUpd = Update-ViperModSet -RootDir $rootDir -BinDir $binDir -Items $ans.Selected -OnProgress {
+            param([string]$msg, [int]$pct)
+            $lblViperBanner.Text = "[$pct%] $msg"
+            $lblViperBanner.ForeColor = $colAccent
+            [System.Windows.Forms.Application]::DoEvents()
+        }
+        $msgLines = @()
+        if ($resUpd.Updated.Count -gt 0) { $msgLines += "Updated ($($resUpd.Updated.Count)):`r`n- " + ($resUpd.Updated -join "`r`n- ") }
+        if ($resUpd.Failed.Count -gt 0) { $msgLines += "Failed ($($resUpd.Failed.Count)):`r`n- " + ($resUpd.Failed -join "`r`n- ") }
+        $icon = if ($resUpd.Failed.Count -gt 0) { [System.Windows.Forms.MessageBoxIcon]::Warning } else { [System.Windows.Forms.MessageBoxIcon]::Information }
+        [System.Windows.Forms.MessageBox]::Show($owner, ($msgLines -join "`r`n`r`n"), "VIper Update Complete", [System.Windows.Forms.MessageBoxButtons]::OK, $icon) | Out-Null
+        $script:viperUpdateSummary = Get-ViperModUpdateSummary -RootDir $rootDir -BinDir $binDir -StoreIndex $(if ($script:viperStoreCache -and $script:viperStoreCache.Ok) { $script:viperStoreCache.Index } else { $null }) -FrameworkManifest $script:viperLatestManifest
+    }
+    Refresh-ModsTabUi
+    return $true
+}
+
+$btnModCheckUpdates.Add_Click({ [void](Invoke-CheckViperModUpdatesUi -ForceRefresh -OwnerForm $form) })
+$btnViperBannerDismiss.Add_Click({
+    if ($script:viperPendingDismissKeys -and $script:viperPendingDismissKeys.Count -gt 0) {
+        $curIgn = if ($script:prefs -and $script:prefs.PSObject.Properties['ignoredViperUpdateKeys'] -and $script:prefs.ignoredViperUpdateKeys) { @($script:prefs.ignoredViperUpdateKeys) } else { @() }
+        $script:prefs.ignoredViperUpdateKeys = Merge-BcDismissedUpdateKeys -Existing $curIgn -AddKeys $script:viperPendingDismissKeys
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        Refresh-ModsTabUi
+    }
+})
 $btnViperInstall.Add_Click({ [void](Invoke-InstallOrUpdateViperUi) })
 $btnViperToggle.Add_Click({
     if (-not (Get-Command Set-ViperFrameworkEnabled -ErrorAction SilentlyContinue)) { return }
@@ -25732,6 +26084,10 @@ $btnViperBannerAct.Add_Click({
         Refresh-ModsTabUi
     } elseif ($act -eq "open_manager_dlg") {
         Show-ViperManagerDialog -OwnerForm $form
+    } elseif ($act -eq "update_viper_mods") {
+        [void](Invoke-CheckViperModUpdatesUi -OwnerForm $form)
+    } elseif ($act -eq "check_viper_updates") {
+        [void](Invoke-CheckViperModUpdatesUi -ForceRefresh -OwnerForm $form)
     }
 })
 
