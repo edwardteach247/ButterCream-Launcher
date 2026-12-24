@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
+    [ValidateSet("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
     [string]$Preset,
 
     [Parameter(Mandatory = $true)]
@@ -658,6 +658,7 @@ foreach ($varName in @(
     "LARP_RAY_TRACING",
     "LARP_TEXTURE_DETAIL",
     "LARP_REFLEX",
+    "LARP_GRAPHICS",
     "LARP_MAX_SETTINGS",
     "LARP_FAST_PLAY",
     "LARP_FAST_PLAY_BASE",
@@ -944,18 +945,117 @@ switch ($Preset) {
         $presetTitle = "Standard Series X"
         $presetSummary = "--console series-x | Standard Series X console defaults | full-res refl | Auto DLSS / FSR"
     }
-    "maxsettings" {
+    "ultra" {
         $consoleArg = "series-x"
         $env:LARP_RESOLUTION = "3840x2160"
         $presetPictureIni["upscaler_mode"] = "quality"
         $presetPictureIni["reflection_resolution"] = "full"
+        $presetPictureIni["distant_rt_shadows"] = "on"
+        $env:LARP_RAY_TRACING = "full"
+        $env:LARP_TEXTURE_DETAIL = "full"
+        $env:LARP_GRAPHICS = "ultra"
+        $env:LARP_FRAME_RATE = "144"
+        $env:LARP_REFLEX = "off"
+        $presetTitle = "LARP Ultra (1440p Upscaled to 4K / Full RT / Simple Ultra Mode)"
+        $presetSummary = "--console series-x | 3840x2160 output (upscaler_mode=quality, F10 unlocked) | RT=full | full-res refl | Graphics=ultra | 144 FPS cap"
+    }
+    "maxsettings" {
+        $consoleArg = "series-x"
+        $env:LARP_RESOLUTION = "3840x2160"
+        $presetPictureIni["upscaler_mode"] = "native"
+        $presetPictureIni["reflection_resolution"] = "full"
+        $presetPictureIni["distant_rt_shadows"] = "on"
+        $presetPictureIni["texture_cache"] = "no cap"
+        $presetPictureIni["draw_scale"] = "150%"
+        $presetPictureIni["crowd_density"] = "150%"
+        $presetPictureIni["traffic_density"] = "150%"
+        $presetPictureIni["scaling_mode"] = "1/1"
         $env:LARP_RAY_TRACING = "full"
         $env:LARP_TEXTURE_DETAIL = "full"
         $env:LARP_MAX_SETTINGS = "1"
-        $env:LARP_FRAME_RATE = "144"
+        $env:LARP_FRAME_RATE = "uncapped"
         $env:LARP_REFLEX = "off"
-        $presetTitle = "Max Settings (1440p Upscaled to 4K / Full RT / Ultra Everything)"
-        $presetSummary = "--console series-x | 3840x2160 output (upscaler_mode=quality, F10 unlocked) | RT=full | full-res refl | MaxSettings=1 | 144 FPS cap"
+        $pcmrMaxUntested = @{
+            directional_shadow_quality                = "low"
+            local_shadow_quality                      = "low"
+            shadow_alpha_shadow_quality               = "high"
+            terrain_virtual_texture_quality           = "high"
+            bvh_quality                               = "ultra+"
+            ambient_lighting_quality                  = "ultra"
+            global_illumination_quality               = "ultra"
+            hair_display_quality                      = "ultra"
+            lighting_quality                          = "ultra"
+            mirror_quality                            = "ultra"
+            particle_quality                          = "ultra"
+            particle_lighting_quality                 = "ultra"
+            reflection_quality                        = "ultra"
+            subsurface_scatter_quality                = "ultra"
+            tessellation                              = "ultra"
+            texture_quality                           = "ultra"
+            volumetrics_quality                       = "ultra"
+            volumetrics_raymarch_quality              = "ultra"
+            water_quality                             = "ultra"
+            alpha_transmission                        = "ultra"
+            decal_quality                             = "ultra"
+            deepsurface_quality                       = "ultra"
+            fur_display_quality                       = "ultra"
+            hair_gpu_memory_budget                    = "ultra"
+            hair_simulation_quality                   = "ultra"
+            texture_streaming_quality                 = "ultra"
+            ped_max_texture_quality                   = "ultra"
+            ped_prop_max_texture_quality              = "ultra"
+            pom_quality                               = "ultra"
+            rt_directional_shadows                    = "ultra"
+            rt_local_shadows                          = "ultra"
+            shadow_grass_shadows                      = "ultra"
+            shadow_soft_shadows                       = "ultra"
+            tree_quality                              = "ultra"
+            imposter_quality                          = "ultra"
+            vehicle_max_texture_quality               = "ultra"
+            volumetrics_lighting_quality              = "ultra"
+            water_lighting_quality                    = "ultra"
+            water_simulation_quality                  = "ultra"
+            water_surface_wave_sim_quality            = "ultra"
+            water_tessellation_quality                = "ultra"
+            weapon_max_texture_quality                = "ultra"
+            timecycle_quality                         = "ultra"
+            ai_behavior_quality                       = "ultra"
+            ai_components_quality                     = "ultra"
+            ai_motion_quality                         = "ultra"
+            ai_timeslicing_quality                    = "ultra"
+            physics_quality                           = "ultra"
+            graphics_quality_preset                   = "3"
+            desired_fps                               = "144"
+            directional_screen_space_shadow_quality   = "1"
+            world_height_shadow_quality               = "1"
+            async_compute_enabled                     = "on"
+            damage_models_enabled                     = "on"
+            rt_lod_light_shadows                      = "on"
+            rt_dynamic_shadows                        = "on"
+            shadow_alpha_tinted_shadows               = "on"
+            shadow_long_shadows                       = "on"
+            shadow_particle_shadows                   = "on"
+            transfer_queues_enabled                   = "on"
+            tree_tessellation_enabled                 = "on"
+            volumetrics_raymarch_resolution_unclamped = "on"
+            water_reflection_ssr                      = "on"
+            map_msaa                                  = "on"
+            vrs_enabled                               = "off"
+            decoration_resolution_shift               = "0"
+            lens_flares_screen_res_div_exponent       = "0"
+            small_cull_threshold                      = "0"
+            vehicle_lod_bias                          = "-1"
+            grass_lod                                 = "4"
+            lod_scale                                 = "4"
+            max_tex_upgrades_per_frame                = "40"
+            ssro_sample_count                         = "8"
+            vehicle_hd_count                          = "8"
+            water_reflection_res_x                    = "2048"
+            water_reflection_res_y                    = "1024"
+        }
+        foreach ($mk in $pcmrMaxUntested.Keys) { $presetUntestedIni[$mk] = $pcmrMaxUntested[$mk] }
+        $presetTitle = "PCMR Max Settings (4K Native / Everything Maxed)"
+        $presetSummary = "--console series-x | 3840x2160 native (F10 unlocked) | RT=full | BVH=ultra+ | 150% densities | no-cap cache | MaxSettings=1 | uncapped FPS"
     }
     "ps5pro" {
         # PS5 Pro 50-option graphics profile (`47-clancy-larp 0e20e3c`): Series X, 60 FPS, Quality upscaler, FG off

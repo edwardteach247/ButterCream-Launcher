@@ -394,7 +394,7 @@ function Remove-LauncherProfile {
 function Get-InGameBasePresetValues {
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "ps5pro", "maxsettings", "uma", "gtx1080")]
+        [ValidateSet("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "ps5pro", "ultra", "maxsettings", "uma", "gtx1080")]
         [string]$PresetId
     )
     $pic = @{
@@ -519,23 +519,127 @@ function Get-InGameBasePresetValues {
             $unt.vrs_enabled = "off"
             $ov.resolution = "3840x2160"
         }
-        "maxsettings" {
+        "ultra" {
             $menu.console = "series-x"
             $pic.resolution = "3840x2160"
             $pic.upscaler_mode = "quality"
+            $pic.frame_rate = "144"
+            $pic.reflex = "off"
             $pic.graphics = "ultra"
             $pic.ray_tracing = "full"
             $pic.reflection_resolution = "full"
             $pic.distant_rt_shadows = "on"
             $pic.texture_detail = "full"
-            $unt.directional_shadow_quality = "ultra"
+            $unt.directional_shadow_quality = "low"
+            $unt.local_shadow_quality = "low"
             $unt.global_illumination_quality = "ultra"
             $unt.reflection_quality = "ultra"
             $unt.volumetrics_quality = "ultra"
             $unt.ambient_lighting_quality = "ultra"
             $unt.particle_lighting_quality = "ultra"
             $unt.volumetrics_raymarch_quality = "ultra"
+            $unt.hair_display_quality = "ultra"
+            $unt.bvh_quality = "ultra"
+            $unt.shadow_alpha_shadow_quality = "high"
+            $unt.terrain_virtual_texture_quality = "high"
             $ov.resolution = "3840x2160"
+        }
+        "maxsettings" {
+            $menu.console = "series-x"
+            $pic.resolution = "3840x2160"
+            $pic.upscaler_mode = "native"
+            $pic.frame_rate = "uncapped"
+            $pic.reflex = "off"
+            $pic.ray_tracing = "full"
+            $pic.reflection_resolution = "full"
+            $pic.distant_rt_shadows = "on"
+            $pic.texture_detail = "full"
+            $pic.texture_cache = "no cap"
+            $pic.draw_scale = "150%"
+            $pic.crowd_density = "150%"
+            $pic.traffic_density = "150%"
+            $pic.scaling_mode = "1/1"
+            $unt.directional_shadow_quality = "low"
+            $unt.local_shadow_quality = "low"
+            $unt.shadow_alpha_shadow_quality = "high"
+            $unt.terrain_virtual_texture_quality = "high"
+            $unt.bvh_quality = "ultra+"
+            $unt.global_illumination_quality = "ultra"
+            $unt.reflection_quality = "ultra"
+            $unt.volumetrics_quality = "ultra"
+            $unt.ambient_lighting_quality = "ultra"
+            $unt.particle_lighting_quality = "ultra"
+            $unt.volumetrics_raymarch_quality = "ultra"
+            $unt.hair_display_quality = "ultra"
+            $unt.lighting_quality = "ultra"
+            $unt.mirror_quality = "ultra"
+            $unt.particle_quality = "ultra"
+            $unt.subsurface_scatter_quality = "ultra"
+            $unt.tessellation = "ultra"
+            $unt.texture_quality = "ultra"
+            $unt.water_quality = "ultra"
+            $unt.alpha_transmission = "ultra"
+            $unt.decal_quality = "ultra"
+            $unt.deepsurface_quality = "ultra"
+            $unt.fur_display_quality = "ultra"
+            $unt.hair_gpu_memory_budget = "ultra"
+            $unt.hair_simulation_quality = "ultra"
+            $unt.texture_streaming_quality = "ultra"
+            $unt.ped_max_texture_quality = "ultra"
+            $unt.ped_prop_max_texture_quality = "ultra"
+            $unt.pom_quality = "ultra"
+            $unt.rt_directional_shadows = "ultra"
+            $unt.rt_local_shadows = "ultra"
+            $unt.shadow_grass_shadows = "ultra"
+            $unt.shadow_soft_shadows = "ultra"
+            $unt.tree_quality = "ultra"
+            $unt.imposter_quality = "ultra"
+            $unt.vehicle_max_texture_quality = "ultra"
+            $unt.volumetrics_lighting_quality = "ultra"
+            $unt.water_lighting_quality = "ultra"
+            $unt.water_simulation_quality = "ultra"
+            $unt.water_surface_wave_sim_quality = "ultra"
+            $unt.water_tessellation_quality = "ultra"
+            $unt.weapon_max_texture_quality = "ultra"
+            $unt.timecycle_quality = "ultra"
+            $unt.ai_behavior_quality = "ultra"
+            $unt.ai_components_quality = "ultra"
+            $unt.ai_motion_quality = "ultra"
+            $unt.ai_timeslicing_quality = "ultra"
+            $unt.physics_quality = "ultra"
+            $unt.graphics_quality_preset = "3"
+            $unt.desired_fps = "144"
+            $unt.directional_screen_space_shadow_quality = "1"
+            $unt.world_height_shadow_quality = "1"
+            $unt.async_compute_enabled = "on"
+            $unt.damage_models_enabled = "on"
+            $unt.rt_lod_light_shadows = "on"
+            $unt.rt_dynamic_shadows = "on"
+            $unt.shadow_alpha_tinted_shadows = "on"
+            $unt.shadow_long_shadows = "on"
+            $unt.shadow_particle_shadows = "on"
+            $unt.transfer_queues_enabled = "on"
+            $unt.tree_tessellation_enabled = "on"
+            $unt.volumetrics_raymarch_resolution_unclamped = "on"
+            $unt.water_reflection_ssr = "on"
+            $unt.map_msaa = "on"
+            $unt.vrs_enabled = "off"
+            $unt.decoration_resolution_shift = "0"
+            $unt.lens_flares_screen_res_div_exponent = "0"
+            $unt.small_cull_threshold = "0"
+            $unt.vehicle_lod_bias = "-1"
+            $unt.grass_lod = "4"
+            $unt.lod_scale = "4"
+            $unt.max_tex_upgrades_per_frame = "40"
+            $unt.ssro_sample_count = "8"
+            $unt.vehicle_hd_count = "8"
+            $unt.water_reflection_res_x = "2048"
+            $unt.water_reflection_res_y = "1024"
+            $ov.resolution = "3840x2160"
+            $ov.keptMipsMb = "-1"
+            $ov.drawScale = 150
+            $ov.crowdDensity = 150
+            $ov.trafficDensity = 150
         }
         "uma" {
             $menu.console = "series-s"
@@ -679,7 +783,7 @@ function Import-UserSettingsBundle([string]$JsonText) {
     if (-not $obj -or [string]$obj.format -ne "buttercream-user-settings") {
         return (& $fail "Not a ButterCream user settings file (expected format='buttercream-user-settings').")
     }
-    $validPresets = @("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
+    $validPresets = @("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
@@ -777,7 +881,7 @@ function Import-UserSettingsBundle([string]$JsonText) {
 # Standard presets are immutable; user tweaks are stored sparsely against a base.
 # ==============================================================================
 $script:BcMaxCustomPresets = 32
-$script:BcStandardPresetIds = @("vram4gb", "uma", "gtx1080", "maxfps", "seriess", "balanced", "seriesx", "ps5pro", "maxsettings")
+$script:BcStandardPresetIds = @("vram4gb", "uma", "gtx1080", "maxfps", "seriess", "balanced", "seriesx", "ps5pro", "ultra", "maxsettings")
 $script:BcAllowedExtraPresetKeys = @(
     "rt_minimize_memory", "low_vram_mode", "uma_mode", "slim_vram_reserve", "vram_trim",
     "stream_budget_mb", "ram_budget_mb",
@@ -1460,7 +1564,8 @@ function Get-StandardPresetDisplayName([string]$PresetId) {
         "balanced"    { return "Balanced (1440p)" }
         "seriesx"     { return "Standard Series X" }
         "ps5pro"      { return "PS5 Pro Look" }
-        "maxsettings" { return "PC Max Settings" }
+        "ultra"       { return "LARP Ultra" }
+        "maxsettings" { return "PCMR Max Settings" }
         "ingame"      { return "In-Game F10 (Unlocked)" }
         default       { return $PresetId }
     }

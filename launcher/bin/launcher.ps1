@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet("", "vram4gb", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
+    [ValidateSet("", "vram4gb", "maxfps", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
     [string]$Preset = "",
     [ValidateSet("", "precompile", "fast")]
     [string]$PipelineMode = "",
@@ -831,7 +831,7 @@ function Load-Prefs {
     if (Test-Path -LiteralPath $activePrefsPath -PathType Leaf) {
         try {
             $parsed = (Read-TextFileWithRetry -FilePath $activePrefsPath -MaxWaitMs 2000) | ConvertFrom-Json
-            if ($parsed.preset -in @("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")) { $defaults.preset = $parsed.preset }
+            if ($parsed.preset -in @("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")) { $defaults.preset = $parsed.preset }
             if ($parsed.pipelineMode -in @("precompile", "fast")) { $defaults.pipelineMode = $parsed.pipelineMode }
             if ($null -ne $parsed.perfOverlay) { $defaults.perfOverlay = [bool]$parsed.perfOverlay }
             if ($null -ne $parsed.setHighPerfGpu) { $defaults.setHighPerfGpu = [bool]$parsed.setHighPerfGpu }
@@ -1087,7 +1087,7 @@ function Export-LauncherProfileCode($PrefsObj) {
         if ($Obj.PSObject.Properties[$Name] -and $null -ne $Obj.$Name) { return $Obj.$Name }
         return $Fallback
     }
-    $validPresets = @("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
+    $validPresets = @("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
@@ -1150,7 +1150,7 @@ function Import-LauncherProfileCode([string]$Code) {
         return (& $fail "Profile payload is empty or contains invalid control characters.")
     }
 
-    $validPresets = @("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
+    $validPresets = @("vram4gb", "maxfps", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "256", "512", "1024", "2048", "4096", "-1")
@@ -5263,12 +5263,20 @@ function Get-HardwareAutoProfile($GpuInfo) {
             Note          = "Recommended for <=8 GB VRAM GPU: Max FPS (Series S) with Anti-Lag 2 OFF."
         }
     }
-    if ($vram -ge 16.0) {
+    if ($vram -ge 24.0) {
         return [PSCustomObject]@{
             Preset        = "maxsettings"
             Compact8GbAmd = $false
             Compact6Gb    = $false
-            Note          = "Recommended for 16+ GB VRAM GPU: Max Settings (1440p->4K Full RT), Anti-Lag 2 OFF."
+            Note          = "Recommended for 24+ GB VRAM GPU: PCMR Max Settings (4K Native, everything maxed), Anti-Lag 2 OFF."
+        }
+    }
+    if ($vram -ge 16.0) {
+        return [PSCustomObject]@{
+            Preset        = "ultra"
+            Compact8GbAmd = $false
+            Compact6Gb    = $false
+            Note          = "Recommended for 16+ GB VRAM GPU: LARP Ultra (1440p->4K Full RT), Anti-Lag 2 OFF."
         }
     }
     return [PSCustomObject]@{
@@ -7728,7 +7736,8 @@ function Get-FriendlyPresetName([string]$PresetId) {
         "balanced"    { return "Balanced (1440p)" }
         "seriess"     { return "Standard Series S" }
         "seriesx"     { return "Standard Series X" }
-        "maxsettings" { return "PC Max Settings (1440p->4K)" }
+        "ultra"       { return "LARP Ultra (1440p->4K)" }
+        "maxsettings" { return "PCMR Max Settings (4K Native)" }
         "ps5pro"      { return "PS5 Pro Look (50-Option)" }
         "uma"         { return "UMA Auto Mode (APU/iGPU)" }
         "gtx1080"     { return "GTX 1080 / Legacy (30 FPS Ultra Perf)" }
@@ -7853,13 +7862,28 @@ function Get-PresetVramEstimate {
             $scale = [double]$m.defaultUpscalerScale.'series-x'
             $reflFull = $true
         }
-        "maxsettings" {
+        "ultra" {
             $console = "series-x"
             $resStr = "3840x2160"
             $upscaler = "dlss"
             $scale = 0.6667
             $rtMode = "full"
+            $reflFull = $true
             $texDetail = "full"
+            $isInGameUltra = $true
+        }
+        "maxsettings" {
+            $console = "series-x"
+            $resStr = "3840x2160"
+            $upscaler = "off"
+            $scale = 1.0
+            $rtMode = "full"
+            $reflFull = $true
+            $texDetail = "full"
+            $keptMips = "-1"
+            $drawPct = 150
+            $crowdPct = 150
+            $trafficPct = 150
             $isMaxPreset = $true
         }
         "ps5pro" {
@@ -7978,7 +8002,7 @@ function Get-PresetVramEstimate {
     if ($isMaxPreset) {
         $maxExtra = [double]$m.graphicsTierDeltaMb.maxSettingsPresetMb
         $gameMb += $maxExtra
-        $parts.Add([PSCustomObject]@{ Name = "Max Settings (Full RT + Ultra)"; Mb = [int][math]::Round($maxExtra); Detail = "LARP_MAX_SETTINGS=1: full RT refl/shadows, ultra tex LOD/shadows/volumetrics" })
+        $parts.Add([PSCustomObject]@{ Name = "PCMR Max Settings (Full RT + Ultra+)"; Mb = [int][math]::Round($maxExtra); Detail = "LARP_MAX_SETTINGS=1: native 4K, BVH ultra+, 150% densities, no-cap cache, full RT & all ultra tiers" })
     } else {
         if ($isInGameUltra) {
             $uExtra = [double]$m.graphicsTierDeltaMb.inGameUltraTierMb
@@ -8084,12 +8108,12 @@ function Get-PresetVramEstimate {
             streamBudgetMb = 0; enableMfgUnlocker = $false; compact8GbAmd = $false; compact6Gb = $false
         }
         $picked = $null
-        foreach ($cand in @("maxsettings", "seriesx", "balanced", "seriess", "maxfps", "vram4gb")) {
+        foreach ($cand in @("maxsettings", "ultra", "seriesx", "balanced", "seriess", "maxfps", "vram4gb")) {
             $ce = Get-PresetVramEstimate -PresetId $cand -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
             if ($ce.Ratio -le [double]$m.thresholds.safeRatio) { $picked = $ce; break }
         }
         if (-not $picked) {
-            foreach ($cand in @("seriesx", "balanced", "seriess", "maxfps", "vram4gb")) {
+            foreach ($cand in @("ultra", "seriesx", "balanced", "seriess", "maxfps", "vram4gb")) {
                 $ce = Get-PresetVramEstimate -PresetId $cand -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
                 if ($ce.Ratio -le [double]$m.thresholds.warnRatio) { $picked = $ce; break }
             }
@@ -8101,7 +8125,7 @@ function Get-PresetVramEstimate {
         $recGb = $picked.TotalGb
     }
 
-    $rtTag = if ($isMaxPreset) { "Full RT + Ultra" } elseif ($rtMode -eq "default") { "Default RT" } else { "RT: $rtMode" }
+    $rtTag = if ($isMaxPreset) { "Full RT + Ultra+" } elseif ($isInGameUltra) { "Full RT + Ultra" } elseif ($rtMode -eq "default") { "Default RT" } else { "RT: $rtMode" }
     $summaryLine = "Game ~$gameGb GB + OS ~$osGb GB  |  $conFriendly, $($resObj.Label) ($([math]::Round($scale, 2))x), $rtTag"
 
     $statusLine = switch ($sev) {
@@ -9060,9 +9084,10 @@ if ($Text) {
         Write-Host "    [4] Standard Series S         (Series S | 1080p console defaults | Full refl. | Auto DLSS/FSR)"
         Write-Host "    [5] Balanced (1440p)          (Series X | 1440p 0.58x Balanced | Full refl. | 60 FPS cap)"
         Write-Host "    [6] Standard Series X         (Series X | Standard console defaults | Full refl. | Auto DLSS/FSR)"
-        Write-Host "    [7] PS5 Pro Look (50-Option)  (Series X | Curated 50-option 4K Quality profile | Full refl.)"
-        Write-Host "    [8] PC Max Settings (1440p->4K) (Series X | 1440p upscaled to 4K | Full RT & Refl. & Ultra)"
-        Write-Host "    [9] GTX 1080 / Legacy (30 FPS)  (Opt-in | 720p FSR Perf | High Tex | Low Geo/Shadows)"
+        Write-Host "    [7] PS5 Pro Look (50-Option)    (Series X | Curated 50-option 4K Quality profile | Full refl.)"
+        Write-Host "    [8] LARP Ultra (1440p->4K)      (Series X | 1440p->4K Quality | Full RT & Refl. | Graphics=ultra)"
+        Write-Host "    [9] PCMR Max Settings (4K Nat.) (Series X | 4K Native | BVH ultra+ | 150% dens. | No-cap | Uncapped)"
+        Write-Host "    [0] GTX 1080 / Legacy (30 FPS)  (Opt-in | 720p FSR Perf | High Tex | Low Geo/Shadows)"
         Write-Host ""
         Write-Host "    [S] View Full System Requirements & Performance Boosts Report"
         Write-Host "    [P] Toggle Pipelines (Pre-compile at boot [Recommended] / Fast Mode)"
@@ -9130,8 +9155,9 @@ if ($Text) {
             "5" { "balanced" }
             "6" { "seriesx" }
             "7" { "ps5pro" }
-            "8" { "maxsettings" }
-            "9" { "gtx1080" }
+            "8" { "ultra" }
+            "9" { "maxsettings" }
+            "0" { "gtx1080" }
             default { "" }
         }
         if ($chosenPreset) {
@@ -10332,10 +10358,16 @@ $presetDefs = @(
         Desc  = "Curated 50-option PS5 Pro profile with full-res RT reflections (4K Quality on 10+ GB GPUs, auto 1440p + Tex Drop 1 on 8 GB GPUs) and unlocked F10 scale."
     },
     [PSCustomObject]@{
+        Id    = "ultra"
+        Title = "LARP Ultra (1440p -> 4K)"
+        Tag   = "SERIES X  |  2560x1440 -> 4K (0.667x)  |  FULL RT & REFL.  |  LARP_GRAPHICS=ULTRA"
+        Desc  = "Simpler built-in ultra mode: 1440p upscaled to 4K via DLSS/FSR Quality, Full RT & reflections, all ultra quality tiers, keeping BVH ultra and densities/cache flexible."
+    },
+    [PSCustomObject]@{
         Id    = "maxsettings"
-        Title = "PC Max Settings (1440p -> 4K)"
-        Tag   = "SERIES X  |  2560x1440 -> 4K (0.667x)  |  FULL RT & REFL. & ULTRA"
-        Desc  = "Renders internally at 2560x1440 and upscales to 4K (3840x2160) via DLSS/FSR Quality with Full Ray Tracing, Full-Res Reflections & Ultra Everything."
+        Title = "PCMR Max Settings (4K Native)"
+        Tag   = "SERIES X  |  4K NATIVE (1.0x)  |  BVH ULTRA+  |  150% DENS.  |  NO-CAP  |  UNCAPPED"
+        Desc  = "Everything cranked to the limit: native 3840x2160, Full RT & reflections, BVH ultra+, 150% draw/crowd/traffic, no-cap texture cache, uncapped FPS & every quality tier maxed. 24 GB+ GPUs."
     }
 )
 
@@ -10738,14 +10770,15 @@ $lblBasePreset.Location = New-Object System.Drawing.Point(14, 57)
 $lblBasePreset.Size = New-Object System.Drawing.Size(76, 20)
 $pnlInGame.Controls.Add($lblBasePreset)
 
-$script:basePresetIds = @("maxfps", "balanced", "seriess", "seriesx", "ps5pro", "maxsettings", "uma", "gtx1080")
+$script:basePresetIds = @("maxfps", "balanced", "seriess", "seriesx", "ps5pro", "ultra", "maxsettings", "uma", "gtx1080")
 $script:basePresetLabels = @(
     "Max FPS (Series S / 720p)",
     "Balanced (Series X / 1440p)",
     "Standard Series S (1080p)",
     "Standard Series X (1440p)",
     "PS5 Pro (4K Balanced)",
-    "Max Settings (1440p -> 4K)",
+    "LARP Ultra (1440p -> 4K)",
+    "PCMR Max Settings (4K Native)",
     "UMA Auto (APU / iGPU)",
     "GTX 1080 / Legacy (30 FPS Ultra Perf)"
 )

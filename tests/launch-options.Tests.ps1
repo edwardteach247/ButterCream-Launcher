@@ -208,7 +208,8 @@ try {
     foreach ($pCheck in @(
         @{ Preset = "maxfps";      WantScale = "picture\.upscaler_mode=ultra performance" },
         @{ Preset = "balanced";    WantScale = "picture\.upscaler_mode=balanced" },
-        @{ Preset = "maxsettings"; WantScale = "picture\.upscaler_mode=quality" },
+        @{ Preset = "ultra";       WantScale = "picture\.upscaler_mode=quality" },
+        @{ Preset = "maxsettings"; WantScale = "picture\.upscaler_mode=native" },
         @{ Preset = "ps5pro";      WantScale = "picture\.upscaler_mode=quality" },
         @{ Preset = "uma";         WantScale = "picture\.upscaler_mode=performance" }
     )) {
@@ -234,6 +235,7 @@ try {
         @{ Preset = "balanced";    WantRefl = "full" },
         @{ Preset = "seriesx";     WantRefl = "full" },
         @{ Preset = "ps5pro";      WantRefl = "full" },
+        @{ Preset = "ultra";       WantRefl = "full" },
         @{ Preset = "maxsettings"; WantRefl = "full" }
     )) {
         $drR = Invoke-RunGameDryRun @("-Preset", $rCheck.Preset)
@@ -2020,8 +2022,27 @@ size = 14702080
     Assert-Equal $bpS.Menu.console "series-s" "Series S base preset sets console=series-s"
     $bpP = Get-InGameBasePresetValues -PresetId "ps5pro"
     Assert-Equal $bpP.Picture.resolution "3840x2160" "PS5 Pro base preset sets 4K resolution"
+    $bpU = Get-InGameBasePresetValues -PresetId "ultra"
+    Assert-Equal $bpU.Picture.graphics "ultra" "LARP Ultra base preset sets graphics=ultra"
+    Assert-Equal $bpU.Picture.upscaler_mode "quality" "LARP Ultra base preset sets upscaler_mode=quality"
+    Assert-Equal $bpU.Untested.bvh_quality "ultra" "LARP Ultra keeps bvh_quality=ultra"
+    Assert-Equal $bpU.Untested.terrain_virtual_texture_quality "high" "LARP Ultra sets terrain_virtual_texture_quality=high"
     $bpM = Get-InGameBasePresetValues -PresetId "maxsettings"
-    Assert-Equal $bpM.Picture.graphics "ultra" "Max Settings base preset sets ultra graphics"
+    Assert-Equal $bpM.Picture.upscaler_mode "native" "PCMR Max Settings base preset sets upscaler_mode=native"
+    Assert-Equal $bpM.Picture.frame_rate "uncapped" "PCMR Max Settings base preset sets frame_rate=uncapped"
+    Assert-Equal $bpM.Picture.texture_cache "no cap" "PCMR Max Settings base preset sets texture_cache=no cap"
+    Assert-Equal $bpM.Picture.draw_scale "150%" "PCMR Max Settings base preset sets draw_scale=150%"
+    Assert-Equal $bpM.Picture.crowd_density "150%" "PCMR Max Settings base preset sets crowd_density=150%"
+    Assert-Equal $bpM.Picture.traffic_density "150%" "PCMR Max Settings base preset sets traffic_density=150%"
+    Assert-Equal $bpM.Untested.bvh_quality "ultra+" "PCMR Max Settings base preset sets bvh_quality=ultra+"
+    Assert-Equal $bpM.Untested.directional_shadow_quality "low" "PCMR Max Settings keeps RT backup directional_shadow_quality=low"
+    Assert-Equal $bpM.Untested.local_shadow_quality "low" "PCMR Max Settings keeps RT backup local_shadow_quality=low"
+    Assert-Equal $bpM.Untested.terrain_virtual_texture_quality "high" "PCMR Max Settings sets terrain_virtual_texture_quality=high"
+    Assert-Equal $bpM.Untested.hair_display_quality "ultra" "PCMR Max Settings sets hair_display_quality=ultra"
+    Assert-Equal $bpM.Untested.ai_behavior_quality "ultra" "PCMR Max Settings sets ai_behavior_quality=ultra"
+    Assert-Equal $bpM.Untested.physics_quality "ultra" "PCMR Max Settings sets physics_quality=ultra"
+    Assert-Equal $bpM.Untested.vehicle_lod_bias "-1" "PCMR Max Settings sets vehicle_lod_bias=-1"
+    Assert-True ($bpM.Picture.graphics -ne "ultra") "PCMR Max Settings does not lock F10 with graphics=ultra"
     foreach ($rbCheck in @(
         @{ Preset = "vram4gb";     Want = "half" },
         @{ Preset = "uma";         Want = "half" },
@@ -2031,6 +2052,7 @@ size = 14702080
         @{ Preset = "balanced";    Want = "full" },
         @{ Preset = "seriesx";     Want = "full" },
         @{ Preset = "ps5pro";      Want = "full" },
+        @{ Preset = "ultra";       Want = "full" },
         @{ Preset = "maxsettings"; Want = "full" }
     )) {
         $bpR = Get-InGameBasePresetValues -PresetId $rbCheck.Preset

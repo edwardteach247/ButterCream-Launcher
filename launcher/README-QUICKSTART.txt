@@ -104,8 +104,12 @@ GRAPHICS PRESETS (TAB 2 - USER-DEFINED FIRST, LOWEST -> HIGHEST VRAM)
   8. PS5 Pro Look (50-Option Profile)
        Curated 50-option quality profile (4K Quality on 10+ GB; auto
        1440p + Tex Drop 1 on 8 GB) with unlocked F10 scale.
-  9. PC Max Settings (1440p -> 4K)
-       2560x1440 -> 3840x2160 Quality DLSS / FSR, Full RT & Ultra.
+  9. LARP Ultra (1440p -> 4K)
+       Simpler LARP_GRAPHICS=ultra mode: 2560x1440 -> 3840x2160 Quality
+       DLSS / FSR, Full RT & reflections, flexible cache & densities.
+ 10. PCMR Max Settings (4K Native)
+       Native 3840x2160, LARP_MAX_SETTINGS=1, BVH ultra+, 150% densities,
+       uncapped FPS, no-cap texture cache, Full RT & every tier maxed.
 
 SHADER PIPELINE MODES & OFFLINE PRECOMPILE
 ----------------------------------------------------------------------
