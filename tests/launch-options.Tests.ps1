@@ -2854,9 +2854,12 @@ size = 14702080
     Assert-Match $dr1080.Text 'picture\.crowd_density=25%' "gtx1080 writes crowd_density=25%"
     Assert-Match $dr1080.Text 'picture\.traffic_density=25%' "gtx1080 writes traffic_density=25%"
     Assert-Match $dr1080.Text 'untested\.ped_max_texture_quality=medium' "gtx1080 matches Cand D medium ped textures"
-    Assert-Match $dr1080.Text 'untested\.lod_scale=0\.15' "gtx1080 matches Cand D lod_scale=0.15"
-    Assert-Match $dr1080.Text 'untested\.vehicle_lod_bias=2' "gtx1080 matches Cand D vehicle_lod_bias=2"
-    Assert-Match $dr1080.Text 'untested\.water_reflection_res_x=128' "gtx1080 matches Cand D water_reflection_res_x=128"
+    Assert-Match $dr1080.Text 'untested\.shadow_grass_shadows=low' "gtx1080 writes valid larp-game shadow_grass_shadows=low"
+    Assert-Match $dr1080.Text 'untested\.lod_scale=0\.25' "gtx1080 writes valid larp-game lod_scale=0.25"
+    Assert-Match $dr1080.Text 'untested\.grass_lod=0\.25' "gtx1080 writes valid larp-game grass_lod=0.25"
+    Assert-Match $dr1080.Text 'untested\.vehicle_lod_bias=1' "gtx1080 writes valid larp-game vehicle_lod_bias=1"
+    Assert-Match $dr1080.Text 'untested\.water_reflection_res_x=256' "gtx1080 writes valid larp-game water_reflection_res_x=256"
+    Assert-Match $dr1080.Text 'untested\.water_reflection_res_y=128' "gtx1080 writes valid larp-game water_reflection_res_y=128"
 
     # Workbench override of upscaler_mode clears LARP_UPSCALER_SCALE lock on gtx1080
     $ovScaleFile = Join-Path $tmpRoot "ov-scale.json"
@@ -2903,7 +2906,12 @@ size = 14702080
     Assert-Equal $bp1080.Overrides.drawScale 20 "profiles.ps1 gtx1080 overrides.drawScale=20"
     Assert-Equal $bp1080.Picture.texture_detail "1 level down" "profiles.ps1 gtx1080 texture_detail=1 level down"
     Assert-Equal $bp1080.Picture.texture_cache "512mb" "profiles.ps1 gtx1080 texture_cache=512mb"
-    Assert-Equal $bp1080.Untested.lod_scale "0.15" "profiles.ps1 gtx1080 lod_scale=0.15"
+    Assert-Equal $bp1080.Untested.lod_scale "0.25" "profiles.ps1 gtx1080 lod_scale=0.25 (larp-game valid min)"
+    Assert-Equal $bp1080.Untested.grass_lod "0.25" "profiles.ps1 gtx1080 grass_lod=0.25 (larp-game valid min)"
+    Assert-Equal $bp1080.Untested.vehicle_lod_bias "1" "profiles.ps1 gtx1080 vehicle_lod_bias=1 (larp-game valid max)"
+    Assert-Equal $bp1080.Untested.shadow_grass_shadows "low" "profiles.ps1 gtx1080 shadow_grass_shadows=low (larp-game valid min)"
+    Assert-Equal $bp1080.Untested.water_reflection_res_x "256" "profiles.ps1 gtx1080 water_reflection_res_x=256 (larp-game valid min)"
+    Assert-Equal $bp1080.Untested.water_reflection_res_y "128" "profiles.ps1 gtx1080 water_reflection_res_y=128 (larp-game valid min)"
     foreach ($ovPair in @(@{ Id = "vram4gb"; Bp = $bp4g }, @{ Id = "gtx1080"; Bp = $bp1080 })) {
         $ovRes = [string]$ovPair.Bp.Overrides.resolution
         Assert-Equal $ovPair.Bp.Picture.resolution $ovRes "$($ovPair.Id) picture.resolution matches overrides.resolution"
@@ -2914,11 +2922,11 @@ size = 14702080
     }
     $presetsUiRaw = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "presets-ui.ps1"))
     Assert-Match $presetsUiRaw 'Key = "frame_cap"[^\r\n]+"30"' "presets-ui.ps1 frame_cap includes 30"
-    Assert-Match $presetsUiRaw 'Key = "water_reflection_res_x"[^\r\n]+"128"' "presets-ui.ps1 water_reflection_res_x includes 128"
-    Assert-Match $presetsUiRaw 'Key = "water_reflection_res_y"[^\r\n]+"64"' "presets-ui.ps1 water_reflection_res_y includes 64"
-    Assert-Match $presetsUiRaw 'Key = "lod_scale"[^\r\n]+"0\.15"' "presets-ui.ps1 lod_scale includes 0.15"
-    Assert-Match $presetsUiRaw 'Key = "grass_lod"[^\r\n]+"0\.0"' "presets-ui.ps1 grass_lod includes 0.0"
-    Assert-Match $presetsUiRaw 'Key = "vehicle_lod_bias"[^\r\n]+"2"' "presets-ui.ps1 vehicle_lod_bias includes 2"
+    Assert-True ($presetsUiRaw -notmatch 'Key = "water_reflection_res_x"[^\r\n]+"128"') "presets-ui.ps1 water_reflection_res_x excludes invalid 128"
+    Assert-True ($presetsUiRaw -notmatch 'Key = "water_reflection_res_y"[^\r\n]+"64"') "presets-ui.ps1 water_reflection_res_y excludes invalid 64"
+    Assert-True ($presetsUiRaw -notmatch 'Key = "lod_scale"[^\r\n]+"0\.15"') "presets-ui.ps1 lod_scale excludes invalid 0.15"
+    Assert-True ($presetsUiRaw -notmatch 'Key = "grass_lod"[^\r\n]+"0\.0"') "presets-ui.ps1 grass_lod excludes invalid 0.0"
+    Assert-True ($presetsUiRaw -notmatch 'Key = "vehicle_lod_bias"[^\r\n]+"2"') "presets-ui.ps1 vehicle_lod_bias excludes invalid 2"
     Assert-Match ([System.IO.File]::ReadAllText($launcherPath)) 'Key = "frame_cap"[^\r\n]+"30"' "launcher.ps1 frame_cap includes 30"
 
     $imp64 = Import-UserSettingsBundle -JsonText '{"schemaVersion":2,"format":"buttercream-user-settings","preset":"vram4gb","overrides":{"resolution":"960x540","keptMipsMb":"64"}}'
