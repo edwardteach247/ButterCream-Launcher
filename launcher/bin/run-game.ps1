@@ -917,40 +917,45 @@ switch ($Preset) {
         $env:LARP_RESOLUTION = "1280x720"
         $env:LARP_FRAME_RATE = "144"
         $presetPictureIni["upscaler_mode"] = "ultra performance"
+        $presetPictureIni["reflection_resolution"] = "half"
         $env:LARP_REFLEX = "off"
         $presetTitle = "Max FPS (Series S / 720p Ultra-Performance)"
-        $presetSummary = "--console series-s | 1280x720 | upscaler_mode=ultra performance (F10 unlocked) | 144 FPS cap | Reflex=off"
+        $presetSummary = "--console series-s | 1280x720 | upscaler_mode=ultra performance (F10 unlocked) | half-res refl | 144 FPS cap | Reflex=off"
     }
     "balanced" {
         $consoleArg = "series-x"
         $env:LARP_RESOLUTION = "2560x1440"
         $presetPictureIni["upscaler_mode"] = "balanced"
+        $presetPictureIni["reflection_resolution"] = "full"
         $env:LARP_FRAME_RATE = "60"
         $env:LARP_REFLEX = "off"
         $presetTitle = "Balanced (Series X / 1440p Balanced DLSS/FSR / 60 FPS Cap)"
-        $presetSummary = "--console series-x | 2560x1440 | upscaler_mode=balanced (F10 unlocked) | 60 FPS cap | Reflex=off"
+        $presetSummary = "--console series-x | 2560x1440 | upscaler_mode=balanced (F10 unlocked) | full-res refl | 60 FPS cap | Reflex=off"
     }
     "seriess" {
         $consoleArg = "series-s"
+        $presetPictureIni["reflection_resolution"] = "full"
         $presetTitle = "Standard Series S"
-        $presetSummary = "--console series-s | Standard Series S console defaults (lighter RT/GI/shadows) | Auto DLSS / FSR"
+        $presetSummary = "--console series-s | Standard Series S console defaults (lighter RT/GI/shadows) | full-res refl | Auto DLSS / FSR"
     }
     "seriesx" {
         $consoleArg = "series-x"
+        $presetPictureIni["reflection_resolution"] = "full"
         $presetTitle = "Standard Series X"
-        $presetSummary = "--console series-x | Standard Series X console defaults | Auto DLSS / FSR"
+        $presetSummary = "--console series-x | Standard Series X console defaults | full-res refl | Auto DLSS / FSR"
     }
     "maxsettings" {
         $consoleArg = "series-x"
         $env:LARP_RESOLUTION = "3840x2160"
         $presetPictureIni["upscaler_mode"] = "quality"
+        $presetPictureIni["reflection_resolution"] = "full"
         $env:LARP_RAY_TRACING = "full"
         $env:LARP_TEXTURE_DETAIL = "full"
         $env:LARP_MAX_SETTINGS = "1"
         $env:LARP_FRAME_RATE = "144"
         $env:LARP_REFLEX = "off"
         $presetTitle = "Max Settings (1440p Upscaled to 4K / Full RT / Ultra Everything)"
-        $presetSummary = "--console series-x | 3840x2160 output (upscaler_mode=quality, F10 unlocked) | RT=full | MaxSettings=1 | 144 FPS cap"
+        $presetSummary = "--console series-x | 3840x2160 output (upscaler_mode=quality, F10 unlocked) | RT=full | full-res refl | MaxSettings=1 | 144 FPS cap"
     }
     "ps5pro" {
         # PS5 Pro 50-option graphics profile (`47-clancy-larp 0e20e3c`): Series X, 60 FPS, Quality upscaler, FG off
@@ -960,6 +965,7 @@ switch ($Preset) {
         $presetPictureIni["frame_generation"] = "off"
         $presetPictureIni["motion_blur"] = "off"
         $presetPictureIni["texture_detail"] = if ($LowVramGpu) { "1 level down" } else { "full" }
+        $presetPictureIni["reflection_resolution"] = "full"
         $presetPictureIni["full_size_reflections"] = "on"
         $ps5ProUntested = @{
             bvh_quality                                = "ultra"
@@ -1026,6 +1032,7 @@ switch ($Preset) {
         $env:LARP_RT_MINIMIZE_MEMORY = "1"
         $env:LARP_REFLEX = "off"
         $presetPictureIni["upscaler_mode"] = "performance"
+        $presetPictureIni["reflection_resolution"] = "half"
         $presetUntestedIni["volumetrics_lighting_quality"] = "medium"
         $presetUntestedIni["volumetrics_raymarch_quality"] = "low"
         $presetUntestedIni["ambient_lighting_quality"] = "low"

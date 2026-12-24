@@ -478,6 +478,7 @@ function Get-InGameBasePresetValues {
             $menu.console = "series-s"
             $pic.resolution = "1280x720"
             $pic.upscaler_mode = "ultra performance"
+            $pic.reflection_resolution = "half"
             $pic.frame_rate = "144"
             $pic.reflex = "off"
             $ov.resolution = "1280x720"
@@ -486,6 +487,7 @@ function Get-InGameBasePresetValues {
             $menu.console = "series-x"
             $pic.resolution = "2560x1440"
             $pic.upscaler_mode = "balanced"
+            $pic.reflection_resolution = "full"
             $pic.frame_rate = "144"
             $pic.reflex = "off"
             $ov.resolution = "2560x1440"
@@ -493,10 +495,12 @@ function Get-InGameBasePresetValues {
         "seriess" {
             $menu.console = "series-s"
             $pic.resolution = "1920x1080"
+            $pic.reflection_resolution = "full"
         }
         "seriesx" {
             $menu.console = "series-x"
             $pic.resolution = "2560x1440"
+            $pic.reflection_resolution = "full"
         }
         "ps5pro" {
             $menu.console = "series-x"
@@ -504,6 +508,7 @@ function Get-InGameBasePresetValues {
             $pic.upscaler_mode = "quality"
             $pic.frame_rate = "60"
             $pic.texture_detail = "full"
+            $pic.reflection_resolution = "full"
             $pic.full_size_reflections = "on"
             $unt.reflection_quality = "ultra"
             $unt.volumetrics_quality = "high"
@@ -538,6 +543,7 @@ function Get-InGameBasePresetValues {
             $pic.upscaler = "fsr"
             $pic.upscaler_mode = "performance"
             $pic.ray_tracing = "reduced"
+            $pic.reflection_resolution = "half"
             $pic.texture_detail = "1 level down"
             $pic.texture_cache = "512mb"
             $ov.resolution = "1280x720"
@@ -551,6 +557,7 @@ function Get-InGameBasePresetValues {
             $pic.upscaler_mode = "performance"
             $pic.frame_rate = "30"
             $pic.ray_tracing = "off"
+            $pic.reflection_resolution = "half"
             $pic.texture_detail = "full"
             $pic.texture_cache = "1gb"
             $pic.draw_scale = "30%"

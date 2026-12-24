@@ -7645,18 +7645,21 @@ function Get-PresetVramEstimate {
             $resStr = "2560x1440"
             $upscaler = "dlss"
             $scale = 0.58
+            $reflFull = $true
         }
         "seriess" {
             $console = "series-s"
             $resStr = [string]$m.defaultResolution.'series-s'
             $upscaler = "default"
             $scale = [double]$m.defaultUpscalerScale.'series-s'
+            $reflFull = $true
         }
         "seriesx" {
             $console = "series-x"
             $resStr = [string]$m.defaultResolution.'series-x'
             $upscaler = "default"
             $scale = [double]$m.defaultUpscalerScale.'series-x'
+            $reflFull = $true
         }
         "maxsettings" {
             $console = "series-x"
@@ -7673,6 +7676,7 @@ function Get-PresetVramEstimate {
             $upscaler = "dlss"
             $scale = 0.6667
             $rtMode = "default"
+            $reflFull = $true
             $texDetail = if ($GpuVramGb -gt 0 -and $GpuVramGb -lt 9.0) { "1" } else { "full" }
         }
         "uma" {
@@ -8861,11 +8865,11 @@ if ($Text) {
         Write-Host "    [1] User-Defined (In-Game)    (Unlocked F10 | Remembers all F10 choices & reboots)"
         Write-Host "    [2] UMA Auto Mode (APU/iGPU)  (Series S | 720p Perf | Reduced RT + MinMem | Lowest VRAM)"
         Write-Host "    [3] Max FPS                   (Series S | 720p 0.333x | 144 FPS cap)"
-        Write-Host "    [4] Standard Series S         (Series S | 1080p console defaults | Auto DLSS/FSR)"
-        Write-Host "    [5] Balanced (1440p)          (Series X | 1440p 0.58x Balanced | 60 FPS cap)"
-        Write-Host "    [6] Standard Series X         (Series X | Standard console defaults | Auto DLSS/FSR)"
-        Write-Host "    [7] PS5 Pro Look (50-Option)  (Series X | Curated 50-option 4K Quality profile)"
-        Write-Host "    [8] PC Max Settings (1440p->4K) (Series X | 1440p upscaled to 4K | Full RT & Ultra)"
+        Write-Host "    [4] Standard Series S         (Series S | 1080p console defaults | Full refl. | Auto DLSS/FSR)"
+        Write-Host "    [5] Balanced (1440p)          (Series X | 1440p 0.58x Balanced | Full refl. | 60 FPS cap)"
+        Write-Host "    [6] Standard Series X         (Series X | Standard console defaults | Full refl. | Auto DLSS/FSR)"
+        Write-Host "    [7] PS5 Pro Look (50-Option)  (Series X | Curated 50-option 4K Quality profile | Full refl.)"
+        Write-Host "    [8] PC Max Settings (1440p->4K) (Series X | 1440p upscaled to 4K | Full RT & Refl. & Ultra)"
         Write-Host "    [9] GTX 1080 / Legacy (30 FPS)  (Opt-in | 720p FSR Perf | High Tex | Low Geo/Shadows)"
         Write-Host ""
         Write-Host "    [S] View Full System Requirements & Performance Boosts Report"
@@ -10114,32 +10118,32 @@ $presetDefs = @(
     [PSCustomObject]@{
         Id    = "seriess"
         Title = "Standard Series S"
-        Tag   = "SERIES S  |  1080p CONSOLE PROFILE  |  AUTO DLSS / FSR"
-        Desc  = "Standard Xbox Series S profile with lighter RT/GI/shadow budgets and unlocked upscaler defaults. Great for 8-10 GB GPUs."
+        Tag   = "SERIES S  |  1080p CONSOLE PROFILE  |  FULL REFL.  |  AUTO DLSS / FSR"
+        Desc  = "Standard Xbox Series S profile with full-res RT reflections, lighter RT/GI/shadow budgets, and unlocked upscaler defaults. Great for 8-10 GB GPUs."
     },
     [PSCustomObject]@{
         Id    = "balanced"
         Title = "Balanced (1440p)"
-        Tag   = "SERIES X  |  1440p BALANCED (0.58x DLSS/FSR)  |  60 FPS CAP"
-        Desc  = "Series X visuals at 2560x1440 with 0.58x Balanced DLSS/FSR upscaling and a smooth 60 FPS cap."
+        Tag   = "SERIES X  |  1440p BALANCED (0.58x)  |  FULL REFL.  |  60 FPS CAP"
+        Desc  = "Series X visuals at 2560x1440 with full-res RT reflections, 0.58x Balanced DLSS/FSR upscaling, and a smooth 60 FPS cap."
     },
     [PSCustomObject]@{
         Id    = "seriesx"
         Title = "Standard Series X"
-        Tag   = "SERIES X  |  STANDARD CONSOLE PROFILE  |  AUTO DLSS / FSR"
-        Desc  = "Standard Xbox Series X visual profile & default resolution with automatic DLSS/FSR upscaling. Recommended 12 GB+ baseline."
+        Tag   = "SERIES X  |  STANDARD CONSOLE PROFILE  |  FULL REFL.  |  AUTO DLSS / FSR"
+        Desc  = "Standard Xbox Series X visual profile with full-res RT reflections & default resolution with automatic DLSS/FSR upscaling. Recommended 12 GB+ baseline."
     },
     [PSCustomObject]@{
         Id    = "ps5pro"
         Title = "PS5 Pro Look (50-Option Profile)"
-        Tag   = "SERIES X  |  CURATED 50-OPTION QUALITY  |  4K QUALITY (AUTO 1440p ON 8 GB)"
-        Desc  = "Curated 50-option PS5 Pro profile (4K Quality on 10+ GB GPUs, auto 1440p + Tex Drop 1 on 8 GB GPUs) with unlocked F10 scale."
+        Tag   = "SERIES X  |  CURATED 50-OPTION QUALITY  |  FULL REFL.  |  4K QUALITY"
+        Desc  = "Curated 50-option PS5 Pro profile with full-res RT reflections (4K Quality on 10+ GB GPUs, auto 1440p + Tex Drop 1 on 8 GB GPUs) and unlocked F10 scale."
     },
     [PSCustomObject]@{
         Id    = "maxsettings"
         Title = "PC Max Settings (1440p -> 4K)"
-        Tag   = "SERIES X  |  2560x1440 -> 4K (0.667x QUALITY)  |  FULL RT & ULTRA"
-        Desc  = "Renders internally at 2560x1440 and upscales to 4K (3840x2160) via DLSS/FSR Quality with Full Ray Tracing & Ultra Everything."
+        Tag   = "SERIES X  |  2560x1440 -> 4K (0.667x)  |  FULL RT & REFL. & ULTRA"
+        Desc  = "Renders internally at 2560x1440 and upscales to 4K (3840x2160) via DLSS/FSR Quality with Full Ray Tracing, Full-Res Reflections & Ultra Everything."
     }
 )
 

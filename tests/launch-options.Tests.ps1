@@ -224,6 +224,25 @@ try {
     Assert-True ($drInGame.Text -notmatch 'LARP_UPSCALER_SCALE=') "Preset 'ingame' does not export LARP_UPSCALER_SCALE"
     Assert-True ($drInGame.Text -notmatch 'picture\.upscaler_mode=') "Preset 'ingame' does not overwrite user upscaler_mode"
 
+    # Test reflection_resolution defaults: full on Series S and above, half below, untouched on ingame
+    foreach ($rCheck in @(
+        @{ Preset = "vram4gb";     WantRefl = "half" },
+        @{ Preset = "uma";         WantRefl = "half" },
+        @{ Preset = "gtx1080";     WantRefl = "half" },
+        @{ Preset = "maxfps";      WantRefl = "half" },
+        @{ Preset = "seriess";     WantRefl = "full" },
+        @{ Preset = "balanced";    WantRefl = "full" },
+        @{ Preset = "seriesx";     WantRefl = "full" },
+        @{ Preset = "ps5pro";      WantRefl = "full" },
+        @{ Preset = "maxsettings"; WantRefl = "full" }
+    )) {
+        $drR = Invoke-RunGameDryRun @("-Preset", $rCheck.Preset)
+        Assert-Equal $drR.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for reflection check '$($rCheck.Preset)'"
+        Assert-True ($drR.Text -notmatch 'LARP_REFLECTION_RESOLUTION=') "Preset '$($rCheck.Preset)' never locks LARP_REFLECTION_RESOLUTION"
+        Assert-Match $drR.Text ("picture\.reflection_resolution=" + $rCheck.WantRefl) "Preset '$($rCheck.Preset)' writes picture.reflection_resolution=$($rCheck.WantRefl)"
+    }
+    Assert-True ($drInGame.Text -notmatch 'picture\.reflection_resolution=') "Preset 'ingame' does not overwrite user reflection_resolution"
+
     # Test PS5 Pro 50-option preset + -LowVramGpu adaptation
     $drPs5Low = Invoke-RunGameDryRun @("-Preset", "ps5pro", "-LowVramGpu")
     Assert-Equal $drPs5Low.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for PS5 Pro + -LowVramGpu"
@@ -1968,6 +1987,20 @@ size = 14702080
     Assert-Equal $bpP.Picture.resolution "3840x2160" "PS5 Pro base preset sets 4K resolution"
     $bpM = Get-InGameBasePresetValues -PresetId "maxsettings"
     Assert-Equal $bpM.Picture.graphics "ultra" "Max Settings base preset sets ultra graphics"
+    foreach ($rbCheck in @(
+        @{ Preset = "vram4gb";     Want = "half" },
+        @{ Preset = "uma";         Want = "half" },
+        @{ Preset = "gtx1080";     Want = "half" },
+        @{ Preset = "maxfps";      Want = "half" },
+        @{ Preset = "seriess";     Want = "full" },
+        @{ Preset = "balanced";    Want = "full" },
+        @{ Preset = "seriesx";     Want = "full" },
+        @{ Preset = "ps5pro";      Want = "full" },
+        @{ Preset = "maxsettings"; Want = "full" }
+    )) {
+        $bpR = Get-InGameBasePresetValues -PresetId $rbCheck.Preset
+        Assert-Equal $bpR.Picture.reflection_resolution $rbCheck.Want "profiles.ps1 baseline '$($rbCheck.Preset)' reflection_resolution=$($rbCheck.Want)"
+    }
 
     $snapBundle = [PSCustomObject]@{
         preset = "ingame"; pipelineMode = "precompile"; perfOverlay = $true
