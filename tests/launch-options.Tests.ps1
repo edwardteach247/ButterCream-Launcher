@@ -2011,7 +2011,11 @@ size = 14702080
     $rgSrcGtx = Get-Content -LiteralPath (Join-Path $launcherBinDir "run-game.ps1") -Raw
     $gtxCaseMatch = [regex]::Match($rgSrcGtx, '"gtx1080"\s*\{[\s\S]*?\$presetSummary\s*=[^\r\n]+')
     Assert-True $gtxCaseMatch.Success "run-game.ps1 defines gtx1080 preset block"
-    Assert-True ($gtxCaseMatch.Value -notmatch '\$env:LARP_SKIP_SHADOW_MESH\s*=') "gtx1080 preset does not unconditionally force LARP_SKIP_SHADOW_MESH=far (GH #65)"
+    Assert-Match $gtxCaseMatch.Value '\$env:LARP_RESOLUTION\s*=\s*"1920x1080"' "gtx1080 preset uses live-profiled 1920x1080 output"
+    Assert-Match $gtxCaseMatch.Value '\$env:LARP_UPSCALER_SCALE\s*=\s*"0\.333"' "gtx1080 preset uses live-profiled 0.333x FSR scale"
+    Assert-Match $gtxCaseMatch.Value '\$env:LARP_SKIP_SHADOW_MESH\s*=\s*"mid"' "gtx1080 preset enables live-profiled mid shadow mesh skip"
+    Assert-Match $gtxCaseMatch.Value '\$env:LARP_LEGACY_SKIP_GRASS\s*=\s*"1"' "gtx1080 preset enables live-profiled grass skip"
+    Assert-Match $gtxCaseMatch.Value '\$env:LARP_THIN_FAR\s*=\s*"1"' "gtx1080 preset enables live-profiled thin-far"
 
     Write-Host "`n[29] Multi-User Profiles, Base Presets, Live User Defined & Portable Settings JSON" -ForegroundColor Cyan
     $profilesPs1 = Join-Path $launcherBinDir "profiles.ps1"
@@ -2813,12 +2817,130 @@ size = 14702080
     $dr4g = Invoke-RunGameDryRun @("-Preset", "vram4gb")
     Assert-Equal $dr4g.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for preset 'vram4gb'"
     Assert-Match $dr4g.Text '--console series-s' "vram4gb selects series-s"
+    Assert-Match $dr4g.Text 'LARP_RESOLUTION=960x540' "vram4gb sets live-profiled 960x540 resolution"
+    Assert-Match $dr4g.Text 'LARP_UPSCALER_SCALE=0\.333' "vram4gb sets live-profiled 0.333x upscaler scale"
     Assert-Match $dr4g.Text 'LARP_RAY_TRACING=off' "vram4gb turns ray tracing off"
     Assert-Match $dr4g.Text 'LARP_RT_MINIMIZE_MEMORY=1' "vram4gb enables RT MINIMIZE_MEMORY"
     Assert-Match $dr4g.Text 'LARP_LOW_VRAM=1' "vram4gb sets LARP_LOW_VRAM=1"
-    Assert-Match $dr4g.Text 'LARP_TEXTURE_DETAIL=2' "vram4gb sets texture detail 2 levels down"
-    Assert-Match $dr4g.Text 'LARP_KEPT_MIPS_MB=256' "vram4gb caps kept mips at 256 MB"
-    Assert-Match $dr4g.Text 'picture\.upscaler_mode=performance' "vram4gb sets FSR performance mode"
+    Assert-Match $dr4g.Text 'LARP_TEXTURE_DETAIL=3' "vram4gb sets texture detail 3 levels down"
+    Assert-Match $dr4g.Text 'LARP_KEPT_MIPS_MB=64' "vram4gb caps kept mips at 64 MB"
+    Assert-Match $dr4g.Text 'LARP_STREAM_HARD_CAP=1' "vram4gb enables LARP_STREAM_HARD_CAP=1"
+    Assert-Match $dr4g.Text 'LARP_THIN_FAR=1' "vram4gb enables LARP_THIN_FAR=1"
+    Assert-Match $dr4g.Text 'LARP_SKIP_SHADOW_MESH=mid' "vram4gb sets LARP_SKIP_SHADOW_MESH=mid"
+    Assert-Match $dr4g.Text 'LARP_LEGACY_SKIP_GRASS=1' "vram4gb sets LARP_LEGACY_SKIP_GRASS=1"
+    Assert-Match $dr4g.Text 'picture\.upscaler_mode=ultra performance' "vram4gb sets FSR ultra performance mode"
+    Assert-Match $dr4g.Text 'picture\.texture_detail=3 levels down' "vram4gb writes texture_detail=3 levels down"
+    Assert-Match $dr4g.Text 'picture\.texture_cache=64mb' "vram4gb writes texture_cache=64mb"
+    Assert-Match $dr4g.Text 'picture\.draw_scale=20%' "vram4gb writes draw_scale=20%"
+    Assert-Match $dr4g.Text 'picture\.crowd_density=0%' "vram4gb writes crowd_density=0%"
+    Assert-Match $dr4g.Text 'picture\.traffic_density=0%' "vram4gb writes traffic_density=0%"
+    Assert-Match $dr4g.Text 'picture\.heat_haze=off' "vram4gb writes heat_haze=off"
+    Assert-Match $dr4g.Text 'untested\.tex_lod_scale_global=0\.25' "vram4gb writes tex_lod_scale_global=0.25"
+    Assert-True ($dr4g.Text -notmatch 'stream_budget') "vram4gb emits zero stream_budget override"
+
+    $dr1080 = Invoke-RunGameDryRun @("-Preset", "gtx1080")
+    Assert-Equal $dr1080.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for preset 'gtx1080'"
+    Assert-Match $dr1080.Text '--console series-s' "gtx1080 selects series-s"
+    Assert-Match $dr1080.Text 'LARP_RESOLUTION=1920x1080' "gtx1080 sets live-profiled 1920x1080 resolution"
+    Assert-Match $dr1080.Text 'LARP_UPSCALER_SCALE=0\.333' "gtx1080 sets live-profiled 0.333x upscaler scale"
+    Assert-Match $dr1080.Text 'LARP_RAY_TRACING=off' "gtx1080 turns ray tracing off"
+    Assert-Match $dr1080.Text 'LARP_TEXTURE_DETAIL=1' "gtx1080 sets texture detail 1 level down"
+    Assert-Match $dr1080.Text 'LARP_KEPT_MIPS_MB=512' "gtx1080 caps kept mips at 512 MB"
+    Assert-Match $dr1080.Text 'LARP_SKIP_SHADOW_MESH=mid' "gtx1080 sets LARP_SKIP_SHADOW_MESH=mid"
+    Assert-Match $dr1080.Text 'LARP_LEGACY_SKIP_GRASS=1' "gtx1080 sets LARP_LEGACY_SKIP_GRASS=1"
+    Assert-Match $dr1080.Text 'LARP_THIN_FAR=1' "gtx1080 sets LARP_THIN_FAR=1"
+    Assert-Match $dr1080.Text 'picture\.upscaler_mode=ultra performance' "gtx1080 sets FSR ultra performance mode"
+    Assert-Match $dr1080.Text 'picture\.draw_scale=20%' "gtx1080 writes draw_scale=20%"
+    Assert-Match $dr1080.Text 'picture\.crowd_density=25%' "gtx1080 writes crowd_density=25%"
+    Assert-Match $dr1080.Text 'picture\.traffic_density=25%' "gtx1080 writes traffic_density=25%"
+    Assert-Match $dr1080.Text 'untested\.ped_max_texture_quality=medium' "gtx1080 matches Cand D medium ped textures"
+    Assert-Match $dr1080.Text 'untested\.shadow_grass_shadows=low' "gtx1080 writes valid larp-game shadow_grass_shadows=low"
+    Assert-Match $dr1080.Text 'untested\.lod_scale=0\.25' "gtx1080 writes valid larp-game lod_scale=0.25"
+    Assert-Match $dr1080.Text 'untested\.grass_lod=0\.25' "gtx1080 writes valid larp-game grass_lod=0.25"
+    Assert-Match $dr1080.Text 'untested\.vehicle_lod_bias=1' "gtx1080 writes valid larp-game vehicle_lod_bias=1"
+    Assert-Match $dr1080.Text 'untested\.water_reflection_res_x=256' "gtx1080 writes valid larp-game water_reflection_res_x=256"
+    Assert-Match $dr1080.Text 'untested\.water_reflection_res_y=128' "gtx1080 writes valid larp-game water_reflection_res_y=128"
+
+    # Workbench override of upscaler_mode clears LARP_UPSCALER_SCALE lock on gtx1080
+    $ovScaleFile = Join-Path $tmpRoot "ov-scale.json"
+    [System.IO.File]::WriteAllText($ovScaleFile, '{"upscaler_mode":"balanced","texture_detail":"3 levels down","texture_cache":"64mb"}')
+    $drOvScale = Invoke-RunGameDryRun @("-Preset", "gtx1080", "-PresetOverridesFile", $ovScaleFile)
+    Assert-Equal $drOvScale.ExitCode 0 "run-game.ps1 accepts upscaler_mode/tex-3/64mb overrides on gtx1080"
+    Assert-True ($drOvScale.Text -notmatch 'LARP_UPSCALER_SCALE=') "Overriding upscaler_mode clears LARP_UPSCALER_SCALE lock"
+    Assert-Match $drOvScale.Text 'LARP_TEXTURE_DETAIL=3' "PresetOverridesFile maps '3 levels down' -> LARP_TEXTURE_DETAIL=3"
+    Assert-Match $drOvScale.Text 'LARP_KEPT_MIPS_MB=64' "PresetOverridesFile maps '64mb' -> LARP_KEPT_MIPS_MB=64"
+
+    # Env-leak prevention: ultra-low flags must NEVER leak into seriess or ingame
+    $prevLeak = @{}
+    foreach ($lk in @("LARP_STREAM_HARD_CAP", "LARP_THIN_FAR", "LARP_LEGACY_SKIP_GRASS", "LARP_SKIP_SHADOW_MESH", "LARP_UPSCALER_SCALE", "LARP_LOW_VRAM")) {
+        $prevLeak[$lk] = [Environment]::GetEnvironmentVariable($lk, "Process")
+        [Environment]::SetEnvironmentVariable($lk, "1", "Process")
+    }
+    try {
+        foreach ($cleanPreset in @("seriess", "ingame")) {
+            $drClean = Invoke-RunGameDryRun @("-Preset", $cleanPreset)
+            Assert-Equal $drClean.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for leak check '$cleanPreset'"
+            foreach ($lk in @("LARP_STREAM_HARD_CAP", "LARP_THIN_FAR", "LARP_LEGACY_SKIP_GRASS", "LARP_SKIP_SHADOW_MESH", "LARP_UPSCALER_SCALE", "LARP_LOW_VRAM")) {
+                Assert-True ($drClean.Text -notmatch "$lk=") "No env leak: '$lk' cleared for preset '$cleanPreset'"
+            }
+        }
+    } finally {
+        foreach ($lk in $prevLeak.Keys) {
+            [Environment]::SetEnvironmentVariable($lk, $prevLeak[$lk], "Process")
+        }
+    }
+
+    # profiles.ps1 baseline parity & 960x540/1024x576 + 64mb + tex-3 validation
+    $bp4g = Get-InGameBasePresetValues -PresetId "vram4gb"
+    Assert-Equal $bp4g.Picture.resolution "960x540" "profiles.ps1 vram4gb resolution=960x540"
+    Assert-Equal $bp4g.Picture.upscaler_mode "ultra performance" "profiles.ps1 vram4gb upscaler_mode=ultra performance"
+    Assert-Equal $bp4g.Picture.draw_scale "20%" "profiles.ps1 vram4gb draw_scale=20%"
+    Assert-Equal $bp4g.Overrides.drawScale 20 "profiles.ps1 vram4gb overrides.drawScale=20"
+    Assert-Equal $bp4g.Picture.texture_detail "3 levels down" "profiles.ps1 vram4gb texture_detail=3 levels down"
+    Assert-Equal $bp4g.Picture.texture_cache "64mb" "profiles.ps1 vram4gb texture_cache=64mb"
+    Assert-Equal $bp4g.Picture.crowd_density "0%" "profiles.ps1 vram4gb crowd_density=0%"
+    $bp1080 = Get-InGameBasePresetValues -PresetId "gtx1080"
+    Assert-Equal $bp1080.Picture.resolution "1920x1080" "profiles.ps1 gtx1080 resolution=1920x1080"
+    Assert-Equal $bp1080.Picture.upscaler_mode "ultra performance" "profiles.ps1 gtx1080 upscaler_mode=ultra performance"
+    Assert-Equal $bp1080.Picture.draw_scale "20%" "profiles.ps1 gtx1080 draw_scale=20%"
+    Assert-Equal $bp1080.Overrides.drawScale 20 "profiles.ps1 gtx1080 overrides.drawScale=20"
+    Assert-Equal $bp1080.Picture.texture_detail "1 level down" "profiles.ps1 gtx1080 texture_detail=1 level down"
+    Assert-Equal $bp1080.Picture.texture_cache "512mb" "profiles.ps1 gtx1080 texture_cache=512mb"
+    Assert-Equal $bp1080.Untested.lod_scale "0.25" "profiles.ps1 gtx1080 lod_scale=0.25 (larp-game valid min)"
+    Assert-Equal $bp1080.Untested.grass_lod "0.25" "profiles.ps1 gtx1080 grass_lod=0.25 (larp-game valid min)"
+    Assert-Equal $bp1080.Untested.vehicle_lod_bias "1" "profiles.ps1 gtx1080 vehicle_lod_bias=1 (larp-game valid max)"
+    Assert-Equal $bp1080.Untested.shadow_grass_shadows "low" "profiles.ps1 gtx1080 shadow_grass_shadows=low (larp-game valid min)"
+    Assert-Equal $bp1080.Untested.water_reflection_res_x "256" "profiles.ps1 gtx1080 water_reflection_res_x=256 (larp-game valid min)"
+    Assert-Equal $bp1080.Untested.water_reflection_res_y "128" "profiles.ps1 gtx1080 water_reflection_res_y=128 (larp-game valid min)"
+    foreach ($ovPair in @(@{ Id = "vram4gb"; Bp = $bp4g }, @{ Id = "gtx1080"; Bp = $bp1080 })) {
+        $ovRes = [string]$ovPair.Bp.Overrides.resolution
+        Assert-Equal $ovPair.Bp.Picture.resolution $ovRes "$($ovPair.Id) picture.resolution matches overrides.resolution"
+        $ovDsPct = "$($ovPair.Bp.Overrides.drawScale)%"
+        Assert-Equal $ovPair.Bp.Picture.draw_scale $ovDsPct "$($ovPair.Id) picture.draw_scale matches overrides.drawScale"
+        Assert-Equal $ovPair.Bp.Picture.crowd_density "$($ovPair.Bp.Overrides.crowdDensity)%" "$($ovPair.Id) picture.crowd_density matches overrides.crowdDensity"
+        Assert-Equal $ovPair.Bp.Picture.traffic_density "$($ovPair.Bp.Overrides.trafficDensity)%" "$($ovPair.Id) picture.traffic_density matches overrides.trafficDensity"
+    }
+    $presetsUiRaw = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "presets-ui.ps1"))
+    Assert-Match $presetsUiRaw 'Key = "frame_cap"[^\r\n]+"30"' "presets-ui.ps1 frame_cap includes 30"
+    Assert-True ($presetsUiRaw -notmatch 'Key = "water_reflection_res_x"[^\r\n]+"128"') "presets-ui.ps1 water_reflection_res_x excludes invalid 128"
+    Assert-True ($presetsUiRaw -notmatch 'Key = "water_reflection_res_y"[^\r\n]+"64"') "presets-ui.ps1 water_reflection_res_y excludes invalid 64"
+    Assert-True ($presetsUiRaw -notmatch 'Key = "lod_scale"[^\r\n]+"0\.15"') "presets-ui.ps1 lod_scale excludes invalid 0.15"
+    Assert-True ($presetsUiRaw -notmatch 'Key = "grass_lod"[^\r\n]+"0\.0"') "presets-ui.ps1 grass_lod excludes invalid 0.0"
+    Assert-True ($presetsUiRaw -notmatch 'Key = "vehicle_lod_bias"[^\r\n]+"2"') "presets-ui.ps1 vehicle_lod_bias excludes invalid 2"
+    Assert-Match ([System.IO.File]::ReadAllText($launcherPath)) 'Key = "frame_cap"[^\r\n]+"30"' "launcher.ps1 frame_cap includes 30"
+
+    $imp64 = Import-UserSettingsBundle -JsonText '{"schemaVersion":2,"format":"buttercream-user-settings","preset":"vram4gb","overrides":{"resolution":"960x540","keptMipsMb":"64"}}'
+    Assert-True $imp64.Ok "Import-UserSettingsBundle accepts 960x540 and keptMipsMb=64"
+    $impDs20 = Import-UserSettingsBundle -JsonText '{"schemaVersion":2,"format":"buttercream-user-settings","preset":"gtx1080","overrides":{"drawScale":20}}'
+    Assert-True $impDs20.Ok "Import-UserSettingsBundle accepts drawScale=20"
+    Assert-Equal $impDs20.Prefs.drawScale 20 "Import-UserSettingsBundle preserves drawScale=20 without clamping to 50"
+    $vramJson = Get-Content -LiteralPath (Join-Path $launcherBinDir "vram-estimates.json") -Raw | ConvertFrom-Json
+    Assert-Equal ([double]$vramJson.textureDetailDeltaMb.'3') -2150.0 "vram-estimates.json has textureDetailDeltaMb.'3' = -2150"
+    Assert-Equal ([double]$vramJson.keptMipsDeltaMb.'64') -320.0 "vram-estimates.json has keptMipsDeltaMb.'64' = -320"
+    Assert-Equal ([double]$vramJson.presetMinGameMb.vram4gb) 2200.0 "vram-estimates.json anchors vram4gb floor at 2200 MiB (2.8 GB total)"
+    Assert-Equal ([double]$vramJson.presetMinGameMb.gtx1080) 5013.0 "vram-estimates.json anchors gtx1080 floor at 5013 MiB (5.6 GB total)"
+    Assert-Match ([System.IO.File]::ReadAllText($launcherPath)) '"1024x576",\s*"960x540"' "launcher.ps1 includes 1024x576 and 960x540 resolutions"
+    Assert-Match ([System.IO.File]::ReadAllText((Join-Path $launcherBinDir "presets-ui.ps1"))) '"1024x576",\s*"960x540"' "presets-ui.ps1 includes 1024x576 and 960x540 resolutions"
 
     # Sparse PresetOverridesFile test
     $ovFile = Join-Path $tmpRoot "ov-test.json"

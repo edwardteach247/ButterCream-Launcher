@@ -14,7 +14,8 @@ function Get-WbResOptsForAspect([string]$Aspect = "all") {
         "5120x2160", "5120x1440", "3840x2400", "3840x2160", "3840x1600", "3840x1080",
         "3440x1440", "2880x1920", "2880x1800", "2560x1600", "2560x1440", "2560x1080",
         "2160x1440", "1920x1200", "1920x1080", "1680x1050", "1664x936", "1600x1200",
-        "1600x900", "1440x1080", "1440x900", "1280x960", "1280x800", "1280x720"
+        "1600x900", "1440x1080", "1440x900", "1280x960", "1280x800", "1280x720",
+        "1024x576", "960x540"
     )
     if (Get-Command Get-FilteredResolutions -ErrorAction SilentlyContinue) {
         return @(Get-FilteredResolutions -Aspect $Aspect)
@@ -30,7 +31,8 @@ $script:BcRes24Opts = @(
     "default", "5120x2160", "5120x1440", "3840x2400", "3840x2160", "3840x1600", "3840x1080",
     "3440x1440", "2880x1920", "2880x1800", "2560x1600", "2560x1440", "2560x1080",
     "2160x1440", "1920x1200", "1920x1080", "1680x1050", "1664x936", "1600x1200",
-    "1600x900", "1440x1080", "1440x900", "1280x960", "1280x800", "1280x720"
+    "1600x900", "1440x1080", "1440x900", "1280x960", "1280x800", "1280x720",
+    "1024x576", "960x540"
 )
 $script:BcFovOpts = @("default", "80", "85", "90", "95", "100", "105", "110", "115", "120")
 
@@ -39,7 +41,7 @@ $script:BcFovOpts = @("default", "80", "85", "90", "95", "100", "105", "110", "1
 $script:BcWorkbenchSettingsSchema = @(
     # --- DISPLAY & UPSCALING ---
     @{ Key = "console";             Cat = "display"; Quick = $true;  Label = "Console Profile";    Hint = "Base title memory pools";        Impact = "High VRAM & GPU: series-s uses smaller RT/GI/shadow/pool budgets (~1.2 GB less VRAM than series-x). Restart/boot option."; Opts = @("series-x", "series-s") },
-    @{ Key = "resolution";          Cat = "display"; Quick = $true;  Label = "Output Resolution";  Hint = "24 modes (aspect filterable)";   Impact = "High GPU & VRAM: controls swapchain & internal render target size. Lowering 1440p -> 720p cuts render-target VRAM & GPU load heavily."; Opts = $script:BcRes24Opts },
+    @{ Key = "resolution";          Cat = "display"; Quick = $true;  Label = "Output Resolution";  Hint = "26 modes (aspect filterable)";   Impact = "High GPU & VRAM: controls swapchain & internal render target size. Lowering 1440p -> 720p cuts render-target VRAM & GPU load heavily."; Opts = $script:BcRes24Opts },
     @{ Key = "upscaler";            Cat = "display"; Quick = $true;  Label = "Upscaler";           Hint = "Spatial / temporal upscaler";    Impact = "GPU & VRAM: dlss/fsr/xess/dittosr add ~90-120 MB scratch (dlss-rr ~280 MB) but save huge GPU time vs native. dlss requires NVIDIA RTX."; Opts = @("default", "off", "dlss", "fsr", "xess", "dlss-rr", "dittosr") },
     @{ Key = "upscaler_mode";       Cat = "display"; Quick = $true;  Label = "Upscaler Mode";      Hint = "Internal render scale";          Impact = "High GPU & moderate VRAM: performance (0.5x) / ultra performance (0.333x) sharply raise FPS & lower render-target VRAM vs native."; Opts = @("default", "native", "ultra quality", "quality", "balanced", "performance", "ultra performance") },
     @{ Key = "frame_rate";          Cat = "display"; Quick = $true;  Label = "Frame Rate Cap";     Hint = "FPS target / pacing";            Impact = "CPU/GPU/Thermals: capping to 30 or 60 smooths frame pacing & reduces power/heat; uncapped maximizes throughput."; Opts = @("default", "30", "40", "60", "72", "90", "120", "144", "165", "240", "uncapped") },
@@ -48,7 +50,7 @@ $script:BcWorkbenchSettingsSchema = @(
     @{ Key = "hdr";                 Cat = "display"; Quick = $false; Label = "HDR Output";         Hint = "Requires Windows HDR";           Impact = "Low GPU/VRAM impact (~30-60 MB swapchain). Enable only on an HDR-capable display with Windows HDR turned on."; Opts = @("default", "off", "on") },
     @{ Key = "hdr_tonemap";         Cat = "display"; Quick = $false; Label = "HDR Tonemap";        Hint = "Tonemap curve operator";         Impact = "Negligible GPU cost. Changes HDR highlight roll-off & color curve (renodrt/aces/dice/reinhard/game)."; Opts = @("default", "off", "game", "renodrt", "aces", "dice", "reinhard") },
     @{ Key = "upscaler_sharpening"; Cat = "display"; Quick = $false; Label = "Sharpening";         Hint = "Upscaler sharpen strength";      Impact = "Negligible GPU cost. Higher values sharpen edges after DLSS/FSR/XeSS; may add ringing above 0.6."; Opts = @("default", "off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1") },
-    @{ Key = "frame_cap";           Cat = "display"; Quick = $false; Label = "Engine Frame Cap";   Hint = "Secondary cap control";          Impact = "CPU/GPU pacing: locks max FPS to reduce micro-stutter & CPU spikes."; Opts = @("default", "off", "auto", "60", "90", "120", "144", "165", "240") },
+    @{ Key = "frame_cap";           Cat = "display"; Quick = $false; Label = "Engine Frame Cap";   Hint = "Secondary cap control";          Impact = "CPU/GPU pacing: locks max FPS to reduce micro-stutter & CPU spikes."; Opts = @("default", "off", "auto", "30", "60", "90", "120", "144", "165", "240") },
     @{ Key = "frame_pacing";        Cat = "display"; Quick = $false; Label = "Frame Pacing";       Hint = "Cap vs smooth queue";            Impact = "Latency vs smoothness: smooth buffers frames to reduce visible hitches; cap minimizes input lag."; Opts = @("default", "cap", "smooth") },
     @{ Key = "frame_generation";    Cat = "display"; Quick = $false; Label = "Frame Generation";   Hint = "Interpolated frames";            Impact = "Moderate-High VRAM (+400-700 MB scaled by res) & slight latency increase. Multiplies displayed FPS when GPU-bound."; Opts = @("default", "off", "2x", "3x", "4x") },
     @{ Key = "frame_generator";     Cat = "display"; Quick = $false; Label = "Frame Generator";    Hint = "FG backend library";             Impact = "Backend selection: dlss/skodar require NVIDIA RTX; fsr/xess/mvfg/ditto depend on downloaded bin\\ DLLs."; Opts = @("default", "dlss", "fsr", "mvfg", "ditto", "skodar", "xess") },
@@ -82,8 +84,8 @@ $script:BcWorkbenchSettingsSchema = @(
 
     # --- GRAPHICS & RAY TRACING ---
     @{ Key = "ray_tracing";         Cat = "graphics"; Quick = $true;  Label = "Ray Tracing";        Hint = "RT shadows & GI";                Impact = "High GPU & VRAM (-450 MB off / -200 MB reduced / +250 MB full). Turning off gives the largest GPU speedup on older/4 GB cards."; Opts = @("default", "off", "reduced", "full") },
-    @{ Key = "texture_detail";      Cat = "graphics"; Quick = $true;  Label = "Texture Detail";     Hint = "Each drop cuts ~75% near tex";   Impact = "Very High VRAM (-950 MB at -1, -1550 MB at -2). Best single lever for 4-8 GB GPUs with minimal CPU/GPU cost."; Opts = @("default", "full", "1 level down", "2 levels down") },
-    @{ Key = "texture_cache";       Cat = "graphics"; Quick = $true;  Label = "Texture Cache Cap";  Hint = "LARP_KEPT_MIPS_MB";              Impact = "High VRAM (-150 MB at 256mb up to +2600 MB at 4gb). Higher values reduce streaming pop-in & CPU decompression if you have spare VRAM."; Opts = @("default", "256mb", "512mb", "1gb", "2gb", "4gb", "no cap") },
+    @{ Key = "texture_detail";      Cat = "graphics"; Quick = $true;  Label = "Texture Detail";     Hint = "Each drop cuts ~75% near tex";   Impact = "Very High VRAM (-950 MB at -1, -1550 MB at -2, -2150 MB at -3). Best single lever for 3-8 GB GPUs with minimal CPU/GPU cost."; Opts = @("default", "full", "1 level down", "2 levels down", "3 levels down") },
+    @{ Key = "texture_cache";       Cat = "graphics"; Quick = $true;  Label = "Texture Cache Cap";  Hint = "LARP_KEPT_MIPS_MB";              Impact = "High VRAM (-320 MB at 64mb, -150 MB at 256mb up to +2600 MB at 4gb). Higher values reduce streaming pop-in & CPU decompression if you have spare VRAM."; Opts = @("default", "64mb", "256mb", "512mb", "1gb", "2gb", "4gb", "no cap") },
     @{ Key = "graphics";            Cat = "graphics"; Quick = $false; Label = "Graphics Tier";      Hint = "Console default or ultra";       Impact = "Very High VRAM (+1500 MB ultra) & heavy GPU load across shadows, reflections, volumetrics, and LODs."; Opts = @("default", "ultra") },
     @{ Key = "reflection_resolution"; Cat = "graphics"; Quick = $false; Label = "Reflection Res";   Hint = "Half or full resolution";        Impact = "High GPU & VRAM (+320 MB full). Keep half on <=8 GB GPUs."; Opts = @("default", "half", "full") },
     @{ Key = "full_size_reflections"; Cat = "graphics"; Quick = $false; Label = "Full-Size Car Refl*"; Hint = "Car paint at GI High";        Impact = "Restart required. High GPU & VRAM: traces car-paint reflections at full render size (glass/water stay half). Leave off on <=10 GB cards."; Opts = $script:BcSwitchOpts },
@@ -162,8 +164,8 @@ $script:BcWorkbenchSettingsSchema = @(
     @{ Key = "draw_scale";          Cat = "world"; Quick = $false; Label = "Draw Distance";         Hint = "20% to 150% LOD scale";      Impact = "High CPU, GPU & VRAM (+8 MB/% from 100%). Lowering to 30-60% boosts FPS & cuts geometry memory strongly."; Opts = @("default", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%", "125%", "150%") },
     @{ Key = "crowd_density";       Cat = "world"; Quick = $false; Label = "Crowd Density";         Hint = "Pedestrian spawn scale";     Impact = "High CPU (AI/anim) & moderate VRAM (+3 MB/%). Lowering to 25% helps weak CPUs & 4 GB cards."; Opts = @("default", "0%", "10%", "25%", "40%", "50%", "65%", "75%", "85%", "100%", "125%", "150%") },
     @{ Key = "traffic_density";     Cat = "world"; Quick = $false; Label = "Traffic Density";       Hint = "Vehicle spawn scale";        Impact = "High CPU (physics/AI) & moderate VRAM (+4 MB/%). Lowering to 25% helps CPU-bound areas & highway drives."; Opts = @("default", "0%", "10%", "25%", "40%", "50%", "65%", "75%", "85%", "100%", "125%", "150%") },
-    @{ Key = "lod_scale";           Cat = "world"; Quick = $false; Label = "Object LOD Dist";       Hint = "Mesh detail distance";       Impact = "Moderate-High CPU & GPU draw-call load. 0.25-0.5 cuts far geometry cost heavily."; Opts = $script:BcLodScaleOpts },
-    @{ Key = "grass_lod";           Cat = "world"; Quick = $false; Label = "Grass LOD Dist";        Hint = "Foliage draw distance";      Impact = "Moderate GPU/VRAM cost in grassy areas."; Opts = $script:BcLodScaleOpts },
+    @{ Key = "lod_scale";           Cat = "world"; Quick = $false; Label = "Object LOD Dist";       Hint = "Mesh detail distance";       Impact = "Moderate-High CPU & GPU draw-call load. 0.25-0.5 cuts far geometry cost heavily."; Opts = @("default", "0.25", "0.5", "0.75", "1", "1.5", "2", "4") },
+    @{ Key = "grass_lod";           Cat = "world"; Quick = $false; Label = "Grass LOD Dist";        Hint = "Foliage draw distance";      Impact = "Moderate GPU/VRAM cost in grassy areas."; Opts = @("default", "0.25", "0.5", "0.75", "1", "1.5", "2", "4") },
     @{ Key = "imposter_quality";    Cat = "world"; Quick = $false; Label = "Imposter Quality";      Hint = "Distant object stand-ins";   Impact = "Low GPU/CPU impact on horizon silhouettes."; Opts = $script:BcQualityOpts },
     @{ Key = "small_cull_threshold"; Cat = "world"; Quick = $false; Label = "Small Cull Size";      Hint = "Hide tiny distant props";    Impact = "Low-Moderate CPU draw-call reduction at 2-4."; Opts = @("default", "0", "0.5", "1", "2", "4") },
     @{ Key = "vehicle_hd_count";    Cat = "world"; Quick = $false; Label = "HD Vehicle Count";      Hint = "Max high-detail cars";       Impact = "Low-Moderate VRAM & CPU/GPU skinning load. 0 recommended on 4 GB / legacy GPUs."; Opts = @("default", "0", "1", "2", "3", "4", "6", "8") },
@@ -259,9 +261,9 @@ $script:BcWorkbenchSettingsSchema = @(
 )
 
 $script:BcStandardPresetMeta = @(
-    [PSCustomObject]@{ Id = "vram4gb";     Title = "4 GB VRAM Survival";  Sub = "<=4 GB - 720p FSR - Tex -2";    Exp = $true;  Desc = "Best-effort for 3-4 GB discrete GPUs (unmeasured on 4 GB HW). Uses RT off, MinMem, LowVRAM, Tex -2, 256mb cache, 30 FPS." },
+    [PSCustomObject]@{ Id = "vram4gb";     Title = "3-4 GB / GTX 970M";   Sub = "540p Ultra-Low - 30 FPS";       Exp = $false; Desc = "3 GB 970M: 14.7 Avg/17.7 Med, 3,000 MiB, 0 OOM. 540p 0.333x, Tex -3, 64mb." },
     [PSCustomObject]@{ Id = "uma";         Title = "UMA Auto (APU)";      Sub = "APU/Handheld - RT Reduced";     Exp = $false; Desc = "Shared-memory APUs & handhelds (Strix Halo, ROG Ally, Legion Go). Not for discrete GPUs." },
-    [PSCustomObject]@{ Id = "gtx1080";     Title = "GTX 1080 / Legacy";   Sub = "Legacy 30 FPS - High Tex";      Exp = $false; Desc = "Optional GTX 1060/1070/1080 preset: keeps textures high for 8 GB while lowering geo/shadows/foliage." },
+    [PSCustomObject]@{ Id = "gtx1080";     Title = "GTX 1080 / 1080p";    Sub = "1080p Legacy - 30 FPS";         Exp = $false; Desc = "8 GB GTX 1080: 30.2 Avg FPS (explosion). 1080p FSR 0.333x, Tex -1, 512mb." },
     [PSCustomObject]@{ Id = "maxfps";      Title = "Max FPS (Bench)";     Sub = "Bench - 720p Ultra-Perf";       Exp = $false; Desc = "Internal benchmark preset: Series S at 720p with 0.333x upscaling. Hidden by default under Tools & System." },
     [PSCustomObject]@{ Id = "performance"; Title = "Performance";         Sub = "1080p Bal - 70/50% World";      Exp = $false; Desc = "Vodka-aligned Performance tier: Series S 1080p Balanced (0.58x), full textures, 70% draw, 50% crowd/traffic, half-res refl, 144 FPS cap." },
     [PSCustomObject]@{ Id = "seriess";     Title = "Standard Series S";   Sub = "Series S - 1080p Console";      Exp = $false; Desc = "Clean Xbox Series S baseline with lighter RT/GI/shadow budgets. Great for 6-10 GB GPUs." },
@@ -393,7 +395,7 @@ function Get-WbVramEstimateForMeta($Meta, [double]$GpuVramGb) {
     $fakeOv = [PSCustomObject]@{
         resolution        = if ($eff["resolution"]) { [string]$eff["resolution"] } else { "default" }
         keptMipsMb        = switch (([string]$eff["texture_cache"]).ToLowerInvariant()) {
-            "256mb" { "256" } "512mb" { "512" } "1gb" { "1024" } "2gb" { "2048" } "4gb" { "4096" } "no cap" { "-1" } default { "auto" }
+            "64mb" { "64" } "256mb" { "256" } "512mb" { "512" } "1gb" { "1024" } "2gb" { "2048" } "4gb" { "4096" } "no cap" { "-1" } default { "auto" }
         }
         drawScale         = if ($eff["draw_scale"] -match '^(\d+)%$') { [int]$Matches[1] } else { 100 }
         crowdDensity      = if ($eff["crowd_density"] -match '^(\d+)%$') { [int]$Matches[1] } else { 100 }
@@ -909,8 +911,11 @@ function Update-WbQuickBanner($BannerObj, $Meta) {
     if (-not $BannerObj) { return }
     $noticeTxt = ""; $noticeBg = $colCard; $noticeFg = $colMuted
     if ($Meta.Id -eq "vram4gb") {
-        $noticeTxt = "4 GB VRAM Survival (Experimental): RT off, MinMem, LowVRAM=1, Tex -2, 256mb cache, 30% draw, 30 FPS. Unmeasured on real 4 GB HW."
+        $noticeTxt = "3-4 GB VRAM / GTX 970M (30 FPS Ultra-Low): 960x540 FSR 0.333x, RT off, Tex -3, 64mb, HardCap (3 GB live: 14.7 Avg / 17.7 Med, 3,000 MiB PeakVRAM)."
         $noticeBg = $colWarnCard; $noticeFg = $colWarnFg
+    } elseif ($Meta.Id -eq "gtx1080") {
+        $noticeTxt = "GTX 1080 / Legacy 1080p (30 FPS): 1920x1080 FSR 0.333x, Tex -1, 512mb, 20% draw, low geo/shdw/grass (8 GB: 30.2 Avg FPS explosion)."
+        $noticeBg = $colCard; $noticeFg = $colMuted
     } elseif ($Meta.Kind -eq "custom") {
         $noticeTxt = "Editing custom preset '$($Meta.Name)' (based on $($Meta.BaseName)). Changes auto-save here without touching standard presets."
         $noticeBg = $script:colWbCustomBannerBg; $noticeFg = $script:colWbCustomBannerFg
@@ -1086,7 +1091,7 @@ function Build-WbTabPanel([string]$TabKey, $RowsDef, $Meta, $Eff, $BaseFlat) {
         $ab.Location = New-Object System.Drawing.Point(8, $y); $ab.Size = New-Object System.Drawing.Size($sw, 26)
         $ab.BackColor = $colBg; $ab.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
         $al = New-Object System.Windows.Forms.Label
-        $al.UseMnemonic = $false; $al.Text = "Resolution Aspect Filter (24 modes):"
+        $al.UseMnemonic = $false; $al.Text = "Resolution Aspect Filter (26 modes):"
         $al.Font = $script:wbFontBanner; $al.ForeColor = $colMuted
         $al.Location = New-Object System.Drawing.Point(10, 5); $al.AutoSize = $true
         $ab.Controls.Add($al)
@@ -1094,7 +1099,7 @@ function Build-WbTabPanel([string]$TabKey, $RowsDef, $Meta, $Eff, $BaseFlat) {
         $aspList = @()
         foreach ($asp in @("all", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2")) {
             $apBtn = New-Object System.Windows.Forms.Button; $apBtn.UseMnemonic = $false
-            $apBtn.Text = if ($asp -eq "all") { "All (24)" } else { $asp }
+            $apBtn.Text = if ($asp -eq "all") { "All (26)" } else { $asp }
             $apBtn.Font = $script:wbFontAsp
             $apBtn.Tag = $asp; $apBtn.Location = New-Object System.Drawing.Point($ax, 3)
             $apBtn.Size = New-Object System.Drawing.Size($(if ($asp -eq "all") { 62 } else { 52 }), 19)
