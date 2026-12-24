@@ -246,8 +246,12 @@ try {
     Assert-True ($drInGame.Text -notmatch 'picture\.reflection_resolution=') "Preset 'ingame' does not overwrite user reflection_resolution"
 
     # Test PS5 Pro 50-option preset + -LowVramGpu adaptation
+    $drPs5High = Invoke-RunGameDryRun @("-Preset", "ps5pro")
+    Assert-Equal $drPs5High.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for PS5 Pro (10+ GB)"
+    Assert-Match $drPs5High.Text 'LARP_RESOLUTION=3840x2160' "PS5 Pro defaults to 3840x2160 on 10+ GB GPUs"
     $drPs5Low = Invoke-RunGameDryRun @("-Preset", "ps5pro", "-LowVramGpu")
     Assert-Equal $drPs5Low.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for PS5 Pro + -LowVramGpu"
+    Assert-Match $drPs5Low.Text 'LARP_RESOLUTION=2560x1440' "PS5 Pro with -LowVramGpu drops resolution to 2560x1440"
     Assert-Match $drPs5Low.Text 'picture\.texture_detail=1 level down' "PS5 Pro with -LowVramGpu drops texture_detail 1 level"
     Assert-Match $drPs5Low.Text 'untested\.bvh_quality=ultra' "PS5 Pro writes curated bvh_quality=ultra"
     Assert-Match $drPs5Low.Text 'untested\.global_illumination_quality=high' "PS5 Pro writes global_illumination_quality=high"
@@ -2022,6 +2026,14 @@ size = 14702080
     Assert-Equal $bpS.Menu.console "series-s" "Series S base preset sets console=series-s"
     $bpP = Get-InGameBasePresetValues -PresetId "ps5pro"
     Assert-Equal $bpP.Picture.resolution "3840x2160" "PS5 Pro base preset sets 4K resolution"
+    Assert-Equal $bpP.Picture.frame_generation "off" "PS5 Pro base preset sets frame_generation=off"
+    Assert-Equal $bpP.Picture.motion_blur "off" "PS5 Pro base preset sets motion_blur=off"
+    Assert-Equal $bpP.Untested.bvh_quality "ultra" "PS5 Pro base preset sets bvh_quality=ultra"
+    Assert-Equal $bpP.Untested.rt_directional_shadows "medium" "PS5 Pro base preset sets rt_directional_shadows=medium"
+    Assert-Equal $bpP.Untested.async_compute_enabled "on" "PS5 Pro base preset sets async_compute_enabled=on"
+    Assert-Equal $bpP.Untested.tree_tessellation_enabled "on" "PS5 Pro base preset sets tree_tessellation_enabled=on"
+    Assert-Equal $bpP.Untested.map_msaa "on" "PS5 Pro base preset sets map_msaa=on"
+    Assert-Equal $bpP.Untested.timecycle_quality "medium" "PS5 Pro base preset sets timecycle_quality=medium"
     $bpU = Get-InGameBasePresetValues -PresetId "ultra"
     Assert-Equal $bpU.Picture.graphics "ultra" "LARP Ultra base preset sets graphics=ultra"
     Assert-Equal $bpU.Picture.upscaler_mode "quality" "LARP Ultra base preset sets upscaler_mode=quality"

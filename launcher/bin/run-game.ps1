@@ -1060,6 +1060,7 @@ switch ($Preset) {
     "ps5pro" {
         # PS5 Pro 50-option graphics profile (`47-clancy-larp 0e20e3c`): Series X, 60 FPS, Quality upscaler, FG off
         $consoleArg = "series-x"
+        $env:LARP_RESOLUTION = if ($LowVramGpu) { "2560x1440" } else { "3840x2160" }
         $env:LARP_FRAME_RATE = "60"
         $presetPictureIni["upscaler_mode"] = "quality"
         $presetPictureIni["frame_generation"] = "off"
