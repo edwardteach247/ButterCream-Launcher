@@ -874,8 +874,6 @@ function Load-Prefs {
             if ($null -ne $parsed.bypassSetupTab) { $defaults.bypassSetupTab = [bool]$parsed.bypassSetupTab }
             if ($parsed.PSObject.Properties['welcomeChosen'] -and $null -ne $parsed.welcomeChosen) {
                 $defaults.welcomeChosen = [bool]$parsed.welcomeChosen
-            } elseif ($null -ne $parsed.setupSeen -and [bool]$parsed.setupSeen) {
-                $defaults.welcomeChosen = $true
             }
             if ($parsed.PSObject.Properties['uiMode'] -and ($parsed.uiMode -in @("easy", "advanced"))) { $defaults.uiMode = [string]$parsed.uiMode }
             if ($null -ne $parsed.showBenchmarkMaxFps) { $defaults.showBenchmarkMaxFps = [bool]$parsed.showBenchmarkMaxFps }
@@ -28645,8 +28643,8 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
 
             Set-BcEasyStep "saves" -SkipAutoScan
             Populate-BcEasySaveSources @(
-                [PSCustomObject]@{ Source = "Prior ButterCream Install"; SavesPath = "C:\Games\ButterCream-Old\data\7952987A\saves"; SlotCount = 3; HasSaves = $true },
-                [PSCustomObject]@{ Source = "ReVIctory Launcher"; SavesPath = "C:\Games\ReVIctory\saves"; SlotCount = 1; HasSaves = $true }
+                [PSCustomObject]@{ Label = "LARP / ButterCream AppData"; Kind = "XGameSave folder"; SavesDir = "C:\Users\Demo\AppData\Local\larp\data\7952987A\saves"; SlotCount = 1; TotalBytes = 320224; LatestWrite = [datetime]"2026-12-13T01:02:42"; HasSaves = $true; MetaSummary = "10.9% complete  |  (Autosave) Feng Shui  |  Dec 13, 2026 1:02 AM" },
+                [PSCustomObject]@{ Label = "LARP / ButterCream AppData"; Kind = "XGameSave folder"; SavesDir = "C:\Users\Demo\AppData\Local\larp\data\7952987A - counselor boat\saves"; SlotCount = 1; TotalBytes = 275512; LatestWrite = [datetime]"2026-12-06T04:28:44"; HasSaves = $true; MetaSummary = "2.0% complete  |  (Autosave) Prologue  |  Dec 6, 2026 4:28 AM" }
             )
             [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100
             $esBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
@@ -28664,6 +28662,12 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
             $euBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
             $form.DrawToBitmap($euBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
             $euBmp.Save((Join-Path $CaptureDir "33-easy-perf-upgrades.png"), [System.Drawing.Imaging.ImageFormat]::Png); $euBmp.Dispose()
+
+            Set-BcEasyStep "ready" -SkipAutoScan
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
+            $erBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($erBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $erBmp.Save((Join-Path $CaptureDir "34-easy-precompile-launch.png"), [System.Drawing.Imaging.ImageFormat]::Png); $erBmp.Dispose()
             Close-BcEasyMode
         }
         $form.Close()

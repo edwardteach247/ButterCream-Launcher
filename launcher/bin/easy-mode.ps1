@@ -377,17 +377,75 @@ function Set-BcEasyButtonTone {
     }
 }
 
+function Resolve-BcEasySaveSource($Src) {
+    if (-not $Src) { return $null }
+    if ($Src -is [string]) {
+        $p = $Src.Trim()
+        if ([string]::IsNullOrWhiteSpace($p)) { return $null }
+        return [PSCustomObject]@{ Label = "Save Source"; Path = $p; SlotCount = 0; TotalBytes = 0; LatestWrite = $null; Kind = "" }
+    }
+    # Check real Find-PriorInstalls properties first (SavesDir / Label / StorageDir / InstallRoot)
+    $pathVal = ""
+    foreach ($prop in @("SavesDir", "SavesPath", "RootPath", "InstallRoot")) {
+        if ($Src.PSObject.Properties[$prop] -and -not [string]::IsNullOrWhiteSpace([string]$Src.$prop)) {
+            $pathVal = ([string]$Src.$prop).Trim()
+            break
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($pathVal)) { return $null }
+    $label = ""
+    foreach ($prop in @("Label", "Source", "Hint")) {
+        if ($Src.PSObject.Properties[$prop] -and -not [string]::IsNullOrWhiteSpace([string]$Src.$prop)) {
+            $label = ([string]$Src.$prop).Trim()
+            break
+        }
+    }
+    if (-not $label) { $label = "Save Source" }
+    $slotCnt = if ($Src.PSObject.Properties['SlotCount'] -and $null -ne $Src.SlotCount) { [int]$Src.SlotCount } else { 0 }
+    $totBytes = if ($Src.PSObject.Properties['TotalBytes'] -and $null -ne $Src.TotalBytes) { [int64]$Src.TotalBytes } else { 0 }
+    $latestDt = $null
+    if ($Src.PSObject.Properties['LatestWrite'] -and $Src.LatestWrite) {
+        try {
+            $candDt = [datetime]$Src.LatestWrite
+            if ($candDt.Year -ge 2000) { $latestDt = $candDt }
+        } catch {}
+    }
+    $kind = if ($Src.PSObject.Properties['Kind'] -and $Src.Kind) { [string]$Src.Kind } else { "" }
+    $metaLine = if ($Src.PSObject.Properties['MetaSummary'] -and $Src.MetaSummary) { [string]$Src.MetaSummary } else { "" }
+    if (-not $metaLine -and (Get-Command Get-LatestSaveInfo -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $pathVal -PathType Container)) {
+        try {
+            $li = Get-LatestSaveInfo $pathVal
+            if ($li) {
+                $metaLine = [string]$li.SummaryLine
+                if ($slotCnt -le 0) { $slotCnt = [int]$li.SlotCount }
+            }
+        } catch {}
+    }
+    if (-not $metaLine -and $latestDt) {
+        $metaLine = "Last saved " + $latestDt.ToString("MMM d, yyyy h:mm tt")
+    }
+    return [PSCustomObject]@{
+        Label       = $label
+        Path        = $pathVal
+        SlotCount   = $slotCnt
+        TotalBytes  = $totBytes
+        LatestWrite = $latestDt
+        Kind        = $kind
+        MetaLine    = $metaLine
+    }
+}
+
 function Update-BcEasyStepPills([string]$ActiveStep) {
     $st = $script:easyState
     if (-not $st -or -not $st.StepPills) { return }
     $t = $script:BcEasyTheme
-    $order = @("essentials", "saves", "presets", "upgrades")
+    $order = @("essentials", "saves", "presets", "upgrades", "ready")
     $actIdx = [array]::IndexOf($order, $ActiveStep)
     for ($i = 0; $i -lt $order.Count; $i++) {
         $lbl = $st.StepPills[$i]
         $baseText = $st.StepPillLabels[$i]
         if ($i -lt $actIdx) {
-            $lbl.Text = "OK  $baseText"
+            $lbl.Text = "OK $baseText"
             $lbl.ForeColor = $t.Ok
             $lbl.BackColor = $t.OkBg
         } elseif ($i -eq $actIdx) {
@@ -510,12 +568,12 @@ function Update-BcEasySavesActionState {
     $profTxt = ([string]$st.Saves.TxtProfile.Text).Trim()
     $hasProf = (-not [string]::IsNullOrWhiteSpace($profTxt))
     if ($hasSaveSel) {
-        $st.Saves.BtnImport.Text = "Import Saves && Next  ->"
+        $st.Saves.BtnImport.Text = "Import Saves & Next  ->"
         Set-BcEasyButtonTone $st.Saves.BtnImport "gold"
         $st.Saves.FootHint.Text = "Ready to import saves (existing saves are backed up automatically)."
         $st.Saves.FootHint.ForeColor = $script:BcEasyTheme.Ok
     } elseif ($hasProf) {
-        $st.Saves.BtnImport.Text = "Create Profile && Next  ->"
+        $st.Saves.BtnImport.Text = "Create Profile & Next  ->"
         Set-BcEasyButtonTone $st.Saves.BtnImport "gold"
         $st.Saves.FootHint.Text = "Will create/switch to profile '$profTxt'."
         $st.Saves.FootHint.ForeColor = $script:BcEasyTheme.Gold
@@ -535,7 +593,12 @@ function Populate-BcEasySaveSources([object[]]$Sources) {
     $pnl.Controls.Clear()
     $st.Saves.RowButtons = New-Object System.Collections.Generic.List[object]
 
-    $srcList = @($Sources | Where-Object { $_ -and (-not $_.PSObject.Properties['HasSaves'] -or $_.HasSaves -or $_.PSObject.Properties['SavesPath']) })
+    $srcList = New-Object System.Collections.Generic.List[object]
+    foreach ($rawSrc in @($Sources)) {
+        if ($rawSrc -and $rawSrc.PSObject.Properties['HasSaves'] -and -not [bool]$rawSrc.HasSaves) { continue }
+        $norm = Resolve-BcEasySaveSource $rawSrc
+        if ($norm) { $srcList.Add($norm) }
+    }
     if ($srcList.Count -eq 0) {
         $empty = New-Object System.Windows.Forms.Label
         $empty.UseMnemonic = $false
@@ -555,7 +618,7 @@ function Populate-BcEasySaveSources([object[]]$Sources) {
     foreach ($src in $srcList) {
         $row = New-Object System.Windows.Forms.Panel
         $row.Location = New-Object System.Drawing.Point(8, $y)
-        $row.Size = New-Object System.Drawing.Size($cardW, 56)
+        $row.Size = New-Object System.Drawing.Size($cardW, 74)
         $row.BackColor = $t.Surface
         $row.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
         $row.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -563,20 +626,24 @@ function Populate-BcEasySaveSources([object[]]$Sources) {
 
         $rb = New-Object System.Windows.Forms.RadioButton
         $rb.UseMnemonic = $false
-        $rb.Location = New-Object System.Drawing.Point(14, 18)
+        $rb.Location = New-Object System.Drawing.Point(14, 27)
         $rb.Size = New-Object System.Drawing.Size(18, 18)
         $rb.BackColor = $t.Surface
         $rb.Tag = $src
         $row.Controls.Add($rb)
 
-        $hint = if ($src.PSObject.Properties['Source'] -and $src.Source) { [string]$src.Source } elseif ($src.PSObject.Properties['Label'] -and $src.Label) { [string]$src.Label } else { "Save Source" }
-        $pathStr = if ($src.PSObject.Properties['SavesPath'] -and $src.SavesPath) { [string]$src.SavesPath } elseif ($src.PSObject.Properties['RootPath'] -and $src.RootPath) { [string]$src.RootPath } else { [string]$src }
-        $countTxt = if ($src.PSObject.Properties['SlotCount'] -and [int]$src.SlotCount -gt 0) { " ($($src.SlotCount) save slot(s))" } elseif ($src.PSObject.Properties['FileCount'] -and [int]$src.FileCount -gt 0) { " ($($src.FileCount) file(s))" } else { "" }
+        $parts = New-Object System.Collections.Generic.List[string]
+        if ($src.SlotCount -gt 0) { $parts.Add("$($src.SlotCount) story slot(s)") }
+        if ($src.TotalBytes -gt 0) {
+            if ($src.TotalBytes -ge 1MB) { $parts.Add(("{0:0.0} MB" -f ($src.TotalBytes / 1MB))) }
+            else { $parts.Add(("{0:0} KB" -f [Math]::Max(1, [Math]::Round($src.TotalBytes / 1KB)))) }
+        }
+        $extraTag = if ($parts.Count -gt 0) { "  (" + ($parts -join ", ") + ")" } else { "" }
 
         $lTitle = New-Object System.Windows.Forms.Label
         $lTitle.UseMnemonic = $false
         $lTitle.AutoEllipsis = $true
-        $lTitle.Text = "$hint$countTxt"
+        $lTitle.Text = "$($src.Label)$extraTag"
         $lTitle.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
         $lTitle.ForeColor = $t.Ink
         $lTitle.Location = New-Object System.Drawing.Point(40, 8)
@@ -584,14 +651,25 @@ function Populate-BcEasySaveSources([object[]]$Sources) {
         $lTitle.Tag = $src
         $row.Controls.Add($lTitle)
 
+        $lMeta = New-Object System.Windows.Forms.Label
+        $lMeta.UseMnemonic = $false
+        $lMeta.AutoEllipsis = $true
+        $lMeta.Text = if ($src.MetaLine) { $src.MetaLine } else { "Save folder ready to import" }
+        $lMeta.Font = New-Object System.Drawing.Font("Segoe UI", 8.5, [System.Drawing.FontStyle]::Bold)
+        $lMeta.ForeColor = if ($src.MetaLine) { $t.Ok } else { $t.Muted }
+        $lMeta.Location = New-Object System.Drawing.Point(40, 29)
+        $lMeta.Size = New-Object System.Drawing.Size(716, 18)
+        $lMeta.Tag = $src
+        $row.Controls.Add($lMeta)
+
         $lPath = New-Object System.Windows.Forms.Label
         $lPath.UseMnemonic = $false
         $lPath.AutoEllipsis = $true
-        $lPath.Text = $pathStr
-        $lPath.Font = New-Object System.Drawing.Font("Segoe UI", 8.5, [System.Drawing.FontStyle]::Regular)
-        $lPath.ForeColor = $t.Muted
-        $lPath.Location = New-Object System.Drawing.Point(40, 30)
-        $lPath.Size = New-Object System.Drawing.Size(716, 18)
+        $lPath.Text = $src.Path
+        $lPath.Font = New-Object System.Drawing.Font("Segoe UI", 8.0, [System.Drawing.FontStyle]::Regular)
+        $lPath.ForeColor = $t.Subtle
+        $lPath.Location = New-Object System.Drawing.Point(40, 49)
+        $lPath.Size = New-Object System.Drawing.Size(716, 16)
         $lPath.Tag = $src
         $row.Controls.Add($lPath)
 
@@ -611,11 +689,12 @@ function Populate-BcEasySaveSources([object[]]$Sources) {
         }
         $row.Add_Click($onPick)
         $lTitle.Add_Click($onPick)
+        $lMeta.Add_Click($onPick)
         $lPath.Add_Click($onPick)
         $rb.Add_Click($onPick)
         $pnl.Controls.Add($row)
         $st.Saves.RowButtons.Add([PSCustomObject]@{ Panel = $row; Radio = $rb; Src = $src })
-        $y += 62
+        $y += 80
     }
     Update-BcEasySavesActionState
 }
@@ -795,9 +874,84 @@ function Refresh-BcEasyUpgrades {
     }
 }
 
+function Refresh-BcEasyReady {
+    $st = $script:easyState
+    if (-not $st -or -not $st.Ready) { return }
+    $t = $script:BcEasyTheme
+    $rd = $st.Ready
+
+    $selPresetId = if ($script:selectedPreset) { [string]$script:selectedPreset } else { "seriess" }
+    $pDef = @($presetDefs | Where-Object { $_.Id -eq $selPresetId } | Select-Object -First 1)
+    $pTitle = if ($pDef) { [string]$pDef.Title } else { $selPresetId }
+    $bTag = if ($script:buildState -and $script:buildState.NormalMeta -and $script:buildState.NormalMeta.tag) { [string]$script:buildState.NormalMeta.tag } elseif ($script:buildState -and $script:buildState.HasNormal) { [string]$script:buildState.NormalLabel } else { "Not installed" }
+    $gpuGb = if ($script:gpuInfo) { [double]$script:gpuInfo.VramGb } else { 0.0 }
+    $vTxt = ""
+    if ($script:lastVramEst -and $script:lastVramEst.TotalGb -gt 0) {
+        $vTxt = if ($gpuGb -gt 0) { " (~$($script:lastVramEst.TotalGb) / $gpuGb GB VRAM)" } else { " (~$($script:lastVramEst.TotalGb) GB VRAM)" }
+    }
+    $rd.SubSummary.Text = "Preset: $pTitle$vTxt   |   Game Build: $bTag"
+
+    $effScope = if ($script:prefs -and $script:prefs.PSObject.Properties['precompileScope'] -and $script:prefs.precompileScope -eq "all") { "all" } else { "used" }
+    if ($effScope -eq "all") {
+        Set-BcEasyButtonTone $rd.BtnScopeFull "gold"
+        Set-BcEasyButtonTone $rd.BtnScopeUsed "espresso"
+    } else {
+        Set-BcEasyButtonTone $rd.BtnScopeFull "espresso"
+        Set-BcEasyButtonTone $rd.BtnScopeUsed "gold"
+    }
+
+    $hasCat = $false
+    try {
+        $cDir = Get-ActiveCacheDir
+        $hasCat = (Test-Path -LiteralPath (Join-Path $cDir "pipelines\created-pipelines.bin") -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $cDir "created-pipelines.bin") -PathType Leaf)
+    } catch {}
+    $fresh = $script:lastShaderFreshness
+    $isFresh = ($fresh -and $fresh.Status -eq "fresh")
+    $isStale = ($fresh -and $fresh.Status -eq "stale")
+    $handledScope = if ($script:prefs -and $script:prefs.PSObject.Properties['precompileHandledScope']) { [string]$script:prefs.precompileHandledScope } else { "" }
+    $scopeUp = ($effScope -eq "all" -and $handledScope -ne "all" -and $hasCat)
+    $hasBuildAndDir = ($script:buildState -and $script:buildState.HasNormal -and $script:gameFolderState -and $script:gameFolderState.Valid)
+
+    if (-not $hasCat) {
+        $rd.FreshBadge.Text = "FIRST BOOT"
+        $rd.FreshBadge.ForeColor = $t.Gold
+        $rd.FreshBadge.BackColor = $t.WarnBg
+        $rd.FreshNote.Text = "No shader list recorded yet. First launch builds shaders and may take a few minutes; after that, offline precompile is ready anytime."
+        $rd.FreshNote.ForeColor = $t.Muted
+        $rd.BtnPrecompile.Text = "Precompile (After 1st Boot)"
+        Set-BcEasyButtonTone $rd.BtnPrecompile "muted"
+    } elseif ($isFresh -and -not $scopeUp) {
+        $rd.FreshBadge.Text = "UP TO DATE"
+        $rd.FreshBadge.ForeColor = $t.Ok
+        $rd.FreshBadge.BackColor = $t.OkBg
+        $rd.FreshNote.Text = "Your shader cache matches the current build. You are ready for smooth gameplay!"
+        $rd.FreshNote.ForeColor = $t.Ok
+        $rd.BtnPrecompile.Text = "Re-run Precompile"
+        Set-BcEasyButtonTone $rd.BtnPrecompile "espresso"
+    } elseif ($isStale -or $scopeUp -or -not $isFresh) {
+        $rd.FreshBadge.Text = "RECOMMENDED"
+        $rd.FreshBadge.ForeColor = $t.InkOnGold
+        $rd.FreshBadge.BackColor = $t.Danger
+        $rd.FreshNote.Text = if ($effScope -eq "all") {
+            "Full Catalog precompile is recommended: builds every recorded pipeline once for the smoothest play (first run may take several minutes)."
+        } else {
+            "Used Only precompile builds the main playing set faster up front, though new areas may stutter briefly while extra shaders build."
+        }
+        $rd.FreshNote.ForeColor = $t.Gold
+        $rd.BtnPrecompile.Text = if ($effScope -eq "all") { "Precompile Full Catalog" } else { "Precompile Shaders" }
+        if ($hasBuildAndDir) { Set-BcEasyButtonTone $rd.BtnPrecompile "green" } else { Set-BcEasyButtonTone $rd.BtnPrecompile "muted" }
+    }
+
+    if ($hasBuildAndDir) {
+        Set-BcEasyButtonTone $rd.BtnLaunch "gold"
+    } else {
+        Set-BcEasyButtonTone $rd.BtnLaunch "espresso"
+    }
+}
+
 function Set-BcEasyStep {
     param(
-        [ValidateSet("welcome", "essentials", "saves", "presets", "upgrades")][string]$Step,
+        [ValidateSet("welcome", "essentials", "saves", "presets", "upgrades", "ready")][string]$Step,
         [switch]$SkipAutoScan
     )
     $st = $script:easyState
@@ -811,6 +965,7 @@ function Set-BcEasyStep {
         $st.Pages.saves.Visible = ($Step -eq "saves")
         $st.Pages.presets.Visible = ($Step -eq "presets")
         $st.Pages.upgrades.Visible = ($Step -eq "upgrades")
+        $st.Pages.ready.Visible = ($Step -eq "ready")
         $st.Host.BackgroundImage = if ($isSplash) { $st.SplashBg } else { $st.PageBg }
         if (-not $isSplash) {
             $st.Chrome.BringToFront()
@@ -838,13 +993,14 @@ function Set-BcEasyStep {
         }
         "presets" { Refresh-BcEasyPresets }
         "upgrades" { Refresh-BcEasyUpgrades }
+        "ready" { Refresh-BcEasyReady }
     }
 }
 
 function Show-BcEasyMode {
     param(
         [Parameter(Mandatory = $true)]$Parent,
-        [ValidateSet("welcome", "essentials", "saves", "presets", "upgrades")][string]$InitialStep = "welcome",
+        [ValidateSet("welcome", "essentials", "saves", "presets", "upgrades", "ready")][string]$InitialStep = "welcome",
         [switch]$SkipAutoScan
     )
     if ($script:easyState) { Close-BcEasyMode }
@@ -912,10 +1068,10 @@ function Show-BcEasyMode {
     $lblCornerVer.AutoSize = $true
     $chrome.Controls.Add($lblCornerVer)
 
-    $stepPillLabels = @("Essentials", "Saves", "Preset", "Upgrades")
+    $stepPillLabels = @("Essentials", "Saves", "Preset", "Upgrades", "Play")
     $stepPills = New-Object System.Collections.Generic.List[object]
-    $pillWidths = @(138, 120, 120, 146)
-    $px = 344
+    $pillWidths = @(116, 98, 98, 122, 98)
+    $px = 328
     for ($si = 0; $si -lt $stepPillLabels.Count; $si++) {
         $pl = New-Object System.Windows.Forms.Label
         $pl.UseMnemonic = $false
@@ -925,7 +1081,7 @@ function Show-BcEasyMode {
         $pl.Size = New-Object System.Drawing.Size($pillWidths[$si], 28)
         $chrome.Controls.Add($pl)
         $stepPills.Add($pl)
-        $px += ($pillWidths[$si] + 10)
+        $px += ($pillWidths[$si] + 8)
     }
 
     $btnSwitchAdv = New-Object System.Windows.Forms.Button
@@ -1279,7 +1435,7 @@ function Show-BcEasyMode {
         $ofd.Title = "Select a save archive (.zip)"
         $ofd.Filter = "Zip Archives (*.zip)|*.zip|All Files (*.*)|*.*"
         if ($ofd.ShowDialog($Parent) -eq [System.Windows.Forms.DialogResult]::OK) {
-            Populate-BcEasySaveSources @([PSCustomObject]@{ Source = "Zip Archive"; SavesPath = $ofd.FileName; RootPath = $ofd.FileName; HasSaves = $true; SlotCount = 0 })
+            Populate-BcEasySaveSources @([PSCustomObject]@{ Label = ("Zip Archive (" + [System.IO.Path]::GetFileName($ofd.FileName) + ")"); SavesDir = $ofd.FileName; HasSaves = $true; SlotCount = 0; TotalBytes = (Get-Item -LiteralPath $ofd.FileName).Length })
         }
         $ofd.Dispose()
     })
@@ -1418,7 +1574,12 @@ function Show-BcEasyMode {
             }
         }
         if ($sv.SelectedSource -and (Get-Command Import-LarpSaves -ErrorAction SilentlyContinue)) {
-            $srcPath = if ($sv.SelectedSource.PSObject.Properties['SavesPath'] -and $sv.SelectedSource.SavesPath) { [string]$sv.SelectedSource.SavesPath } elseif ($sv.SelectedSource.PSObject.Properties['RootPath'] -and $sv.SelectedSource.RootPath) { [string]$sv.SelectedSource.RootPath } else { [string]$sv.SelectedSource }
+            $srcResolved = Resolve-BcEasySaveSource $sv.SelectedSource
+            $srcPath = if ($srcResolved) { $srcResolved.Path } else { "" }
+            if ([string]::IsNullOrWhiteSpace($srcPath)) {
+                [System.Windows.Forms.MessageBox]::Show($Parent, "Could not resolve a valid folder or .zip path for the selected save source.", "Save Import", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                return
+            }
             $imp = Import-LarpSaves -Root $rootDir -Source $srcPath -ForceKeepLocalSettings:([bool]$sv.ChkKeepSettings.Checked)
             if (-not $imp.Ok) {
                 [System.Windows.Forms.MessageBox]::Show($Parent, $imp.Message, "Save Import", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
@@ -1661,13 +1822,193 @@ function Show-BcEasyMode {
 
     $btnUpgDone = New-Object System.Windows.Forms.Button
     $btnUpgDone.UseMnemonic = $false
-    $btnUpgDone.Text = "Done - Ready to Play"
-    $btnUpgDone.Font = $fBtnLg
+    $btnUpgDone.Text = "Next: Precompile & Launch  ->"
+    $btnUpgDone.Font = $fBtnMd
     $btnUpgDone.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnUpgDone.Location = New-Object System.Drawing.Point(($w - 288), 790)
-    $btnUpgDone.Size = New-Object System.Drawing.Size(260, 44)
+    $btnUpgDone.Location = New-Object System.Drawing.Point(($w - 308), 790)
+    $btnUpgDone.Size = New-Object System.Drawing.Size(280, 44)
     Set-BcEasyButtonTone $btnUpgDone "gold"
     $btnUpgDone.Add_Click({
+        Set-BcEasyStep "ready"
+    })
+    $pgUpg.Controls.Add($btnUpgDone)
+
+    # --- Page 5: Precompile Shaders & Launch ---
+    $pgReady = New-Object System.Windows.Forms.Panel
+    $pgReady.Dock = [System.Windows.Forms.DockStyle]::Fill
+    $pgReady.BackColor = [System.Drawing.Color]::Transparent
+    $pgReady.Visible = $false
+    $hostPnl.Controls.Add($pgReady)
+
+    $rLeft = [int](($w - 860) / 2)
+    $lblRdyTit = New-Object System.Windows.Forms.Label
+    $lblRdyTit.UseMnemonic = $false
+    $lblRdyTit.Text = "Precompile & Ready to Play"
+    $lblRdyTit.Font = $fTitle
+    $lblRdyTit.ForeColor = $t.Ink
+    $lblRdyTit.BackColor = [System.Drawing.Color]::Transparent
+    $lblRdyTit.Location = New-Object System.Drawing.Point($rLeft, 114)
+    $lblRdyTit.Size = New-Object System.Drawing.Size(860, 42)
+    $pgReady.Controls.Add($lblRdyTit)
+
+    $lblRdySub = New-Object System.Windows.Forms.Label
+    $lblRdySub.UseMnemonic = $false
+    $lblRdySub.Font = $fSub
+    $lblRdySub.ForeColor = $t.Muted
+    $lblRdySub.BackColor = [System.Drawing.Color]::Transparent
+    $lblRdySub.Location = New-Object System.Drawing.Point($rLeft, 158)
+    $lblRdySub.Size = New-Object System.Drawing.Size(860, 24)
+    $pgReady.Controls.Add($lblRdySub)
+
+    # Card 1: Precompile Shaders & First-Boot Info
+    $cardPre = New-Object System.Windows.Forms.Panel
+    $cardPre.Location = New-Object System.Drawing.Point($rLeft, 206)
+    $cardPre.Size = New-Object System.Drawing.Size(860, 250)
+    $cardPre.BackColor = $t.Card
+    $cardPre.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pgReady.Controls.Add($cardPre)
+
+    $lblPreHdr = New-Object System.Windows.Forms.Label
+    $lblPreHdr.UseMnemonic = $false
+    $lblPreHdr.Text = "SHADER & PIPELINE PRECOMPILE"
+    $lblPreHdr.Font = $fPill
+    $lblPreHdr.ForeColor = $t.Gold
+    $lblPreHdr.Location = New-Object System.Drawing.Point(24, 20)
+    $lblPreHdr.AutoSize = $true
+    $cardPre.Controls.Add($lblPreHdr)
+
+    $lblRdyFreshBadge = New-Object System.Windows.Forms.Label
+    $lblRdyFreshBadge.UseMnemonic = $false
+    $lblRdyFreshBadge.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $lblRdyFreshBadge.Font = $fPill
+    $lblRdyFreshBadge.Location = New-Object System.Drawing.Point(246, 17)
+    $lblRdyFreshBadge.Size = New-Object System.Drawing.Size(130, 22)
+    $cardPre.Controls.Add($lblRdyFreshBadge)
+
+    $lblFirstBootInfo = New-Object System.Windows.Forms.Label
+    $lblFirstBootInfo.UseMnemonic = $false
+    $lblFirstBootInfo.Text = "Heads-up on your first boot: the game may take a few minutes to start while shaders compile for your GPU. Precompiling once ahead of time is the fastest way to smooth, stutter-free gameplay."
+    $lblFirstBootInfo.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Regular)
+    $lblFirstBootInfo.ForeColor = $t.Ink
+    $lblFirstBootInfo.Location = New-Object System.Drawing.Point(24, 52)
+    $lblFirstBootInfo.Size = New-Object System.Drawing.Size(810, 44)
+    $cardPre.Controls.Add($lblFirstBootInfo)
+
+    $lblRdyFreshNote = New-Object System.Windows.Forms.Label
+    $lblRdyFreshNote.UseMnemonic = $false
+    $lblRdyFreshNote.Font = $fSmall
+    $lblRdyFreshNote.ForeColor = $t.Gold
+    $lblRdyFreshNote.Location = New-Object System.Drawing.Point(24, 102)
+    $lblRdyFreshNote.Size = New-Object System.Drawing.Size(810, 38)
+    $cardPre.Controls.Add($lblRdyFreshNote)
+
+    $btnRdyScopeFull = New-Object System.Windows.Forms.Button
+    $btnRdyScopeFull.UseMnemonic = $false
+    $btnRdyScopeFull.Text = "Full Catalog (Recommended)"
+    $btnRdyScopeFull.Font = $fBtnMd
+    $btnRdyScopeFull.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRdyScopeFull.Location = New-Object System.Drawing.Point(24, 152)
+    $btnRdyScopeFull.Size = New-Object System.Drawing.Size(256, 38)
+    $btnRdyScopeFull.Add_Click({
+        if ($script:prefs) {
+            $script:prefs.precompileScope = "all"
+            $script:prefs.precompileScopeChosen = $true
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+            if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
+            if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
+        }
+        Refresh-BcEasyReady
+    })
+    $cardPre.Controls.Add($btnRdyScopeFull)
+
+    $btnRdyScopeUsed = New-Object System.Windows.Forms.Button
+    $btnRdyScopeUsed.UseMnemonic = $false
+    $btnRdyScopeUsed.Text = "Used Only (Faster Now)"
+    $btnRdyScopeUsed.Font = $fBtnMd
+    $btnRdyScopeUsed.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRdyScopeUsed.Location = New-Object System.Drawing.Point(292, 152)
+    $btnRdyScopeUsed.Size = New-Object System.Drawing.Size(230, 38)
+    $btnRdyScopeUsed.Add_Click({
+        if ($script:prefs) {
+            $script:prefs.precompileScope = "used"
+            $script:prefs.precompileScopeChosen = $true
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+            if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
+            if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
+        }
+        Refresh-BcEasyReady
+    })
+    $cardPre.Controls.Add($btnRdyScopeUsed)
+
+    $btnRdyPrecompile = New-Object System.Windows.Forms.Button
+    $btnRdyPrecompile.UseMnemonic = $false
+    $btnRdyPrecompile.Text = "Precompile Full Catalog"
+    $btnRdyPrecompile.Font = $fBtnMd
+    $btnRdyPrecompile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRdyPrecompile.Location = New-Object System.Drawing.Point(568, 148)
+    $btnRdyPrecompile.Size = New-Object System.Drawing.Size(266, 46)
+    $btnRdyPrecompile.Add_Click({
+        if ([string]$this.Tag -eq "muted") { return }
+        if (Test-LarpProcessRunning) {
+            [System.Windows.Forms.MessageBox]::Show($Parent, "Close the running game before precompiling shaders.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        $gNow = Update-GameFolderStatus
+        if (-not $gNow.Valid) { return }
+        $useAll = ($script:prefs -and $script:prefs.precompileScope -eq "all")
+        $afterCb = {
+            if ($script:easyState -and $script:easyState.Step -eq "ready") {
+                Refresh-BcEasyReady
+            }
+        }
+        [void](Invoke-PrecompileShaders -SelectedGameDir $gNow.Path -AllPipelines:$useAll -OwnerForm $Parent -AfterComplete $afterCb)
+    })
+    $cardPre.Controls.Add($btnRdyPrecompile)
+
+    $lblPreTip = New-Object System.Windows.Forms.Label
+    $lblPreTip.UseMnemonic = $false
+    $lblPreTip.Text = "Tip: You can cancel precompiling anytime and resume later. Updates check automatically if shaders need rebuilding."
+    $lblPreTip.Font = $fSmall
+    $lblPreTip.ForeColor = $t.Subtle
+    $lblPreTip.Location = New-Object System.Drawing.Point(24, 210)
+    $lblPreTip.Size = New-Object System.Drawing.Size(810, 22)
+    $cardPre.Controls.Add($lblPreTip)
+
+    # Card 2: Launch Game & Advanced Settings
+    $cardGo = New-Object System.Windows.Forms.Panel
+    $cardGo.Location = New-Object System.Drawing.Point($rLeft, 480)
+    $cardGo.Size = New-Object System.Drawing.Size(860, 174)
+    $cardGo.BackColor = $t.Card
+    $cardGo.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pgReady.Controls.Add($cardGo)
+
+    $lblGoHdr = New-Object System.Windows.Forms.Label
+    $lblGoHdr.UseMnemonic = $false
+    $lblGoHdr.Text = "ALL SET - JUMP IN OR TWEAK SETTINGS"
+    $lblGoHdr.Font = $fPill
+    $lblGoHdr.ForeColor = $t.Gold
+    $lblGoHdr.Location = New-Object System.Drawing.Point(24, 20)
+    $lblGoHdr.AutoSize = $true
+    $cardGo.Controls.Add($lblGoHdr)
+
+    $lblGoDesc = New-Object System.Windows.Forms.Label
+    $lblGoDesc.UseMnemonic = $false
+    $lblGoDesc.Text = "In-game keys: F9 = Performance Overlay   |   F10 = Settings Menu   |   F7 = First Person"
+    $lblGoDesc.Font = $fSub
+    $lblGoDesc.ForeColor = $t.Muted
+    $lblGoDesc.Location = New-Object System.Drawing.Point(24, 48)
+    $lblGoDesc.Size = New-Object System.Drawing.Size(810, 24)
+    $cardGo.Controls.Add($lblGoDesc)
+
+    $btnRdyLaunch = New-Object System.Windows.Forms.Button
+    $btnRdyLaunch.UseMnemonic = $false
+    $btnRdyLaunch.Text = "LAUNCH GAME"
+    $btnRdyLaunch.Font = New-Object System.Drawing.Font("Segoe UI", 14, [System.Drawing.FontStyle]::Bold)
+    $btnRdyLaunch.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRdyLaunch.Location = New-Object System.Drawing.Point(24, 92)
+    $btnRdyLaunch.Size = New-Object System.Drawing.Size(446, 56)
+    Set-BcEasyButtonTone $btnRdyLaunch "gold"
+    $btnRdyLaunch.Add_Click({
         if ($script:prefs) {
             $script:prefs.welcomeChosen = $true
             $script:prefs.setupSeen = $true
@@ -1677,11 +2018,56 @@ function Show-BcEasyMode {
         Close-BcEasyMode
         Update-VramBudgetUi
         Select-LauncherTab "play"
+        Invoke-MainLaunchFlow -Mode "normal"
     })
-    $pgUpg.Controls.Add($btnUpgDone)
+    $cardGo.Controls.Add($btnRdyLaunch)
 
-    # Place all 4 wizard pages cleanly below the 72px header chrome (zero overlap in live WinForms and DrawToBitmap)
-    foreach ($pgShift in @($pgEss, $pgSaves, $pgPre, $pgUpg)) {
+    $btnRdyAdv = New-Object System.Windows.Forms.Button
+    $btnRdyAdv.UseMnemonic = $false
+    $btnRdyAdv.Text = "Advanced Settings"
+    $btnRdyAdv.Font = $fBtnLg
+    $btnRdyAdv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRdyAdv.Location = New-Object System.Drawing.Point(490, 92)
+    $btnRdyAdv.Size = New-Object System.Drawing.Size(344, 56)
+    Set-BcEasyButtonTone $btnRdyAdv "espresso"
+    $btnRdyAdv.Add_Click({
+        if ($script:prefs) {
+            $script:prefs.welcomeChosen = $true
+            $script:prefs.setupSeen = $true
+            $script:prefs.uiMode = "advanced"
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        }
+        Close-BcEasyMode
+        Update-VramBudgetUi
+        Select-LauncherTab "play"
+    })
+    $cardGo.Controls.Add($btnRdyAdv)
+
+    & $addFootRule $pgReady
+    $btnRdyBack = New-Object System.Windows.Forms.Button
+    $btnRdyBack.UseMnemonic = $false
+    $btnRdyBack.Text = "<-  Back"
+    $btnRdyBack.Font = $fBtnMd
+    $btnRdyBack.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRdyBack.Location = New-Object System.Drawing.Point(28, 790)
+    $btnRdyBack.Size = New-Object System.Drawing.Size(130, 44)
+    Set-BcEasyButtonTone $btnRdyBack "espresso"
+    $btnRdyBack.Add_Click({ Set-BcEasyStep "upgrades" })
+    $pgReady.Controls.Add($btnRdyBack)
+
+    $lblRdyFoot = New-Object System.Windows.Forms.Label
+    $lblRdyFoot.UseMnemonic = $false
+    $lblRdyFoot.Text = "Press Easy Setup... on Setup anytime to revisit this wizard."
+    $lblRdyFoot.Font = $fSmall
+    $lblRdyFoot.ForeColor = $t.Subtle
+    $lblRdyFoot.BackColor = [System.Drawing.Color]::Transparent
+    $lblRdyFoot.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $lblRdyFoot.Location = New-Object System.Drawing.Point(180, 798)
+    $lblRdyFoot.Size = New-Object System.Drawing.Size(880, 24)
+    $pgReady.Controls.Add($lblRdyFoot)
+
+    # Place all 5 wizard pages cleanly below the 72px header chrome (zero overlap in live WinForms and DrawToBitmap)
+    foreach ($pgShift in @($pgEss, $pgSaves, $pgPre, $pgUpg, $pgReady)) {
         $pgShift.Dock = [System.Windows.Forms.DockStyle]::None
         $pgShift.Location = New-Object System.Drawing.Point(0, 72)
         $pgShift.Size = New-Object System.Drawing.Size($w, ($h - 72))
@@ -1703,7 +2089,7 @@ function Show-BcEasyMode {
         Step           = $InitialStep
         StepPills      = $stepPills
         StepPillLabels = $stepPillLabels
-        Pages          = @{ welcome = $pgWelcome; essentials = $pgEss; saves = $pgSaves; presets = $pgPre; upgrades = $pgUpg }
+        Pages          = @{ welcome = $pgWelcome; essentials = $pgEss; saves = $pgSaves; presets = $pgPre; upgrades = $pgUpg; ready = $pgReady }
         Ess            = @{
             BuildBadge  = $cBuild.Badge; BuildStatus = $cBuild.Status; BuildBtn = $cBuild.Btn
             DirBadge    = $cDir.Badge;   DirStatus   = $cDir.Status;   DirBtn   = $cDir.Btn
@@ -1734,6 +2120,16 @@ function Show-BcEasyMode {
         Upgrades       = @{
             Summary = $lblUpgSum
             Scroll  = $pnlUpgScroll
+        }
+        Ready          = @{
+            SubSummary    = $lblRdySub
+            FreshBadge    = $lblRdyFreshBadge
+            FreshNote     = $lblRdyFreshNote
+            BtnScopeFull  = $btnRdyScopeFull
+            BtnScopeUsed  = $btnRdyScopeUsed
+            BtnPrecompile = $btnRdyPrecompile
+            BtnLaunch     = $btnRdyLaunch
+            BtnAdv        = $btnRdyAdv
         }
     }
 

@@ -3412,6 +3412,47 @@ size = 14702080
     $rUma = Get-BestFittingPresetForVram -GpuVramGb 8.0 -GpuInfo ([PSCustomObject]@{ Name = "AMD Radeon 780M Graphics" }) -PresetDefs $fakeDefs -PresetVramMap $fakeMap
     Assert-True (@($rUma.Presets | Where-Object { $_.Id -eq "uma" }).Count -eq 1) "APU/iGPU exposes UMA preset in Easy Mode"
 
+    Write-Host "`n[54] ASAV save metadata, SavesDir fix, 1-time Easy Setup for all users & Step 5 Precompile/Launch" -ForegroundColor Cyan
+    $easyRaw54 = [System.IO.File]::ReadAllText($easyPath)
+    Assert-True ($easyRaw54 -notmatch '&&\s*Next') "Easy Mode button labels use single '&' (never literal '&&')"
+    Assert-Match $easyRaw54 'Precompile & Ready to Play' "Easy Mode adds Step 5 Precompile & Launch page"
+    Assert-Match $easyRaw54 '"LAUNCH GAME"' "Step 5 exposes LAUNCH GAME button"
+    Assert-Match $easyRaw54 '"Advanced Settings"' "Step 5 exposes Advanced Settings button beside Launch"
+    Assert-True ($ln52Src -notmatch 'elseif\s*\(\$null\s*-ne\s*\$parsed\.setupSeen\s*-and\s*\[bool\]\$parsed\.setupSeen\)\s*\{\s*\$defaults\.welcomeChosen\s*=\s*\$true') "Old users updating without welcomeChosen are shown Easy Setup once"
+
+    $fakePrior = [PSCustomObject]@{
+        Label       = "LARP / ButterCream AppData"
+        Kind        = "XGameSave folder"
+        SavesDir    = "C:\Users\Demo\AppData\Local\larp\data\7952987A\saves"
+        SlotCount   = 1
+        TotalBytes  = 320224
+        LatestWrite = [datetime]"2026-12-13T01:02:42"
+        HasSaves    = $true
+    }
+    $resPrior = Resolve-BcEasySaveSource $fakePrior
+    Assert-Equal $resPrior.Path "C:\Users\Demo\AppData\Local\larp\data\7952987A\saves" "Resolve-BcEasySaveSource reads SavesDir (never @{Label=...})"
+    Assert-Equal $resPrior.Label "LARP / ButterCream AppData" "Resolve-BcEasySaveSource reads Label"
+    Assert-True ($resPrior.Path -notmatch '^@\{') "Resolved save path is never a stringified hashtable"
+
+    # Synthetic ASAV blob 0 save header test
+    $asavDir = Join-Path $tmpRoot "asav-save\0009000000000001\00000000-0000-0000-0000-00007952987a\SARC0001~0123456789abcdef\v7"
+    New-Item -ItemType Directory -Path $asavDir -Force | Out-Null
+    $blob0 = New-Object byte[] 0x180
+    $blob0[0] = 0x41; $blob0[1] = 0x53; $blob0[2] = 0x41; $blob0[3] = 0x56
+    $unixVal = [uint32]([System.DateTimeOffset]::new(2026, 12, 20, 18, 30, 0, [System.TimeSpan]::Zero).ToUnixTimeSeconds())
+    [Array]::Copy([System.BitConverter]::GetBytes($unixVal), 0, $blob0, 0x20, 4)
+    $mBytes = [System.Text.Encoding]::Unicode.GetBytes("(Autosave) Test Mission")
+    [Array]::Copy($mBytes, 0, $blob0, 0x28, $mBytes.Length)
+    [Array]::Copy([System.BitConverter]::GetBytes([uint16]1), 0, $blob0, 0x152, 2)
+    [Array]::Copy([System.BitConverter]::GetBytes([single]42.5), 0, $blob0, 0x158, 4)
+    [System.IO.File]::WriteAllBytes((Join-Path $asavDir "0"), $blob0)
+    $liTest = Get-LatestSaveInfo (Join-Path $tmpRoot "asav-save")
+    Assert-True ($null -ne $liTest) "Get-LatestSaveInfo parses synthetic ASAV save folder"
+    Assert-Equal $liTest.Latest.Mission "(Autosave) Test Mission" "ASAV parser extracts UTF-16LE mission name"
+    Assert-Equal $liTest.Latest.Percent 42.5 "ASAV parser extracts completion percentage"
+    Assert-Equal $liTest.Latest.Manual $false "ASAV parser extracts autosave flag"
+    Assert-Match $liTest.SummaryLine '42\.5% complete' "Get-LatestSaveInfo SummaryLine includes completion percent"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

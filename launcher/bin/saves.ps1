@@ -76,6 +76,55 @@ function Get-SaveSummary([string]$SavesPath) {
     }
 }
 
+function Read-AsavHeader([string]$Blob0Path) {
+    if ([string]::IsNullOrWhiteSpace($Blob0Path) -or -not (Test-Path -LiteralPath $Blob0Path -PathType Leaf)) { return $null }
+    $fs = $null
+    try {
+        $fs = [System.IO.File]::Open($Blob0Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $take = [Math]::Min(0x180, [int][Math]::Min([int64]0x180, $fs.Length))
+        if ($take -lt 0x15C) { return $null }
+        $b = New-Object byte[] $take
+        $readTotal = 0
+        while ($readTotal -lt $take) {
+            $n = $fs.Read($b, $readTotal, ($take - $readTotal))
+            if ($n -le 0) { break }
+            $readTotal += $n
+        }
+        if ($readTotal -lt 0x15C) { return $null }
+        # Unencrypted ASAV header of blob 0: magic at 0x00, UTC u32 unix at 0x20, UTF-16LE mission at 0x28,
+        # u16 manual flag at 0x152 (0=manual, 1=autosave), f32 completion percent at 0x158.
+        if ($b[0] -ne 0x41 -or $b[1] -ne 0x53 -or $b[2] -ne 0x41 -or $b[3] -ne 0x56) { return $null }
+        $saved = $null
+        $uTime = [System.BitConverter]::ToUInt32($b, 0x20)
+        if ($uTime -gt 1500000000) {
+            $saved = [System.DateTimeOffset]::FromUnixTimeSeconds($uTime).LocalDateTime
+        }
+        $mLen = [Math]::Min(0x128, $readTotal - 0x28)
+        $mission = ""
+        if ($mLen -ge 2) {
+            $mission = [System.Text.Encoding]::Unicode.GetString($b, 0x28, $mLen).Split([char]0)[0].Trim()
+        }
+        $manual = $null
+        $mFlag = [System.BitConverter]::ToUInt16($b, 0x152)
+        if ($mFlag -eq 0) { $manual = $true } elseif ($mFlag -eq 1) { $manual = $false }
+        $pct = $null
+        $rawPct = [System.BitConverter]::ToSingle($b, 0x158)
+        if (-not [double]::IsNaN($rawPct) -and -not [double]::IsInfinity($rawPct) -and $rawPct -ge 0.0 -and $rawPct -le 100.0) {
+            $pct = [Math]::Round([double]$rawPct, 1)
+        }
+        return [PSCustomObject]@{
+            Saved   = $saved
+            Mission = $mission
+            Manual  = $manual
+            Percent = $pct
+        }
+    } catch {
+        return $null
+    } finally {
+        if ($fs) { try { $fs.Dispose() } catch {} }
+    }
+}
+
 function Get-SaveSlots([string]$SavesPath) {
     $user = Get-SaveUserDir $SavesPath
     if (-not $user) { return @() }
@@ -86,42 +135,79 @@ function Get-SaveSlots([string]$SavesPath) {
             Sort-Object { [int]($_.Name.Substring(1)) } -Descending | Select-Object -First 1
         $mission = ""
         $saved = $null
-        if ($v) {
+        $manual = $null
+        $percent = $null
+        $hdrDir = if ($v) { $v.FullName } else { $c.FullName }
+        $asav = Read-AsavHeader (Join-Path $hdrDir "0")
+        if ($asav) {
+            $saved = $asav.Saved
+            $mission = $asav.Mission
+            $manual = $asav.Manual
+            $percent = $asav.Percent
+        }
+        if ($v -and (-not $saved -or -not $mission)) {
             $h = Join-Path $v.FullName "1"
             if (Test-Path -LiteralPath $h -PathType Leaf) {
                 try {
                     $b = [System.IO.File]::ReadAllBytes($h)
                     if ($b.Length -ge 38) {
-                        $t = [System.BitConverter]::ToUInt32($b, 16)
-                        if ($t -gt 1500000000) { $saved = [System.DateTimeOffset]::FromUnixTimeSeconds($t).LocalDateTime }
-                        $mission = [System.Text.Encoding]::Unicode.GetString($b, 36, [Math]::Min(256, $b.Length - 36)).Split([char]0)[0].Trim()
+                        if (-not $saved) {
+                            $t = [System.BitConverter]::ToUInt32($b, 16)
+                            if ($t -gt 1500000000) { $saved = [System.DateTimeOffset]::FromUnixTimeSeconds($t).LocalDateTime }
+                        }
+                        if (-not $mission) {
+                            $mission = [System.Text.Encoding]::Unicode.GetString($b, 36, [Math]::Min(256, $b.Length - 36)).Split([char]0)[0].Trim()
+                        }
                     }
                 } catch {}
             }
-            if (-not $saved) {
-                $f = Get-ChildItem -LiteralPath $v.FullName -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-                if ($f) { $saved = $f.LastWriteTime }
-            }
-        } else {
+        }
+        if (-not $mission -and -not $v) {
             $disp = Join-Path $c.FullName ".display"
             if (Test-Path -LiteralPath $disp -PathType Leaf) {
                 try { $mission = ([System.IO.File]::ReadAllText($disp)).Trim() } catch {}
             }
-            $f = Get-ChildItem -LiteralPath $c.FullName -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        }
+        if (-not $saved) {
+            $f = Get-ChildItem -LiteralPath $hdrDir -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
             if ($f) { $saved = $f.LastWriteTime }
         }
         $num = -1
         if ($c.Name -match '^SARC(\d+)(?:~|$)') { $num = [int]$Matches[1] }
+        $isAuto = if ($null -ne $manual) { (-not [bool]$manual) } else { ($mission -like '(Autosave)*') }
         [PSCustomObject]@{
             Slot      = $num
             Container = $c.Name
             Path      = $c.FullName
             Mission   = $(if ($mission) { $mission } else { "(no name)" })
             Saved     = $saved
-            Autosave  = ($mission -like '(Autosave)*')
+            Manual    = $manual
+            Percent   = $percent
+            Autosave  = $isAuto
         }
     }
     return @($out | Sort-Object { if ($_.Saved) { $_.Saved } else { [datetime]::MinValue } } -Descending)
+}
+
+function Get-LatestSaveInfo([string]$SavesPath) {
+    $slots = @(Get-SaveSlots $SavesPath)
+    if ($slots.Count -eq 0) { return $null }
+    $top = $slots[0]
+    $parts = New-Object System.Collections.Generic.List[string]
+    if ($null -ne $top.Percent) {
+        $parts.Add(("{0:0.0}% complete" -f [double]$top.Percent))
+    }
+    if (-not [string]::IsNullOrWhiteSpace($top.Mission) -and $top.Mission -ne "(no name)") {
+        $parts.Add([string]$top.Mission)
+    }
+    if ($top.Saved) {
+        $parts.Add($top.Saved.ToString("MMM d, yyyy h:mm tt"))
+    }
+    return [PSCustomObject]@{
+        SlotCount   = $slots.Count
+        Latest      = $top
+        SummaryLine = ($parts -join "  |  ")
+    }
 }
 
 # Resolves Windows NTFS directory junctions / symbolic links to their canonical physical target path.
