@@ -3552,6 +3552,55 @@ size = 14702080
     Assert-Match $em56 'Set-BcMenuStyleTheme' "easy-mode.ps1 syncs menu_style.ini on theme selection"
     Assert-Match $em56 'Refresh-BcEasyTheme' "easy-mode.ps1 supports live Refresh-BcEasyTheme"
 
+    # [57] Easy Mode Step 5 Optional VIper Mods & Clickable Step-Pill Quick Navigation
+    Write-Host "`n[57] Easy Mode VIper Mods Step & Clickable Quick-Tab Navigation" -ForegroundColor Cyan
+    Assert-Equal ((Get-BcEasyStepOrder) -join ',') "essentials,saves,presets,upgrades,mods,ready" "Easy Mode step order places mods after upgrades and before ready"
+    Assert-Match $em56 '"Optional Mods \(VIper Framework\)"' "Easy Mode adds optional VIper Mods page"
+    Assert-Match $em56 'Powered by viper-mods\.com' "Easy Mode Mods page credits viper-mods.com"
+    Assert-Match $em56 'Privacy: OFFLINE' "Easy Mode Mods page keeps privacy OFFLINE by default"
+    Assert-Match $em56 'Install-ViperStoreMod' "Easy Mode Mods page reuses Install-ViperStoreMod"
+    Assert-Match $em56 'Invoke-InstallOrUpdateViperUi' "Easy Mode Mods page reuses Invoke-InstallOrUpdateViperUi"
+    Assert-Match $em56 'MaxUnlockedIdx' "Easy Mode tracks MaxUnlockedIdx for progressive tab unlocking"
+    Assert-Match $em56 '\$pl\.Add_Click\(' "Easy Mode top step pills support click navigation"
+    Assert-Match $em56 '\$btnUpgDone\.Add_Click\(\{\s*Set-BcEasyStep "mods"' "Upgrades Next advances to mods"
+    Assert-Match $em56 '\$btnRdyBack\.Add_Click\(\{\s*Set-BcEasyStep "mods"' "Play Back returns to mods"
+
+    # Exercise progressive pill unlock rules using lightweight stub labels
+    $fakePills = New-Object System.Collections.Generic.List[object]
+    for ($pi = 0; $pi -lt 6; $pi++) {
+        $fl = New-Object System.Windows.Forms.Label
+        $fakePills.Add($fl)
+    }
+    $savedEasy = $script:easyState
+    try {
+        $script:easyState = @{
+            MaxUnlockedIdx = 0
+            StepPills      = $fakePills
+            StepPillLabels = @("Essentials", "Saves", "Preset", "Upgrades", "Mods", "Play")
+        }
+        Update-BcEasyStepPills "essentials"
+        Assert-Equal $script:easyState.MaxUnlockedIdx 0 "New user at Essentials has only step 0 unlocked"
+        Assert-Equal $fakePills[0].Cursor ([System.Windows.Forms.Cursors]::Hand) "Current step pill shows Hand cursor"
+        Assert-Equal $fakePills[2].Cursor ([System.Windows.Forms.Cursors]::Default) "Unvisited future step pill stays locked"
+        Update-BcEasyStepPills "ready"
+        Assert-Equal $script:easyState.MaxUnlockedIdx 5 "Reaching Play unlocks all 6 pills"
+        Update-BcEasyStepPills "presets"
+        Assert-Equal $script:easyState.MaxUnlockedIdx 5 "Jumping back to Preset keeps Play unlocked"
+        Assert-Equal $fakePills[5].Cursor ([System.Windows.Forms.Cursors]::Hand) "Previously visited Play pill stays clickable"
+    } finally {
+        $script:easyState = $savedEasy
+    }
+
+    # [58] Easy Mode post-update jump to Step 6 Play & auto-precompile with saved quick/full preference
+    Write-Host "`n[58] Easy Mode Post-Update Jump & Auto-Precompile" -ForegroundColor Cyan
+    $em58 = Get-Content -LiteralPath (Join-Path $launcherBinDir "easy-mode.ps1") -Raw
+    $ln58 = Get-Content -LiteralPath (Join-Path $launcherBinDir "launcher.ps1") -Raw
+    Assert-Match $em58 'function Test-BcHasPipelineCatalog' "easy-mode.ps1 exposes Test-BcHasPipelineCatalog"
+    Assert-Match $em58 'function Invoke-BcEasyPostUpdateJumpAndPrecompile' "easy-mode.ps1 exposes Invoke-BcEasyPostUpdateJumpAndPrecompile"
+    Assert-Match $em58 'Invoke-BcEasyPostUpdateJumpAndPrecompile\s+-OwnerForm\s+\$Parent' "Easy Mode direct update button jumps to Play & auto-precompiles when catalog exists"
+    Assert-Match $ln58 'if \(\$script:easyState -and \$hasCatPost\)\s*\{\s*Set-BcEasyStep "ready"' "Show-BuildsDialog jumps Easy Mode straight to Step 6 Play & Precompile when catalog exists"
+    Assert-Match $em58 'precompileScope\s+-eq\s+"all"' "Post-update Easy Mode precompile honors saved quick/full preference"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

@@ -15794,6 +15794,22 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
                 if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
             }
         }
+        $hasCatPost = if (Get-Command Test-BcHasPipelineCatalog -ErrorAction SilentlyContinue) { Test-BcHasPipelineCatalog } else { $false }
+        if ($script:easyState -and $hasCatPost) {
+            Set-BcEasyStep "ready"
+            $prevAfterCb = $postAfterCb
+            if ($prevAfterCb) {
+                $script:postBuildsPrevCb = $prevAfterCb
+                $postAfterCb = {
+                    if ($script:easyState -and $script:easyState.Step -eq "ready") { Refresh-BcEasyReady }
+                    & $script:postBuildsPrevCb
+                }
+            } else {
+                $postAfterCb = {
+                    if ($script:easyState -and $script:easyState.Step -eq "ready") { Refresh-BcEasyReady }
+                }
+            }
+        }
         [void](Invoke-PrecompileShaders -SelectedGameDir $gPost.Path -AllPipelines:$useFullPost -OwnerForm $form -AfterComplete $postAfterCb)
     }
 }
@@ -28766,6 +28782,18 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
             $euBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
             $form.DrawToBitmap($euBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
             $euBmp.Save((Join-Path $CaptureDir "33-easy-perf-upgrades.png"), [System.Drawing.Imaging.ImageFormat]::Png); $euBmp.Dispose()
+
+            Set-BcEasyStep "mods" -SkipAutoScan
+            Populate-BcEasyModsStoreMock -Items @(
+                [PSCustomObject]@{ id = "viper-trainer"; name = "VIper Trainer (Start+Select / F4)"; version = "0.3.12"; author = "viper-community"; description = "In-memory game trainer: vehicle spawner, weather/time, teleport, weapons, god mode & camera tools."; file = "viper_trainer.dll"; framework = "viper" },
+                [PSCustomObject]@{ id = "model-replacer"; name = "Model Replacement Studio"; version = "1.4.2"; author = "ViceModder"; description = "Swap player and NPC ped models on the fly with persistent presets and hot-reload support."; file = "viper_model_replacement.dll"; framework = "viper" },
+                [PSCustomObject]@{ id = "vise-neon-vice"; name = "Neon Vice Weather & VFS Pack"; version = "2.1.0"; author = "letilav0"; description = "VISE VFS & Luau atmospheric lighting overhaul with live timecycle presets and zero game-folder writes."; file = "neon_vice.zip"; framework = "vise" },
+                [PSCustomObject]@{ id = "vise-speedometer"; name = "Digital HUD Speedometer (Luau)"; version = "1.0.5"; author = "ViceScripts"; description = "Lightweight VISE Luau vehicle speedometer and gear indicator with MPH/KMH toggle."; file = "speedometer.luau"; framework = "vise" }
+            ) -FrameworkStatus ([PSCustomObject]@{ Installed = $false; Enabled = $false; Version = ""; AllowTelemetry = $false })
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
+            $emBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($emBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $emBmp.Save((Join-Path $CaptureDir "33b-easy-mods.png"), [System.Drawing.Imaging.ImageFormat]::Png); $emBmp.Dispose()
 
             Set-BcEasyStep "ready" -SkipAutoScan
             [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120

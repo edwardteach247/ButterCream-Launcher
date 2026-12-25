@@ -441,27 +441,45 @@ function Resolve-BcEasySaveSource($Src) {
     }
 }
 
+function Get-BcEasyStepOrder {
+    return @("essentials", "saves", "presets", "upgrades", "mods", "ready")
+}
+
 function Update-BcEasyStepPills([string]$ActiveStep) {
     $st = $script:easyState
     if (-not $st -or -not $st.StepPills) { return }
     $t = $script:BcEasyTheme
-    $order = @("essentials", "saves", "presets", "upgrades", "ready")
+    $order = Get-BcEasyStepOrder
     $actIdx = [array]::IndexOf($order, $ActiveStep)
+    if ($actIdx -lt 0) { $actIdx = 0 }
+    $prevMax = if ($null -ne $st.MaxUnlockedIdx) { [int]$st.MaxUnlockedIdx } else { 0 }
+    $maxIdx = [Math]::Max($prevMax, $actIdx)
+    $st.MaxUnlockedIdx = $maxIdx
     for ($i = 0; $i -lt $order.Count; $i++) {
         $lbl = $st.StepPills[$i]
         $baseText = $st.StepPillLabels[$i]
-        if ($i -lt $actIdx) {
-            $lbl.Text = "OK $baseText"
-            $lbl.ForeColor = $t.Ok
-            $lbl.BackColor = $t.OkBg
-        } elseif ($i -eq $actIdx) {
+        $isUnlocked = ($i -le $maxIdx)
+        $lbl.Cursor = if ($isUnlocked) { [System.Windows.Forms.Cursors]::Hand } else { [System.Windows.Forms.Cursors]::Default }
+        if ($i -eq $actIdx) {
             $lbl.Text = "$($i + 1). $baseText"
             $lbl.ForeColor = $t.InkOnGold
             $lbl.BackColor = $t.Gold
+            $lbl.BorderStyle = [System.Windows.Forms.BorderStyle]::None
+        } elseif ($i -lt $actIdx) {
+            $lbl.Text = "OK $baseText"
+            $lbl.ForeColor = $t.Ok
+            $lbl.BackColor = $t.OkBg
+            $lbl.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+        } elseif ($isUnlocked) {
+            $lbl.Text = "$($i + 1). $baseText"
+            $lbl.ForeColor = $t.Gold
+            $lbl.BackColor = $t.SurfaceHi
+            $lbl.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
         } else {
             $lbl.Text = "$($i + 1). $baseText"
             $lbl.ForeColor = $t.Subtle
             $lbl.BackColor = $t.Surface
+            $lbl.BorderStyle = [System.Windows.Forms.BorderStyle]::None
         }
     }
 }
@@ -880,6 +898,55 @@ function Refresh-BcEasyUpgrades {
     }
 }
 
+function Test-BcHasPipelineCatalog {
+    if (-not (Get-Command Get-ActiveCacheDir -ErrorAction SilentlyContinue)) { return $false }
+    try {
+        $cDir = Get-ActiveCacheDir
+        if ([string]::IsNullOrWhiteSpace($cDir)) { return $false }
+        return (
+            (Test-Path -LiteralPath (Join-Path $cDir "pipelines\created-pipelines.bin") -PathType Leaf) -or
+            (Test-Path -LiteralPath (Join-Path $cDir "created-pipelines.bin") -PathType Leaf)
+        )
+    } catch {
+        return $false
+    }
+}
+
+function Invoke-BcEasyPostUpdateJumpAndPrecompile {
+    param(
+        $OwnerForm = $null,
+        [switch]$ForceCatalogForTest,
+        [switch]$SkipInvokeForTest
+    )
+    $hasCat = if ($ForceCatalogForTest) { $true } else { Test-BcHasPipelineCatalog }
+    if (-not $hasCat) { return $false }
+    $gNow = if ($script:gameFolderState -and $script:gameFolderState.Valid) {
+        $script:gameFolderState
+    } elseif (Get-Command Update-GameFolderStatus -ErrorAction SilentlyContinue) {
+        Update-GameFolderStatus
+    } else { $null }
+    if (-not $gNow -or -not $gNow.Valid) { return $false }
+    $bNow = if ($script:buildState) { $script:buildState } elseif (Get-Command Update-BuildStatus -ErrorAction SilentlyContinue) { Update-BuildStatus } else { $null }
+    if (-not $bNow -or -not $bNow.HasNormal) { return $false }
+    if (-not $SkipInvokeForTest -and (Get-Command Test-LarpProcessRunning -ErrorAction SilentlyContinue) -and (Test-LarpProcessRunning)) {
+        return $false
+    }
+
+    Set-BcEasyStep "ready"
+    $useAll = [bool]($script:prefs -and $script:prefs.PSObject.Properties['precompileScope'] -and $script:prefs.precompileScope -eq "all")
+    if ($SkipInvokeForTest) { return $useAll }
+    if (Get-Command Invoke-PrecompileShaders -ErrorAction SilentlyContinue) {
+        $afterCb = {
+            if ($script:easyState -and $script:easyState.Step -eq "ready") {
+                Refresh-BcEasyReady
+            }
+        }
+        [void](Invoke-PrecompileShaders -SelectedGameDir $gNow.Path -AllPipelines:$useAll -OwnerForm $OwnerForm -AfterComplete $afterCb)
+        return $true
+    }
+    return $false
+}
+
 function Refresh-BcEasyReady {
     $st = $script:easyState
     if (-not $st -or -not $st.Ready) { return }
@@ -906,11 +973,7 @@ function Refresh-BcEasyReady {
         Set-BcEasyButtonTone $rd.BtnScopeUsed "gold"
     }
 
-    $hasCat = $false
-    try {
-        $cDir = Get-ActiveCacheDir
-        $hasCat = (Test-Path -LiteralPath (Join-Path $cDir "pipelines\created-pipelines.bin") -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $cDir "created-pipelines.bin") -PathType Leaf)
-    } catch {}
+    $hasCat = Test-BcHasPipelineCatalog
     $fresh = $script:lastShaderFreshness
     $isFresh = ($fresh -and $fresh.Status -eq "fresh")
     $isStale = ($fresh -and $fresh.Status -eq "stale")
@@ -1003,6 +1066,7 @@ function Refresh-BcEasyTheme([hashtable]$OldRemap = $null) {
             "saves" { Update-BcEasySavesActionState }
             "presets" { Refresh-BcEasyPresets }
             "upgrades" { Refresh-BcEasyUpgrades }
+            "mods" { Refresh-BcEasyMods }
             "ready" { Refresh-BcEasyReady }
         }
     }
@@ -1051,9 +1115,334 @@ function Select-BcEasyTheme {
     }
 }
 
+function Populate-BcEasyModsStoreMock([object[]]$Items, [object]$FrameworkStatus = $null) {
+    $st = $script:easyState
+    if (-not $st -or -not $st.Mods) { return }
+    $st.Mods.StoreItems = @($Items)
+    $st.Mods.MockStatus = $FrameworkStatus
+    $st.Mods.SubTab = "store"
+    Refresh-BcEasyMods
+}
+
+function Refresh-BcEasyMods {
+    $st = $script:easyState
+    if (-not $st -or -not $st.Mods) { return }
+    $t = $script:BcEasyTheme
+    $md = $st.Mods
+
+    $vSt = if ($md.MockStatus) {
+        $md.MockStatus
+    } elseif (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue) {
+        try { Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir } catch { $null }
+    } else { $null }
+
+    $instViper = @()
+    $instVise = @()
+    if (Get-Command Get-InstalledViperMods -ErrorAction SilentlyContinue) {
+        try { $instViper = @(Get-InstalledViperMods -RootDir $rootDir | Where-Object { -not $_.IsFramework }) } catch {}
+    }
+    if (Get-Command Get-InstalledViseMods -ErrorAction SilentlyContinue) {
+        try { $instVise = @(Get-InstalledViseMods -RootDir $rootDir) } catch {}
+    }
+    $totInst = $instViper.Count + $instVise.Count
+    $enCount = (@($instViper | Where-Object { $_.Enabled }).Count) + (@($instVise | Where-Object { $_.Enabled }).Count)
+    $instFileSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($im in $instViper) { if ($im.FileName) { [void]$instFileSet.Add([string]$im.FileName) } }
+    foreach ($iv in $instVise) {
+        if ($iv.Id) { [void]$instFileSet.Add([string]$iv.Id) }
+        if ($iv.DisplayName) { [void]$instFileSet.Add([string]$iv.DisplayName) }
+    }
+
+    if ($vSt -and $vSt.Installed -and $vSt.Enabled) {
+        $md.Badge.Text = "INSTALLED  v$($vSt.Version)"
+        $md.Badge.ForeColor = $t.Ok
+        $md.Badge.BackColor = $t.OkBg
+        $md.Status.Text = "VIper Framework is active inside .\viper\ ($enCount of $totInst mod(s) enabled). Base game files stay untouched."
+        $md.Status.ForeColor = $t.Ink
+        $md.BtnViperAct.Text = "VIper: ON  (Disable)"
+        Set-BcEasyButtonTone $md.BtnViperAct "green"
+    } elseif ($vSt -and $vSt.Installed) {
+        $md.Badge.Text = "DISABLED  v$($vSt.Version)"
+        $md.Badge.ForeColor = $t.Warn
+        $md.Badge.BackColor = $t.WarnBg
+        $md.Status.Text = "VIper Framework is installed but disabled. Turn it ON to load installed VIper/VISE mods in-game."
+        $md.Status.ForeColor = $t.Muted
+        $md.BtnViperAct.Text = "VIper: OFF  (Enable)"
+        Set-BcEasyButtonTone $md.BtnViperAct "espresso"
+    } else {
+        $md.Badge.Text = "OPTIONAL - NOT INSTALLED"
+        $md.Badge.ForeColor = $t.Gold
+        $md.Badge.BackColor = $t.WarnBg
+        $md.Status.Text = "ButterCream optionally integrates VIper (SHA-256 verified from viper-community/viper). Installs cleanly inside .\viper\."
+        $md.Status.ForeColor = $t.Muted
+        $md.BtnViperAct.Text = "Install VIper + Trainer"
+        Set-BcEasyButtonTone $md.BtnViperAct "gold"
+    }
+
+    $allowTel = [bool]($vSt -and $vSt.AllowTelemetry)
+    if ($allowTel) {
+        $md.BtnPrivacy.Text = "Privacy: ON"
+        $md.BtnPrivacy.BackColor = $t.WarnBg
+        $md.BtnPrivacy.ForeColor = $t.Warn
+        $md.BtnPrivacy.FlatAppearance.BorderColor = $t.Warn
+    } else {
+        $md.BtnPrivacy.Text = "Privacy: OFFLINE"
+        $md.BtnPrivacy.BackColor = $t.OkBg
+        $md.BtnPrivacy.ForeColor = $t.Ok
+        $md.BtnPrivacy.FlatAppearance.BorderColor = $t.Ok
+    }
+
+    $md.BtnSubInst.Text = "Installed ($totInst)"
+    if ($md.SubTab -eq "installed") {
+        Set-BcEasyButtonTone $md.BtnSubInst "gold"
+        Set-BcEasyButtonTone $md.BtnSubStore "espresso"
+    } else {
+        Set-BcEasyButtonTone $md.BtnSubStore "gold"
+        Set-BcEasyButtonTone $md.BtnSubInst "espresso"
+    }
+
+    if ($totInst -gt 0) {
+        $md.FootHint.Text = "$enCount of $totInst mod(s) enabled inside .\viper\. You can manage more anytime in Tab 4: Mods."
+        $md.FootHint.ForeColor = $t.Ok
+        $md.BtnNext.Text = "Next: Play  ->"
+    } else {
+        $md.FootHint.Text = "Mods are completely optional - skip anytime or manage more in Tab 4: Mods."
+        $md.FootHint.ForeColor = $t.Subtle
+        $md.BtnNext.Text = "Skip / Next: Play  ->"
+    }
+
+    $pnl = $md.Scroll
+    $pnl.Controls.Clear()
+    $sbW = [System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth
+    $cardW = $pnl.ClientSize.Width - $sbW - 10
+    if ($cardW -lt 600) { $cardW = 860 }
+    $q = ([string]$md.TxtSearch.Text).Trim()
+
+    if ($md.SubTab -eq "installed") {
+        $rows = New-Object System.Collections.Generic.List[object]
+        foreach ($m in $instViper) {
+            $rows.Add([PSCustomObject]@{ Kind = "viper"; Key = [string]$m.FileName; Title = [string]$m.FileName; Sub = "VIper DLL mod"; Enabled = [bool]$m.Enabled })
+        }
+        foreach ($v in $instVise) {
+            $rows.Add([PSCustomObject]@{ Kind = "vise"; Key = [string]$v.Id; Title = [string]$v.DisplayName; Sub = "VISE mod"; Enabled = [bool]$v.Enabled })
+        }
+        if ($q) {
+            $rows = New-Object System.Collections.Generic.List[object] (@($rows | Where-Object { $_.Title -like "*$q*" -or $_.Sub -like "*$q*" }))
+        }
+        $md.Hint.Text = if ($rows.Count -gt 0) { "Showing $($rows.Count) installed mod(s) inside .\viper\." } else { "No optional mods installed yet. Switch to 'Browse Store' or click '+ Add ZIP...'." }
+        $md.Hint.ForeColor = $t.Muted
+        if ($rows.Count -eq 0) {
+            $em = New-Object System.Windows.Forms.Label
+            $em.UseMnemonic = $false
+            $em.Text = "No mods installed yet.`r`nClick 'Browse Store' to pick verified VIper/VISE mods, or press 'Skip / Next: Play ->' to keep vanilla ButterCream."
+            $em.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Regular)
+            $em.ForeColor = $t.Muted
+            $em.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+            $em.Location = New-Object System.Drawing.Point(24, 96)
+            $em.Size = New-Object System.Drawing.Size(($cardW - 48), 80)
+            $pnl.Controls.Add($em)
+            return
+        }
+        $ry = 6
+        foreach ($row in $rows) {
+            $rc = New-Object System.Windows.Forms.Panel
+            $rc.Location = New-Object System.Drawing.Point(4, $ry)
+            $rc.Size = New-Object System.Drawing.Size($cardW, 56)
+            $rc.BackColor = $t.Surface
+            $rc.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+            $pnl.Controls.Add($rc)
+
+            $tl = New-Object System.Windows.Forms.Label
+            $tl.UseMnemonic = $false; $tl.AutoEllipsis = $true
+            $tl.Text = $row.Title
+            $tl.Font = New-Object System.Drawing.Font("Segoe UI", 9.75, [System.Drawing.FontStyle]::Bold)
+            $tl.ForeColor = $t.Ink
+            $tl.Location = New-Object System.Drawing.Point(14, 8)
+            $tl.Size = New-Object System.Drawing.Size(($cardW - 246), 20)
+            $rc.Controls.Add($tl)
+
+            $sl = New-Object System.Windows.Forms.Label
+            $sl.UseMnemonic = $false
+            $sl.Text = $row.Sub + $(if ($row.Enabled) { "  |  Enabled" } else { "  |  Disabled" })
+            $sl.Font = New-Object System.Drawing.Font("Segoe UI", 8.0, [System.Drawing.FontStyle]::Regular)
+            $sl.ForeColor = if ($row.Enabled) { $t.Ok } else { $t.Subtle }
+            $sl.Location = New-Object System.Drawing.Point(14, 30)
+            $sl.Size = New-Object System.Drawing.Size(($cardW - 246), 18)
+            $rc.Controls.Add($sl)
+
+            $bt = New-Object System.Windows.Forms.Button
+            $bt.UseMnemonic = $false
+            $bt.Text = if ($row.Enabled) { "ON" } else { "OFF" }
+            $bt.Font = New-Object System.Drawing.Font("Segoe UI", 8.5, [System.Drawing.FontStyle]::Bold)
+            $bt.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+            $bt.Location = New-Object System.Drawing.Point(($cardW - 216), 12)
+            $bt.Size = New-Object System.Drawing.Size(96, 32)
+            Set-BcEasyButtonTone $bt $(if ($row.Enabled) { "green" } else { "espresso" })
+            $bt.Tag = $row
+            $bt.Add_Click({
+                param($s, $e)
+                $r = $s.Tag
+                if ($r.Kind -eq "viper" -and (Get-Command Set-ViperModEnabled -ErrorAction SilentlyContinue)) {
+                    [void](Set-ViperModEnabled -RootDir $rootDir -FileName $r.Key -Enabled (-not $r.Enabled))
+                } elseif ($r.Kind -eq "vise" -and (Get-Command Set-ViseModEnabled -ErrorAction SilentlyContinue)) {
+                    [void](Set-ViseModEnabled -RootDir $rootDir -ModId $r.Key -Enabled (-not $r.Enabled))
+                }
+                if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { try { Refresh-ModsTabUi } catch {} }
+                Refresh-BcEasyMods
+            })
+            $rc.Controls.Add($bt)
+
+            $br = New-Object System.Windows.Forms.Button
+            $br.UseMnemonic = $false
+            $br.Text = "Remove"
+            $br.Font = New-Object System.Drawing.Font("Segoe UI", 8.5, [System.Drawing.FontStyle]::Bold)
+            $br.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+            $br.Location = New-Object System.Drawing.Point(($cardW - 110), 12)
+            $br.Size = New-Object System.Drawing.Size(96, 32)
+            $br.BackColor = $t.DangerBg
+            $br.ForeColor = $t.Danger
+            $br.FlatAppearance.BorderColor = $t.Danger
+            $br.Cursor = [System.Windows.Forms.Cursors]::Hand
+            $br.Tag = $row
+            $br.Add_Click({
+                param($s, $e)
+                $r = $s.Tag
+                if ($r.Kind -eq "viper" -and (Get-Command Remove-ViperMod -ErrorAction SilentlyContinue)) {
+                    [void](Remove-ViperMod -RootDir $rootDir -FileName $r.Key)
+                } elseif ($r.Kind -eq "vise" -and (Get-Command Remove-ViseMod -ErrorAction SilentlyContinue)) {
+                    [void](Remove-ViseMod -RootDir $rootDir -ModId $r.Key)
+                }
+                if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { try { Refresh-ModsTabUi } catch {} }
+                Refresh-BcEasyMods
+            })
+            $rc.Controls.Add($br)
+            $ry += 62
+        }
+        return
+    }
+
+    # Browse Verified Store view
+    $items = @($md.StoreItems)
+    if ($items.Count -eq 0 -and $script:viperStoreCache -and $script:viperStoreCache.Ok -and $script:viperStoreCache.Mods) {
+        $items = @($script:viperStoreCache.Mods)
+        $md.StoreItems = $items
+    }
+    if ($items.Count -eq 0) {
+        $md.Hint.Text = "Optional: click 'Load Store' above to browse Ed25519-verified VIper & VISE mods from viper-mods.com."
+        $md.Hint.ForeColor = $t.Muted
+        $em = New-Object System.Windows.Forms.Label
+        $em.UseMnemonic = $false
+        $em.Text = "Ready to browse verified community mods (trainers, weather packs, tools).`r`nClick 'Load Store' above, '+ Add ZIP...' for a local mod, or 'Skip / Next: Play ->' to continue without mods."
+        $em.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Regular)
+        $em.ForeColor = $t.Muted
+        $em.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+        $em.Location = New-Object System.Drawing.Point(24, 96)
+        $em.Size = New-Object System.Drawing.Size(($cardW - 48), 84)
+        $pnl.Controls.Add($em)
+        return
+    }
+
+    if ($q) {
+        $items = @($items | Where-Object {
+            ([string]$_.name -like "*$q*") -or ([string]$_.description -like "*$q*") -or ([string]$_.author -like "*$q*") -or ([string]$_.framework -like "*$q*")
+        })
+    }
+    $showItems = @($items | Select-Object -First 40)
+    $md.Hint.Text = "Showing $($showItems.Count) of $($items.Count) verified mod(s) (SHA-256 checked on install)."
+    $md.Hint.ForeColor = $t.Muted
+
+    $ry = 6
+    foreach ($mod in $showItems) {
+        $rc = New-Object System.Windows.Forms.Panel
+        $rc.Location = New-Object System.Drawing.Point(4, $ry)
+        $rc.Size = New-Object System.Drawing.Size($cardW, 64)
+        $rc.BackColor = $t.Surface
+        $rc.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+        $pnl.Controls.Add($rc)
+
+        $fw = if ($mod.framework -eq "vise") { "VISE" } else { "VIPER" }
+        $pill = New-Object System.Windows.Forms.Label
+        $pill.UseMnemonic = $false
+        $pill.Text = $fw
+        $pill.Font = New-Object System.Drawing.Font("Segoe UI", 7.25, [System.Drawing.FontStyle]::Bold)
+        $pill.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+        $pill.Location = New-Object System.Drawing.Point(12, 11)
+        $pill.Size = New-Object System.Drawing.Size(50, 18)
+        $pill.BackColor = if ($fw -eq "VISE") { $t.WarnBg } else { $t.OkBg }
+        $pill.ForeColor = if ($fw -eq "VISE") { $t.Warn } else { $t.Ok }
+        $rc.Controls.Add($pill)
+
+        $tl = New-Object System.Windows.Forms.Label
+        $tl.UseMnemonic = $false; $tl.AutoEllipsis = $true
+        $tl.Text = "$($mod.name)  v$($mod.version)  by $($mod.author)"
+        $tl.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
+        $tl.ForeColor = $t.Ink
+        $tl.Location = New-Object System.Drawing.Point(70, 9)
+        $tl.Size = New-Object System.Drawing.Size(($cardW - 210), 20)
+        $rc.Controls.Add($tl)
+
+        $dl = New-Object System.Windows.Forms.Label
+        $dl.UseMnemonic = $false; $dl.AutoEllipsis = $true
+        $dl.Text = [string]$mod.description
+        $dl.Font = New-Object System.Drawing.Font("Segoe UI", 8.25, [System.Drawing.FontStyle]::Regular)
+        $dl.ForeColor = $t.Muted
+        $dl.Location = New-Object System.Drawing.Point(14, 35)
+        $dl.Size = New-Object System.Drawing.Size(($cardW - 154), 19)
+        $rc.Controls.Add($dl)
+
+        $alreadyInst = ($instFileSet.Contains([string]$mod.file) -or $instFileSet.Contains([string]$mod.id) -or $instFileSet.Contains([string]$mod.name))
+        $bi = New-Object System.Windows.Forms.Button
+        $bi.UseMnemonic = $false
+        $bi.Text = if ($alreadyInst) { "Installed" } else { "Install" }
+        $bi.Font = New-Object System.Drawing.Font("Segoe UI", 8.75, [System.Drawing.FontStyle]::Bold)
+        $bi.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $bi.Location = New-Object System.Drawing.Point(($cardW - 126), 14)
+        $bi.Size = New-Object System.Drawing.Size(112, 36)
+        Set-BcEasyButtonTone $bi $(if ($alreadyInst) { "espresso" } else { "gold" })
+        $bi.Tag = $mod
+        $bi.Add_Click({
+            param($s, $e)
+            $mObj = $s.Tag
+            $stNow = $script:easyState
+            if (-not $stNow) { return }
+            if (-not (Get-Command Install-ViperStoreMod -ErrorAction SilentlyContinue)) { return }
+            if (Test-LarpProcessRunning) {
+                [System.Windows.Forms.MessageBox]::Show($stNow.Parent, "Close the running game before installing mods.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                return
+            }
+            $fwNow = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
+            if (-not $fwNow.Installed) {
+                $ask = [System.Windows.Forms.MessageBox]::Show($stNow.Parent, "Install VIper Framework first (required to load $($mObj.name) inside .\viper\)?", "Install VIper First", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                if ($ask -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+                if (-not (Invoke-InstallOrUpdateViperUi -SilentConfirm)) { Refresh-BcEasyMods; return }
+            }
+            $stNow.Mods.Hint.Text = "Installing $($mObj.name)..."
+            $stNow.Mods.Hint.ForeColor = $script:BcEasyTheme.Gold
+            [System.Windows.Forms.Application]::DoEvents()
+            try {
+                [void](Install-ViperStoreMod -RootDir $rootDir -BinDir $binDir -ModEntry $mObj -OnProgress {
+                    param([string]$msgP, [int]$pctP)
+                    $stNow.Mods.Hint.Text = "[$pctP%] $msgP"
+                    [System.Windows.Forms.Application]::DoEvents()
+                })
+                $stNow.Mods.Hint.Text = "Installed $($mObj.name)!"
+                $stNow.Mods.Hint.ForeColor = $script:BcEasyTheme.Ok
+                if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { try { Refresh-ModsTabUi } catch {} }
+            } catch {
+                $stNow.Mods.Hint.Text = "Install failed: $($_.Exception.Message)"
+                $stNow.Mods.Hint.ForeColor = $script:BcEasyTheme.Danger
+                [System.Windows.Forms.MessageBox]::Show($stNow.Parent, "Could not install $($mObj.name):`r`n`r`n$($_.Exception.Message)", "Mod Install Failed", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+            }
+            Refresh-BcEasyMods
+        })
+        $rc.Controls.Add($bi)
+        $ry += 70
+    }
+}
+
 function Set-BcEasyStep {
     param(
-        [ValidateSet("welcome", "essentials", "saves", "presets", "upgrades", "ready")][string]$Step,
+        [ValidateSet("welcome", "essentials", "saves", "presets", "upgrades", "mods", "ready")][string]$Step,
         [switch]$SkipAutoScan
     )
     $st = $script:easyState
@@ -1067,6 +1456,7 @@ function Set-BcEasyStep {
         $st.Pages.saves.Visible = ($Step -eq "saves")
         $st.Pages.presets.Visible = ($Step -eq "presets")
         $st.Pages.upgrades.Visible = ($Step -eq "upgrades")
+        $st.Pages.mods.Visible = ($Step -eq "mods")
         $st.Pages.ready.Visible = ($Step -eq "ready")
         $st.Host.BackgroundImage = if ($isSplash) { $st.SplashBg } else { $st.PageBg }
         if (-not $isSplash) {
@@ -1095,6 +1485,7 @@ function Set-BcEasyStep {
         }
         "presets" { Refresh-BcEasyPresets }
         "upgrades" { Refresh-BcEasyUpgrades }
+        "mods" { Refresh-BcEasyMods }
         "ready" { Refresh-BcEasyReady }
     }
 }
@@ -1102,7 +1493,7 @@ function Set-BcEasyStep {
 function Show-BcEasyMode {
     param(
         [Parameter(Mandatory = $true)]$Parent,
-        [ValidateSet("welcome", "essentials", "saves", "presets", "upgrades", "ready")][string]$InitialStep = "welcome",
+        [ValidateSet("welcome", "essentials", "saves", "presets", "upgrades", "mods", "ready")][string]$InitialStep = "welcome",
         [switch]$SkipAutoScan
     )
     if ($script:easyState) { Close-BcEasyMode }
@@ -1170,9 +1561,10 @@ function Show-BcEasyMode {
     $lblCornerVer.AutoSize = $true
     $chrome.Controls.Add($lblCornerVer)
 
-    $stepPillLabels = @("Essentials", "Saves", "Preset", "Upgrades", "Play")
+    $stepOrder = Get-BcEasyStepOrder
+    $stepPillLabels = @("Essentials", "Saves", "Preset", "Upgrades", "Mods", "Play")
     $stepPills = New-Object System.Collections.Generic.List[object]
-    $pillWidths = @(116, 98, 98, 122, 98)
+    $pillWidths = @(102, 86, 86, 102, 84, 84)
     $px = 328
     for ($si = 0; $si -lt $stepPillLabels.Count; $si++) {
         $pl = New-Object System.Windows.Forms.Label
@@ -1181,6 +1573,17 @@ function Show-BcEasyMode {
         $pl.Font = $fPill
         $pl.Location = New-Object System.Drawing.Point($px, 21)
         $pl.Size = New-Object System.Drawing.Size($pillWidths[$si], 28)
+        $pl.Tag = $si
+        $pl.Add_Click({
+            param($sender, $ev)
+            $stClick = $script:easyState
+            if (-not $stClick) { return }
+            $targetIdx = [int]$sender.Tag
+            $ordNow = Get-BcEasyStepOrder
+            if ($targetIdx -ge 0 -and $targetIdx -lt $ordNow.Count -and $targetIdx -le [int]$stClick.MaxUnlockedIdx) {
+                Set-BcEasyStep $ordNow[$targetIdx]
+            }
+        })
         $chrome.Controls.Add($pl)
         $stepPills.Add($pl)
         $px += ($pillWidths[$si] + 8)
@@ -1538,16 +1941,24 @@ function Show-BcEasyMode {
     $cBuild.Btn.Add_Click({
         $bNow = Update-BuildStatus
         $guNow = $script:gameUpdateInfo
-        $wantDirect = (-not $bNow.HasNormal) -or ($guNow -and $guNow.updateAvailable -and $guNow.latestTag)
+        $wasUpdate = [bool]($bNow.HasNormal -and $guNow -and $guNow.updateAvailable -and $guNow.latestTag)
+        $wantDirect = (-not $bNow.HasNormal) -or $wasUpdate
         if ($wantDirect) {
             $tagToGet = if ($guNow -and $guNow.latestTag) { [string]$guNow.latestTag } else { "latest" }
-            [void](Invoke-BuildInstallConsole -ChannelName "release" -TagName $tagToGet)
+            $okBuild = Invoke-BuildInstallConsole -ChannelName "release" -TagName $tagToGet
             [void](Update-BuildStatus)
             Update-NvidiaBadge
             Update-SystemBar -Reprobe
+            if ($okBuild -and $wasUpdate -and (Test-BcHasPipelineCatalog)) {
+                if (Invoke-BcEasyPostUpdateJumpAndPrecompile -OwnerForm $Parent) { return }
+            }
         } else {
             Show-BuildsDialog
             [void](Update-BuildStatus)
+            if ($script:easyState -and $script:easyState.Step -eq "ready") {
+                Refresh-BcEasyReady
+                return
+            }
         }
         Refresh-BcEasyEssentials
     })
@@ -2045,18 +2456,301 @@ function Show-BcEasyMode {
 
     $btnUpgDone = New-Object System.Windows.Forms.Button
     $btnUpgDone.UseMnemonic = $false
-    $btnUpgDone.Text = "Next: Precompile & Launch  ->"
+    $btnUpgDone.Text = "Next: Mods (Optional)  ->"
     $btnUpgDone.Font = $fBtnMd
     $btnUpgDone.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnUpgDone.Location = New-Object System.Drawing.Point(($w - 308), 790)
     $btnUpgDone.Size = New-Object System.Drawing.Size(280, 44)
     Set-BcEasyButtonTone $btnUpgDone "gold"
     $btnUpgDone.Add_Click({
-        Set-BcEasyStep "ready"
+        Set-BcEasyStep "mods"
     })
     $pgUpg.Controls.Add($btnUpgDone)
 
-    # --- Page 5: Precompile Shaders & Launch ---
+    # --- Page 5: Optional Mods (VIper Framework & Verified Store) ---
+    $pgMods = New-Object System.Windows.Forms.Panel
+    $pgMods.Dock = [System.Windows.Forms.DockStyle]::Fill
+    $pgMods.BackColor = [System.Drawing.Color]::Transparent
+    $pgMods.Visible = $false
+    $hostPnl.Controls.Add($pgMods)
+
+    $mW = 940
+    $mLeft = [int](($w - $mW) / 2)
+    $lblModTit = New-Object System.Windows.Forms.Label
+    $lblModTit.UseMnemonic = $false
+    $lblModTit.Text = "Optional Mods (VIper Framework)"
+    $lblModTit.Font = $fTitle
+    $lblModTit.ForeColor = $t.Ink
+    $lblModTit.BackColor = [System.Drawing.Color]::Transparent
+    $lblModTit.Location = New-Object System.Drawing.Point($mLeft, 108)
+    $lblModTit.Size = New-Object System.Drawing.Size($mW, 40)
+    $pgMods.Controls.Add($lblModTit)
+
+    $lblModSub = New-Object System.Windows.Forms.Label
+    $lblModSub.UseMnemonic = $false
+    $lblModSub.Text = "ButterCream optionally integrates VIper inside .\viper\. Your base game files stay untouched, and privacy stays OFFLINE by default."
+    $lblModSub.Font = $fSub
+    $lblModSub.ForeColor = $t.Muted
+    $lblModSub.BackColor = [System.Drawing.Color]::Transparent
+    $lblModSub.Location = New-Object System.Drawing.Point($mLeft, 150)
+    $lblModSub.Size = New-Object System.Drawing.Size($mW, 24)
+    $pgMods.Controls.Add($lblModSub)
+
+    $cardViper = New-Object System.Windows.Forms.Panel
+    $cardViper.Location = New-Object System.Drawing.Point($mLeft, 186)
+    $cardViper.Size = New-Object System.Drawing.Size($mW, 104)
+    $cardViper.BackColor = $t.Card
+    $cardViper.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pgMods.Controls.Add($cardViper)
+
+    $lblModBadge = New-Object System.Windows.Forms.Label
+    $lblModBadge.UseMnemonic = $false
+    $lblModBadge.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $lblModBadge.Font = $fPill
+    $lblModBadge.Location = New-Object System.Drawing.Point(20, 16)
+    $lblModBadge.Size = New-Object System.Drawing.Size(196, 22)
+    $cardViper.Controls.Add($lblModBadge)
+
+    $lblModStatus = New-Object System.Windows.Forms.Label
+    $lblModStatus.UseMnemonic = $false
+    $lblModStatus.Font = $fSmall
+    $lblModStatus.ForeColor = $t.Muted
+    $lblModStatus.Location = New-Object System.Drawing.Point(20, 46)
+    $lblModStatus.Size = New-Object System.Drawing.Size(446, 44)
+    $cardViper.Controls.Add($lblModStatus)
+
+    $btnModViperAct = New-Object System.Windows.Forms.Button
+    $btnModViperAct.UseMnemonic = $false
+    $btnModViperAct.Text = "Install VIper + Trainer"
+    $btnModViperAct.Font = $fBtnMd
+    $btnModViperAct.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnModViperAct.Location = New-Object System.Drawing.Point(480, 30)
+    $btnModViperAct.Size = New-Object System.Drawing.Size(186, 44)
+    Set-BcEasyButtonTone $btnModViperAct "gold"
+    $btnModViperAct.Add_Click({
+        if (Test-LarpProcessRunning) {
+            [System.Windows.Forms.MessageBox]::Show($Parent, "Close the running game before changing VIper Framework.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        if (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue) {
+            $curSt = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
+            if (-not $curSt.Installed) {
+                if (Get-Command Invoke-InstallOrUpdateViperUi -ErrorAction SilentlyContinue) {
+                    [void](Invoke-InstallOrUpdateViperUi)
+                }
+            } elseif (Get-Command Set-ViperFrameworkEnabled -ErrorAction SilentlyContinue) {
+                [void](Set-ViperFrameworkEnabled -RootDir $rootDir -BinDir $binDir -Enabled (-not $curSt.Enabled))
+                if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { try { Refresh-ModsTabUi } catch {} }
+            }
+        }
+        Refresh-BcEasyMods
+    })
+    $cardViper.Controls.Add($btnModViperAct)
+
+    $btnModPrivacy = New-Object System.Windows.Forms.Button
+    $btnModPrivacy.UseMnemonic = $false
+    $btnModPrivacy.Text = "Privacy: OFFLINE"
+    $btnModPrivacy.Font = $fPill
+    $btnModPrivacy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnModPrivacy.Location = New-Object System.Drawing.Point(676, 30)
+    $btnModPrivacy.Size = New-Object System.Drawing.Size(124, 44)
+    $btnModPrivacy.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnModPrivacy.Add_Click({
+        if (-not (Get-Command Set-ViperTelemetryAllowed -ErrorAction SilentlyContinue)) { return }
+        $stP = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
+        if ($stP.AllowTelemetry) {
+            [void](Set-ViperTelemetryAllowed -RootDir $rootDir -BinDir $binDir -Allow $false)
+        } elseif (Get-Command Show-ViperPrivacyWarningDialog -ErrorAction SilentlyContinue) {
+            if (Show-ViperPrivacyWarningDialog -OwnerForm $Parent) {
+                [void](Set-ViperTelemetryAllowed -RootDir $rootDir -BinDir $binDir -Allow $true)
+            }
+        }
+        if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { try { Refresh-ModsTabUi } catch {} }
+        Refresh-BcEasyMods
+    })
+    $cardViper.Controls.Add($btnModPrivacy)
+
+    $btnModAddZip = New-Object System.Windows.Forms.Button
+    $btnModAddZip.UseMnemonic = $false
+    $btnModAddZip.Text = "+ Add ZIP..."
+    $btnModAddZip.Font = $fBtnMd
+    $btnModAddZip.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnModAddZip.Location = New-Object System.Drawing.Point(810, 30)
+    $btnModAddZip.Size = New-Object System.Drawing.Size(110, 44)
+    Set-BcEasyButtonTone $btnModAddZip "espresso"
+    $btnModAddZip.Add_Click({
+        if (-not (Get-Command Invoke-AddLocalModUi -ErrorAction SilentlyContinue)) { return }
+        $ofd = New-Object System.Windows.Forms.OpenFileDialog
+        $ofd.Title = "Select a Mod File (.zip, .dll, .asi, .luau)"
+        $ofd.Filter = "Mod Files (*.zip;*.dll;*.asi;*.luau;*.exe)|*.zip;*.dll;*.asi;*.luau;*.exe|All Files (*.*)|*.*"
+        $ofd.Multiselect = $true
+        if ($ofd.ShowDialog($Parent) -eq [System.Windows.Forms.DialogResult]::OK) {
+            Invoke-AddLocalModUi -Paths $ofd.FileNames
+            Refresh-BcEasyMods
+        }
+        $ofd.Dispose()
+    })
+    $cardViper.Controls.Add($btnModAddZip)
+
+    # Store & Installed browser card
+    $cardModList = New-Object System.Windows.Forms.Panel
+    $cardModList.Location = New-Object System.Drawing.Point($mLeft, 304)
+    $cardModList.Size = New-Object System.Drawing.Size($mW, 456)
+    $cardModList.BackColor = $t.Card
+    $cardModList.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pgMods.Controls.Add($cardModList)
+
+    $btnModSubStore = New-Object System.Windows.Forms.Button
+    $btnModSubStore.UseMnemonic = $false
+    $btnModSubStore.Text = "Browse Store"
+    $btnModSubStore.Font = $fPill
+    $btnModSubStore.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnModSubStore.Location = New-Object System.Drawing.Point(18, 14)
+    $btnModSubStore.Size = New-Object System.Drawing.Size(128, 32)
+    Set-BcEasyButtonTone $btnModSubStore "gold"
+    $btnModSubStore.Add_Click({
+        if ($script:easyState -and $script:easyState.Mods) {
+            $script:easyState.Mods.SubTab = "store"
+            Refresh-BcEasyMods
+        }
+    })
+    $cardModList.Controls.Add($btnModSubStore)
+
+    $btnModSubInst = New-Object System.Windows.Forms.Button
+    $btnModSubInst.UseMnemonic = $false
+    $btnModSubInst.Text = "Installed (0)"
+    $btnModSubInst.Font = $fPill
+    $btnModSubInst.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnModSubInst.Location = New-Object System.Drawing.Point(154, 14)
+    $btnModSubInst.Size = New-Object System.Drawing.Size(122, 32)
+    Set-BcEasyButtonTone $btnModSubInst "espresso"
+    $btnModSubInst.Add_Click({
+        if ($script:easyState -and $script:easyState.Mods) {
+            $script:easyState.Mods.SubTab = "installed"
+            Refresh-BcEasyMods
+        }
+    })
+    $cardModList.Controls.Add($btnModSubInst)
+
+    $txtModSearch = New-Object System.Windows.Forms.TextBox
+    $txtModSearch.Location = New-Object System.Drawing.Point(290, 18)
+    $txtModSearch.Size = New-Object System.Drawing.Size(264, 24)
+    $txtModSearch.Font = $fSmall
+    $txtModSearch.BackColor = $t.Surface
+    $txtModSearch.ForeColor = $t.Ink
+    $txtModSearch.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $txtModSearch.Add_TextChanged({ Refresh-BcEasyMods })
+    $cardModList.Controls.Add($txtModSearch)
+
+    $btnModLoadStore = New-Object System.Windows.Forms.Button
+    $btnModLoadStore.UseMnemonic = $false
+    $btnModLoadStore.Text = "Load Store"
+    $btnModLoadStore.Font = $fPill
+    $btnModLoadStore.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnModLoadStore.Location = New-Object System.Drawing.Point(566, 14)
+    $btnModLoadStore.Size = New-Object System.Drawing.Size(134, 32)
+    Set-BcEasyButtonTone $btnModLoadStore "espresso"
+    $btnModLoadStore.Add_Click({
+        $stL = $script:easyState
+        if (-not $stL -or -not $stL.Mods) { return }
+        if (-not (Get-Command Get-VerifiedViperStoreIndex -ErrorAction SilentlyContinue)) { return }
+        $stL.Mods.Hint.Text = "Loading Ed25519-verified mod store from viper-mods.com..."
+        $stL.Mods.Hint.ForeColor = $script:BcEasyTheme.Gold
+        [System.Windows.Forms.Application]::DoEvents()
+        try {
+            $res = Get-VerifiedViperStoreIndex -RootDir $rootDir -BinDir $binDir -ForceRefresh
+            if ($res -and $res.Ok -and $res.Mods) {
+                $script:viperStoreCache = $res
+                $stL.Mods.StoreItems = @($res.Mods)
+                $stL.Mods.SubTab = "store"
+                $stL.Mods.BtnLoadStore.Text = "Refresh Store"
+            } else {
+                $errT = if ($res -and $res.Error) { [string]$res.Error } else { "Unable to reach viper-mods.com" }
+                $stL.Mods.Hint.Text = "Could not load store: $errT"
+                $stL.Mods.Hint.ForeColor = $script:BcEasyTheme.Danger
+                return
+            }
+        } catch {
+            $stL.Mods.Hint.Text = "Could not load store: $($_.Exception.Message)"
+            $stL.Mods.Hint.ForeColor = $script:BcEasyTheme.Danger
+            return
+        }
+        Refresh-BcEasyMods
+    })
+    $cardModList.Controls.Add($btnModLoadStore)
+
+    $btnModSite = New-Object System.Windows.Forms.Button
+    $btnModSite.UseMnemonic = $false
+    $btnModSite.Text = "Powered by viper-mods.com"
+    $btnModSite.Font = $fPill
+    $btnModSite.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnModSite.Location = New-Object System.Drawing.Point(710, 14)
+    $btnModSite.Size = New-Object System.Drawing.Size(212, 32)
+    Set-BcEasyButtonTone $btnModSite "espresso"
+    $btnModSite.FlatAppearance.BorderColor = $t.Gold
+    $btnModSite.ForeColor = $t.Gold
+    $btnModSite.Add_Click({
+        if (Get-Command Open-ViperCreditsSite -ErrorAction SilentlyContinue) {
+            Open-ViperCreditsSite
+        } else {
+            try { Start-Process "https://viper-mods.com" | Out-Null } catch {}
+        }
+    })
+    $cardModList.Controls.Add($btnModSite)
+
+    $lblModHint = New-Object System.Windows.Forms.Label
+    $lblModHint.UseMnemonic = $false
+    $lblModHint.AutoEllipsis = $true
+    $lblModHint.Font = $fSmall
+    $lblModHint.ForeColor = $t.Muted
+    $lblModHint.Location = New-Object System.Drawing.Point(18, 54)
+    $lblModHint.Size = New-Object System.Drawing.Size(904, 18)
+    $cardModList.Controls.Add($lblModHint)
+
+    $pnlModScroll = New-Object System.Windows.Forms.Panel
+    $pnlModScroll.Location = New-Object System.Drawing.Point(18, 76)
+    $pnlModScroll.Size = New-Object System.Drawing.Size(904, 362)
+    $pnlModScroll.BackColor = $t.Bg
+    $pnlModScroll.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pnlModScroll.AutoScroll = $true
+    Set-DoubleBuffered $pnlModScroll
+    $cardModList.Controls.Add($pnlModScroll)
+
+    & $addFootRule $pgMods
+    $btnModBack = New-Object System.Windows.Forms.Button
+    $btnModBack.UseMnemonic = $false
+    $btnModBack.Text = "<-  Back"
+    $btnModBack.Font = $fBtnMd
+    $btnModBack.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnModBack.Location = New-Object System.Drawing.Point(28, 790)
+    $btnModBack.Size = New-Object System.Drawing.Size(130, 44)
+    Set-BcEasyButtonTone $btnModBack "espresso"
+    $btnModBack.Add_Click({ Set-BcEasyStep "upgrades" })
+    $pgMods.Controls.Add($btnModBack)
+
+    $lblModFoot = New-Object System.Windows.Forms.Label
+    $lblModFoot.UseMnemonic = $false
+    $lblModFoot.Text = "Mods are completely optional - skip anytime or manage more in Tab 4: Mods."
+    $lblModFoot.Font = $fSmall
+    $lblModFoot.ForeColor = $t.Subtle
+    $lblModFoot.BackColor = [System.Drawing.Color]::Transparent
+    $lblModFoot.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $lblModFoot.Location = New-Object System.Drawing.Point(174, 798)
+    $lblModFoot.Size = New-Object System.Drawing.Size(($w - 466), 24)
+    $pgMods.Controls.Add($lblModFoot)
+
+    $btnModNext = New-Object System.Windows.Forms.Button
+    $btnModNext.UseMnemonic = $false
+    $btnModNext.Text = "Skip / Next: Play  ->"
+    $btnModNext.Font = $fBtnMd
+    $btnModNext.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnModNext.Location = New-Object System.Drawing.Point(($w - 278), 790)
+    $btnModNext.Size = New-Object System.Drawing.Size(250, 44)
+    Set-BcEasyButtonTone $btnModNext "gold"
+    $btnModNext.Add_Click({ Set-BcEasyStep "ready" })
+    $pgMods.Controls.Add($btnModNext)
+
+    # --- Page 6: Precompile Shaders & Launch ---
     $pgReady = New-Object System.Windows.Forms.Panel
     $pgReady.Dock = [System.Windows.Forms.DockStyle]::Fill
     $pgReady.BackColor = [System.Drawing.Color]::Transparent
@@ -2275,7 +2969,7 @@ function Show-BcEasyMode {
     $btnRdyBack.Location = New-Object System.Drawing.Point(28, 790)
     $btnRdyBack.Size = New-Object System.Drawing.Size(130, 44)
     Set-BcEasyButtonTone $btnRdyBack "espresso"
-    $btnRdyBack.Add_Click({ Set-BcEasyStep "upgrades" })
+    $btnRdyBack.Add_Click({ Set-BcEasyStep "mods" })
     $pgReady.Controls.Add($btnRdyBack)
 
     $lblRdyFoot = New-Object System.Windows.Forms.Label
@@ -2315,8 +3009,8 @@ function Show-BcEasyMode {
     })
     $pgReady.Controls.Add($btnRdyFluxer)
 
-    # Place all 5 wizard pages cleanly below the 72px header chrome (zero overlap in live WinForms and DrawToBitmap)
-    foreach ($pgShift in @($pgEss, $pgSaves, $pgPre, $pgUpg, $pgReady)) {
+    # Place all 6 wizard pages cleanly below the 72px header chrome (zero overlap in live WinForms and DrawToBitmap)
+    foreach ($pgShift in @($pgEss, $pgSaves, $pgPre, $pgUpg, $pgMods, $pgReady)) {
         $pgShift.Dock = [System.Windows.Forms.DockStyle]::None
         $pgShift.Location = New-Object System.Drawing.Point(0, 72)
         $pgShift.Size = New-Object System.Drawing.Size($w, ($h - 72))
@@ -2325,6 +3019,9 @@ function Show-BcEasyMode {
         }
     }
     $chrome.BringToFront()
+
+    $initOrdIdx = [array]::IndexOf($stepOrder, $InitialStep)
+    if ($initOrdIdx -lt 0) { $initOrdIdx = 0 }
 
     $script:easyState = @{
         Parent         = $Parent
@@ -2340,9 +3037,10 @@ function Show-BcEasyMode {
         ThemeCards     = $themeCards
         HiddenControls = $hidden
         Step           = $InitialStep
+        MaxUnlockedIdx = $initOrdIdx
         StepPills      = $stepPills
         StepPillLabels = $stepPillLabels
-        Pages          = @{ welcome = $pgWelcome; essentials = $pgEss; saves = $pgSaves; presets = $pgPre; upgrades = $pgUpg; ready = $pgReady }
+        Pages          = @{ welcome = $pgWelcome; essentials = $pgEss; saves = $pgSaves; presets = $pgPre; upgrades = $pgUpg; mods = $pgMods; ready = $pgReady }
         Ess            = @{
             BuildBadge  = $cBuild.Badge; BuildStatus = $cBuild.Status; BuildBtn = $cBuild.Btn
             DirBadge    = $cDir.Badge;   DirStatus   = $cDir.Status;   DirBtn   = $cDir.Btn
@@ -2373,6 +3071,23 @@ function Show-BcEasyMode {
         Upgrades       = @{
             Summary = $lblUpgSum
             Scroll  = $pnlUpgScroll
+        }
+        Mods           = @{
+            Badge        = $lblModBadge
+            Status       = $lblModStatus
+            BtnViperAct  = $btnModViperAct
+            BtnPrivacy   = $btnModPrivacy
+            BtnSubStore  = $btnModSubStore
+            BtnSubInst   = $btnModSubInst
+            BtnLoadStore = $btnModLoadStore
+            TxtSearch    = $txtModSearch
+            Hint         = $lblModHint
+            Scroll       = $pnlModScroll
+            FootHint     = $lblModFoot
+            BtnNext      = $btnModNext
+            SubTab       = "store"
+            StoreItems   = @()
+            MockStatus   = $null
         }
         Ready          = @{
             SubSummary    = $lblRdySub
