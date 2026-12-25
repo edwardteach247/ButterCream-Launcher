@@ -3132,6 +3132,89 @@ size = 14702080
     Assert-Match $lSrcIso 'f10SyncMode\s*=\s*\$curF10SyncMode' "Save-Prefs persists f10SyncMode"
     Assert-Match $rgSrcIso 'LARP_SETTINGS_PATH' "run-game.ps1 wiring sets LARP_SETTINGS_PATH"
 
+    Write-Host "`n[50] Compile-Time Single-Source SettingDef Schema Parity (--dump-settings-schema)" -ForegroundColor Cyan
+    $schemaObj = $null
+    $schemaSrcDesc = ""
+    if ($env:BC_SETTINGS_SCHEMA_JSON -and (Test-Path -LiteralPath $env:BC_SETTINGS_SCHEMA_JSON)) {
+        $schemaObj = Get-Content -LiteralPath $env:BC_SETTINGS_SCHEMA_JSON -Raw | ConvertFrom-Json
+        $schemaSrcDesc = $env:BC_SETTINGS_SCHEMA_JSON
+    } else {
+        $siblingBc = Join-Path (Split-Path -Parent $repoRoot) "ButterCream"
+        foreach ($candRel in @("target\release\larp.exe", "target\fast-rel\larp.exe")) {
+            $candExe = Join-Path $siblingBc $candRel
+            if (Test-Path -LiteralPath $candExe) {
+                $rawJson = (& $candExe --dump-settings-schema 2>$null) -join "`n"
+                if ($LASTEXITCODE -eq 0 -and $rawJson -match '"schema_version"') {
+                    $schemaObj = $rawJson | ConvertFrom-Json
+                    $schemaSrcDesc = $candExe
+                    break
+                }
+            }
+        }
+    }
+    if ($null -ne $schemaObj) {
+        Assert-Equal ([int]$schemaObj.schema_version) 1 "SETTINGS_SCHEMA version is 1 ($schemaSrcDesc)"
+        Assert-Equal ([int]$schemaObj.count) $schemaObj.settings.Count "SETTINGS_SCHEMA count matches settings array length"
+        Assert-True ($schemaObj.settings.Count -ge 190) "SETTINGS_SCHEMA exposes full catalog (>=190 keys)"
+        $sMap = @{}
+        $dupKeys = New-Object System.Collections.Generic.List[string]
+        $emptyConsumers = New-Object System.Collections.Generic.List[string]
+        $cacheKeys = New-Object System.Collections.Generic.List[string]
+        foreach ($se in $schemaObj.settings) {
+            if ($sMap.ContainsKey($se.key)) { $dupKeys.Add($se.key) } else { $sMap[$se.key] = $se }
+            if ([string]::IsNullOrWhiteSpace([string]$se.consumer_id)) { $emptyConsumers.Add($se.key) }
+            if ([bool]$se.affects_shader_cache) { $cacheKeys.Add($se.key) }
+        }
+        Assert-Equal $dupKeys.Count 0 ("SETTINGS_SCHEMA has 0 duplicate keys: " + ($dupKeys -join ', '))
+        Assert-Equal $emptyConsumers.Count 0 ("SETTINGS_SCHEMA has 0 unconsumed keys: " + ($emptyConsumers -join ', '))
+        Assert-Equal (($cacheKeys | Sort-Object) -join ',') 'distant_rt_shadows,heat_haze' "SETTINGS_SCHEMA marks exact shader-cache-affecting keys"
+
+        # Every key in every standard Launcher preset blueprint must exist in settings.ini schema with a live consumer
+        $presetMissing = New-Object System.Collections.Generic.List[string]
+        $presetChecked = 0
+        foreach ($pidName in @('vram4gb','uma','gtx1080','seriess','performance','balanced','seriesx','ps5pro','maxsettings','maxfps')) {
+            $bpItem = Get-InGameBasePresetValues -PresetId $pidName
+            foreach ($secName in @('Picture','Untested')) {
+                if ($bpItem.$secName) {
+                    foreach ($pk in $bpItem.$secName.Keys) {
+                        $presetChecked++
+                        if (-not $sMap.ContainsKey($pk)) {
+                            $presetMissing.Add("$pidName.$secName.$pk")
+                        } elseif ($sMap[$pk].store -ne 'settings.ini') {
+                            $presetMissing.Add("$pidName.$secName.$pk(store=$($sMap[$pk].store))")
+                        }
+                    }
+                }
+            }
+        }
+        Assert-True ($presetChecked -ge 400) "Validated >=400 preset blueprint entries against SETTINGS_SCHEMA ($presetChecked checked)"
+        Assert-Equal $presetMissing.Count 0 ("0 unconsumed/mismatched preset keys: " + ($presetMissing -join ', '))
+
+        # Every presets-ui.ps1 workbench key must either exist in SETTINGS_SCHEMA or be an explicit Launcher boot/env override
+        $launcherEnvOnlyAllow = @(
+            'console','game_language','display_mode',
+            'amd_glass_prepass','audio_buffer_ms','audio_mmcss','compact_8gb_amd','d3d12_dred',
+            'dlss_nr','dlss_nr_scale','dlss_preset','dstorage_staging_mb','dstorage_workers',
+            'fast_play','fg_backend','fg_hudless','fg_pace_made','frame_warp','keep_game_taa',
+            'keyboard_driving','larp_fov','legacy_bary','low_vram_mode','map_mouse','max_settings',
+            'motion_blur_zero','mouse_camera_direct','mouse_thread','nan_scrub','pipeline_wait_ms',
+            'preload_threads','ram_budget_mb','rr_raw','rt_minimize_memory','shader_cache_max_gb',
+            'skip_bink','skip_intro','skip_shadow_mesh','slim_vram_reserve','stream_budget_mb',
+            'uma_mode','vram_trim'
+        )
+        $wbRaw = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "presets-ui.ps1"))
+        $wbUnknown = New-Object System.Collections.Generic.List[string]
+        foreach ($m in [regex]::Matches($wbRaw, '@\{\s*Key\s*=\s*"([^"]+)"')) {
+            $wk = $m.Groups[1].Value
+            if (-not $sMap.ContainsKey($wk) -and ($launcherEnvOnlyAllow -notcontains $wk)) {
+                $wbUnknown.Add($wk)
+            }
+        }
+        Assert-Equal $wbUnknown.Count 0 ("0 unknown Preset Workbench keys outside SETTINGS_SCHEMA / boot env allowlist: " + ($wbUnknown -join ', '))
+    } else {
+        Write-Host "  [SKIP] No --dump-settings-schema capable larp.exe or BC_SETTINGS_SCHEMA_JSON found; schema parity skipped." -ForegroundColor Yellow
+    }
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
