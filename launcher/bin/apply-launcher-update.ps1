@@ -96,7 +96,29 @@ if ($Relaunch) {
                     $iconArg = ' -IconPath "{0}"' -f $tempIco
                 }
             }
-            $spArgLine = '-NoProfile -ExecutionPolicy Bypass -STA -File "{0}" -InitialStatus "Updating ButterCream Launcher..." -StatusFile "{1}" -MaxSeconds 45{2}' -f $tempSplash, $splashStatusFile, $iconArg
+            $themeArgs = ""
+            $candThemes = Join-Path $StageDir "bin\themes.ps1"
+            if (-not (Test-Path -LiteralPath $candThemes -PathType Leaf)) {
+                $candThemes = Join-Path $InstallDir "bin\themes.ps1"
+            }
+            if (Test-Path -LiteralPath $candThemes -PathType Leaf) {
+                $tempThemes = Join-Path ([System.IO.Path]::GetTempPath()) "bc-launcher-themes-upd.ps1"
+                Copy-Item -LiteralPath $candThemes -Destination $tempThemes -Force -ErrorAction SilentlyContinue
+                if (Test-Path -LiteralPath $tempThemes -PathType Leaf) {
+                    $themeArgs += ' -ThemesPath "{0}"' -f $tempThemes
+                }
+            }
+            $prefsCand = Join-Path $InstallDir "launcher-prefs.json"
+            if (Test-Path -LiteralPath $prefsCand -PathType Leaf) {
+                $themeArgs += ' -PrefsPath "{0}"' -f $prefsCand
+                try {
+                    $rawUpdPrefs = [System.IO.File]::ReadAllText($prefsCand, [System.Text.Encoding]::UTF8)
+                    if ($rawUpdPrefs -match '"overlayTheme"\s*:\s*"([A-Za-z0-9_-]+)"') {
+                        $themeArgs += ' -ThemeId "{0}"' -f $Matches[1]
+                    }
+                } catch {}
+            }
+            $spArgLine = '-NoProfile -ExecutionPolicy Bypass -STA -File "{0}" -InitialStatus "Updating ButterCream Launcher..." -StatusFile "{1}" -MaxSeconds 45{2}{3}' -f $tempSplash, $splashStatusFile, $iconArg, $themeArgs
             $conhostUpd = Join-Path $env:SystemRoot "System32\conhost.exe"
             if (Test-Path -LiteralPath $conhostUpd -PathType Leaf) {
                 Start-Process -FilePath $conhostUpd -ArgumentList ("--headless powershell.exe " + $spArgLine) -WorkingDirectory ([System.IO.Path]::GetTempPath()) | Out-Null

@@ -9,7 +9,10 @@ param(
     [switch]$LaunchLauncher,
     [string]$LauncherScript = "",
     [string]$IconPath = "",
-    [string]$CaptureTo = ""
+    [string]$CaptureTo = "",
+    [string]$ThemeId = "",
+    [string]$PrefsPath = "",
+    [string]$ThemesPath = ""
 )
 
 $ErrorActionPreference = "SilentlyContinue"
@@ -110,12 +113,26 @@ $colText     = [System.Drawing.Color]::FromArgb(255, 245, 228)  # #FFF5E4 Vanill
 $colMuted    = [System.Drawing.Color]::FromArgb(203, 185, 166)  # #CBB9A6 Warm Oat
 $colSubtle   = [System.Drawing.Color]::FromArgb(140, 120, 104)  # #8C7868 Cinnamon Mist
 try {
-    $spThemes = Join-Path $binDir "themes.ps1"
-    if (Test-Path -LiteralPath $spThemes -PathType Leaf) {
+    $spThemes = $ThemesPath
+    if ([string]::IsNullOrWhiteSpace($spThemes) -or -not (Test-Path -LiteralPath $spThemes -PathType Leaf)) {
+        $spThemes = Join-Path $binDir "themes.ps1"
+    }
+    if ((-not (Test-Path -LiteralPath $spThemes -PathType Leaf)) -and -not [string]::IsNullOrWhiteSpace($PrefsPath)) {
+        $prefsRoot = Split-Path -Parent $PrefsPath
+        if ($prefsRoot) { $spThemes = Join-Path $prefsRoot "bin\themes.ps1" }
+    }
+    if ($spThemes -and (Test-Path -LiteralPath $spThemes -PathType Leaf)) {
         . $spThemes
-        $spRoot = Split-Path -Parent $binDir
-        $spPrefs = Join-Path $spRoot "launcher-prefs.json"
-        $spThemeId = Read-BcThemeIdFromPrefs $spPrefs
+        $spPrefs = $PrefsPath
+        if ([string]::IsNullOrWhiteSpace($spPrefs)) {
+            $spRoot = Split-Path -Parent $binDir
+            $spPrefs = Join-Path $spRoot "launcher-prefs.json"
+        }
+        $spThemeId = if (-not [string]::IsNullOrWhiteSpace($ThemeId)) {
+            Resolve-BcThemeId $ThemeId
+        } else {
+            Read-BcThemeIdFromPrefs $spPrefs
+        }
         $spSpec = Get-BcThemeSpec $spThemeId
         $colBg       = $spSpec.Bg
         $colCard     = $spSpec.Card

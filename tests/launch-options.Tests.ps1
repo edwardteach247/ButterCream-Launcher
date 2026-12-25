@@ -3601,6 +3601,18 @@ size = 14702080
     Assert-Match $ln58 'if \(\$script:easyState -and \$hasCatPost\)\s*\{\s*Set-BcEasyStep "ready"' "Show-BuildsDialog jumps Easy Mode straight to Step 6 Play & Precompile when catalog exists"
     Assert-Match $em58 'precompileScope\s+-eq\s+"all"' "Post-update Easy Mode precompile honors saved quick/full preference"
 
+    # [59] Updater splash respects saved theme when launched from %TEMP%
+    Write-Host "`n[59] Updater Splash Theme Forwarding" -ForegroundColor Cyan
+    $sp59 = Get-Content -LiteralPath (Join-Path $launcherBinDir "splash.ps1") -Raw
+    $upd59 = Get-Content -LiteralPath (Join-Path $launcherBinDir "apply-launcher-update.ps1") -Raw
+    Assert-Match $sp59 '\[string\]\$ThemeId\s*=\s*""' "splash.ps1 accepts -ThemeId"
+    Assert-Match $sp59 '\[string\]\$PrefsPath\s*=\s*""' "splash.ps1 accepts -PrefsPath"
+    Assert-Match $sp59 '\[string\]\$ThemesPath\s*=\s*""' "splash.ps1 accepts -ThemesPath"
+    Assert-Match $upd59 'bc-launcher-themes-upd\.ps1' "apply-launcher-update.ps1 stages themes.ps1 for temp splash"
+    Assert-Match $upd59 '-ThemesPath' "apply-launcher-update.ps1 passes -ThemesPath to splash.ps1"
+    Assert-Match $upd59 '-PrefsPath' "apply-launcher-update.ps1 passes -PrefsPath to splash.ps1"
+    Assert-Match $upd59 '-ThemeId' "apply-launcher-update.ps1 passes -ThemeId to splash.ps1"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
