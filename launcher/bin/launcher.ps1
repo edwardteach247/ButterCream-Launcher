@@ -9739,10 +9739,10 @@ $form.Controls.Add($lblTitle)
 
 $btnPlayReport = New-Object System.Windows.Forms.Button
 $btnPlayReport.UseMnemonic = $false
-$btnPlayReport.Text = "Play Report"
-$btnPlayReport.Font = $fontSmall
-$btnPlayReport.Location = New-Object System.Drawing.Point(232, 16)
-$btnPlayReport.Size = New-Object System.Drawing.Size(116, 28)
+$btnPlayReport.Text = "SEND FEEDBACK"
+$btnPlayReport.Font = $fontBtn
+$btnPlayReport.Location = New-Object System.Drawing.Point(232, 11)
+$btnPlayReport.Size = New-Object System.Drawing.Size(160, 32)
 $btnPlayReport.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnPlayReport.FlatAppearance.BorderSize = 1
 $btnPlayReport.FlatAppearance.BorderColor = $colAccent
@@ -9757,8 +9757,8 @@ $btnFluxer = New-Object System.Windows.Forms.Button
 $btnFluxer.UseMnemonic = $false
 $btnFluxer.Text = "Join Fluxer"
 $btnFluxer.Font = $fontSmall
-$btnFluxer.Location = New-Object System.Drawing.Point(358, 16)
-$btnFluxer.Size = New-Object System.Drawing.Size(98, 28)
+$btnFluxer.Location = New-Object System.Drawing.Point(402, 14)
+$btnFluxer.Size = New-Object System.Drawing.Size(106, 28)
 $btnFluxer.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnFluxer.FlatAppearance.BorderSize = 1
 $btnFluxer.FlatAppearance.BorderColor = $colAccent
@@ -16833,7 +16833,7 @@ function Show-DiagnosticsHubDialog {
 
     $btnPlayReportHub = New-Object System.Windows.Forms.Button
     $btnPlayReportHub.UseMnemonic = $false
-    $btnPlayReportHub.Text = "Play Report (No Zip)"
+    $btnPlayReportHub.Text = "Send Feedback..."
     $btnPlayReportHub.Font = $fontBtn
     $btnPlayReportHub.Location = New-Object System.Drawing.Point(264, 688)
     $btnPlayReportHub.Size = New-Object System.Drawing.Size(210, 36)
@@ -16847,7 +16847,7 @@ function Show-DiagnosticsHubDialog {
         if (Get-Command Show-PlayReportDialog -ErrorAction SilentlyContinue) {
             Show-PlayReportDialog -OwnerForm $hdlg -RootDir $rootDir
         } else {
-            [System.Windows.Forms.MessageBox]::Show($hdlg, "Play Report module (bin\play-report.ps1) is missing.", "Play Report", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            [System.Windows.Forms.MessageBox]::Show($hdlg, "Send Feedback module (bin\play-report.ps1) is missing.", "Send Feedback", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         }
     })
     $hdlg.Controls.Add($btnPlayReportHub)
@@ -21150,7 +21150,7 @@ function Build-GitHubIssueUrl {
     return $finalUrl
 }
 
-function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [long]$ZipBytes = 0, [string[]]$ZipPaths = @(), [long[]]$ZipSizes = @(), [bool]$UrlTruncated = $false, [bool]$ExcerptOnlyTrimmed = $false, [bool]$HasUserNotes = $true, [string]$SessionSummary = "", [string]$CaptureTo = "") {
+function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [long]$ZipBytes = 0, [string[]]$ZipPaths = @(), [long[]]$ZipSizes = @(), [bool]$UrlTruncated = $false, [bool]$ExcerptOnlyTrimmed = $false, [bool]$HasUserNotes = $true, [string]$SessionSummary = "", [string]$CaptureTo = "", [string]$DialogTitle = "Bug Report Ready") {
     $allPaths = @($ZipPaths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     if ($allPaths.Count -eq 0 -and -not [string]::IsNullOrWhiteSpace($ZipPath)) { $allPaths = @($ZipPath) }
     $allSizes = @($ZipSizes)
@@ -21181,7 +21181,7 @@ function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [l
     $dlgH = 44 + $boxH + 12 + 16 + 4 + 38 + 4 + (36 + $extraH) + 8 + 32 + 16
 
     $rdlg = New-Object System.Windows.Forms.Form
-    $rdlg.Text = "Bug Report Ready"
+    $rdlg.Text = $DialogTitle
     $rdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $rdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
     $rdlg.ClientSize = New-Object System.Drawing.Size(520, $dlgH)
@@ -21197,7 +21197,7 @@ function Show-BugReportReadyDialog($OwnerForm = $form, [string]$ZipPath = "", [l
     $contentW = 480
     $lblHdr = New-Object System.Windows.Forms.Label
     $lblHdr.UseMnemonic = $false
-    $lblHdr.Text = if ($isSplit) { "Bug Report Ready ($partCount Split .zip Files)" } else { "Bug Report Ready" }
+    $lblHdr.Text = if ($isSplit) { "$DialogTitle ($partCount Split .zip Files)" } else { $DialogTitle }
     $lblHdr.Font = $fontCardTit
     $lblHdr.ForeColor = $colOkFg
     $lblHdr.Location = New-Object System.Drawing.Point(20, 16)
@@ -27352,14 +27352,14 @@ if ($script:advToolTip) {
 }
 $btnLauncherUpd.Add_Click({ Show-LauncherUpdateDialog })
 if ($script:advToolTip) {
-    $script:advToolTip.SetToolTip($btnPlayReport, "Quickly share a no-zip Play Report (FPS, frame times, crash history & feedback) as a pre-filled GitHub issue.")
+    $script:advToolTip.SetToolTip($btnPlayReport, "Send feedback on GitHub (FPS, frame times, crash history & optional scrubbed log .zip).")
     $script:advToolTip.SetToolTip($btnFluxer, "Join our Fluxer community with bug reports or to discuss new features ($($script:fluxerInviteUrl))")
 }
 $btnPlayReport.Add_Click({
     if (Get-Command Show-PlayReportDialog -ErrorAction SilentlyContinue) {
         Show-PlayReportDialog -OwnerForm $form -RootDir $rootDir
     } else {
-        [System.Windows.Forms.MessageBox]::Show($form, "Play Report module (bin\play-report.ps1) is missing.", "Play Report", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        [System.Windows.Forms.MessageBox]::Show($form, "Send Feedback module (bin\play-report.ps1) is missing.", "Send Feedback", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
     }
 })
 $btnFluxer.Add_Click({

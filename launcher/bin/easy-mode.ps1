@@ -2062,9 +2062,35 @@ function Show-BcEasyMode {
     $lblRdyFoot.ForeColor = $t.Subtle
     $lblRdyFoot.BackColor = [System.Drawing.Color]::Transparent
     $lblRdyFoot.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-    $lblRdyFoot.Location = New-Object System.Drawing.Point(180, 798)
-    $lblRdyFoot.Size = New-Object System.Drawing.Size(880, 24)
+    $lblRdyFoot.Location = New-Object System.Drawing.Point(174, 798)
+    $lblRdyFoot.Size = New-Object System.Drawing.Size(($w - 386), 24)
     $pgReady.Controls.Add($lblRdyFoot)
+
+    $btnRdyFluxer = New-Object System.Windows.Forms.Button
+    $btnRdyFluxer.UseMnemonic = $false
+    $btnRdyFluxer.Text = "Join Fluxer"
+    $btnRdyFluxer.Font = $fBtnMd
+    $btnRdyFluxer.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRdyFluxer.Location = New-Object System.Drawing.Point(($w - 196), 790)
+    $btnRdyFluxer.Size = New-Object System.Drawing.Size(168, 44)
+    Set-BcEasyButtonTone $btnRdyFluxer "espresso"
+    $btnRdyFluxer.FlatAppearance.BorderColor = $t.Gold
+    $btnRdyFluxer.ForeColor = $t.Gold
+    $btnRdyFluxer.Add_Click({
+        $fluxUrl = if ($script:fluxerInviteUrl) { [string]$script:fluxerInviteUrl } else { "https://fluxer.gg/umf5T7Qd" }
+        try {
+            Start-Process $fluxUrl | Out-Null
+        } catch {
+            [System.Windows.Forms.MessageBox]::Show(
+                $Parent,
+                "Join our Fluxer community with bug reports or to discuss new features:`r`n`r`n$fluxUrl",
+                "Join ButterCream on Fluxer",
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Information
+            ) | Out-Null
+        }
+    })
+    $pgReady.Controls.Add($btnRdyFluxer)
 
     # Place all 5 wizard pages cleanly below the 72px header chrome (zero overlap in live WinForms and DrawToBitmap)
     foreach ($pgShift in @($pgEss, $pgSaves, $pgPre, $pgUpg, $pgReady)) {
@@ -2130,6 +2156,7 @@ function Show-BcEasyMode {
             BtnPrecompile = $btnRdyPrecompile
             BtnLaunch     = $btnRdyLaunch
             BtnAdv        = $btnRdyAdv
+            BtnFluxer     = $btnRdyFluxer
         }
     }
 

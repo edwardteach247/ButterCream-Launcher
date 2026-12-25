@@ -800,7 +800,8 @@ function Format-PlayReportMarkdown {
         [Parameter(Mandatory = $true)][object]$Metrics,
         [string]$Satisfaction = "",
         [hashtable]$Checklist = $null,
-        [string]$UserNotes = ""
+        [string]$UserNotes = "",
+        [string]$AttachedNote = ""
     )
     $m = $Metrics
 
@@ -945,7 +946,12 @@ function Format-PlayReportMarkdown {
     if ($cleanNotes) {
         [void]$sb.AppendLine("**Notes:** $cleanNotes")
     }
-    [void]$sb.Append("**Attached:** None (summary-only play report; use Report Bug .zip if maintainers request full logs)")
+    $attLine = if (-not [string]::IsNullOrWhiteSpace($AttachedNote)) {
+        $AttachedNote
+    } else {
+        "None (summary-only feedback; click 'Send Feedback With Logs' to attach scrubbed logs)"
+    }
+    [void]$sb.Append("**Attached:** $attLine")
 
     return (Invoke-PlayReportScrub $sb.ToString())
 }
@@ -1050,10 +1056,10 @@ function Show-PlayReportDialog {
     $launcherVer = if ($script:launcherCfg -and $script:launcherCfg.launcherVersion) { [string]$script:launcherCfg.launcherVersion } else { "" }
 
     $dlg = New-Object System.Windows.Forms.Form
-    $dlg.Text = "Share Play Report (No Zip)"
+    $dlg.Text = "Send Feedback"
     $dlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $dlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $dlg.ClientSize = New-Object System.Drawing.Size(724, 696)
+    $dlg.ClientSize = New-Object System.Drawing.Size(768, 728)
     $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $dlg.MaximizeBox = $false
     $dlg.MinimizeBox = $false
@@ -1066,7 +1072,7 @@ function Show-PlayReportDialog {
     # Signature 3px Whipped ButterCream Gold -> Berry Frosting Rose top accent stripe
     $topBar = New-Object System.Windows.Forms.Panel
     $topBar.Location = New-Object System.Drawing.Point(0, 0)
-    $topBar.Size = New-Object System.Drawing.Size(724, 3)
+    $topBar.Size = New-Object System.Drawing.Size(768, 3)
     $topBar.Add_Paint({
         param($s, $e)
         $r = New-Object System.Drawing.Rectangle(0, 0, $s.Width, $s.Height)
@@ -1077,7 +1083,7 @@ function Show-PlayReportDialog {
 
     $lblHdr = New-Object System.Windows.Forms.Label
     $lblHdr.UseMnemonic = $false
-    $lblHdr.Text = "Share Play Report (GitHub Issue - No Zip)"
+    $lblHdr.Text = "Send Feedback"
     $lblHdr.Font = $fTitle
     $lblHdr.ForeColor = $cAccent
     $lblHdr.Location = New-Object System.Drawing.Point(20, 14)
@@ -1086,11 +1092,11 @@ function Show-PlayReportDialog {
 
     $lblSub = New-Object System.Windows.Forms.Label
     $lblSub.UseMnemonic = $false
-    $lblSub.Text = "Auto-summarizes FPS, frame times, memory & crash history from your local logs. No username or log zip is uploaded."
+    $lblSub.Text = "Share FPS, frame times, memory & crash history on GitHub. Choose no-zip or attach scrubbed logs (username removed)."
     $lblSub.Font = $fSmall
     $lblSub.ForeColor = $cMuted
     $lblSub.Location = New-Object System.Drawing.Point(20, 38)
-    $lblSub.Size = New-Object System.Drawing.Size(684, 16)
+    $lblSub.Size = New-Object System.Drawing.Size(728, 16)
     $dlg.Controls.Add($lblSub)
 
     # Session picker
@@ -1110,14 +1116,14 @@ function Show-PlayReportDialog {
     $cmbSess.BackColor = $cInputBg
     $cmbSess.ForeColor = $cText
     $cmbSess.Location = New-Object System.Drawing.Point(20, 79)
-    $cmbSess.Size = New-Object System.Drawing.Size(590, 24)
+    $cmbSess.Size = New-Object System.Drawing.Size(634, 24)
     $dlg.Controls.Add($cmbSess)
 
     $btnRefresh = New-Object System.Windows.Forms.Button
     $btnRefresh.UseMnemonic = $false
     $btnRefresh.Text = "Refresh"
     $btnRefresh.Font = $fSmall
-    $btnRefresh.Location = New-Object System.Drawing.Point(618, 78)
+    $btnRefresh.Location = New-Object System.Drawing.Point(662, 78)
     $btnRefresh.Size = New-Object System.Drawing.Size(86, 25)
     $btnRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnRefresh.FlatAppearance.BorderColor = $cBorder
@@ -1128,10 +1134,10 @@ function Show-PlayReportDialog {
 
     # 4 compact stat cards (FPS | Frame Times | Playtime | Crash Rate)
     $cardSpecs = @(
-        @{ X = 20;  W = 162; T = "PLAYING FPS" },
-        @{ X = 192; W = 178; T = "FRAME TIMES (P95 / P99)" },
-        @{ X = 380; W = 142; T = "SESSION TIME" },
-        @{ X = 532; W = 172; T = "CRASH HISTORY" }
+        @{ X = 20;  W = 172; T = "PLAYING FPS" },
+        @{ X = 202; W = 188; T = "FRAME TIMES (P95 / P99)" },
+        @{ X = 400; W = 154; T = "SESSION TIME" },
+        @{ X = 564; W = 184; T = "CRASH HISTORY" }
     )
     $statValLabels = @{}
     $statSubLabels = @{}
@@ -1203,6 +1209,19 @@ function Show-PlayReportDialog {
         SuppressTit  = $false
         SuppressSess = $false
         UserEditedT  = $false
+        Packer       = $null
+        PackInputs   = $null
+        PackCrashRef = $null
+        PackActive   = $false
+        PackCancel   = $false
+        PackFrac     = 0.0
+        PackIndet    = $false
+        PackReady    = $false
+        PackFailed   = $false
+        PackShimmer  = 0.0
+        PackSessSum  = ""
+        PackTitle    = ""
+        PackNotes    = ""
     }
 
     $updateTitleAuto = {
@@ -1210,10 +1229,10 @@ function Show-PlayReportDialog {
         $mNow = $script:prUi.Metrics
         $bShort = if ($mNow -and $mNow.Build) { ($mNow.Build -replace '\s*\(.*\)$', '').Trim() } else { "ButterCream" }
         $gShort = if ($mNow -and $mNow.GpuName) { ($mNow.GpuName -replace '^(?i)NVIDIA\s+GeForce\s+', '' -replace '^(?i)AMD\s+Radeon\s+', '').Trim() } else { "PC" }
-        $fpsTag = if ($mNow -and $mNow.AvgFps -gt 0) { (Format-PlayReportNumber $mNow.AvgFps 0) + " fps" } else { "Play Report" }
+        $fpsTag = if ($mNow -and $mNow.AvgFps -gt 0) { (Format-PlayReportNumber $mNow.AvgFps 0) + " fps" } else { "Feedback" }
         $stWord = if ($mNow -and $mNow.Crashed) { "Crash $($mNow.ExitHex)" } elseif ($script:prUi.Satisfaction) { $script:prUi.Satisfaction } else { "No crash" }
         $script:prUi.SuppressTit = $true
-        try { $txtTitle.Text = "Play Report ($bShort, $gShort): $fpsTag - $stWord" } finally { $script:prUi.SuppressTit = $false }
+        try { $txtTitle.Text = "Feedback ($bShort, $gShort): $fpsTag - $stWord" } finally { $script:prUi.SuppressTit = $false }
     }
 
     $updateSatVisuals = {
@@ -1311,7 +1330,7 @@ function Show-PlayReportDialog {
         }
     }
 
-    $cx = 20; $cy = 252; $cw = 109; $ch = 26; $gapX = 6; $gapY = 6; $colIdx = 0
+    $cx = 20; $cy = 252; $cw = 116; $ch = 26; $gapX = 6; $gapY = 6; $colIdx = 0
     foreach ($cd in $chkDefs) {
         $cb = New-Object System.Windows.Forms.Button
         $cb.UseMnemonic = $false
@@ -1354,7 +1373,7 @@ function Show-PlayReportDialog {
 
     $txtTitle = New-Object System.Windows.Forms.TextBox
     $txtTitle.Location = New-Object System.Drawing.Point(20, 338)
-    $txtTitle.Size = New-Object System.Drawing.Size(684, 23)
+    $txtTitle.Size = New-Object System.Drawing.Size(728, 23)
     $txtTitle.Font = $fBody
     $txtTitle.BackColor = $cInputBg
     $txtTitle.ForeColor = $cText
@@ -1371,12 +1390,12 @@ function Show-PlayReportDialog {
     $lblNotes.Font = $fTag
     $lblNotes.ForeColor = $cAccent
     $lblNotes.Location = New-Object System.Drawing.Point(20, 369)
-    $lblNotes.Size = New-Object System.Drawing.Size(684, 15)
+    $lblNotes.Size = New-Object System.Drawing.Size(728, 15)
     $dlg.Controls.Add($lblNotes)
 
     $txtNotes = New-Object System.Windows.Forms.TextBox
     $txtNotes.Location = New-Object System.Drawing.Point(20, 385)
-    $txtNotes.Size = New-Object System.Drawing.Size(684, 52)
+    $txtNotes.Size = New-Object System.Drawing.Size(728, 52)
     $txtNotes.Multiline = $true
     $txtNotes.AcceptsReturn = $true
     $txtNotes.WordWrap = $true
@@ -1391,16 +1410,16 @@ function Show-PlayReportDialog {
     # Live Markdown preview
     $lblPrev = New-Object System.Windows.Forms.Label
     $lblPrev.UseMnemonic = $false
-    $lblPrev.Text = "REPORT PREVIEW (SCRUBBED & COPIED TO CLIPBOARD ON SUBMIT)"
+    $lblPrev.Text = "FEEDBACK PREVIEW (SCRUBBED & COPIED TO CLIPBOARD ON SUBMIT)"
     $lblPrev.Font = $fTag
     $lblPrev.ForeColor = $cAccent
     $lblPrev.Location = New-Object System.Drawing.Point(20, 446)
-    $lblPrev.Size = New-Object System.Drawing.Size(560, 15)
+    $lblPrev.Size = New-Object System.Drawing.Size(600, 15)
     $dlg.Controls.Add($lblPrev)
 
     $txtPreview = New-Object System.Windows.Forms.TextBox
     $txtPreview.Location = New-Object System.Drawing.Point(20, 462)
-    $txtPreview.Size = New-Object System.Drawing.Size(684, 168)
+    $txtPreview.Size = New-Object System.Drawing.Size(728, 166)
     $txtPreview.Multiline = $true
     $txtPreview.ReadOnly = $true
     $txtPreview.WordWrap = $true
@@ -1411,13 +1430,77 @@ function Show-PlayReportDialog {
     $txtPreview.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $dlg.Controls.Add($txtPreview)
 
+    # Inline log-bundle progress strip (used when clicking Send Feedback With Logs)
+    $lblPackStep = New-Object System.Windows.Forms.Label
+    $lblPackStep.UseMnemonic = $false
+    $lblPackStep.AutoEllipsis = $true
+    $lblPackStep.Text = "Optional: 'Send Feedback With Logs' packs scrubbed logs here (auto-split under 25 MB) and highlights them in Explorer."
+    $lblPackStep.Font = $fSmall
+    $lblPackStep.ForeColor = $cMuted
+    $lblPackStep.Location = New-Object System.Drawing.Point(20, 635)
+    $lblPackStep.Size = New-Object System.Drawing.Size(638, 16)
+    $dlg.Controls.Add($lblPackStep)
+
+    $lblPackPct = New-Object System.Windows.Forms.Label
+    $lblPackPct.UseMnemonic = $false
+    $lblPackPct.Text = ""
+    $lblPackPct.Font = $fTag
+    $lblPackPct.ForeColor = $cAccent
+    $lblPackPct.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+    $lblPackPct.Location = New-Object System.Drawing.Point(662, 635)
+    $lblPackPct.Size = New-Object System.Drawing.Size(86, 16)
+    $dlg.Controls.Add($lblPackPct)
+
+    $packBar = New-Object System.Windows.Forms.Panel
+    $packBar.Location = New-Object System.Drawing.Point(20, 654)
+    $packBar.Size = New-Object System.Drawing.Size(728, 10)
+    $packBar.BackColor = $cBtnSec
+    if (Get-Command Set-DoubleBuffered -ErrorAction SilentlyContinue) { Set-DoubleBuffered $packBar }
+    $packBar.Add_Paint({
+        param($s, $e)
+        $g = $e.Graphics
+        $bw = $s.ClientSize.Width; $bh = $s.ClientSize.Height
+        $innerH = [Math]::Max(2, ($bh - 2))
+        $st = $script:prUi
+        $bBg = New-Object System.Drawing.SolidBrush($cBtnSec)
+        $pBd = New-Object System.Drawing.Pen($cBorder, 1)
+        try {
+            $g.FillRectangle($bBg, 0, 0, $bw, $bh)
+            if ($st.PackFailed) {
+                $bErr = New-Object System.Drawing.SolidBrush($cErrFg)
+                try { $g.FillRectangle($bErr, 1, 1, [Math]::Max(2, ($bw - 2)), $innerH) } finally { $bErr.Dispose() }
+            } elseif ($st.PackIndet) {
+                $seg = [Math]::Max(72, [int]($bw * 0.25))
+                $pos = [int](($st.PackShimmer * ($bw + $seg)) - $seg)
+                $x0 = [Math]::Max(1, $pos); $x1 = [Math]::Min(($bw - 1), ($pos + $seg))
+                if (($x1 - $x0) -gt 2) {
+                    $gRect = New-Object System.Drawing.Rectangle($pos, 1, $seg, $innerH)
+                    $gb = New-Object System.Drawing.Drawing2D.LinearGradientBrush($gRect, $cAccent, $cAccent2, 0.0)
+                    try { $g.FillRectangle($gb, $x0, 1, ($x1 - $x0), $innerH) } finally { $gb.Dispose() }
+                }
+            } elseif ($st.PackFrac -gt 0.0) {
+                $fw = [int](($bw - 2) * [Math]::Max(0.0, [Math]::Min(1.0, [double]$st.PackFrac)))
+                if ($fw -gt 2) {
+                    $fRect = New-Object System.Drawing.Rectangle(1, 1, $fw, $innerH)
+                    $endCol = if ($st.PackReady) { $cOkFg } else { $cAccent2 }
+                    $gb = New-Object System.Drawing.Drawing2D.LinearGradientBrush($fRect, $cAccent, $endCol, 0.0)
+                    try { $g.FillRectangle($gb, 1, 1, $fw, $innerH) } finally { $gb.Dispose() }
+                }
+            }
+            $g.DrawRectangle($pBd, 0, 0, ($bw - 1), ($bh - 1))
+        } finally {
+            $pBd.Dispose(); $bBg.Dispose()
+        }
+    })
+    $dlg.Controls.Add($packBar)
+
     # Footer actions
     $btnOpenGh = New-Object System.Windows.Forms.Button
     $btnOpenGh.UseMnemonic = $false
-    $btnOpenGh.Text = "Open GitHub Issue (No Zip)"
+    $btnOpenGh.Text = "Send Feedback on GitHub (No Zip)"
     $btnOpenGh.Font = $fBtn
-    $btnOpenGh.Location = New-Object System.Drawing.Point(20, 644)
-    $btnOpenGh.Size = New-Object System.Drawing.Size(236, 36)
+    $btnOpenGh.Location = New-Object System.Drawing.Point(20, 676)
+    $btnOpenGh.Size = New-Object System.Drawing.Size(268, 38)
     $btnOpenGh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnOpenGh.FlatAppearance.BorderSize = 0
     $btnOpenGh.BackColor = $cAccent
@@ -1425,37 +1508,38 @@ function Show-PlayReportDialog {
     $btnOpenGh.Cursor = [System.Windows.Forms.Cursors]::Hand
     $dlg.Controls.Add($btnOpenGh)
 
+    $btnBugZip = New-Object System.Windows.Forms.Button
+    $btnBugZip.UseMnemonic = $false
+    $btnBugZip.Text = "Send Feedback With Logs"
+    $btnBugZip.Font = $fBtn
+    $btnBugZip.Location = New-Object System.Drawing.Point(298, 676)
+    $btnBugZip.Size = New-Object System.Drawing.Size(216, 38)
+    $btnBugZip.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnBugZip.FlatAppearance.BorderSize = 1
+    $btnBugZip.FlatAppearance.BorderColor = $cAccent
+    $btnBugZip.BackColor = $cBtnPri
+    $btnBugZip.ForeColor = $cAccent
+    $btnBugZip.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $dlg.Controls.Add($btnBugZip)
+
     $btnCopy = New-Object System.Windows.Forms.Button
     $btnCopy.UseMnemonic = $false
     $btnCopy.Text = "Copy Report"
     $btnCopy.Font = $fBtn
-    $btnCopy.Location = New-Object System.Drawing.Point(266, 644)
-    $btnCopy.Size = New-Object System.Drawing.Size(128, 36)
+    $btnCopy.Location = New-Object System.Drawing.Point(524, 676)
+    $btnCopy.Size = New-Object System.Drawing.Size(122, 38)
     $btnCopy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnCopy.FlatAppearance.BorderColor = $cAccent
-    $btnCopy.BackColor = $cBtnPri
+    $btnCopy.FlatAppearance.BorderColor = $cBorderHi
+    $btnCopy.BackColor = $cBtnSec
     $btnCopy.ForeColor = $cText
     $btnCopy.Cursor = [System.Windows.Forms.Cursors]::Hand
     $dlg.Controls.Add($btnCopy)
 
-    $btnBugZip = New-Object System.Windows.Forms.Button
-    $btnBugZip.UseMnemonic = $false
-    $btnBugZip.Text = "Attach Logs (.zip)..."
-    $btnBugZip.Font = $fSmall
-    $btnBugZip.Location = New-Object System.Drawing.Point(404, 644)
-    $btnBugZip.Size = New-Object System.Drawing.Size(156, 36)
-    $btnBugZip.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnBugZip.FlatAppearance.BorderColor = $cBorderHi
-    $btnBugZip.BackColor = $cBtnSec
-    $btnBugZip.ForeColor = $cMuted
-    $btnBugZip.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $dlg.Controls.Add($btnBugZip)
-
     $btnClose = New-Object System.Windows.Forms.Button
     $btnClose.Text = "Close"
     $btnClose.Font = $fBtn
-    $btnClose.Location = New-Object System.Drawing.Point(604, 644)
-    $btnClose.Size = New-Object System.Drawing.Size(100, 36)
+    $btnClose.Location = New-Object System.Drawing.Point(656, 676)
+    $btnClose.Size = New-Object System.Drawing.Size(92, 38)
     $btnClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnClose.FlatAppearance.BorderColor = $cBorder
     $btnClose.BackColor = $cBtnSec
@@ -1580,29 +1664,280 @@ function Show-PlayReportDialog {
         }
         $body = $txtPreview.Text
         $title = $txtTitle.Text.Trim()
-        if ([string]::IsNullOrWhiteSpace($title)) { $title = "Play Report" }
+        if ([string]::IsNullOrWhiteSpace($title)) { $title = "Send Feedback" }
         try { [System.Windows.Forms.Clipboard]::SetText($body) } catch {}
         $built = Build-PlayReportGitHubUrl -RepoSlug $RepoSlug -Title $title -Body $body
         try {
             Start-Process $built.Url | Out-Null
         } catch {
-            [System.Windows.Forms.MessageBox]::Show($dlg, "Could not launch your browser automatically. Your scrubbed report is copied to the clipboard - open:`r`nhttps://github.com/$RepoSlug/issues/new`r`nand press Ctrl+V.", "Open GitHub Manually", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            [System.Windows.Forms.MessageBox]::Show($dlg, "Could not launch your browser automatically. Your scrubbed feedback is copied to the clipboard - open:`r`nhttps://github.com/$RepoSlug/issues/new`r`nand press Ctrl+V.", "Open GitHub Manually", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
             return
         }
         $msg = if ($built.Trimmed) {
             "Opened GitHub Issues in your browser!`r`n`r`nBecause the report was long, it was trimmed in the link - press Ctrl+A then Ctrl+V on GitHub to paste the full copy from your clipboard."
         } else {
-            "Opened GitHub Issues with your Play Report pre-filled (and copied to your clipboard if GitHub asks you to sign in).`r`n`r`nReview the details and click Submit new issue - no .zip upload needed!"
+            "Opened GitHub Issues with your feedback pre-filled (and copied to your clipboard if GitHub asks you to sign in).`r`n`r`nReview the details and click Submit new issue - no .zip upload needed!"
         }
-        [System.Windows.Forms.MessageBox]::Show($dlg, $msg, "Play Report Ready", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        [System.Windows.Forms.MessageBox]::Show($dlg, $msg, "Feedback Ready", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+    })
+
+    $setPackingUiEnabled = {
+        param([bool]$Enabled)
+        $btnOpenGh.Enabled = $Enabled
+        $btnBugZip.Enabled = $Enabled
+        $btnCopy.Enabled = $Enabled
+        $btnRefresh.Enabled = $Enabled
+        $cmbSess.Enabled = $Enabled
+        $txtTitle.ReadOnly = (-not $Enabled)
+        $txtNotes.ReadOnly = (-not $Enabled)
+        $btnBugZip.Text = if ($Enabled) { "Send Feedback With Logs" } else { "Packing Logs..." }
+    }
+
+    $finishZipSubmit = {
+        param([string[]]$AllZipPaths, [long[]]$AllZipSizes, [long]$TotalBytes, [string]$SessSum)
+        $st = $script:prUi
+        $partCount = [Math]::Max(1, @($AllZipPaths).Count)
+        $attNote = if ($partCount -gt 1) {
+            "Split into $partCount standalone .zip parts (GitHub 25 MB limit per file) - please drag and drop all $partCount highlighted files into this issue."
+        } else {
+            "Log bundle (.zip) - please drag and drop the highlighted file into this issue."
+        }
+        $body = if ($st.Metrics) {
+            Format-PlayReportMarkdown -Metrics $st.Metrics -Satisfaction $st.Satisfaction -Checklist $st.Checklist -UserNotes $st.PackNotes -AttachedNote $attNote
+        } else {
+            $txtPreview.Text
+        }
+        $title = if (-not [string]::IsNullOrWhiteSpace($st.PackTitle)) { $st.PackTitle } else { "Send Feedback" }
+        try { [System.Windows.Forms.Clipboard]::SetText($body) } catch {}
+        $built = Build-PlayReportGitHubUrl -RepoSlug $RepoSlug -Title $title -Body $body
+        $firstZip = if (@($AllZipPaths).Count -gt 0) { [string]$AllZipPaths[0] } else { "" }
+
+        if (@($AllZipPaths).Count -gt 0 -and (Get-Command Show-InExplorer -ErrorAction SilentlyContinue)) {
+            Show-InExplorer -SelectFiles $AllZipPaths
+        }
+        try { Start-Process $built.Url | Out-Null } catch {}
+
+        $dlg.Hide()
+        try {
+            if (Get-Command Show-BugReportReadyDialog -ErrorAction SilentlyContinue) {
+                Show-BugReportReadyDialog -OwnerForm $OwnerForm -ZipPath $firstZip -ZipBytes $TotalBytes -ZipPaths $AllZipPaths -ZipSizes $AllZipSizes -UrlTruncated $built.Trimmed -HasUserNotes (-not [string]::IsNullOrWhiteSpace($st.PackNotes)) -SessionSummary $SessSum -DialogTitle "Feedback Ready"
+            } else {
+                [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Opened GitHub Issues and highlighted your scrubbed feedback .zip file(s) in Explorer.", "Feedback Ready", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            }
+        } finally {
+            $dlg.Close()
+        }
+    }
+
+    $packTimer = New-Object System.Windows.Forms.Timer
+    $packTimer.Interval = 50
+    $packTimer.Add_Tick({
+        $st = $script:prUi
+        $pk = $st.Packer
+        if (-not $pk) { $packTimer.Stop(); return }
+        if ($pk.Done) {
+            $packTimer.Stop()
+            $st.PackActive = $false
+            if ($st.PackCancel -or $pk.Cancelled) {
+                $st.PackIndet = $false
+                $st.Packer = $null
+                $dlg.Close()
+                return
+            }
+            if (-not $pk.Ok) {
+                $st.PackFailed = $true
+                $st.PackIndet = $false
+                $lblPackStep.Text = "Could not create zip: $($pk.Error)"
+                $lblPackStep.ForeColor = $cErrFg
+                $lblPackPct.Text = "Error"
+                $lblPackPct.ForeColor = $cErrFg
+                $packBar.Invalidate()
+                & $setPackingUiEnabled $true
+                return
+            }
+            $st.PackIndet = $false
+            $st.PackReady = $true
+            $st.PackFrac = 1.0
+            $lblPackStep.Text = "Log bundle ready - opening GitHub & Explorer..."
+            $lblPackStep.ForeColor = $cOkFg
+            $lblPackPct.Text = "Ready"
+            $lblPackPct.ForeColor = $cOkFg
+            $packBar.Invalidate()
+            $zp = [string[]]@($pk.GetZipPaths())
+            $zs = [long[]]@($pk.GetZipSizes())
+            $zBytes = [long]$pk.ZipBytes
+            $sSum = [string]$st.PackSessSum
+            & $finishZipSubmit $zp $zs $zBytes $sSum
+            return
+        }
+        $tot = $pk.BytesTotal
+        $done = $pk.BytesDone
+        if ($pk.Step -eq "Packing" -and $tot -gt 0) {
+            $st.PackIndet = $false
+            $st.PackFrac = [Math]::Min(0.99, ($done / [double]$tot))
+            $lblPackPct.Text = ("{0:0}%" -f ($st.PackFrac * 100.0))
+            $tags = New-Object System.Collections.Generic.List[string]
+            $tags.Add("$($pk.FileIndex)/$($pk.FileCount)")
+            if ($pk.PartCount -gt 1) { $tags.Add("part $($pk.PartCount)") }
+            if ($pk.HighCompression) { $tags.Add("high compression") }
+            $doneTxt = if (Get-Command Format-CompactBytes -ErrorAction SilentlyContinue) { Format-CompactBytes $done } else { "$done B" }
+            $totTxt = if (Get-Command Format-CompactBytes -ErrorAction SilentlyContinue) { Format-CompactBytes $tot } else { "$tot B" }
+            $lblPackStep.Text = "Packing $($pk.CurrentFile) ($($tags -join ', ')) - $doneTxt / $totTxt"
+            $lblPackStep.ForeColor = $cText
+        } else {
+            $st.PackIndet = $true
+            $st.PackShimmer = ($st.PackShimmer + 0.045)
+            if ($st.PackShimmer -gt 1.0) { $st.PackShimmer -= 1.0 }
+            $lblPackPct.Text = "..."
+            $lblPackStep.Text = $pk.Step
+            $lblPackStep.ForeColor = $cText
+        }
+        $packBar.Invalidate()
     })
 
     $btnBugZip.Add_Click({
-        if (Get-Command Invoke-ReportBugHelper -ErrorAction SilentlyContinue) {
-            $dlg.Hide()
-            try { [void](Invoke-ReportBugHelper -OwnerForm $OwnerForm) } finally { $dlg.Close() }
+        $st = $script:prUi
+        if ($st.PackActive) { return }
+        if (-not (Get-Command Get-BugReportInputs -ErrorAction SilentlyContinue)) {
+            [System.Windows.Forms.MessageBox]::Show($dlg, "Log bundling helper is unavailable in standalone mode. Run this from ButterCream Launcher.", "Send Feedback With Logs", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            return
+        }
+
+        $notesRaw = ($txtNotes.Text -replace "`r`n", "`n").Trim()
+        $titleRaw = $txtTitle.Text.Trim()
+        if ([string]::IsNullOrWhiteSpace($titleRaw)) { $titleRaw = "Send Feedback" }
+        $st.PackTitle = $titleRaw
+        $st.PackNotes = $notesRaw
+        $st.PackFailed = $false
+        $st.PackReady = $false
+        $st.PackFrac = 0.0
+        $st.PackIndet = $true
+        $st.PackCancel = $false
+        $st.PackActive = $true
+
+        $fbDocBody = if ($st.Metrics) {
+            Format-PlayReportMarkdown -Metrics $st.Metrics -Satisfaction $st.Satisfaction -Checklist $st.Checklist -UserNotes $notesRaw -AttachedNote "Log bundle (.zip) attached with this feedback."
         } else {
-            [System.Windows.Forms.MessageBox]::Show($dlg, "Use 'Diag & Fixes -> Report Bug' to create a sanitized .zip bundle.", "Bug Report", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            $txtPreview.Text
+        }
+        $uDoc = "Title: $titleRaw`n`n$fbDocBody"
+
+        $selSess = $null
+        $cs = $st.CrashStats
+        $sIdx = $cmbSess.SelectedIndex
+        if ($cs -and $cs.Sessions.Count -gt 0 -and $sIdx -ge 0 -and $sIdx -lt $cs.Sessions.Count) {
+            $selSess = $cs.Sessions[$sIdx]
+        }
+        $crCtx = $null
+        if ($selSess -and $selSess.Crashed) {
+            $crCtx = [PSCustomObject]@{
+                logFile      = $selSess.LogFile
+                frameCsvFile = $selSess.FrameCsvFile
+                timestamp    = $selSess.Timestamp
+                channel      = $selSess.Channel
+                diagProfile  = $selSess.DiagProfile
+                preset       = $selSess.Preset
+                build        = $selSess.Build
+                exitCode     = $selSess.ExitCode
+                exitHex      = $selSess.ExitHex
+                title        = $selSess.CrashTitle
+            }
+        }
+
+        & $setPackingUiEnabled $false
+        $lblPackStep.Text = "Gathering system info & recent logs..."
+        $lblPackStep.ForeColor = $cText
+        $lblPackPct.Text = "..."
+        $packBar.Invalidate()
+        [System.Windows.Forms.Application]::DoEvents()
+
+        $hasPacker = (Get-Command Initialize-BugReportPacker -ErrorAction SilentlyContinue) -and (Initialize-BugReportPacker)
+        if ($hasPacker) {
+            $inp = Get-BugReportInputs -CrashReport $crCtx
+            $srcList = New-Object System.Collections.Generic.List[string]
+            $entList = New-Object System.Collections.Generic.List[string]
+            $seenP = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+            $usedN = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+            [void]$usedN.Add("system-summary.txt")
+            [void]$usedN.Add("user-report.txt")
+            [void]$usedN.Add("PARTS-INFO.txt")
+
+            if ($selSess) {
+                foreach ($sp in @($selSess.LogFile, $selSess.FrameCsvFile)) {
+                    if ($sp -and (Test-Path -LiteralPath $sp -PathType Leaf) -and $seenP.Add($sp)) {
+                        $leaf = [System.IO.Path]::GetFileName($sp)
+                        $base = [System.IO.Path]::GetFileNameWithoutExtension($leaf)
+                        $ext = [System.IO.Path]::GetExtension($leaf)
+                        $dst = $leaf; $nDup = 1
+                        while (-not $usedN.Add($dst)) { $dst = "$base-$nDup$ext"; $nDup++ }
+                        $srcList.Add($sp); $entList.Add($dst)
+                    }
+                }
+            }
+            for ($pi = 0; $pi -lt $inp.SrcPaths.Count; $pi++) {
+                $pCur = [string]$inp.SrcPaths[$pi]
+                if ($pCur -and $seenP.Add($pCur)) {
+                    $leaf = [string]$inp.EntryNames[$pi]
+                    $base = [System.IO.Path]::GetFileNameWithoutExtension($leaf)
+                    $ext = [System.IO.Path]::GetExtension($leaf)
+                    $dst = $leaf; $nDup = 1
+                    while (-not $usedN.Add($dst)) { $dst = "$base-$nDup$ext"; $nDup++ }
+                    $srcList.Add($pCur); $entList.Add($dst)
+                }
+            }
+            $zipTarget = $inp.ZipPath
+            if ($selSess -and $selSess.SessionId) {
+                $zipDir = [System.IO.Path]::GetDirectoryName($inp.ZipPath)
+                $zipTarget = Join-Path $zipDir ("buttercreme-feedback-" + $selSess.SessionId + ".zip")
+            }
+            $st.PackInputs = $inp
+            $st.PackSessSum = if ($selSess -and $selSess.Display) { [string]$selSess.Display } else { [string]$inp.SessionSummary }
+            $pk = New-Object BcBugReportPacker
+            $st.Packer = $pk
+            [void]$pk.StartAsync($zipTarget, $inp.SummaryText, [string[]]$srcList.ToArray(), [string[]]$entList.ToArray(), [string]$env:USERNAME, [string]$env:USERPROFILE, $true)
+            $pk.Complete($uDoc)
+            $packTimer.Start()
+            return
+        }
+
+        if (Get-Command New-SanitizedBugReportZip -ErrorAction SilentlyContinue) {
+            $lblPackStep.Text = "Packing sanitized logs..."
+            $dlg.Refresh()
+            [System.Windows.Forms.Application]::DoEvents()
+            $fb = New-SanitizedBugReportZip -CrashReport $crCtx -UserReportText $uDoc
+            $st.PackActive = $false
+            if (-not $fb.Ok) {
+                $st.PackFailed = $true
+                $st.PackIndet = $false
+                $lblPackStep.Text = "Could not create zip: $($fb.Error)"
+                $lblPackStep.ForeColor = $cErrFg
+                $lblPackPct.Text = "Error"
+                $lblPackPct.ForeColor = $cErrFg
+                $packBar.Invalidate()
+                & $setPackingUiEnabled $true
+                return
+            }
+            $zpFb = if ($fb.PSObject.Properties['ZipPaths'] -and @($fb.ZipPaths).Count -gt 0) { [string[]]@($fb.ZipPaths) } elseif ($fb.ZipPath) { [string[]]@([string]$fb.ZipPath) } else { [string[]]@() }
+            $zsFb = if ($fb.PSObject.Properties['ZipSizes'] -and @($fb.ZipSizes).Count -gt 0) { [long[]]@($fb.ZipSizes) } else { [long[]]@([long]$fb.ZipBytes) }
+            $sSumFb = if ($selSess -and $selSess.Display) { [string]$selSess.Display } elseif ($fb.PSObject.Properties['SessionSummary']) { [string]$fb.SessionSummary } else { "" }
+            & $finishZipSubmit $zpFb $zsFb ([long]$fb.ZipBytes) $sSumFb
+        } else {
+            $st.PackActive = $false
+            & $setPackingUiEnabled $true
+        }
+    })
+
+    $dlg.Add_FormClosing({
+        param($s, $e)
+        $st = $script:prUi
+        $pk = $st.Packer
+        if ($pk -and -not $pk.Done) {
+            $st.PackCancel = $true
+            $lblPackStep.Text = "Cancelling and cleaning up..."
+            $btnClose.Enabled = $false
+            $pk.Cancel()
+            if (-not $packTimer.Enabled) { $packTimer.Start() }
+            $e.Cancel = $true
         }
     })
 
@@ -1643,5 +1978,6 @@ function Show-PlayReportDialog {
     }
 
     if ($OwnerForm) { [void]$dlg.ShowDialog($OwnerForm) } else { [void]$dlg.ShowDialog() }
+    try { $packTimer.Stop(); $packTimer.Dispose() } catch {}
     $dlg.Dispose()
 }

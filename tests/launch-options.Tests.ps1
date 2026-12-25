@@ -3453,6 +3453,52 @@ size = 14702080
     Assert-Equal $liTest.Latest.Manual $false "ASAV parser extracts autosave flag"
     Assert-Match $liTest.SummaryLine '42\.5% complete' "Get-LatestSaveInfo SummaryLine includes completion percent"
 
+    # [55] Send Feedback rename, Easy Mode Step 5 Join Fluxer, inline zip flow (no Create Bug Report redirect)
+    Write-Host "`n[55] Send Feedback UX & Easy Mode Join Fluxer" -ForegroundColor Cyan
+    $ln55Src = Get-Content -LiteralPath (Join-Path $launcherBinDir "launcher.ps1") -Raw
+    $easy55Src = Get-Content -LiteralPath (Join-Path $launcherBinDir "easy-mode.ps1") -Raw
+    $pr55Src = Get-Content -LiteralPath (Join-Path $launcherBinDir "play-report.ps1") -Raw
+
+    Assert-Match $ln55Src '\$btnPlayReport\.Text\s*=\s*"SEND FEEDBACK"' "Header button renamed to SEND FEEDBACK"
+    Assert-Match $ln55Src '\$btnPlayReport\.Size\s*=\s*New-Object\s+System\.Drawing\.Size\(160,\s*32\)' "SEND FEEDBACK button enlarged cleanly (160x32)"
+    Assert-Match $ln55Src '\$btnPlayReport\.Font\s*=\s*\$fontBtn' "SEND FEEDBACK button uses bold button font"
+    Assert-Match $ln55Src '\$btnFluxer\.Location\s*=\s*New-Object\s+System\.Drawing\.Point\(402,\s*14\)' "Header Join Fluxer shifted cleanly past SEND FEEDBACK"
+    Assert-Match $ln55Src '\$btnPlayReportHub\.Text\s*=\s*"Send Feedback\.\.\."' "Diagnostics Hub button updated to Send Feedback..."
+    Assert-Match $ln55Src 'function Show-BugReportReadyDialog\([^\r\n]*\[string\]\$DialogTitle\s*=\s*"Bug Report Ready"' "Show-BugReportReadyDialog accepts custom DialogTitle"
+
+    Assert-Match $easy55Src '\$btnRdyFluxer\.Text\s*=\s*"Join Fluxer"' "Easy Mode Step 5 includes Join Fluxer button"
+    Assert-Match $easy55Src '\$btnRdyFluxer\.Add_Click\([\s\S]{0,220}Start-Process\s+\$fluxUrl' "Easy Mode Step 5 Join Fluxer opens Fluxer invite URL"
+    Assert-Match $easy55Src 'BtnFluxer\s*=\s*\$btnRdyFluxer' "Easy Mode Ready state tracks BtnFluxer"
+
+    Assert-Match $pr55Src '\$dlg\.Text\s*=\s*"Send Feedback"' "Send Feedback dialog title updated"
+    Assert-Match $pr55Src '\$btnOpenGh\.Text\s*=\s*"Send Feedback on GitHub \(No Zip\)"' "No-zip button renamed to Send Feedback on GitHub (No Zip)"
+    Assert-Match $pr55Src '\$btnBugZip\.Text\s*=\s*"Send Feedback With Logs"' "Log-bundle button renamed to Send Feedback With Logs"
+    Assert-True ($pr55Src -notmatch 'Invoke-ReportBugHelper') "Send Feedback page never redirects to Invoke-ReportBugHelper"
+    Assert-True ($pr55Src -notmatch 'Show-BugReportComposerDialog') "Send Feedback page never opens Create Bug Report composer"
+    Assert-Match $pr55Src 'New-Object\s+BcBugReportPacker' "Send Feedback With Logs runs BcBugReportPacker inline"
+    Assert-Match $pr55Src 'Show-InExplorer\s+-SelectFiles\s+\$AllZipPaths' "Send Feedback With Logs highlights zip(s) in Explorer"
+    Assert-Match $pr55Src 'Show-BugReportReadyDialog[\s\S]{0,260}-DialogTitle\s+"Feedback Ready"' "Send Feedback With Logs shows Feedback Ready dialog"
+
+    . (Join-Path $launcherBinDir "play-report.ps1")
+    $mockM55 = [PSCustomObject]@{
+        Build = "6.13.0"; LauncherVersion = "2.56.0"; SessionTimestamp = "2026-12-25 04:00:00"
+        Channel = "release"; DiagProfile = "none"; Preset = "seriesx"; ConsoleProfile = ""
+        GpuName = "Test GPU"; GpuVramGb = 12; GpuDriver = ""; CpuLabel = "Test CPU"; RamGb = 32; OsLabel = "Win11"
+        RenderRes = "1920x1080"; OutputRes = "1920x1080"; Upscaler = "none"; UpscalerMode = ""; UpscalerPreset = ""
+        RayRecon = $false; FrameGen = "off"; RayTracing = "on"; FrameRateCap = "60"; ModsText = "None"
+        ShaderCacheNote = ""; FirstLaunchGuess = ""; TotalMin = 5.0; GameplayMin = 4.0
+        Crashed = $false; CtrlC = $false; ExitHex = ""; ExitCode = 0; CrashTitle = ""
+        FpsSource = "csv"; SampleCount = 100; AvgFps = 60.0; MedFps = 60.0; Low1Fps = 48.0
+        MedMs = 16.6; P95Ms = 19.0; P99Ms = 21.0; WorstMs = 30.0; Hitches50 = 0; Hitches100 = 0
+        VramAvgMb = 5000; VramPeakMb = 5500; VramBudgetMb = 11000; SharedPeakMb = 0; PrivatePeakMb = 10000; WorkingPeakMb = 8000
+        ErrorLines = 0; MipsTrimWarns = 0; ShaderHeapWarn = $false; DevModeOffWarn = $false; DroppedNoPso = 0
+        CrashSummaryLine = "0 crashes"; CrashCount = 0; EvaluatedCount = 1
+    }
+    $mdNoZip = Format-PlayReportMarkdown -Metrics $mockM55 -Satisfaction "Good"
+    $mdWithZip = Format-PlayReportMarkdown -Metrics $mockM55 -Satisfaction "Good" -AttachedNote "Log bundle (.zip) attached with this feedback."
+    Assert-Match $mdNoZip '\*\*Attached:\*\* None' "Format-PlayReportMarkdown defaults Attached to None"
+    Assert-Match $mdWithZip '\*\*Attached:\*\* Log bundle \(\.zip\) attached with this feedback\.' "Format-PlayReportMarkdown supports custom AttachedNote"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
