@@ -40,225 +40,382 @@ $script:BcFovOpts = @("default", "80", "85", "90", "95", "100", "105", "110", "1
 # Every item includes an Impact tooltip describing CPU / GPU / VRAM / RAM / latency / restart effects.
 $script:BcWorkbenchSettingsSchema = @(
     # --- DISPLAY & UPSCALING ---
-    @{ Key = "console";             Cat = "display"; Quick = $true;  Label = "Console Profile";    Hint = "Base title memory pools";        Impact = "High VRAM & GPU: series-s uses smaller RT/GI/shadow/pool budgets (~1.2 GB less VRAM than series-x). Restart/boot option."; Opts = @("series-x", "series-s") },
-    @{ Key = "resolution";          Cat = "display"; Quick = $true;  Label = "Output Resolution";  Hint = "26 modes (aspect filterable)";   Impact = "High GPU & VRAM: controls swapchain & internal render target size. Lowering 1440p -> 720p cuts render-target VRAM & GPU load heavily."; Opts = $script:BcRes24Opts },
-    @{ Key = "upscaler";            Cat = "display"; Quick = $true;  Label = "Upscaler";           Hint = "Spatial / temporal upscaler";    Impact = "GPU & VRAM: dlss/fsr/xess/dittosr add ~90-120 MB scratch (dlss-rr ~280 MB) but save huge GPU time vs native. dlss requires NVIDIA RTX."; Opts = @("default", "off", "dlss", "fsr", "xess", "dlss-rr", "dittosr") },
-    @{ Key = "upscaler_mode";       Cat = "display"; Quick = $true;  Label = "Upscaler Mode";      Hint = "Internal render scale";          Impact = "High GPU & moderate VRAM: performance (0.5x) / ultra performance (0.333x) sharply raise FPS & lower render-target VRAM vs native."; Opts = @("default", "native", "ultra quality", "quality", "balanced", "performance", "ultra performance") },
-    @{ Key = "frame_rate";          Cat = "display"; Quick = $true;  Label = "Frame Rate Cap";     Hint = "FPS target / pacing";            Impact = "CPU/GPU/Thermals: capping to 30 or 60 smooths frame pacing & reduces power/heat; uncapped maximizes throughput."; Opts = @("default", "30", "40", "60", "72", "90", "120", "144", "165", "240", "uncapped") },
-    @{ Key = "display_mode";        Cat = "display"; Quick = $false; Label = "Display Mode";       Hint = "Windowed or borderless";         Impact = "Minimal perf impact. Note: HDR + exclusive fullscreen can conflict; borderless is recommended for alt-tab & HDR."; Opts = @("windowed", "borderless") },
-    @{ Key = "monitor";             Cat = "display"; Quick = $false; Label = "Monitor";            Hint = "Target display index";           Impact = "No performance impact. Selects which connected monitor hosts the game window."; Opts = @("default", "primary", "1", "2", "3", "4") },
-    @{ Key = "hdr";                 Cat = "display"; Quick = $false; Label = "HDR Output";         Hint = "Requires Windows HDR";           Impact = "Low GPU/VRAM impact (~30-60 MB swapchain). Enable only on an HDR-capable display with Windows HDR turned on."; Opts = @("default", "off", "on") },
-    @{ Key = "hdr_tonemap";         Cat = "display"; Quick = $false; Label = "HDR Tonemap";        Hint = "Tonemap curve operator";         Impact = "Negligible GPU cost. Changes HDR highlight roll-off & color curve (renodrt/aces/dice/reinhard/game)."; Opts = @("default", "off", "game", "renodrt", "aces", "dice", "reinhard") },
-    @{ Key = "upscaler_sharpening"; Cat = "display"; Quick = $false; Label = "Sharpening";         Hint = "Upscaler sharpen strength";      Impact = "Negligible GPU cost. Higher values sharpen edges after DLSS/FSR/XeSS; may add ringing above 0.6."; Opts = @("default", "off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1") },
-    @{ Key = "frame_cap";           Cat = "display"; Quick = $false; Label = "Engine Frame Cap";   Hint = "Secondary cap control";          Impact = "CPU/GPU pacing: locks max FPS to reduce micro-stutter & CPU spikes."; Opts = @("default", "off", "auto", "30", "60", "90", "120", "144", "165", "240") },
-    @{ Key = "frame_pacing";        Cat = "display"; Quick = $false; Label = "Frame Pacing";       Hint = "Cap vs smooth queue";            Impact = "Latency vs smoothness: smooth buffers frames to reduce visible hitches; cap minimizes input lag."; Opts = @("default", "cap", "smooth") },
-    @{ Key = "frame_generation";    Cat = "display"; Quick = $false; Label = "Frame Generation";   Hint = "Interpolated frames";            Impact = "Moderate-High VRAM (+400-700 MB scaled by res) & slight latency increase. Multiplies displayed FPS when GPU-bound."; Opts = @("default", "off", "2x", "3x", "4x") },
-    @{ Key = "frame_generator";     Cat = "display"; Quick = $false; Label = "Frame Generator";    Hint = "FG backend library";             Impact = "Backend selection: dlss/skodar require NVIDIA RTX; fsr/xess/mvfg/ditto depend on downloaded bin\\ DLLs."; Opts = @("default", "dlss", "fsr", "mvfg", "ditto", "skodar", "xess") },
-    @{ Key = "reflex";              Cat = "display"; Quick = $false; Label = "NVIDIA Reflex";      Hint = "RTX GPUs only";                  Impact = "Latency: lowers click-to-photon lag when GPU-bound on NVIDIA. Turn off if troubleshooting frame pacing."; Opts = @("default", "off", "on", "boost") },
-    @{ Key = "anti_lag2";           Cat = "display"; Quick = $false; Label = "AMD Anti-Lag 2";     Hint = "Radeon GPUs only";               Impact = "Latency: AMD driver tick pacing. Keep OFF on <=8 GB AMD cards if unstable or using Compact 8 GB AMD."; Opts = @("default", "off", "on") },
-    @{ Key = "fsr_version";         Cat = "display"; Quick = $false; Label = "FSR Version";        Hint = "FSR 3.1 / 4 / Cyboman";          Impact = "GPU & quality: picks AMD FSR 3.1, FSR 4, Cyboman Exact, or Cyboman Lite Exact (frame reset on change)."; Opts = @("default", "fsr3", "fsr4", "cyboman_exact", "cyboman_lite_exact") },
-    @{ Key = "upscaler_sharpener";  Cat = "display"; Quick = $false; Label = "Sharpener Filter*";  Hint = "RCAS / CAS / NIS";               Impact = "Negligible GPU cost. Restart required. Selects sharpening filter (LARP_SHARPEN_MODE)."; Opts = @("default", "rcas", "cas", "nis") },
-    @{ Key = "texture_sharpness";   Cat = "display"; Quick = $false; Label = "Texture Sharpness";  Hint = "Upscaler LOD bias";              Impact = "Negligible perf. Sharp keeps full detail; Soft reduces shimmer on grates/fabric by 1 level."; Opts = @("default", "sharp", "soft", "off") },
-    @{ Key = "scaling_mode";        Cat = "display"; Quick = $false; Label = "Title Render Scale"; Hint = "Native fallback ratio";          Impact = "High GPU & VRAM when no external upscaler (DLSS/FSR/XeSS) is active."; Opts = @("default", "1/1", "1/2", "2/3", "3/4", "4/5", "5/6", "7/8", "9/10", "11/12", "14/15", "29/30") },
-    @{ Key = "taa";                 Cat = "display"; Quick = $false; Label = "Title TAA";          Hint = "Temporal AA pass";               Impact = "Low GPU cost. Stays ON with DLSS/FSR/DittoSR by default to keep camera jitter clean."; Opts = @("default", "0", "1", "2") },
-    @{ Key = "sync_interval";       Cat = "display"; Quick = $false; Label = "Sync Interval";      Hint = "VSync divisor (cap=0)";          Impact = "Display pacing: active only when frame-rate cap is 0 (1=full refresh, 2=half)."; Opts = @("default", "1", "2", "3", "4") },
-    @{ Key = "stretch";             Cat = "display"; Quick = $false; Label = "Stretch Fill*";      Hint = "LARP_STRETCH";                   Impact = "Zero perf impact. Stretches image to fill window instead of letterboxing."; Opts = $script:BcSwitchOpts },
-    @{ Key = "exposure";            Cat = "display"; Quick = $false; Label = "Exposure (EV)";      Hint = "Live brightness offset";         Impact = "Zero perf impact. Adjusts finished picture brightness (-2.0 to +2.0 EV)."; Opts = @("default", "-2.0", "-1.5", "-1.0", "-0.75", "-0.5", "-0.25", "0.0", "+0.25", "+0.5", "+0.75", "+1.0", "+1.5", "+2.0") },
-    @{ Key = "gamma";               Cat = "display"; Quick = $false; Label = "Gamma";              Hint = "Default 15 (2.4 gamma)";         Impact = "Zero perf impact. Adjusts SDR display gamma curve."; Opts = @("default", "0", "5", "10", "12", "15", "18", "20", "25", "30") },
-    @{ Key = "color_filter";        Cat = "display"; Quick = $false; Label = "Color Filter (%)";   Hint = "Yellow-cast reduction";          Impact = "Negligible GPU cost. 0%=unchanged, 100%=max linear-light yellow-cast reduction."; Opts = @("default", "0", "20", "40", "60", "80", "100") },
-    @{ Key = "hdr_peak_brightness"; Cat = "display"; Quick = $false; Label = "HDR Game Peak";      Hint = "Game highlight nits";            Impact = "Zero perf impact. Match to your HDR monitor peak luminance (game default 1000)."; Opts = @("default", "400", "600", "800", "1000", "1200", "1500", "2000", "3000", "4000") },
-    @{ Key = "hdr_black_level";     Cat = "display"; Quick = $false; Label = "HDR Black Level";    Hint = "Game HDR shadow level";          Impact = "Zero perf impact. Lower values deepen shadows (game default 50)."; Opts = @("default", "0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100") },
-    @{ Key = "hdr_brightness";      Cat = "display"; Quick = $false; Label = "HDR Game Bright";    Hint = "Overall HDR intensity";          Impact = "Zero perf impact. Shifts overall HDR brightness under peak cap (game default 50)."; Opts = @("default", "0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100") },
-    @{ Key = "hdr_paper_white";     Cat = "display"; Quick = $false; Label = "HDR UI Paper White"; Hint = "HUD nits (80-1000)";             Impact = "Zero perf impact. Controls SDR HUD/menu brightness when HDR is ON."; Opts = @("default", "80", "100", "120", "150", "180", "200", "240", "300", "400", "500", "600", "800", "1000") },
-    @{ Key = "hdr_max_nits";        Cat = "display"; Quick = $false; Label = "HDR Max Nits*";      Hint = "EDID peak override";             Impact = "Restart required. Zero perf impact. Overrides reported display peak nits."; Opts = @("default", "auto", "400", "600", "800", "1000", "1500", "2000", "4000", "10000") },
-    @{ Key = "hdr_full_frame_nits"; Cat = "display"; Quick = $false; Label = "HDR Full-Frame*";    Hint = "Sustained nits override";        Impact = "Restart required. Zero perf impact. Overrides full-screen sustained HDR nits."; Opts = @("default", "auto", "150", "200", "250", "300", "400", "600", "800", "1000", "1500", "2000") },
-    @{ Key = "hdr_min_nits";        Cat = "display"; Quick = $false; Label = "HDR Min Nits*";      Hint = "OLED: 0.0000";                   Impact = "Restart required. Zero perf impact. Sets HDR minimum black floor metadata."; Opts = @("default", "auto", "0.0000", "0.0001", "0.001", "0.005", "0.01", "0.05", "0.1") },
-    @{ Key = "hdr_peak_nits";       Cat = "display"; Quick = $false; Label = "HDR TM Peak";        Hint = "Tonemap peak nits";              Impact = "Zero perf impact. Peak highlight luminance for RenoDX pre-HUD HDR tonemapper."; Opts = @("default", "display", "400", "600", "800", "1000", "1500", "2000", "4000") },
-    @{ Key = "hdr_game_nits";       Cat = "display"; Quick = $false; Label = "HDR Scene White";    Hint = "203 nits reference";             Impact = "Zero perf impact. Scene paper white for RenoDX pre-HUD HDR tonemapper."; Opts = @("default", "150", "175", "203", "250", "300") },
-    @{ Key = "hdr_black_floor";     Cat = "display"; Quick = $false; Label = "HDR Black Floor";    Hint = "OLEDs: 0.05-0.2";                Impact = "Zero perf impact. Lowers raised blacks without crushing shadows."; Opts = @("default", "0", "0.05", "0.1", "0.15", "0.2", "0.3") },
-    @{ Key = "hdr_highlights";      Cat = "display"; Quick = $false; Label = "HDR Highlights";     Hint = "1 = neutral";                    Impact = "Zero perf impact. Highlight gain in HDR tone mapper."; Opts = @("default", "0.5", "0.75", "0.9", "1", "1.1", "1.25", "1.5") },
-    @{ Key = "hdr_shadows";         Cat = "display"; Quick = $false; Label = "HDR Shadows";        Hint = "1 = neutral";                    Impact = "Zero perf impact. Shadow lift/depth in HDR tone mapper."; Opts = @("default", "0.5", "0.75", "0.9", "1", "1.1", "1.25", "1.5") },
-    @{ Key = "hdr_contrast";        Cat = "display"; Quick = $false; Label = "HDR Contrast";       Hint = "1 = neutral";                    Impact = "Zero perf impact. Mid-grey contrast in HDR tone mapper."; Opts = @("default", "0.75", "0.9", "1", "1.1", "1.25") },
-    @{ Key = "hdr_saturation";      Cat = "display"; Quick = $false; Label = "HDR Saturation";     Hint = "1 = neutral";                    Impact = "Zero perf impact. Global color saturation in HDR tone mapper."; Opts = @("default", "0.75", "0.9", "1", "1.1", "1.25") },
-    @{ Key = "hdr_vignette";        Cat = "display"; Quick = $false; Label = "HDR Vignette";       Hint = "0=off, 1=game default";          Impact = "Zero perf impact. Controls game vignette strength under HDR tone mapper."; Opts = @("default", "0", "0.25", "0.5", "0.75", "1") },
+    @{ Key = "console";             Cat = "display"; Quick = $true;  Label = "Console Profile";    Hint = "Base title memory pools";        Default = "series-x";   Impact = "High VRAM & GPU: series-s uses smaller RT/GI/shadow/pool budgets (~1.2 GB less VRAM than series-x). Restart/boot option."; Opts = @("series-x", "series-s") },
+    @{ Key = "resolution";          Cat = "display"; Quick = $true;  Label = "Output Resolution";  Hint = "26 modes (aspect filterable)";   Default = "title";      DefaultNote = "title default (set per preset)"; Impact = "High GPU & VRAM: controls swapchain & internal render target size. Lowering 1440p -> 720p cuts render-target VRAM & GPU load heavily."; Opts = $script:BcRes24Opts },
+    @{ Key = "upscaler";            Cat = "display"; Quick = $true;  Label = "Upscaler";           Hint = "Spatial / temporal upscaler";    Default = "DLSS/FSR";   DefaultNote = "DLSS where the card has it, else FSR"; Impact = "GPU & VRAM: dlss/fsr/xess/dittosr add ~90-120 MB scratch (dlss-rr ~280 MB) but save huge GPU time vs native. dlss requires NVIDIA RTX."; Opts = @("default", "off", "dlss", "fsr", "xess", "dlss-rr", "dittosr") },
+    @{ Key = "upscaler_mode";       Cat = "display"; Quick = $true;  Label = "Upscaler Mode";      Hint = "Internal render scale";          Default = "performance"; DefaultNote = "performance (0.5x)"; Impact = "High GPU & moderate VRAM: performance (0.5x) / ultra performance (0.333x) sharply raise FPS & lower render-target VRAM vs native."; Opts = @("default", "native", "ultra quality", "quality", "balanced", "performance", "ultra performance") },
+    @{ Key = "frame_rate";          Cat = "display"; Quick = $true;  Label = "Frame Rate Cap";     Hint = "FPS target / pacing";            Default = "title";      DefaultNote = "title default (console target)"; Impact = "CPU/GPU/Thermals: capping to 30 or 60 smooths frame pacing & reduces power/heat; uncapped maximizes throughput."; Opts = @("default", "30", "40", "60", "72", "90", "120", "144", "165", "240", "uncapped") },
+    @{ Key = "display_mode";        Cat = "display"; Quick = $false; Label = "Display Mode";       Hint = "Windowed or borderless";         Default = "windowed";   Impact = "Minimal perf impact. Note: HDR + exclusive fullscreen can conflict; borderless is recommended for alt-tab & HDR."; Opts = @("windowed", "borderless") },
+    @{ Key = "monitor";             Cat = "display"; Quick = $false; Label = "Monitor";            Hint = "Target display index";           Default = "primary";    Impact = "No performance impact. Selects which connected monitor hosts the game window."; Opts = @("default", "primary", "1", "2", "3", "4") },
+    @{ Key = "hdr";                 Cat = "display"; Quick = $false; Label = "HDR Output";         Hint = "Requires Windows HDR";           Default = "off";        Impact = "Low GPU/VRAM impact (~30-60 MB swapchain). Enable only on an HDR-capable display with Windows HDR turned on."; Opts = @("default", "off", "on") },
+    @{ Key = "hdr_tonemap";         Cat = "display"; Quick = $false; Label = "HDR Tonemap";        Hint = "Tonemap curve operator";         Default = "off";        Impact = "Negligible GPU cost. Changes HDR highlight roll-off & color curve (renodrt/aces/dice/reinhard/game)."; Opts = @("default", "off", "game", "renodrt", "aces", "dice", "reinhard") },
+    @{ Key = "upscaler_sharpening"; Cat = "display"; Quick = $false; Label = "Sharpening";         Hint = "Upscaler sharpen strength";      Default = "off";        Impact = "Negligible GPU cost. Higher values sharpen edges after DLSS/FSR/XeSS; may add ringing above 0.6."; Opts = @("default", "off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1") },
+    @{ Key = "frame_cap";           Cat = "display"; Quick = $false; Label = "Engine Frame Cap";   Hint = "Secondary cap control";          Default = "off";        Impact = "CPU/GPU pacing: locks max FPS to reduce micro-stutter & CPU spikes."; Opts = @("default", "off", "auto", "30", "60", "90", "120", "144", "165", "240") },
+    @{ Key = "frame_pacing";        Cat = "display"; Quick = $false; Label = "Frame Pacing";       Hint = "Cap vs smooth queue";            Default = "cap";        Impact = "Latency vs smoothness: smooth buffers frames to reduce visible hitches; cap minimizes input lag."; Opts = @("default", "cap", "smooth") },
+    @{ Key = "frame_generation";    Cat = "display"; Quick = $false; Label = "Frame Generation";   Hint = "Interpolated frames";            Default = "off";        Impact = "Moderate-High VRAM (+400-700 MB scaled by res) & slight latency increase. Multiplies displayed FPS when GPU-bound."; Opts = @("default", "off", "2x", "3x", "4x") },
+    @{ Key = "frame_generator";     Cat = "display"; Quick = $false; Label = "Frame Generator";    Hint = "FG backend library";             Default = "DLSS/FSR";   DefaultNote = "DLSS where the card has it, else FSR"; Impact = "Backend selection: dlss/skodar require NVIDIA RTX; fsr/xess/mvfg/ditto depend on downloaded bin\\ DLLs."; Opts = @("default", "dlss", "fsr", "mvfg", "ditto", "skodar", "xess") },
+    @{ Key = "reflex";              Cat = "display"; Quick = $false; Label = "NVIDIA Reflex";      Hint = "RTX GPUs only";                  Default = "on (NV)";    DefaultNote = "on (NVIDIA GPUs)"; Impact = "Latency: lowers click-to-photon lag when GPU-bound on NVIDIA. Turn off if troubleshooting frame pacing."; Opts = @("default", "off", "on", "boost") },
+    @{ Key = "anti_lag2";           Cat = "display"; Quick = $false; Label = "AMD Anti-Lag 2";     Hint = "Radeon GPUs only";               Default = "off";        Impact = "Latency: AMD driver tick pacing. Keep OFF on <=8 GB AMD cards if unstable or using Compact 8 GB AMD."; Opts = @("default", "off", "on") },
+    @{ Key = "fsr_version";         Cat = "display"; Quick = $false; Label = "FSR Version";        Hint = "FSR 3.1 / 4 / Cyboman";          Default = "auto";       Impact = "GPU & quality: picks AMD FSR 3.1, FSR 4, Cyboman Exact, or Cyboman Lite Exact (frame reset on change)."; Opts = @("default", "fsr3", "fsr4", "cyboman_exact", "cyboman_lite_exact") },
+    @{ Key = "upscaler_sharpener";  Cat = "display"; Quick = $false; Label = "Sharpener Filter*";  Hint = "RCAS / CAS / NIS";               Default = "rcas";       Impact = "Negligible GPU cost. Restart required. Selects sharpening filter (LARP_SHARPEN_MODE)."; Opts = @("default", "rcas", "cas", "nis") },
+    @{ Key = "texture_sharpness";   Cat = "display"; Quick = $false; Label = "Texture Sharpness";  Hint = "Upscaler LOD bias";              Default = "sharp";      Impact = "Negligible perf. Sharp keeps full detail; Soft reduces shimmer on grates/fabric by 1 level."; Opts = @("default", "sharp", "soft", "off") },
+    @{ Key = "scaling_mode";        Cat = "display"; Quick = $false; Label = "Title Render Scale"; Hint = "Native fallback ratio";          Default = "title";      DefaultNote = "title default (unused when upscaler is active)"; Impact = "High GPU & VRAM when no external upscaler (DLSS/FSR/XeSS) is active."; Opts = @("default", "1/1", "1/2", "2/3", "3/4", "4/5", "5/6", "7/8", "9/10", "11/12", "14/15", "29/30") },
+    @{ Key = "taa";                 Cat = "display"; Quick = $false; Label = "Title TAA";          Hint = "Temporal AA pass";               Default = "title";      DefaultNote = "title default (kept ON with upscalers)"; Impact = "Low GPU cost. Stays ON with DLSS/FSR/DittoSR by default to keep camera jitter clean."; Opts = @("default", "0", "1", "2") },
+    @{ Key = "sync_interval";       Cat = "display"; Quick = $false; Label = "Sync Interval";      Hint = "VSync divisor (cap=0)";          Default = "title";      DefaultNote = "title default (active only when cap=0)"; Impact = "Display pacing: active only when frame-rate cap is 0 (1=full refresh, 2=half)."; Opts = @("default", "1", "2", "3", "4") },
+    @{ Key = "stretch";             Cat = "display"; Quick = $false; Label = "Stretch Fill*";      Hint = "LARP_STRETCH";                   Default = "off";        Impact = "Zero perf impact. Stretches image to fill window instead of letterboxing."; Opts = $script:BcSwitchOpts },
+    @{ Key = "exposure";            Cat = "display"; Quick = $false; Label = "Exposure (EV)";      Hint = "Live brightness offset";         Default = "0.0 EV";     Impact = "Zero perf impact. Adjusts finished picture brightness (-2.0 to +2.0 EV)."; Opts = @("default", "-2.0", "-1.5", "-1.0", "-0.75", "-0.5", "-0.25", "0.0", "+0.25", "+0.5", "+0.75", "+1.0", "+1.5", "+2.0") },
+    @{ Key = "gamma";               Cat = "display"; Quick = $false; Label = "Gamma";              Hint = "Default 15 (2.4 gamma)";         Default = "15 (2.4)";   Impact = "Zero perf impact. Adjusts SDR display gamma curve."; Opts = @("default", "0", "5", "10", "12", "15", "18", "20", "25", "30") },
+    @{ Key = "color_filter";        Cat = "display"; Quick = $false; Label = "Color Filter (%)";   Hint = "Yellow-cast reduction";          Default = "0%";         Impact = "Negligible GPU cost. 0%=unchanged, 100%=max linear-light yellow-cast reduction."; Opts = @("default", "0", "20", "40", "60", "80", "100") },
+    @{ Key = "hdr_peak_brightness"; Cat = "display"; Quick = $false; Label = "HDR Game Peak";      Hint = "Game highlight nits";            Default = "1000";       DefaultNote = "1000 nits (title default)"; Impact = "Zero perf impact. Match to your HDR monitor peak luminance (game default 1000)."; Opts = @("default", "400", "600", "800", "1000", "1200", "1500", "2000", "3000", "4000") },
+    @{ Key = "hdr_black_level";     Cat = "display"; Quick = $false; Label = "HDR Black Level";    Hint = "Game HDR shadow level";          Default = "50";         DefaultNote = "50 (title default)"; Impact = "Zero perf impact. Lower values deepen shadows (game default 50)."; Opts = @("default", "0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100") },
+    @{ Key = "hdr_brightness";      Cat = "display"; Quick = $false; Label = "HDR Game Bright";    Hint = "Overall HDR intensity";          Default = "50";         DefaultNote = "50 (title default)"; Impact = "Zero perf impact. Shifts overall HDR brightness under peak cap (game default 50)."; Opts = @("default", "0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100") },
+    @{ Key = "hdr_paper_white";     Cat = "display"; Quick = $false; Label = "HDR UI Paper White"; Hint = "HUD nits (80-1000)";             Default = "Win SDR";    DefaultNote = "Windows SDR white"; Impact = "Zero perf impact. Controls SDR HUD/menu brightness when HDR is ON."; Opts = @("default", "80", "100", "120", "150", "180", "200", "240", "300", "400", "500", "600", "800", "1000") },
+    @{ Key = "hdr_max_nits";        Cat = "display"; Quick = $false; Label = "HDR Max Nits*";      Hint = "EDID peak override";             Default = "auto";       DefaultNote = "auto (monitor EDID)"; Impact = "Restart required. Zero perf impact. Overrides reported display peak nits."; Opts = @("default", "auto", "400", "600", "800", "1000", "1500", "2000", "4000", "10000") },
+    @{ Key = "hdr_full_frame_nits"; Cat = "display"; Quick = $false; Label = "HDR Full-Frame*";    Hint = "Sustained nits override";        Default = "auto";       DefaultNote = "auto (monitor EDID)"; Impact = "Restart required. Zero perf impact. Overrides full-screen sustained HDR nits."; Opts = @("default", "auto", "150", "200", "250", "300", "400", "600", "800", "1000", "1500", "2000") },
+    @{ Key = "hdr_min_nits";        Cat = "display"; Quick = $false; Label = "HDR Min Nits*";      Hint = "OLED: 0.0000";                   Default = "auto";       DefaultNote = "auto (monitor EDID)"; Impact = "Restart required. Zero perf impact. Sets HDR minimum black floor metadata."; Opts = @("default", "auto", "0.0000", "0.0001", "0.001", "0.005", "0.01", "0.05", "0.1") },
+    @{ Key = "hdr_peak_nits";       Cat = "display"; Quick = $false; Label = "HDR TM Peak";        Hint = "Tonemap peak nits";              Default = "display";    DefaultNote = "display peak"; Impact = "Zero perf impact. Peak highlight luminance for RenoDX pre-HUD HDR tonemapper."; Opts = @("default", "display", "400", "600", "800", "1000", "1500", "2000", "4000") },
+    @{ Key = "hdr_game_nits";       Cat = "display"; Quick = $false; Label = "HDR Scene White";    Hint = "203 nits reference";             Default = "203";        DefaultNote = "203 nits"; Impact = "Zero perf impact. Scene paper white for RenoDX pre-HUD HDR tonemapper."; Opts = @("default", "150", "175", "203", "250", "300") },
+    @{ Key = "hdr_black_floor";     Cat = "display"; Quick = $false; Label = "HDR Black Floor";    Hint = "OLEDs: 0.05-0.2";                Default = "0";          Impact = "Zero perf impact. Lowers raised blacks without crushing shadows."; Opts = @("default", "0", "0.05", "0.1", "0.15", "0.2", "0.3") },
+    @{ Key = "hdr_highlights";      Cat = "display"; Quick = $false; Label = "HDR Highlights";     Hint = "1 = neutral";                    Default = "1";          DefaultNote = "1 (neutral)"; Impact = "Zero perf impact. Highlight gain in HDR tone mapper."; Opts = @("default", "0.5", "0.75", "0.9", "1", "1.1", "1.25", "1.5") },
+    @{ Key = "hdr_shadows";         Cat = "display"; Quick = $false; Label = "HDR Shadows";        Hint = "1 = neutral";                    Default = "1";          DefaultNote = "1 (neutral)"; Impact = "Zero perf impact. Shadow lift/depth in HDR tone mapper."; Opts = @("default", "0.5", "0.75", "0.9", "1", "1.1", "1.25", "1.5") },
+    @{ Key = "hdr_contrast";        Cat = "display"; Quick = $false; Label = "HDR Contrast";       Hint = "1 = neutral";                    Default = "1";          DefaultNote = "1 (neutral)"; Impact = "Zero perf impact. Mid-grey contrast in HDR tone mapper."; Opts = @("default", "0.75", "0.9", "1", "1.1", "1.25") },
+    @{ Key = "hdr_saturation";      Cat = "display"; Quick = $false; Label = "HDR Saturation";     Hint = "1 = neutral";                    Default = "1";          DefaultNote = "1 (neutral)"; Impact = "Zero perf impact. Global color saturation in HDR tone mapper."; Opts = @("default", "0.75", "0.9", "1", "1.1", "1.25") },
+    @{ Key = "hdr_vignette";        Cat = "display"; Quick = $false; Label = "HDR Vignette";       Hint = "0=off, 1=game default";          Default = "1";          DefaultNote = "1 (game default)"; Impact = "Zero perf impact. Controls game vignette strength under HDR tone mapper."; Opts = @("default", "0", "0.25", "0.5", "0.75", "1") },
 
     # --- GRAPHICS & RAY TRACING ---
-    @{ Key = "ray_tracing";         Cat = "graphics"; Quick = $true;  Label = "Ray Tracing";        Hint = "RT shadows & GI";                Impact = "High GPU & VRAM (-450 MB off / -200 MB reduced / +250 MB full). Turning off gives the largest GPU speedup on older/4 GB cards."; Opts = @("default", "off", "reduced", "full") },
-    @{ Key = "texture_detail";      Cat = "graphics"; Quick = $true;  Label = "Texture Detail";     Hint = "Each drop cuts ~75% near tex";   Impact = "Very High VRAM (-950 MB at -1, -1550 MB at -2, -2150 MB at -3). Best single lever for 3-8 GB GPUs with minimal CPU/GPU cost."; Opts = @("default", "full", "1 level down", "2 levels down", "3 levels down") },
-    @{ Key = "texture_cache";       Cat = "graphics"; Quick = $true;  Label = "Texture Cache Cap";  Hint = "LARP_KEPT_MIPS_MB";              Impact = "High VRAM (-320 MB at 64mb, -150 MB at 256mb up to +2600 MB at 4gb). Higher values reduce streaming pop-in & CPU decompression if you have spare VRAM."; Opts = @("default", "64mb", "256mb", "512mb", "1gb", "2gb", "4gb", "no cap") },
-    @{ Key = "graphics";            Cat = "graphics"; Quick = $false; Label = "Graphics Tier";      Hint = "Console default or ultra";       Impact = "Very High VRAM (+1500 MB ultra) & heavy GPU load across shadows, reflections, volumetrics, and LODs."; Opts = @("default", "ultra") },
-    @{ Key = "reflection_resolution"; Cat = "graphics"; Quick = $false; Label = "Reflection Res";   Hint = "Half or full resolution";        Impact = "High GPU & VRAM (+320 MB full). Keep half on <=8 GB GPUs."; Opts = @("default", "half", "full") },
-    @{ Key = "full_size_reflections"; Cat = "graphics"; Quick = $false; Label = "Full-Size Car Refl*"; Hint = "Car paint at GI High";        Impact = "Restart required. High GPU & VRAM: traces car-paint reflections at full render size (glass/water stay half). Leave off on <=10 GB cards."; Opts = $script:BcSwitchOpts },
-    @{ Key = "distant_rt_shadows";  Cat = "graphics"; Quick = $false; Label = "Distant RT Shadows"; Hint = "4 distant RT shadow passes";     Impact = "Moderate GPU & ~80 MB VRAM (boot-time). Off skips distant RT shadow compute passes without removing close RT shadows."; Opts = $script:BcSwitchOpts },
-    @{ Key = "rt_local_shadows";    Cat = "graphics"; Quick = $false; Label = "RT Local Shadows*";  Hint = "Boot-sized pool (1 vs 33)";      Impact = "Restart required. High GPU/VRAM at medium+ (33-slot pool vs 1 at low). RX 9000 auto-uses low when unstable."; Opts = $script:BcQualityOpts },
-    @{ Key = "rt_directional_shadows"; Cat = "graphics"; Quick = $false; Label = "RT Sun Shadows";  Hint = "Low=Series X; Medium+ sharper";   Impact = "Moderate-High GPU cost. Low matches stock Series X; built-in RT presets keep medium+ to avoid blocky indoor shadows."; Opts = $script:BcQualityOpts },
-    @{ Key = "rt_lod_light_shadows"; Cat = "graphics"; Quick = $false; Label = "RT Distant Lights*"; Hint = "Restart required";              Impact = "Restart required. Low-Moderate GPU/RT cost for distant light ray-traced shadows."; Opts = $script:BcSwitchOpts },
-    @{ Key = "rt_dynamic_shadows";  Cat = "graphics"; Quick = $false; Label = "RT Moving Shadows*"; Hint = "Restart required";               Impact = "Restart required. Moderate GPU/CPU BVH cost for moving object ray-traced shadows."; Opts = $script:BcSwitchOpts },
-    @{ Key = "bvh_quality";         Cat = "graphics"; Quick = $false; Label = "BVH / RT Struct";    Hint = "Includes ultra+ tier";           Impact = "Moderate-High CPU, GPU & VRAM for RT acceleration structures. Lowering helps tight 4-8 GB VRAM & CPU-bound scenes."; Opts = @("default", "low", "medium", "high", "ultra", "ultra+") },
-    @{ Key = "directional_shadow_quality"; Cat = "graphics"; Quick = $false; Label = "Sun Shadows";   Hint = "1280/1536/2048/4096 maps";       Impact = "Moderate GPU & VRAM: controls shadow map resolution. Low cuts shadow fill cost noticeably."; Opts = $script:BcQualityOpts },
-    @{ Key = "local_shadow_quality"; Cat = "graphics"; Quick = $false; Label = "Local Shadows";     Hint = "Point/spot light shadows";       Impact = "Moderate GPU & VRAM in night city scenes with many lamps & headlights."; Opts = $script:BcQualityOpts },
-    @{ Key = "shadow_soft_shadows"; Cat = "graphics"; Quick = $false; Label = "Soft Shadows";       Hint = "PCF/PCSS softness";              Impact = "Low-Moderate GPU cost. Low uses sharper, cheaper shadow filtering."; Opts = $script:BcQualityOpts },
-    @{ Key = "shadow_long_shadows"; Cat = "graphics"; Quick = $false; Label = "Long Shadows*";      Hint = "Restart required";               Impact = "Restart required. Low-Moderate GPU cost at sunrise/sunset angles."; Opts = $script:BcSwitchOpts },
-    @{ Key = "shadow_grass_shadows"; Cat = "graphics"; Quick = $false; Label = "Grass Shadows";     Hint = "Foliage shadow detail";          Impact = "Moderate GPU cost in dense foliage areas (Keys/Everglades)."; Opts = $script:BcQualityOpts },
-    @{ Key = "shadow_particle_shadows"; Cat = "graphics"; Quick = $false; Label = "Particle Shadows*"; Hint = "Restart required";             Impact = "Restart required. Low GPU cost; adds depth to smoke/explosions."; Opts = $script:BcSwitchOpts },
-    @{ Key = "shadow_alpha_shadow_quality"; Cat = "graphics"; Quick = $false; Label = "Alpha Shadows"; Hint = "1/4, 1/2, or full res";         Impact = "Low-Moderate GPU cost for leaves, fences & grated shadows."; Opts = $script:BcQualityHighOpts },
-    @{ Key = "shadow_alpha_tinted_shadows"; Cat = "graphics"; Quick = $false; Label = "Tinted Shadows*"; Hint = "Restart required";             Impact = "Restart required. Small GPU cost for colored glass/transparent shadows."; Opts = $script:BcSwitchOpts },
-    @{ Key = "global_illumination_quality"; Cat = "graphics"; Quick = $false; Label = "Global Illum."; Hint = "Bounce lighting quality";       Impact = "High GPU & moderate VRAM. Low saves substantial GPU time in sunlit & neon scenes."; Opts = $script:BcQualityOpts },
-    @{ Key = "reflection_quality";  Cat = "graphics"; Quick = $false; Label = "Reflection Quality"; Hint = "Env & specular quality";         Impact = "Moderate-High GPU & VRAM. Lowering trims shader cost on wet roads & glass."; Opts = $script:BcQualityOpts },
-    @{ Key = "mirror_quality";      Cat = "graphics"; Quick = $false; Label = "Mirror Quality";     Hint = "Interior & vehicle mirrors";     Impact = "Low-Moderate GPU/CPU cost when mirrors are in view."; Opts = $script:BcQualityOpts },
-    @{ Key = "lighting_quality";    Cat = "graphics"; Quick = $false; Label = "Lighting Quality";   Hint = "Shading & light loops";          Impact = "Moderate GPU cost across city interiors and night lighting."; Opts = $script:BcQualityOpts },
-    @{ Key = "ambient_lighting_quality"; Cat = "graphics"; Quick = $false; Label = "Ambient Light";   Hint = "AO & ambient fill";              Impact = "Low-Moderate GPU cost. Good win on integrated/older GPUs."; Opts = $script:BcQualityOpts },
-    @{ Key = "particle_quality";    Cat = "graphics"; Quick = $false; Label = "Particle Quality";   Hint = "Explosions, rain, sparks";       Impact = "Moderate GPU overdraw during explosions, smoke & storms."; Opts = $script:BcQualityOpts },
-    @{ Key = "particle_lighting_quality"; Cat = "graphics"; Quick = $false; Label = "Particle Light"; Hint = "Light on smoke/VFX";            Impact = "Low-Moderate GPU cost during explosions and heavy weather."; Opts = $script:BcQualityOpts },
-    @{ Key = "volumetrics_quality"; Cat = "graphics"; Quick = $false; Label = "Volumetrics";        Hint = "Fog, haze & light shafts";       Impact = "High GPU & moderate VRAM in fog/storm/night scenes. Big win setting to low on weak GPUs."; Opts = $script:BcQualityOpts },
-    @{ Key = "volumetrics_lighting_quality"; Cat = "graphics"; Quick = $false; Label = "Vol. Lighting"; Hint = "Light scatter in fog";         Impact = "Low-Moderate GPU cost in hazy/night lighting."; Opts = $script:BcQualityOpts },
-    @{ Key = "volumetrics_raymarch_quality"; Cat = "graphics"; Quick = $false; Label = "Vol. Raymarch"; Hint = "Raymarch step count";          Impact = "Moderate-High GPU cost; fewer steps speeds up volumetric fog/clouds."; Opts = $script:BcQualityOpts },
-    @{ Key = "volumetrics_raymarch_resolution_unclamped"; Cat = "graphics"; Quick = $false; Label = "Vol. Full Res*"; Hint = "Restart required!"; Impact = "Restart required! High GPU & VRAM impact. Keep off on <=8 GB GPUs (changing live in-game can cause DXGI device loss)."; Opts = $script:BcSwitchOpts },
-    @{ Key = "water_quality";       Cat = "graphics"; Quick = $false; Label = "Water Quality";      Hint = "Ocean & wave shading";           Impact = "Moderate GPU cost along Vice Beach & ocean views."; Opts = $script:BcQualityOpts },
-    @{ Key = "water_lighting_quality"; Cat = "graphics"; Quick = $false; Label = "Water Lighting";  Hint = "Caustics & water scatter";       Impact = "Low-Moderate GPU cost near water."; Opts = $script:BcQualityOpts },
-    @{ Key = "water_simulation_quality"; Cat = "graphics"; Quick = $false; Label = "Water Sim";       Hint = "Foam & buoyancy mesh";           Impact = "Low-Moderate CPU/GPU cost near coastline."; Opts = $script:BcQualityOpts },
-    @{ Key = "water_surface_wave_sim_quality"; Cat = "graphics"; Quick = $false; Label = "Wave Sim";  Hint = "Surface wave detail";            Impact = "Low GPU compute cost near water."; Opts = $script:BcQualityOpts },
-    @{ Key = "water_tessellation_quality"; Cat = "graphics"; Quick = $false; Label = "Water Tess.";   Hint = "Wave geometric detail";          Impact = "Low-Moderate GPU cost (especially on older/NoMesh GPUs)."; Opts = $script:BcQualityOpts },
-    @{ Key = "water_reflection_res_x"; Cat = "graphics"; Quick = $false; Label = "Water Refl W*";   Hint = "Restart required";               Impact = "Restart required. Moderate VRAM/GPU along oceans. Use 256 for 4 GB VRAM or 512 for UMA."; Opts = @("default", "256", "512", "1024", "2048") },
-    @{ Key = "water_reflection_res_y"; Cat = "graphics"; Quick = $false; Label = "Water Refl H*";   Hint = "Restart required";               Impact = "Restart required. Moderate VRAM/GPU along oceans. Use 128 for 4 GB VRAM or 256 for UMA."; Opts = @("default", "128", "256", "512", "1024") },
-    @{ Key = "water_reflection_ssr"; Cat = "graphics"; Quick = $false; Label = "Water SSR*";        Hint = "Restart required";               Impact = "Restart required. Low-Moderate GPU cost; off trims coastal reflection cost."; Opts = $script:BcSwitchOpts },
-    @{ Key = "subsurface_scatter_quality"; Cat = "graphics"; Quick = $false; Label = "Subsurface Scat."; Hint = "Skin & organic lighting";     Impact = "Low-Moderate GPU cost on close-up characters."; Opts = $script:BcQualityOpts },
-    @{ Key = "tessellation";        Cat = "graphics"; Quick = $false; Label = "Tessellation";       Hint = "Surface subdivision";            Impact = "Moderate GPU cost on roads/terrain; older GPUs benefit strongly from low."; Opts = $script:BcQualityOpts },
-    @{ Key = "tree_quality";        Cat = "graphics"; Quick = $false; Label = "Tree Quality";       Hint = "Canopy density & detail";        Impact = "Moderate GPU/CPU cost in palm & forest areas."; Opts = $script:BcQualityOpts },
-    @{ Key = "tree_tessellation_enabled"; Cat = "graphics"; Quick = $false; Label = "Tree Tess.*";    Hint = "Restart required";               Impact = "Restart required. Low-Moderate GPU cost; turn off to avoid geometry spikes on older GPUs."; Opts = $script:BcSwitchOpts },
-    @{ Key = "decal_quality";       Cat = "graphics"; Quick = $false; Label = "Decal Quality";      Hint = "Bullet holes, tire marks";       Impact = "Low GPU/VRAM cost during firefights & chases."; Opts = $script:BcQualityOpts },
-    @{ Key = "deepsurface_quality"; Cat = "graphics"; Quick = $false; Label = "Deep Surfaces";      Hint = "Sand/mud deformation";           Impact = "Low-Moderate GPU/VRAM cost on Vice Beach & off-road."; Opts = $script:BcQualityOpts },
-    @{ Key = "fur_display_quality"; Cat = "graphics"; Quick = $false; Label = "Fur Quality";        Hint = "Shell-fur shading";              Impact = "Low GPU cost on characters/animals."; Opts = $script:BcQualityOpts },
-    @{ Key = "hair_display_quality"; Cat = "graphics"; Quick = $false; Label = "Hair Quality";      Hint = "Strand shading detail";          Impact = "Moderate GPU cost during close-up cutscenes/Lucia hair."; Opts = $script:BcQualityOpts },
-    @{ Key = "hair_simulation_quality"; Cat = "graphics"; Quick = $false; Label = "Hair Physics";   Hint = "Strand motion solver";           Impact = "Low-Moderate CPU/GPU compute cost."; Opts = $script:BcQualityOpts },
-    @{ Key = "hair_gpu_memory_budget"; Cat = "graphics"; Quick = $false; Label = "Hair VRAM Budget"; Hint = "Hair buffer cap";               Impact = "Low-Moderate VRAM saving at low on 4-6 GB GPUs."; Opts = $script:BcQualityOpts },
-    @{ Key = "pom_quality";         Cat = "graphics"; Quick = $false; Label = "Parallax (POM)";     Hint = "Surface depth illusion";         Impact = "Low-Moderate GPU pixel-shader cost on cobblestone & brick."; Opts = $script:BcQualityOpts },
-    @{ Key = "ssro_sample_count";   Cat = "graphics"; Quick = $false; Label = "SSRO Samples";       Hint = "1/2/4/8 screen samples";         Impact = "Low-Moderate GPU cost. 1 is fastest for 4 GB / legacy GPUs."; Opts = @("default", "1", "2", "4", "8") },
-    @{ Key = "map_msaa";            Cat = "graphics"; Quick = $false; Label = "Map MSAA*";          Hint = "Restart required";               Impact = "Restart required. Small GPU/VRAM cost for crisp minimap edges."; Opts = $script:BcSwitchOpts },
-    @{ Key = "vrs_enabled";         Cat = "graphics"; Quick = $false; Label = "Variable Rate Shd*"; Hint = "Restart required";               Impact = "Restart required. GPU speedup when ON; turn off only for maximum sharpness on 12+ GB cards."; Opts = $script:BcSwitchOpts },
-    @{ Key = "timecycle_quality";   Cat = "graphics"; Quick = $false; Label = "Timecycle Quality";  Hint = "Sky & weather effects";          Impact = "Low GPU cost for atmospheric transitions."; Opts = $script:BcQualityOpts },
-    @{ Key = "texture_quality";     Cat = "graphics"; Quick = $false; Label = "Texture Qual (ini)"; Hint = "Base title knob";                Impact = "No proven standalone VRAM impact (use Texture Detail for real VRAM savings)."; Opts = $script:BcQualityOpts },
-    @{ Key = "texture_streaming_quality"; Cat = "graphics"; Quick = $false; Label = "Tex Stream Qual"; Hint = "Streamer priority";             Impact = "CPU/IO/VRAM balance: lower trims streaming queue pressure on tight cards."; Opts = $script:BcQualityOpts },
-    @{ Key = "max_tex_upgrades_per_frame"; Cat = "graphics"; Quick = $false; Label = "Tex Upgrades/Fr"; Hint = "Cap mip promotions";          Impact = "CPU/IO hitch control: lower values (2-5) smooth fast driving stutters; higher sharpens textures sooner."; Opts = @("default", "1", "2", "5", "10", "20", "40") },
-    @{ Key = "ped_max_texture_quality"; Cat = "graphics"; Quick = $false; Label = "Ped Tex Limit";  Hint = "People texture cap";             Impact = "Low-Moderate VRAM saving on crowds when lowered."; Opts = $script:BcQualityOpts },
-    @{ Key = "ped_prop_max_texture_quality"; Cat = "graphics"; Quick = $false; Label = "Ped Prop Tex"; Hint = "Hats/glasses/props";           Impact = "Low VRAM saving on busy sidewalks."; Opts = $script:BcQualityOpts },
-    @{ Key = "vehicle_max_texture_quality"; Cat = "graphics"; Quick = $false; Label = "Vehicle Tex";  Hint = "Car paint & interiors";          Impact = "Low-Moderate VRAM saving in heavy traffic."; Opts = $script:BcQualityOpts },
-    @{ Key = "weapon_max_texture_quality"; Cat = "graphics"; Quick = $false; Label = "Weapon Tex";    Hint = "First/third-person guns";        Impact = "Low VRAM saving; keep high unless extremely VRAM-starved."; Opts = $script:BcQualityOpts },
-    @{ Key = "manual_mip_bias";     Cat = "graphics"; Quick = $false; Label = "Manual Mip Bias";    Hint = "Neg=sharp, Pos=soft";            Impact = "Negligible perf; negative values sharpen distant textures (can shimmer), positive soften."; Opts = @("default", "-2", "-1", "-0.5", "0", "0.5", "1") },
-    @{ Key = "internal_sharpen";    Cat = "graphics"; Quick = $false; Label = "Internal Sharpen";   Hint = "Title sharpen pass";             Impact = "Negligible GPU cost. Pairs with Sharpen Strength."; Opts = $script:BcSwitchOpts },
-    @{ Key = "sharpen_intensity";   Cat = "graphics"; Quick = $false; Label = "Sharpen Strength";   Hint = "Title sharpen amount";           Impact = "Negligible GPU cost. Adjust 0.25-1.0 when Internal Sharpen is on."; Opts = @("default", "0", "0.25", "0.5", "0.75", "1", "1.25", "1.5", "2") },
-    @{ Key = "heat_haze";           Cat = "graphics"; Quick = $false; Label = "Heat Haze";          Hint = "Shimmer distortion";             Impact = "Low GPU cost. Off removes heat-haze distortion shimmer for sharper distance clarity."; Opts = $script:BcSwitchOpts },
-    @{ Key = "alpha_transmission";  Cat = "graphics"; Quick = $false; Label = "Alpha Transm.";      Hint = "Leaves & cloth translucency";    Impact = "Low-Moderate GPU cost in dense palm/foliage scenes."; Opts = $script:BcQualityOpts },
-    @{ Key = "decoration_resolution_shift"; Cat = "graphics"; Quick = $false; Label = "Deco Tex Shift"; Hint = "Power-of-2 shift down";      Impact = "VRAM saver: higher shift (1-3) halves/quarters decoration texture size per step."; Opts = @("default", "0", "1", "2", "3") },
-    @{ Key = "directional_screen_space_shadow_quality"; Cat = "graphics"; Quick = $false; Label = "Sun Contact Shdw"; Hint = "0..1 screen-space";  Impact = "Low GPU cost for crisp close-up sun contact shadows."; Opts = @("default", "0", "0.25", "0.5", "0.75", "1") },
-    @{ Key = "world_height_shadow_quality"; Cat = "graphics"; Quick = $false; Label = "Height Shadow Qual"; Hint = "0..1 terrain shadow";      Impact = "Low GPU cost for distant terrain height-map shadows."; Opts = @("default", "0", "0.25", "0.5", "0.75", "1") },
-    @{ Key = "terrain_virtual_texture_quality"; Cat = "graphics"; Quick = $false; Label = "Terrain VT Qual"; Hint = "Streamed terrain VT";     Impact = "Low-Moderate VRAM & streaming IO cost across open terrain."; Opts = $script:BcQualityHighOpts },
-    @{ Key = "lens_flares_screen_res_div_exponent"; Cat = "graphics"; Quick = $false; Label = "Lens Flare Div"; Hint = "Resolution shift";      Impact = "Small GPU savings on bright headlights/sun glare at 2-4."; Opts = @("default", "0", "1", "2", "3", "4") },
-    @{ Key = "tex_lod_scale_global"; Cat = "graphics"; Quick = $false; Label = "Tex Dist (Global)"; Hint = "All textures LOD scale";        Impact = "VRAM & streaming IO: lower values reduce high-res texture distance & VRAM pressure."; Opts = $script:BcLodScaleOpts },
-    @{ Key = "tex_lod_scale_buildings"; Cat = "graphics"; Quick = $false; Label = "Tex Dist (Bldgs)"; Hint = "Building texture dist";       Impact = "VRAM & streaming IO in Downtown skylines."; Opts = $script:BcLodScaleOpts },
-    @{ Key = "tex_lod_scale_objects"; Cat = "graphics"; Quick = $false; Label = "Tex Dist (Props)"; Hint = "Object texture dist";          Impact = "VRAM & streaming IO on street props."; Opts = $script:BcLodScaleOpts },
-    @{ Key = "tex_lod_scale_hd";    Cat = "graphics"; Quick = $false; Label = "Tex Dist (HD)";      Hint = "High-detail models";             Impact = "VRAM saver on close-range HD assets."; Opts = $script:BcLodScaleOpts },
-    @{ Key = "tex_lod_scale_lod";   Cat = "graphics"; Quick = $false; Label = "Tex Dist (Distant)"; Hint = "Distant LOD textures";           Impact = "Low VRAM/IO impact on far skyline models."; Opts = @("default", "0.5", "1", "1.5", "2", "4", "8") },
+    @{ Key = "ray_tracing";         Cat = "graphics"; Quick = $true;  Label = "Ray Tracing";        Hint = "RT shadows & GI";                Default = "full";     Impact = "High GPU & VRAM (-450 MB off / -200 MB reduced / +250 MB full). Turning off gives the largest GPU speedup on older/4 GB cards."; Opts = @("default", "off", "reduced", "full") },
+    @{ Key = "texture_detail";      Cat = "graphics"; Quick = $true;  Label = "Texture Detail";     Hint = "Each drop cuts ~75% near tex";   Default = "full";     Impact = "Very High VRAM (-950 MB at -1, -1550 MB at -2, -2150 MB at -3). Best single lever for 3-8 GB GPUs with minimal CPU/GPU cost."; Opts = @("default", "full", "1 level down", "2 levels down", "3 levels down") },
+    @{ Key = "texture_cache";       Cat = "graphics"; Quick = $true;  Label = "Texture Cache Cap";  Hint = "LARP_KEPT_MIPS_MB";              Default = "auto";     DefaultNote = "auto (target/24, 128-1024 MiB)"; Impact = "High VRAM (-320 MB at 64mb, -150 MB at 256mb up to +2600 MB at 4gb). Higher values reduce streaming pop-in & CPU decompression if you have spare VRAM."; Opts = @("default", "64mb", "256mb", "512mb", "1gb", "2gb", "4gb", "no cap") },
+    @{ Key = "graphics";            Cat = "graphics"; Quick = $false; Label = "Graphics Tier";      Hint = "Console default or ultra";       Default = "console";  DefaultNote = "console tier (stock series-x / series-s)"; Impact = "Very High VRAM (+1500 MB ultra) & heavy GPU load across shadows, reflections, volumetrics, and LODs."; Opts = @("default", "ultra") },
+    @{ Key = "reflection_resolution"; Cat = "graphics"; Quick = $false; Label = "Reflection Res";   Hint = "Half or full resolution";        Default = "half";     DefaultNote = "half (engine stock; presets may override to full)"; Impact = "High GPU & VRAM (+320 MB full). Keep half on <=8 GB GPUs."; Opts = @("default", "half", "full") },
+    @{ Key = "full_size_reflections"; Cat = "graphics"; Quick = $false; Label = "Full-Size Car Refl*"; Hint = "Car paint at GI High";        Default = "off";      Impact = "Restart required. High GPU & VRAM: traces car-paint reflections at full render size (glass/water stay half). Leave off on <=10 GB cards."; Opts = $script:BcSwitchOpts },
+    @{ Key = "distant_rt_shadows";  Cat = "graphics"; Quick = $false; Label = "Distant RT Shadows"; Hint = "4 distant RT shadow passes";     Default = "on";       Impact = "Moderate GPU & ~80 MB VRAM (boot-time). Off skips distant RT shadow compute passes without removing close RT shadows."; Opts = $script:BcSwitchOpts },
+    @{ Key = "rt_local_shadows";    Cat = "graphics"; Quick = $false; Label = "RT Local Shadows*";  Hint = "Boot-sized pool (1 vs 33)";      Default = "title";    DefaultNote = "title/console default (RX 9000 auto-uses low if unstable)"; Impact = "Restart required. High GPU/VRAM at medium+ (33-slot pool vs 1 at low). RX 9000 auto-uses low when unstable."; Opts = $script:BcQualityOpts },
+    @{ Key = "rt_directional_shadows"; Cat = "graphics"; Quick = $false; Label = "RT Sun Shadows";  Hint = "Low=Series X; Medium+ sharper";   Default = "title";    DefaultNote = "title/console default (low on stock Series X)"; Impact = "Moderate-High GPU cost. Low matches stock Series X; built-in RT presets keep medium+ to avoid blocky indoor shadows."; Opts = $script:BcQualityOpts },
+    @{ Key = "rt_lod_light_shadows"; Cat = "graphics"; Quick = $false; Label = "RT Distant Lights*"; Hint = "Restart required";              Default = "title";    DefaultNote = "title/console default"; Impact = "Restart required. Low-Moderate GPU/RT cost for distant light ray-traced shadows."; Opts = $script:BcSwitchOpts },
+    @{ Key = "rt_dynamic_shadows";  Cat = "graphics"; Quick = $false; Label = "RT Moving Shadows*"; Hint = "Restart required";               Default = "title";    DefaultNote = "title/console default"; Impact = "Restart required. Moderate GPU/CPU BVH cost for moving object ray-traced shadows."; Opts = $script:BcSwitchOpts },
+    @{ Key = "bvh_quality";         Cat = "graphics"; Quick = $false; Label = "BVH / RT Struct";    Hint = "Includes ultra+ tier";           Default = "title";    DefaultNote = "title/console default"; Impact = "Moderate-High CPU, GPU & VRAM for RT acceleration structures. Lowering helps tight 4-8 GB VRAM & CPU-bound scenes."; Opts = @("default", "low", "medium", "high", "ultra", "ultra+") },
+    @{ Key = "directional_shadow_quality"; Cat = "graphics"; Quick = $false; Label = "Sun Shadows";   Hint = "1280/1536/2048/4096 maps";       Default = "title";    DefaultNote = "title/console default"; Impact = "Moderate GPU & VRAM: controls shadow map resolution. Low cuts shadow fill cost noticeably."; Opts = $script:BcQualityOpts },
+    @{ Key = "local_shadow_quality"; Cat = "graphics"; Quick = $false; Label = "Local Shadows";     Hint = "Point/spot light shadows";       Default = "title";    DefaultNote = "title/console default"; Impact = "Moderate GPU & VRAM in night city scenes with many lamps & headlights."; Opts = $script:BcQualityOpts },
+    @{ Key = "shadow_soft_shadows"; Cat = "graphics"; Quick = $false; Label = "Soft Shadows";       Hint = "PCF/PCSS softness";              Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate GPU cost. Low uses sharper, cheaper shadow filtering."; Opts = $script:BcQualityOpts },
+    @{ Key = "shadow_long_shadows"; Cat = "graphics"; Quick = $false; Label = "Long Shadows*";      Hint = "Restart required";               Default = "title";    DefaultNote = "title/console default"; Impact = "Restart required. Low-Moderate GPU cost at sunrise/sunset angles."; Opts = $script:BcSwitchOpts },
+    @{ Key = "shadow_grass_shadows"; Cat = "graphics"; Quick = $false; Label = "Grass Shadows";     Hint = "Foliage shadow detail";          Default = "title";    DefaultNote = "title/console default"; Impact = "Moderate GPU cost in dense foliage areas (Keys/Everglades)."; Opts = $script:BcQualityOpts },
+    @{ Key = "shadow_particle_shadows"; Cat = "graphics"; Quick = $false; Label = "Particle Shadows*"; Hint = "Restart required";             Default = "title";    DefaultNote = "title/console default"; Impact = "Restart required. Low GPU cost; adds depth to smoke/explosions."; Opts = $script:BcSwitchOpts },
+    @{ Key = "shadow_alpha_shadow_quality"; Cat = "graphics"; Quick = $false; Label = "Alpha Shadows"; Hint = "1/4, 1/2, or full res";         Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate GPU cost for leaves, fences & grated shadows."; Opts = $script:BcQualityHighOpts },
+    @{ Key = "shadow_alpha_tinted_shadows"; Cat = "graphics"; Quick = $false; Label = "Tinted Shadows*"; Hint = "Restart required";             Default = "title";    DefaultNote = "title/console default"; Impact = "Restart required. Small GPU cost for colored glass/transparent shadows."; Opts = $script:BcSwitchOpts },
+    @{ Key = "global_illumination_quality"; Cat = "graphics"; Quick = $false; Label = "Global Illum."; Hint = "Bounce lighting quality";       Default = "title";    DefaultNote = "title/console default"; Impact = "High GPU & moderate VRAM. Low saves substantial GPU time in sunlit & neon scenes."; Opts = $script:BcQualityOpts },
+    @{ Key = "reflection_quality";  Cat = "graphics"; Quick = $false; Label = "Reflection Quality"; Hint = "Env & specular quality";         Default = "title";    DefaultNote = "title/console default"; Impact = "Moderate-High GPU & VRAM. Lowering trims shader cost on wet roads & glass."; Opts = $script:BcQualityOpts },
+    @{ Key = "mirror_quality";      Cat = "graphics"; Quick = $false; Label = "Mirror Quality";     Hint = "Interior & vehicle mirrors";     Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate GPU/CPU cost when mirrors are in view."; Opts = $script:BcQualityOpts },
+    @{ Key = "lighting_quality";    Cat = "graphics"; Quick = $false; Label = "Lighting Quality";   Hint = "Shading & light loops";          Default = "title";    DefaultNote = "title/console default"; Impact = "Moderate GPU cost across city interiors and night lighting."; Opts = $script:BcQualityOpts },
+    @{ Key = "ambient_lighting_quality"; Cat = "graphics"; Quick = $false; Label = "Ambient Light";   Hint = "AO & ambient fill";              Default = "medium";   DefaultNote = "medium (title default)"; Impact = "Low-Moderate GPU cost. Good win on integrated/older GPUs."; Opts = $script:BcQualityOpts },
+    @{ Key = "particle_quality";    Cat = "graphics"; Quick = $false; Label = "Particle Quality";   Hint = "Explosions, rain, sparks";       Default = "title";    DefaultNote = "title/console default"; Impact = "Moderate GPU overdraw during explosions, smoke & storms."; Opts = $script:BcQualityOpts },
+    @{ Key = "particle_lighting_quality"; Cat = "graphics"; Quick = $false; Label = "Particle Light"; Hint = "Light on smoke/VFX";            Default = "low";      DefaultNote = "low (title default)"; Impact = "Low-Moderate GPU cost during explosions and heavy weather."; Opts = $script:BcQualityOpts },
+    @{ Key = "volumetrics_quality"; Cat = "graphics"; Quick = $false; Label = "Volumetrics";        Hint = "Fog, haze & light shafts";       Default = "title";    DefaultNote = "title/console default"; Impact = "High GPU & moderate VRAM in fog/storm/night scenes. Big win setting to low on weak GPUs."; Opts = $script:BcQualityOpts },
+    @{ Key = "volumetrics_lighting_quality"; Cat = "graphics"; Quick = $false; Label = "Vol. Lighting"; Hint = "Light scatter in fog";         Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate GPU cost in hazy/night lighting."; Opts = $script:BcQualityOpts },
+    @{ Key = "volumetrics_raymarch_quality"; Cat = "graphics"; Quick = $false; Label = "Vol. Raymarch"; Hint = "Raymarch step count";          Default = "medium";   DefaultNote = "medium (title default)"; Impact = "Moderate-High GPU cost; fewer steps speeds up volumetric fog/clouds."; Opts = $script:BcQualityOpts },
+    @{ Key = "volumetrics_raymarch_resolution_unclamped"; Cat = "graphics"; Quick = $false; Label = "Vol. Full Res*"; Hint = "Restart required!"; Default = "title";  DefaultNote = "title/console default"; Impact = "Restart required! High GPU & VRAM impact. Keep off on <=8 GB GPUs (changing live in-game can cause DXGI device loss)."; Opts = $script:BcSwitchOpts },
+    @{ Key = "water_quality";       Cat = "graphics"; Quick = $false; Label = "Water Quality";      Hint = "Ocean & wave shading";           Default = "title";    DefaultNote = "title/console default"; Impact = "Moderate GPU cost along Vice Beach & ocean views."; Opts = $script:BcQualityOpts },
+    @{ Key = "water_lighting_quality"; Cat = "graphics"; Quick = $false; Label = "Water Lighting";  Hint = "Caustics & water scatter";       Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate GPU cost near water."; Opts = $script:BcQualityOpts },
+    @{ Key = "water_simulation_quality"; Cat = "graphics"; Quick = $false; Label = "Water Sim";       Hint = "Foam & buoyancy mesh";           Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate CPU/GPU cost near coastline."; Opts = $script:BcQualityOpts },
+    @{ Key = "water_surface_wave_sim_quality"; Cat = "graphics"; Quick = $false; Label = "Wave Sim";  Hint = "Surface wave detail";            Default = "title";    DefaultNote = "title/console default"; Impact = "Low GPU compute cost near water."; Opts = $script:BcQualityOpts },
+    @{ Key = "water_tessellation_quality"; Cat = "graphics"; Quick = $false; Label = "Water Tess.";   Hint = "Wave geometric detail";          Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate GPU cost (especially on older/NoMesh GPUs)."; Opts = $script:BcQualityOpts },
+    @{ Key = "water_reflection_res_x"; Cat = "graphics"; Quick = $false; Label = "Water Refl W*";   Hint = "Restart required";               Default = "title";    DefaultNote = "title/console default"; Impact = "Restart required. Moderate VRAM/GPU along oceans. Use 256 for 4 GB VRAM or 512 for UMA."; Opts = @("default", "256", "512", "1024", "2048") },
+    @{ Key = "water_reflection_res_y"; Cat = "graphics"; Quick = $false; Label = "Water Refl H*";   Hint = "Restart required";               Default = "title";    DefaultNote = "title/console default"; Impact = "Restart required. Moderate VRAM/GPU along oceans. Use 128 for 4 GB VRAM or 256 for UMA."; Opts = @("default", "128", "256", "512", "1024") },
+    @{ Key = "water_reflection_ssr"; Cat = "graphics"; Quick = $false; Label = "Water SSR*";        Hint = "Restart required";               Default = "title";    DefaultNote = "title/console default"; Impact = "Restart required. Low-Moderate GPU cost; off trims coastal reflection cost."; Opts = $script:BcSwitchOpts },
+    @{ Key = "subsurface_scatter_quality"; Cat = "graphics"; Quick = $false; Label = "Subsurface Scat."; Hint = "Skin & organic lighting";     Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate GPU cost on close-up characters."; Opts = $script:BcQualityOpts },
+    @{ Key = "tessellation";        Cat = "graphics"; Quick = $false; Label = "Tessellation";       Hint = "Surface subdivision";            Default = "title";    DefaultNote = "title/console default"; Impact = "Moderate GPU cost on roads/terrain; older GPUs benefit strongly from low."; Opts = $script:BcQualityOpts },
+    @{ Key = "tree_quality";        Cat = "graphics"; Quick = $false; Label = "Tree Quality";       Hint = "Canopy density & detail";        Default = "title";    DefaultNote = "title/console default"; Impact = "Moderate GPU/CPU cost in palm & forest areas."; Opts = $script:BcQualityOpts },
+    @{ Key = "tree_tessellation_enabled"; Cat = "graphics"; Quick = $false; Label = "Tree Tess.*";    Hint = "Restart required";               Default = "off";      DefaultNote = "off (ButterCream default)"; Impact = "Restart required. Low-Moderate GPU cost; turn off to avoid geometry spikes on older GPUs."; Opts = $script:BcSwitchOpts },
+    @{ Key = "decal_quality";       Cat = "graphics"; Quick = $false; Label = "Decal Quality";      Hint = "Bullet holes, tire marks";       Default = "title";    DefaultNote = "title/console default"; Impact = "Low GPU/VRAM cost during firefights & chases."; Opts = $script:BcQualityOpts },
+    @{ Key = "deepsurface_quality"; Cat = "graphics"; Quick = $false; Label = "Deep Surfaces";      Hint = "Sand/mud deformation";           Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate GPU/VRAM cost on Vice Beach & off-road."; Opts = $script:BcQualityOpts },
+    @{ Key = "fur_display_quality"; Cat = "graphics"; Quick = $false; Label = "Fur Quality";        Hint = "Shell-fur shading";              Default = "title";    DefaultNote = "title/console default"; Impact = "Low GPU cost on characters/animals."; Opts = $script:BcQualityOpts },
+    @{ Key = "hair_display_quality"; Cat = "graphics"; Quick = $false; Label = "Hair Quality";      Hint = "Strand shading detail";          Default = "title";    DefaultNote = "title/console default"; Impact = "Moderate GPU cost during close-up cutscenes/Lucia hair."; Opts = $script:BcQualityOpts },
+    @{ Key = "hair_simulation_quality"; Cat = "graphics"; Quick = $false; Label = "Hair Physics";   Hint = "Strand motion solver";           Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate CPU/GPU compute cost."; Opts = $script:BcQualityOpts },
+    @{ Key = "hair_gpu_memory_budget"; Cat = "graphics"; Quick = $false; Label = "Hair VRAM Budget"; Hint = "Hair buffer cap";               Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate VRAM saving at low on 4-6 GB GPUs."; Opts = $script:BcQualityOpts },
+    @{ Key = "pom_quality";         Cat = "graphics"; Quick = $false; Label = "Parallax (POM)";     Hint = "Surface depth illusion";         Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate GPU pixel-shader cost on cobblestone & brick."; Opts = $script:BcQualityOpts },
+    @{ Key = "ssro_sample_count";   Cat = "graphics"; Quick = $false; Label = "SSRO Samples";       Hint = "1/2/4/8 screen samples";         Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate GPU cost. 1 is fastest for 4 GB / legacy GPUs."; Opts = @("default", "1", "2", "4", "8") },
+    @{ Key = "map_msaa";            Cat = "graphics"; Quick = $false; Label = "Map MSAA*";          Hint = "Restart required";               Default = "title";    DefaultNote = "title/console default"; Impact = "Restart required. Small GPU/VRAM cost for crisp minimap edges."; Opts = $script:BcSwitchOpts },
+    @{ Key = "vrs_enabled";         Cat = "graphics"; Quick = $false; Label = "Variable Rate Shd*"; Hint = "Restart required";               Default = "title";    DefaultNote = "title/console default"; Impact = "Restart required. GPU speedup when ON; turn off only for maximum sharpness on 12+ GB cards."; Opts = $script:BcSwitchOpts },
+    @{ Key = "timecycle_quality";   Cat = "graphics"; Quick = $false; Label = "Timecycle Quality";  Hint = "Sky & weather effects";          Default = "title";    DefaultNote = "title/console default"; Impact = "Low GPU cost for atmospheric transitions."; Opts = $script:BcQualityOpts },
+    @{ Key = "texture_quality";     Cat = "graphics"; Quick = $false; Label = "Texture Qual (ini)"; Hint = "Base title knob";                Default = "title";    DefaultNote = "title/console default (no reader found)"; Impact = "No proven standalone VRAM impact (use Texture Detail for real VRAM savings)."; Opts = $script:BcQualityOpts },
+    @{ Key = "texture_streaming_quality"; Cat = "graphics"; Quick = $false; Label = "Tex Stream Qual"; Hint = "Streamer priority";             Default = "title";    DefaultNote = "title/console default"; Impact = "CPU/IO/VRAM balance: lower trims streaming queue pressure on tight cards."; Opts = $script:BcQualityOpts },
+    @{ Key = "max_tex_upgrades_per_frame"; Cat = "graphics"; Quick = $false; Label = "Tex Upgrades/Fr"; Hint = "Cap mip promotions";          Default = "title";    DefaultNote = "title/console default"; Impact = "CPU/IO hitch control: lower values (2-5) smooth fast driving stutters; higher sharpens textures sooner."; Opts = @("default", "1", "2", "5", "10", "20", "40") },
+    @{ Key = "ped_max_texture_quality"; Cat = "graphics"; Quick = $false; Label = "Ped Tex Limit";  Hint = "People texture cap";             Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate VRAM saving on crowds when lowered."; Opts = $script:BcQualityOpts },
+    @{ Key = "ped_prop_max_texture_quality"; Cat = "graphics"; Quick = $false; Label = "Ped Prop Tex"; Hint = "Hats/glasses/props";           Default = "title";    DefaultNote = "title/console default"; Impact = "Low VRAM saving on busy sidewalks."; Opts = $script:BcQualityOpts },
+    @{ Key = "vehicle_max_texture_quality"; Cat = "graphics"; Quick = $false; Label = "Vehicle Tex";  Hint = "Car paint & interiors";          Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate VRAM saving in heavy traffic."; Opts = $script:BcQualityOpts },
+    @{ Key = "weapon_max_texture_quality"; Cat = "graphics"; Quick = $false; Label = "Weapon Tex";    Hint = "First/third-person guns";        Default = "title";    DefaultNote = "title/console default"; Impact = "Low VRAM saving; keep high unless extremely VRAM-starved."; Opts = $script:BcQualityOpts },
+    @{ Key = "manual_mip_bias";     Cat = "graphics"; Quick = $false; Label = "Manual Mip Bias";    Hint = "Neg=sharp, Pos=soft";            Default = "title";    DefaultNote = "title/console default"; Impact = "Negligible perf; negative values sharpen distant textures (can shimmer), positive soften."; Opts = @("default", "-2", "-1", "-0.5", "0", "0.5", "1") },
+    @{ Key = "internal_sharpen";    Cat = "graphics"; Quick = $false; Label = "Internal Sharpen";   Hint = "Title sharpen pass";             Default = "title";    DefaultNote = "title/console default"; Impact = "Negligible GPU cost. Pairs with Sharpen Strength."; Opts = $script:BcSwitchOpts },
+    @{ Key = "sharpen_intensity";   Cat = "graphics"; Quick = $false; Label = "Sharpen Strength";   Hint = "Title sharpen amount";           Default = "title";    DefaultNote = "title/console default"; Impact = "Negligible GPU cost. Adjust 0.25-1.0 when Internal Sharpen is on."; Opts = @("default", "0", "0.25", "0.5", "0.75", "1", "1.25", "1.5", "2") },
+    @{ Key = "heat_haze";           Cat = "graphics"; Quick = $false; Label = "Heat Haze";          Hint = "Shimmer distortion";             Default = "on";       Impact = "Low GPU cost. Off removes heat-haze distortion shimmer for sharper distance clarity."; Opts = $script:BcSwitchOpts },
+    @{ Key = "alpha_transmission";  Cat = "graphics"; Quick = $false; Label = "Alpha Transm.";      Hint = "Leaves & cloth translucency";    Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate GPU cost in dense palm/foliage scenes."; Opts = $script:BcQualityOpts },
+    @{ Key = "decoration_resolution_shift"; Cat = "graphics"; Quick = $false; Label = "Deco Tex Shift"; Hint = "Power-of-2 shift down";      Default = "title";    DefaultNote = "title/console default"; Impact = "VRAM saver: higher shift (1-3) halves/quarters decoration texture size per step."; Opts = @("default", "0", "1", "2", "3") },
+    @{ Key = "directional_screen_space_shadow_quality"; Cat = "graphics"; Quick = $false; Label = "Sun Contact Shdw"; Hint = "0..1 screen-space";  Default = "title";    DefaultNote = "title/console default"; Impact = "Low GPU cost for crisp close-up sun contact shadows."; Opts = @("default", "0", "0.25", "0.5", "0.75", "1") },
+    @{ Key = "world_height_shadow_quality"; Cat = "graphics"; Quick = $false; Label = "Height Shadow Qual"; Hint = "0..1 terrain shadow";      Default = "title";    DefaultNote = "title/console default"; Impact = "Low GPU cost for distant terrain height-map shadows."; Opts = @("default", "0", "0.25", "0.5", "0.75", "1") },
+    @{ Key = "terrain_virtual_texture_quality"; Cat = "graphics"; Quick = $false; Label = "Terrain VT Qual"; Hint = "Streamed terrain VT";     Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate VRAM & streaming IO cost across open terrain."; Opts = $script:BcQualityHighOpts },
+    @{ Key = "lens_flares_screen_res_div_exponent"; Cat = "graphics"; Quick = $false; Label = "Lens Flare Div"; Hint = "Resolution shift";      Default = "title";    DefaultNote = "title/console default"; Impact = "Small GPU savings on bright headlights/sun glare at 2-4."; Opts = @("default", "0", "1", "2", "3", "4") },
+    @{ Key = "tex_lod_scale_global"; Cat = "graphics"; Quick = $false; Label = "Tex Dist (Global)"; Hint = "All textures LOD scale";        Default = "title";    DefaultNote = "title/console default"; Impact = "VRAM & streaming IO: lower values reduce high-res texture distance & VRAM pressure."; Opts = $script:BcLodScaleOpts },
+    @{ Key = "tex_lod_scale_buildings"; Cat = "graphics"; Quick = $false; Label = "Tex Dist (Bldgs)"; Hint = "Building texture dist";       Default = "title";    DefaultNote = "title/console default"; Impact = "VRAM & streaming IO in Downtown skylines."; Opts = $script:BcLodScaleOpts },
+    @{ Key = "tex_lod_scale_objects"; Cat = "graphics"; Quick = $false; Label = "Tex Dist (Props)"; Hint = "Object texture dist";          Default = "title";    DefaultNote = "title/console default"; Impact = "VRAM & streaming IO on street props."; Opts = $script:BcLodScaleOpts },
+    @{ Key = "tex_lod_scale_hd";    Cat = "graphics"; Quick = $false; Label = "Tex Dist (HD)";      Hint = "High-detail models";             Default = "title";    DefaultNote = "title/console default"; Impact = "VRAM saver on close-range HD assets."; Opts = $script:BcLodScaleOpts },
+    @{ Key = "tex_lod_scale_lod";   Cat = "graphics"; Quick = $false; Label = "Tex Dist (Distant)"; Hint = "Distant LOD textures";           Default = "title";    DefaultNote = "title/console default"; Impact = "Low VRAM/IO impact on far skyline models."; Opts = @("default", "0.5", "1", "1.5", "2", "4", "8") },
 
     # --- CAMERA, WORLD & AI ---
-    @{ Key = "draw_scale";          Cat = "world"; Quick = $false; Label = "Draw Distance";         Hint = "20% to 150% LOD scale";      Impact = "High CPU, GPU & VRAM (+8 MB/% from 100%). Lowering to 30-60% boosts FPS & cuts geometry memory strongly."; Opts = @("default", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%", "125%", "150%") },
-    @{ Key = "crowd_density";       Cat = "world"; Quick = $false; Label = "Crowd Density";         Hint = "Pedestrian spawn scale";     Impact = "High CPU (AI/anim) & moderate VRAM (+3 MB/%). Lowering to 25% helps weak CPUs & 4 GB cards."; Opts = @("default", "0%", "10%", "25%", "40%", "50%", "65%", "75%", "85%", "100%", "125%", "150%") },
-    @{ Key = "traffic_density";     Cat = "world"; Quick = $false; Label = "Traffic Density";       Hint = "Vehicle spawn scale";        Impact = "High CPU (physics/AI) & moderate VRAM (+4 MB/%). Lowering to 25% helps CPU-bound areas & highway drives."; Opts = @("default", "0%", "10%", "25%", "40%", "50%", "65%", "75%", "85%", "100%", "125%", "150%") },
-    @{ Key = "lod_scale";           Cat = "world"; Quick = $false; Label = "Object LOD Dist";       Hint = "Mesh detail distance";       Impact = "Moderate-High CPU & GPU draw-call load. 0.25-0.5 cuts far geometry cost heavily."; Opts = @("default", "0.25", "0.5", "0.75", "1", "1.5", "2", "4") },
-    @{ Key = "grass_lod";           Cat = "world"; Quick = $false; Label = "Grass LOD Dist";        Hint = "Foliage draw distance";      Impact = "Moderate GPU/VRAM cost in grassy areas."; Opts = @("default", "0.25", "0.5", "0.75", "1", "1.5", "2", "4") },
-    @{ Key = "imposter_quality";    Cat = "world"; Quick = $false; Label = "Imposter Quality";      Hint = "Distant object stand-ins";   Impact = "Low GPU/CPU impact on horizon silhouettes."; Opts = $script:BcQualityOpts },
-    @{ Key = "small_cull_threshold"; Cat = "world"; Quick = $false; Label = "Small Cull Size";      Hint = "Hide tiny distant props";    Impact = "Low-Moderate CPU draw-call reduction at 2-4."; Opts = @("default", "0", "0.5", "1", "2", "4") },
-    @{ Key = "vehicle_hd_count";    Cat = "world"; Quick = $false; Label = "HD Vehicle Count";      Hint = "Max high-detail cars";       Impact = "Low-Moderate VRAM & CPU/GPU skinning load. 0 recommended on 4 GB / legacy GPUs."; Opts = @("default", "0", "1", "2", "3", "4", "6", "8") },
-    @{ Key = "damage_models_enabled"; Cat = "world"; Quick = $false; Label = "Damage Models";       Hint = "Deformation meshes";         Impact = "Low CPU & memory savings when off during big pile-ups/explosions."; Opts = $script:BcSwitchOpts },
-    @{ Key = "ai_behavior_quality"; Cat = "world"; Quick = $false; Label = "AI Behavior Qual";      Hint = "Ped/driver decision logic";  Impact = "CPU impact: lowering reduces AI tick cost in dense Downtown traffic/crowds."; Opts = $script:BcQualityOpts },
-    @{ Key = "ai_components_quality"; Cat = "world"; Quick = $false; Label = "AI Components";       Hint = "AI subsystem budget";        Impact = "CPU impact: trims background AI subsystem updates."; Opts = $script:BcQualityOpts },
-    @{ Key = "ai_motion_quality";   Cat = "world"; Quick = $false; Label = "AI Motion Qual";        Hint = "Locomotion solver";          Impact = "CPU impact: lowers distant NPC animation complexity."; Opts = $script:BcQualityOpts },
-    @{ Key = "ai_timeslicing_quality"; Cat = "world"; Quick = $false; Label = "AI Time-Slicing";    Hint = "Distant AI cadence";         Impact = "CPU impact: spreads distant AI work across more frames to reduce frame spikes."; Opts = $script:BcQualityOpts },
-    @{ Key = "physics_quality";     Cat = "world"; Quick = $false; Label = "Physics Quality";       Hint = "Rigid-body simulation";      Impact = "CPU impact: reduces collision/physics solver overhead during explosions & crashes."; Opts = $script:BcQualityOpts },
-    @{ Key = "first_person";        Cat = "world"; Quick = $false; Label = "First Person";          Hint = "Also toggleable via F7";     Impact = "Negligible perf impact. Switches camera perspective."; Opts = $script:BcSwitchOpts },
-    @{ Key = "motion_blur";         Cat = "world"; Quick = $false; Label = "Motion Blur";           Hint = "Camera velocity blur";       Impact = "Tiny GPU cost; off keeps motion crisper and reduces smearing with upscalers."; Opts = $script:BcSwitchOpts },
-    @{ Key = "fov_third_on_foot";   Cat = "world"; Quick = $false; Label = "FOV 3rd Foot";          Hint = "Camera field of view";       Impact = "Tiny-Low GPU/CPU (wider FOV draws slightly more geometry on screen)."; Opts = $script:BcFovOpts },
-    @{ Key = "fov_third_vehicle";   Cat = "world"; Quick = $false; Label = "FOV 3rd Vehicle";       Hint = "Driving field of view";      Impact = "Tiny-Low GPU/CPU (wider FOV draws more roadside scenery)."; Opts = $script:BcFovOpts },
-    @{ Key = "fov_first_on_foot";   Cat = "world"; Quick = $false; Label = "FOV 1st Foot";          Hint = "First-person FOV";           Impact = "Tiny-Low GPU/CPU impact."; Opts = $script:BcFovOpts },
-    @{ Key = "fov_first_vehicle";   Cat = "world"; Quick = $false; Label = "FOV 1st Vehicle";       Hint = "Cockpit FOV";                Impact = "Tiny-Low GPU/CPU impact."; Opts = $script:BcFovOpts },
-    @{ Key = "vehicle_lod_bias";    Cat = "world"; Quick = $false; Label = "Vehicle LOD Bias";      Hint = "-1=sharper, +1=faster";      Impact = "CPU/GPU geometry: higher values lower distant car detail for faster traffic rendering."; Opts = @("default", "-1", "-0.5", "0", "0.5", "1") },
-    @{ Key = "motion_blur_limit";   Cat = "world"; Quick = $false; Label = "Blur Max Length";       Hint = "Default 16";                 Impact = "Negligible GPU cost. Caps maximum motion blur streak length."; Opts = @("default", "4", "8", "12", "16", "24", "32") },
-    @{ Key = "motion_blur_scale";   Cat = "world"; Quick = $false; Label = "Blur Strength";         Hint = "Default 1";                  Impact = "Negligible GPU cost. Scales motion blur streak strength."; Opts = @("default", "0.25", "0.5", "0.75", "1", "1.5", "2") },
-    @{ Key = "vehicle_auto_center"; Cat = "world"; Quick = $false; Label = "Vehicle Cam Center";    Hint = "LARP_VEHICLE_AUTO_CENTER";   Impact = "Zero perf impact. off keeps the driving camera where you aimed it."; Opts = @("default", "on", "auto", "off") },
-    @{ Key = "keyboard_driving";    Cat = "world"; Quick = $false; Label = "Keyboard Driving*";     Hint = "LARP_KEYBOARD_DRIVING";      Impact = "Zero perf impact. Restart required. Enables W/S gas/brake & mouse LB/RB while driving."; Opts = $script:BcSwitchOpts },
-    @{ Key = "map_mouse";           Cat = "world"; Quick = $false; Label = "Map Mouse Control";     Hint = "LARP_MAP_MOUSE";             Impact = "Zero perf impact. Click/drag/wheel mouse control on the world map."; Opts = $script:BcSwitchOpts },
-    @{ Key = "mouse_camera_direct"; Cat = "world"; Quick = $false; Label = "Direct Mouse Cam*";     Hint = "LARP_MOUSE_CAMERA=direct";   Impact = "Zero perf impact. Opt-in 1:1 mouse camera without stick deadzone/smoothing."; Opts = @("default", "direct", "off") },
-    @{ Key = "native_input";        Cat = "world"; Quick = $false; Label = "Native PC Controls*";   Hint = "F2 rebind panel (default ON)"; Impact = "Restart required. Default ON across all presets (off disables). Zero FPS impact. Native RAGE PC bindings, minigames & F2 panel (Shift+F2 Advisor)."; Opts = $script:BcSwitchOpts },
-    @{ Key = "phone_touch";         Cat = "world"; Quick = $false; Label = "Phone Touch Mouse*";    Hint = "Tap/drag phone UI";          Impact = "Restart required. Zero FPS impact. Standalone mouse touchscreen emulation on phone."; Opts = $script:BcSwitchOpts },
+    @{ Key = "draw_scale";          Cat = "world"; Quick = $false; Label = "Draw Distance";         Hint = "20% to 150% LOD scale";      Default = "100%";     Impact = "High CPU, GPU & VRAM (+8 MB/% from 100%). Lowering to 30-60% boosts FPS & cuts geometry memory strongly."; Opts = @("default", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%", "125%", "150%") },
+    @{ Key = "crowd_density";       Cat = "world"; Quick = $false; Label = "Crowd Density";         Hint = "Pedestrian spawn scale";     Default = "100%";     Impact = "High CPU (AI/anim) & moderate VRAM (+3 MB/%). Lowering to 25% helps weak CPUs & 4 GB cards."; Opts = @("default", "0%", "10%", "25%", "40%", "50%", "65%", "75%", "85%", "100%", "125%", "150%") },
+    @{ Key = "traffic_density";     Cat = "world"; Quick = $false; Label = "Traffic Density";       Hint = "Vehicle spawn scale";        Default = "100%";     Impact = "High CPU (physics/AI) & moderate VRAM (+4 MB/%). Lowering to 25% helps CPU-bound areas & highway drives."; Opts = @("default", "0%", "10%", "25%", "40%", "50%", "65%", "75%", "85%", "100%", "125%", "150%") },
+    @{ Key = "lod_scale";           Cat = "world"; Quick = $false; Label = "Object LOD Dist";       Hint = "Mesh detail distance";       Default = "title";    DefaultNote = "title/console default"; Impact = "Moderate-High CPU & GPU draw-call load. 0.25-0.5 cuts far geometry cost heavily."; Opts = @("default", "0.25", "0.5", "0.75", "1", "1.5", "2", "4") },
+    @{ Key = "grass_lod";           Cat = "world"; Quick = $false; Label = "Grass LOD Dist";        Hint = "Foliage draw distance";      Default = "title";    DefaultNote = "title/console default"; Impact = "Moderate GPU/VRAM cost in grassy areas."; Opts = @("default", "0.25", "0.5", "0.75", "1", "1.5", "2", "4") },
+    @{ Key = "imposter_quality";    Cat = "world"; Quick = $false; Label = "Imposter Quality";      Hint = "Distant object stand-ins";   Default = "title";    DefaultNote = "title/console default"; Impact = "Low GPU/CPU impact on horizon silhouettes."; Opts = $script:BcQualityOpts },
+    @{ Key = "small_cull_threshold"; Cat = "world"; Quick = $false; Label = "Small Cull Size";      Hint = "Hide tiny distant props";    Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate CPU draw-call reduction at 2-4."; Opts = @("default", "0", "0.5", "1", "2", "4") },
+    @{ Key = "vehicle_hd_count";    Cat = "world"; Quick = $false; Label = "HD Vehicle Count";      Hint = "Max high-detail cars";       Default = "title";    DefaultNote = "title/console default"; Impact = "Low-Moderate VRAM & CPU/GPU skinning load. 0 recommended on 4 GB / legacy GPUs."; Opts = @("default", "0", "1", "2", "3", "4", "6", "8") },
+    @{ Key = "damage_models_enabled"; Cat = "world"; Quick = $false; Label = "Damage Models";       Hint = "Deformation meshes";         Default = "title";    DefaultNote = "title/console default"; Impact = "Low CPU & memory savings when off during big pile-ups/explosions."; Opts = $script:BcSwitchOpts },
+    @{ Key = "ai_behavior_quality"; Cat = "world"; Quick = $false; Label = "AI Behavior Qual";      Hint = "Ped/driver decision logic";  Default = "title";    DefaultNote = "title/console default"; Impact = "CPU impact: lowering reduces AI tick cost in dense Downtown traffic/crowds."; Opts = $script:BcQualityOpts },
+    @{ Key = "ai_components_quality"; Cat = "world"; Quick = $false; Label = "AI Components";       Hint = "AI subsystem budget";        Default = "title";    DefaultNote = "title/console default"; Impact = "CPU impact: trims background AI subsystem updates."; Opts = $script:BcQualityOpts },
+    @{ Key = "ai_motion_quality";   Cat = "world"; Quick = $false; Label = "AI Motion Qual";        Hint = "Locomotion solver";          Default = "title";    DefaultNote = "title/console default"; Impact = "CPU impact: lowers distant NPC animation complexity."; Opts = $script:BcQualityOpts },
+    @{ Key = "ai_timeslicing_quality"; Cat = "world"; Quick = $false; Label = "AI Time-Slicing";    Hint = "Distant AI cadence";         Default = "title";    DefaultNote = "title/console default"; Impact = "CPU impact: spreads distant AI work across more frames to reduce frame spikes."; Opts = $script:BcQualityOpts },
+    @{ Key = "physics_quality";     Cat = "world"; Quick = $false; Label = "Physics Quality";       Hint = "Rigid-body simulation";      Default = "title";    DefaultNote = "title/console default"; Impact = "CPU impact: reduces collision/physics solver overhead during explosions & crashes."; Opts = $script:BcQualityOpts },
+    @{ Key = "first_person";        Cat = "world"; Quick = $false; Label = "First Person";          Hint = "Also toggleable via F7";     Default = "off";      Impact = "Negligible perf impact. Switches camera perspective."; Opts = $script:BcSwitchOpts },
+    @{ Key = "motion_blur";         Cat = "world"; Quick = $false; Label = "Motion Blur";           Hint = "Camera velocity blur";       Default = "title";    DefaultNote = "title default (off keeps blur floor unless Zero Blur=on)"; Impact = "Tiny GPU cost; off keeps motion crisper and reduces smearing with upscalers."; Opts = $script:BcSwitchOpts },
+    @{ Key = "fov_third_on_foot";   Cat = "world"; Quick = $false; Label = "FOV 3rd Foot";          Hint = "Camera field of view";       Default = "title";    DefaultNote = "title default"; Impact = "Tiny-Low GPU/CPU (wider FOV draws slightly more geometry on screen)."; Opts = $script:BcFovOpts },
+    @{ Key = "fov_third_vehicle";   Cat = "world"; Quick = $false; Label = "FOV 3rd Vehicle";       Hint = "Driving field of view";      Default = "title";    DefaultNote = "title default"; Impact = "Tiny-Low GPU/CPU (wider FOV draws more roadside scenery)."; Opts = $script:BcFovOpts },
+    @{ Key = "fov_first_on_foot";   Cat = "world"; Quick = $false; Label = "FOV 1st Foot";          Hint = "First-person FOV";           Default = "title";    DefaultNote = "title default"; Impact = "Tiny-Low GPU/CPU impact."; Opts = $script:BcFovOpts },
+    @{ Key = "fov_first_vehicle";   Cat = "world"; Quick = $false; Label = "FOV 1st Vehicle";       Hint = "Cockpit FOV";                Default = "title";    DefaultNote = "title default"; Impact = "Tiny-Low GPU/CPU impact."; Opts = $script:BcFovOpts },
+    @{ Key = "vehicle_lod_bias";    Cat = "world"; Quick = $false; Label = "Vehicle LOD Bias";      Hint = "-1=sharper, +1=faster";      Default = "title";    DefaultNote = "title/console default"; Impact = "CPU/GPU geometry: higher values lower distant car detail for faster traffic rendering."; Opts = @("default", "-1", "-0.5", "0", "0.5", "1") },
+    @{ Key = "motion_blur_limit";   Cat = "world"; Quick = $false; Label = "Blur Max Length";       Hint = "Default 16";                 Default = "16";       DefaultNote = "16 (title default)"; Impact = "Negligible GPU cost. Caps maximum motion blur streak length."; Opts = @("default", "4", "8", "12", "16", "24", "32") },
+    @{ Key = "motion_blur_scale";   Cat = "world"; Quick = $false; Label = "Blur Strength";         Hint = "Default 1";                  Default = "1";        DefaultNote = "1 (title default)"; Impact = "Negligible GPU cost. Scales motion blur streak strength."; Opts = @("default", "0.25", "0.5", "0.75", "1", "1.5", "2") },
+    @{ Key = "vehicle_auto_center"; Cat = "world"; Quick = $false; Label = "Vehicle Cam Center";    Hint = "LARP_VEHICLE_AUTO_CENTER";   Default = "on";       Impact = "Zero perf impact. off keeps the driving camera where you aimed it."; Opts = @("default", "on", "auto", "off") },
+    @{ Key = "keyboard_driving";    Cat = "world"; Quick = $false; Label = "Keyboard Driving*";     Hint = "LARP_KEYBOARD_DRIVING";      Default = "off";      Impact = "Zero perf impact. Restart required. Enables W/S gas/brake & mouse LB/RB while driving."; Opts = $script:BcSwitchOpts },
+    @{ Key = "map_mouse";           Cat = "world"; Quick = $false; Label = "Map Mouse Control";     Hint = "LARP_MAP_MOUSE";             Default = "on";       Impact = "Zero perf impact. Click/drag/wheel mouse control on the world map."; Opts = $script:BcSwitchOpts },
+    @{ Key = "mouse_camera_direct"; Cat = "world"; Quick = $false; Label = "Direct Mouse Cam*";     Hint = "LARP_MOUSE_CAMERA=direct";   Default = "off";      DefaultNote = "off (right-stick emulation)"; Impact = "Zero perf impact. Opt-in 1:1 mouse camera without stick deadzone/smoothing."; Opts = @("default", "direct", "off") },
+    @{ Key = "native_input";        Cat = "world"; Quick = $false; Label = "Native PC Controls*";   Hint = "F2 rebind panel (default ON)"; Default = "on";     Impact = "Restart required. Default ON across all presets (off disables). Zero FPS impact. Native RAGE PC bindings, minigames & F2 panel (Shift+F2 Advisor)."; Opts = $script:BcSwitchOpts },
+    @{ Key = "phone_touch";         Cat = "world"; Quick = $false; Label = "Phone Touch Mouse*";    Hint = "Tap/drag phone UI";          Default = "off";      Impact = "Restart required. Zero FPS impact. Standalone mouse touchscreen emulation on phone."; Opts = $script:BcSwitchOpts },
 
     # --- HUD & AUDIO ---
-    @{ Key = "hud_placement";       Cat = "hud"; Quick = $false; Label = "HUD Placement";    Hint = "Centered or screen edges";   Impact = "Zero perf impact. Choose screen edges for ultrawide monitors."; Opts = @("default", "centered", "screen edges") },
-    @{ Key = "hud_scale";           Cat = "hud"; Quick = $false; Label = "HUD Scale";        Hint = "UI size multiplier";         Impact = "Zero perf impact. Scales HUD/minimap text readability."; Opts = @("default", "50%", "75%", "100%", "125%", "150%") },
-    @{ Key = "overlay_theme";       Cat = "hud"; Quick = $false; Label = "Overlay Theme";    Hint = "In-game F9/F10 palette";     Impact = "Zero FPS & zero shader-cache impact."; Opts = @("buttercream", "velvet", "midnight", "obsidian", "frosting") },
-    @{ Key = "panel_style";         Cat = "hud"; Quick = $false; Label = "F9 Panel Style";   Hint = "Sleek pill or classic";      Impact = "Zero FPS impact when hidden."; Opts = @("sleek", "classic") },
-    @{ Key = "panel_corner";        Cat = "hud"; Quick = $false; Label = "F9 Corner";        Hint = "Screen corner";              Impact = "Zero FPS impact."; Opts = @("top-left", "top-right", "bottom-left", "bottom-right") },
-    @{ Key = "prompts";             Cat = "hud"; Quick = $false; Label = "Button Prompts";   Hint = "Glyph family";               Impact = "Zero FPS impact. Auto-matches detected controller or keyboard."; Opts = @("auto", "xbox", "playstation", "nintendo", "keys") },
-    @{ Key = "audio_buffer_ms";     Cat = "hud"; Quick = $false; Label = "Audio Buffer (ms)"; Hint = "LARP_AUDIO_BUFFER_MS";      Impact = "Stability vs latency: 150-200 ms stops crackling/dropouts on heavy CPU hitches; 60 ms minimizes latency."; Opts = @("default", "60", "100", "150", "200", "250") },
-    @{ Key = "audio_mmcss";         Cat = "hud"; Quick = $false; Label = "Audio MMCSS";      Hint = "LARP_AUDIO_MMCSS";           Impact = "Low CPU scheduling priority boost for audio thread; reduces crackle during shader compile spikes."; Opts = @("default", "on", "off") },
-    @{ Key = "language";            Cat = "hud"; Quick = $false; Label = "Overlay Language"; Hint = "F10 / F9 / advisor UI";      Impact = "Zero perf impact. Switches menu, overlay & advisor language."; Opts = @("default", "en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR") },
-    @{ Key = "key_icons";           Cat = "hud"; Quick = $false; Label = "Keyboard Icons";   Hint = "PC key-cap glyphs";          Impact = "Zero perf impact. Replaces pad glyphs with keyboard keys when supported."; Opts = $script:BcSwitchOpts },
-    @{ Key = "panel_scale";         Cat = "hud"; Quick = $false; Label = "F9 Panel Scale";   Hint = "75% to 150%";                Impact = "Zero FPS impact. Adjusts compact F9 bar size."; Opts = @("default", "75", "100", "125", "150") },
-    @{ Key = "panel_opacity";       Cat = "hud"; Quick = $false; Label = "F9 Bar Opacity";   Hint = "Glass backdrop %";           Impact = "Zero FPS impact. Adjusts F9 dark-glass transparency."; Opts = @("default", "0", "25", "50", "75", "90") },
-    @{ Key = "panel_color";         Cat = "hud"; Quick = $false; Label = "F9 Bar Color";     Hint = "Glass tint palette";         Impact = "Zero FPS impact. Picks painted F9 telemetry bar tint."; Opts = @("default", "buttercream", "black", "plum", "graphite", "navy", "petrol", "forest", "wine", "violet", "brown", "midnight") },
-    @{ Key = "panel_small_detail";  Cat = "hud"; Quick = $false; Label = "F9 Bar Detail";    Hint = "Show ms & 1% low";           Impact = "Zero FPS impact. Shows frame time & 1% low beside FPS."; Opts = $script:BcSwitchOpts },
-    @{ Key = "ds_triggers";         Cat = "hud"; Quick = $false; Label = "DualSense Triggers"; Hint = "USB / BT adaptive";        Impact = "Zero FPS impact. Enables DualSense adaptive triggers."; Opts = $script:BcSwitchOpts },
-    @{ Key = "ds_trigger_strength"; Cat = "hud"; Quick = $false; Label = "Trigger Strength"; Hint = "25% to 100%";                Impact = "Zero FPS impact. Scales DualSense trigger resistance live."; Opts = @("default", "25%", "50%", "75%", "100%") },
-    @{ Key = "exit_game";           Cat = "hud"; Quick = $false; Label = "Pause Exit Game*"; Hint = "Clean cache-saving exit";    Impact = "Restart required. Zero FPS impact. Adds Exit Game item to the in-game pause menu."; Opts = $script:BcSwitchOpts },
-    @{ Key = "advisor";             Cat = "hud"; Quick = $false; Label = "Startup Advisor";  Hint = "Heap / XMP tips";            Impact = "Zero FPS impact. off sets LARP_NO_ADVISOR=1 to silence startup RAM/heap warnings."; Opts = $script:BcSwitchOpts },
+    @{ Key = "hud_placement";       Cat = "hud"; Quick = $false; Label = "HUD Placement";    Hint = "Centered or screen edges";   Default = "centered";    Impact = "Zero perf impact. Choose screen edges for ultrawide monitors."; Opts = @("default", "centered", "screen edges") },
+    @{ Key = "hud_scale";           Cat = "hud"; Quick = $false; Label = "HUD Scale";        Hint = "UI size multiplier";         Default = "100%";        Impact = "Zero perf impact. Scales HUD/minimap text readability."; Opts = @("default", "50%", "75%", "100%", "125%", "150%") },
+    @{ Key = "overlay_theme";       Cat = "hud"; Quick = $false; Label = "Overlay Theme";    Hint = "In-game F9/F10 palette";     Default = "buttercream"; Impact = "Zero FPS & zero shader-cache impact."; Opts = @("buttercream", "velvet", "midnight", "obsidian", "frosting") },
+    @{ Key = "panel_style";         Cat = "hud"; Quick = $false; Label = "F9 Panel Style";   Hint = "Sleek pill or classic";      Default = "sleek";       Impact = "Zero FPS impact when hidden."; Opts = @("sleek", "classic") },
+    @{ Key = "panel_corner";        Cat = "hud"; Quick = $false; Label = "F9 Corner";        Hint = "Screen corner";              Default = "top-left";    Impact = "Zero FPS impact."; Opts = @("top-left", "top-right", "bottom-left", "bottom-right") },
+    @{ Key = "prompts";             Cat = "hud"; Quick = $false; Label = "Button Prompts";   Hint = "Glyph family";               Default = "auto";        DefaultNote = "auto (matches detected controller/keyboard)"; Impact = "Zero FPS impact. Auto-matches detected controller or keyboard."; Opts = @("auto", "xbox", "playstation", "nintendo", "keys") },
+    @{ Key = "audio_buffer_ms";     Cat = "hud"; Quick = $false; Label = "Audio Buffer (ms)"; Hint = "LARP_AUDIO_BUFFER_MS";      Default = "60 ms";       Impact = "Stability vs latency: 150-200 ms stops crackling/dropouts on heavy CPU hitches; 60 ms minimizes latency."; Opts = @("default", "60", "100", "150", "200", "250") },
+    @{ Key = "audio_mmcss";         Cat = "hud"; Quick = $false; Label = "Audio MMCSS";      Hint = "LARP_AUDIO_MMCSS";           Default = "unused";      DefaultNote = "unused in current engine (OS default)"; Impact = "Low CPU scheduling priority boost for audio thread; reduces crackle during shader compile spikes."; Opts = @("default", "on", "off") },
+    @{ Key = "language";            Cat = "hud"; Quick = $false; Label = "Overlay Language"; Hint = "F10 / F9 / advisor UI";      Default = "auto";        DefaultNote = "auto (Windows locale)"; Impact = "Zero perf impact. Switches menu, overlay & advisor language."; Opts = @("default", "en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR") },
+    @{ Key = "key_icons";           Cat = "hud"; Quick = $false; Label = "Keyboard Icons";   Hint = "PC key-cap glyphs";          Default = "on";          Impact = "Zero perf impact. Replaces pad glyphs with keyboard keys when supported."; Opts = $script:BcSwitchOpts },
+    @{ Key = "panel_scale";         Cat = "hud"; Quick = $false; Label = "F9 Panel Scale";   Hint = "75% to 150%";                Default = "100";         DefaultNote = "100%"; Impact = "Zero FPS impact. Adjusts compact F9 bar size."; Opts = @("default", "75", "100", "125", "150") },
+    @{ Key = "panel_opacity";       Cat = "hud"; Quick = $false; Label = "F9 Bar Opacity";   Hint = "Glass backdrop %";           Default = "50";          DefaultNote = "50%"; Impact = "Zero FPS impact. Adjusts F9 dark-glass transparency."; Opts = @("default", "0", "25", "50", "75", "90") },
+    @{ Key = "panel_color";         Cat = "hud"; Quick = $false; Label = "F9 Bar Color";     Hint = "Glass tint palette";         Default = "buttercream"; Impact = "Zero FPS impact. Picks painted F9 telemetry bar tint."; Opts = @("default", "buttercream", "black", "plum", "graphite", "navy", "petrol", "forest", "wine", "violet", "brown", "midnight") },
+    @{ Key = "panel_small_detail";  Cat = "hud"; Quick = $false; Label = "F9 Bar Detail";    Hint = "Show ms & 1% low";           Default = "on";          Impact = "Zero FPS impact. Shows frame time & 1% low beside FPS."; Opts = $script:BcSwitchOpts },
+    @{ Key = "ds_triggers";         Cat = "hud"; Quick = $false; Label = "DualSense Triggers"; Hint = "USB / BT adaptive";        Default = "off";         Impact = "Zero FPS impact. Enables DualSense adaptive triggers."; Opts = $script:BcSwitchOpts },
+    @{ Key = "ds_trigger_strength"; Cat = "hud"; Quick = $false; Label = "Trigger Strength"; Hint = "25% to 100%";                Default = "100%";        Impact = "Zero FPS impact. Scales DualSense trigger resistance live."; Opts = @("default", "25%", "50%", "75%", "100%") },
+    @{ Key = "exit_game";           Cat = "hud"; Quick = $false; Label = "Pause Exit Game*"; Hint = "Clean cache-saving exit";    Default = "off";         Impact = "Restart required. Zero FPS impact. Adds Exit Game item to the in-game pause menu."; Opts = $script:BcSwitchOpts },
+    @{ Key = "advisor";             Cat = "hud"; Quick = $false; Label = "Startup Advisor";  Hint = "Heap / XMP tips";            Default = "on";          Impact = "Zero FPS impact. off sets LARP_NO_ADVISOR=1 to silence startup RAM/heap warnings."; Opts = $script:BcSwitchOpts },
 
     # --- VENDOR / HARDWARE OPT-IN FLAGS ---
-    @{ Key = "dlss_preset";         Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] DLSS Preset";        Hint = "LARP_DLSS_PRESET";          Impact = "NVIDIA RTX only. auto picks VRAM-friendly CNN/Transformer preset; K/J/M/L change sharpness vs GPU cost."; Opts = @("default", "auto", "A", "B", "C", "D", "E", "F", "J", "K", "L", "M") },
-    @{ Key = "rr_raw";              Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] Raw Reflections";    Hint = "LARP_RR_RAW";               Impact = "NVIDIA DLSS + Ray Reconstruction only. Sharper full-res raw reflections; off cuts GPU cost slightly."; Opts = @("default", "on", "off") },
-    @{ Key = "dlss_nr";             Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] DLSS NR (Opt-In)";   Hint = "LARP_DLSS_NR=1";            Impact = "NVIDIA opt-in neural rendering experiment. Default off; may change visuals/perf."; Opts = @("default", "on", "off") },
-    @{ Key = "dlss_nr_scale";       Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] DLSS NR Scale";      Hint = "LARP_DLSS_NR_SCALE";        Impact = "Applies only when DLSS NR=on: 2=50%, 3=75%, 4=100% (default 67%)."; Opts = @("default", "2", "3", "4") },
-    @{ Key = "mfg_unlocker";        Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] MFG-Unlocker";       Hint = "Requires MFGUnlocker.dll";  Impact = "NVIDIA opt-in Multi-Frame Gen unlocker. Adds ~350 MB VRAM; needs bin\\mfg\\MFGUnlocker.dll."; Opts = @("off", "on") },
-    @{ Key = "nvapi_cvv";           Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] NVAPI CVV (ReBAR)*"; Hint = "LARP_CVV=1 (RTX 20/Win10)"; Impact = "Restart required. Opt-in CPU-visible VRAM for NVIDIA ReBAR GPUs without D3D12 GPU_UPLOAD (RTX 20 or Win10/pre-24H2). May raise CPU upload speed."; Opts = $script:BcSwitchOpts },
-    @{ Key = "dlss_mfg_unlock";     Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] RTX 40 MFG Unlock*"; Hint = "LARP_DLSSG_UNLOCK=1";       Impact = "Restart required. Opt-in RTX 40 unlock allowing Streamline DLSS-G 3x-6x. Adds VRAM for extra frames."; Opts = $script:BcSwitchOpts },
-    @{ Key = "fg_backend";          Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] FG Backend*";        Hint = "LARP_FG_BACKEND";           Impact = "Restart required. Selects native ngx vs NVIDIA Streamline (sl.interposer.dll) backend for DLSS Frame Gen."; Opts = @("default", "ngx", "streamline") },
-    @{ Key = "compact_8gb_amd";     Cat = "vendor"; Quick = $false; Vendor = "AMD";     Label = "[AMD] Compact 8 GB Mode"; Hint = "1080p FSR + Anti-Lag OFF";  Impact = "AMD <=8 GB safety preset: forces 1080p FSR Performance, Reduced RT, Tex -1 & Anti-Lag 2 OFF to avoid OOM crashes."; Opts = @("off", "on") },
-    @{ Key = "fsr4_int8";           Cat = "vendor"; Quick = $false; Vendor = "AMD";     Label = "[AMD] FSR 4 INT8*";       Hint = "Player DLL in fsr4-int8\\"; Impact = "Restart required. Opt-in loader for player-supplied FSR 4 INT8 DLL (falls back to stock FSR if missing)."; Opts = $script:BcSwitchOpts },
-    @{ Key = "ray_reconstruction";  Cat = "vendor"; Quick = $false; Vendor = "AMD";     Label = "[AMD] Ray Regen / WG";    Hint = "LARP_RR denoiser backend";  Impact = "GPU & VRAM: enables AMD FSR Ray Regeneration or WrongGPU DLSS-RR denoising (falls back to standard FSR if missing)."; Opts = @("default", "off", "auto", "fsr", "wronggpu") },
-    @{ Key = "wronggpu_sr";         Cat = "vendor"; Quick = $false; Vendor = "AMD";     Label = "[AMD] WrongGPU Model M";  Hint = "RX 9000 opt-in SR";         Impact = "AMD RX 9000 opt-in: runs clean-room DLSS Model M SR via your locally converted nvngx_dlss.dll."; Opts = $script:BcSwitchOpts },
-    @{ Key = "amd_glass_prepass";   Cat = "vendor"; Quick = $false; Vendor = "AMD";     Label = "[AMD] Glass Prepass*";    Hint = "LARP_AMD_GLASS_PREPASS=1";  Impact = "AMD workaround override: off by default to avoid amdxc64 crash on cad3ecfdcdcf2a7d; enable only to test newer drivers."; Opts = $script:BcSwitchOpts },
-    @{ Key = "legacy_bary";         Cat = "vendor"; Quick = $false; Vendor = "Legacy";  Label = "[Legacy] Barycentrics";   Hint = "LARP_LEGACY_BARY";          Impact = "GTX 10 / Polaris / RDNA1 only. fast (Zero-GS) is quicker; exact restores full barycentric accuracy at higher GPU cost."; Opts = @("default", "fast", "exact") },
-    @{ Key = "skip_shadow_mesh";    Cat = "vendor"; Quick = $false; Vendor = "Legacy";  Label = "[Legacy] Skip Shadows";   Hint = "LARP_SKIP_SHADOW_MESH";     Impact = "Legacy GPU opt-in: far/mid skips distant shadow cascades for big GPU speedup at the cost of shorter shadow distance."; Opts = @("default", "far", "mid") },
-    @{ Key = "legacy_skip_grass";   Cat = "vendor"; Quick = $false; Vendor = "Legacy";  Label = "[Legacy] Skip Grass";     Hint = "LARP_LEGACY_SKIP_GRASS=1";  Impact = "Legacy GPU opt-in: skips grass rendering for major GPU/VRAM win in foliage zones."; Opts = @("default", "on", "off") },
-    @{ Key = "nan_scrub";           Cat = "vendor"; Quick = $false; Vendor = "Legacy";  Label = "[Legacy] NaN Scrub";      Hint = "LARP_NAN_SCRUB=1";          Impact = "Pascal opt-in: clamps NaN/Inf shader outputs to prevent black/exploding bloom squares; tiny ALU cost."; Opts = @("default", "on", "off") },
-    @{ Key = "rt_minimize_memory";  Cat = "vendor"; Quick = $true;  Vendor = "LowVRAM"; Label = "[VRAM] RT Min-Memory";    Hint = "LARP_RT_MINIMIZE_MEMORY";   Impact = "Saves ~250 MB VRAM by building compact non-TLAS BLASes. Slight BVH build CPU cost; great for 4-6 GB GPUs & APUs."; Opts = @("off", "on") },
-    @{ Key = "low_vram_mode";       Cat = "vendor"; Quick = $true;  Vendor = "LowVRAM"; Label = "[VRAM] Low-VRAM Limits";  Hint = "LARP_LOW_VRAM=1";           Impact = "Forces tighter engine placement caps & eviction thresholds. Reduces OOM/paging on <=6 GB cards; slightly lower residency."; Opts = @("auto", "on", "off") },
-    @{ Key = "uma_mode";            Cat = "vendor"; Quick = $false; Vendor = "APU";     Label = "[APU] UMA Auto Mode";     Hint = "LARP_UMA_MODE";             Impact = "APU/Handheld only (Strix Halo, ROG Ally, Legion Go). Scales GPU budget from shared system RAM; ignored on discrete GPUs."; Opts = @("auto", "on", "off") },
+    @{ Key = "dlss_preset";         Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] DLSS Preset";        Hint = "LARP_DLSS_PRESET";          Default = "K/M/L";  DefaultNote = "K on RTX 20/30; K/M/L per mode on RTX 40/50"; Impact = "NVIDIA RTX only. auto picks VRAM-friendly CNN/Transformer preset; K/J/M/L change sharpness vs GPU cost."; Opts = @("default", "auto", "A", "B", "C", "D", "E", "F", "J", "K", "L", "M") },
+    @{ Key = "rr_raw";              Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] Raw Reflections";    Hint = "LARP_RR_RAW";               Default = "on";     DefaultNote = "on (auto-gated to DLSS + Ray Reconstruction)"; Impact = "NVIDIA DLSS + Ray Reconstruction only. Sharper full-res raw reflections; off cuts GPU cost slightly."; Opts = @("default", "on", "off") },
+    @{ Key = "dlss_nr";             Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] DLSS NR (Opt-In)";   Hint = "LARP_DLSS_NR=1";            Default = "off";    Impact = "NVIDIA opt-in neural rendering experiment. Default off; may change visuals/perf."; Opts = @("default", "on", "off") },
+    @{ Key = "dlss_nr_scale";       Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] DLSS NR Scale";      Hint = "LARP_DLSS_NR_SCALE";        Default = "67%";    DefaultNote = "67% working res (applies only when DLSS NR=on)"; Impact = "Applies only when DLSS NR=on: 2=50%, 3=75%, 4=100% (default 67%)."; Opts = @("default", "2", "3", "4") },
+    @{ Key = "mfg_unlocker";        Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] MFG-Unlocker";       Hint = "Requires MFGUnlocker.dll";  Default = "off";    Impact = "NVIDIA opt-in Multi-Frame Gen unlocker. Adds ~350 MB VRAM; needs bin\\mfg\\MFGUnlocker.dll."; Opts = @("off", "on") },
+    @{ Key = "nvapi_cvv";           Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] NVAPI CVV (ReBAR)*"; Hint = "LARP_CVV=1 (RTX 20/Win10)"; Default = "off";    Impact = "Restart required. Opt-in CPU-visible VRAM for NVIDIA ReBAR GPUs without D3D12 GPU_UPLOAD (RTX 20 or Win10/pre-24H2). May raise CPU upload speed."; Opts = $script:BcSwitchOpts },
+    @{ Key = "dlss_mfg_unlock";     Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] RTX 40 MFG Unlock*"; Hint = "LARP_DLSSG_UNLOCK=1";       Default = "off";    Impact = "Restart required. Opt-in RTX 40 unlock allowing Streamline DLSS-G 3x-6x. Adds VRAM for extra frames."; Opts = $script:BcSwitchOpts },
+    @{ Key = "fg_backend";          Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] FG Backend*";        Hint = "LARP_FG_BACKEND";           Default = "auto";   DefaultNote = "auto (streamline if present, else ngx)"; Impact = "Restart required. Selects native ngx vs NVIDIA Streamline (sl.interposer.dll) backend for DLSS Frame Gen."; Opts = @("default", "ngx", "streamline") },
+    @{ Key = "compact_8gb_amd";     Cat = "vendor"; Quick = $false; Vendor = "AMD";     Label = "[AMD] Compact 8 GB Mode"; Hint = "1080p FSR + Anti-Lag OFF";  Default = "off";    Impact = "AMD <=8 GB safety preset: forces 1080p FSR Performance, Reduced RT, Tex -1 & Anti-Lag 2 OFF to avoid OOM crashes."; Opts = @("off", "on") },
+    @{ Key = "fsr4_int8";           Cat = "vendor"; Quick = $false; Vendor = "AMD";     Label = "[AMD] FSR 4 INT8*";       Hint = "Player DLL in fsr4-int8\\"; Default = "off";    Impact = "Restart required. Opt-in loader for player-supplied FSR 4 INT8 DLL (falls back to stock FSR if missing)."; Opts = $script:BcSwitchOpts },
+    @{ Key = "ray_reconstruction";  Cat = "vendor"; Quick = $false; Vendor = "AMD";     Label = "[AMD] Ray Regen / WG";    Hint = "LARP_RR denoiser backend";  Default = "off";    Impact = "GPU & VRAM: enables AMD FSR Ray Regeneration or WrongGPU DLSS-RR denoising (falls back to standard FSR if missing)."; Opts = @("default", "off", "auto", "fsr", "wronggpu") },
+    @{ Key = "wronggpu_sr";         Cat = "vendor"; Quick = $false; Vendor = "AMD";     Label = "[AMD] WrongGPU Model M";  Hint = "RX 9000 opt-in SR";         Default = "off";    Impact = "AMD RX 9000 opt-in: runs clean-room DLSS Model M SR via your locally converted nvngx_dlss.dll."; Opts = $script:BcSwitchOpts },
+    @{ Key = "amd_glass_prepass";   Cat = "vendor"; Quick = $false; Vendor = "AMD";     Label = "[AMD] Glass Prepass*";    Hint = "LARP_AMD_GLASS_PREPASS=1";  Default = "off";    Impact = "AMD workaround override: off by default to avoid amdxc64 crash on cad3ecfdcdcf2a7d; enable only to test newer drivers."; Opts = $script:BcSwitchOpts },
+    @{ Key = "legacy_bary";         Cat = "vendor"; Quick = $false; Vendor = "Legacy";  Label = "[Legacy] Barycentrics";   Hint = "LARP_LEGACY_BARY";          Default = "fast";   Impact = "GTX 10 / Polaris / RDNA1 only. fast (Zero-GS) is quicker; exact restores full barycentric accuracy at higher GPU cost."; Opts = @("default", "fast", "exact") },
+    @{ Key = "skip_shadow_mesh";    Cat = "vendor"; Quick = $false; Vendor = "Legacy";  Label = "[Legacy] Skip Shadows";   Hint = "LARP_SKIP_SHADOW_MESH";     Default = "off";    Impact = "Legacy GPU opt-in: far/mid skips distant shadow cascades for big GPU speedup at the cost of shorter shadow distance."; Opts = @("default", "far", "mid") },
+    @{ Key = "legacy_skip_grass";   Cat = "vendor"; Quick = $false; Vendor = "Legacy";  Label = "[Legacy] Skip Grass";     Hint = "LARP_LEGACY_SKIP_GRASS=1";  Default = "off";    Impact = "Legacy GPU opt-in: skips grass rendering for major GPU/VRAM win in foliage zones."; Opts = @("default", "on", "off") },
+    @{ Key = "nan_scrub";           Cat = "vendor"; Quick = $false; Vendor = "Legacy";  Label = "[Legacy] NaN Scrub";      Hint = "LARP_NAN_SCRUB=1";          Default = "off";    Impact = "Pascal opt-in: clamps NaN/Inf shader outputs to prevent black/exploding bloom squares; tiny ALU cost."; Opts = @("default", "on", "off") },
+    @{ Key = "rt_minimize_memory";  Cat = "vendor"; Quick = $true;  Vendor = "LowVRAM"; Label = "[VRAM] RT Min-Memory";    Hint = "LARP_RT_MINIMIZE_MEMORY";   Default = "auto";   DefaultNote = "on on small-VRAM GPUs, else off"; Impact = "Saves ~250 MB VRAM by building compact non-TLAS BLASes. Slight BVH build CPU cost; great for 4-6 GB GPUs & APUs."; Opts = @("off", "on") },
+    @{ Key = "low_vram_mode";       Cat = "vendor"; Quick = $true;  Vendor = "LowVRAM"; Label = "[VRAM] Low-VRAM Limits";  Hint = "LARP_LOW_VRAM=1";           Default = "auto";   DefaultNote = "on when GPU VRAM budget is tight, else off"; Impact = "Forces tighter engine placement caps & eviction thresholds. Reduces OOM/paging on <=6 GB cards; slightly lower residency."; Opts = @("auto", "on", "off") },
+    @{ Key = "uma_mode";            Cat = "vendor"; Quick = $false; Vendor = "APU";     Label = "[APU] UMA Auto Mode";     Hint = "LARP_UMA_MODE";             Default = "auto";   DefaultNote = "on for APU/UMA without --card-budget, else off"; Impact = "APU/Handheld only (Strix Halo, ROG Ally, Legion Go). Scales GPU budget from shared system RAM; ignored on discrete GPUs."; Opts = @("auto", "on", "off") },
 
     # --- ADVANCED BOOT & ENGINE VARIABLES ---
-    @{ Key = "stream_budget_mb";    Cat = "boot"; Quick = $false; Label = "Stream Budget (MB)";    Hint = "--stream-budget (0=auto)";     Impact = "High VRAM & pop-in control. Too low causes blurry textures; too high causes WDDM paging stutter on tight cards."; Opts = @("0", "1024", "1536", "2048", "2560", "3072", "4096", "6144", "8192") },
-    @{ Key = "ram_budget_mb";       Cat = "boot"; Quick = $false; Label = "RAM Budget (MB)";       Hint = "LARP_RAM_BUDGET_MB";           Impact = "Host system RAM cap for low-RAM PCs (e.g. 12288 or 16384). Higher lets more copies stay cached in RAM."; Opts = @("default", "8192", "12288", "16384", "24576", "32768") },
-    @{ Key = "slim_vram_reserve";   Cat = "boot"; Quick = $false; Label = "Slim VRAM Reserve";     Hint = "LARP_SLIM_VRAM_RESERVE";       Impact = "Default ON: tighter 128 MB reserve on <10 GB cards so more VRAM stays usable. Turn off only if seeing allocator pressure."; Opts = @("default", "on", "off") },
-    @{ Key = "vram_trim";           Cat = "boot"; Quick = $false; Label = "Proactive VRAM Trim";   Hint = "LARP_VRAM_TRIM";               Impact = "Default ON: proactively trims idle GPU caches before hitting paging cliff. Tiny CPU tick; off may increase peak VRAM."; Opts = @("default", "on", "off") },
-    @{ Key = "keep_game_taa";       Cat = "boot"; Quick = $false; Label = "Keep Game TAA";         Hint = "LARP_KEEP_GAME_TAA";           Impact = "Default ON: keeps upscaler camera jitter intact. off restores legacy TAA bypass (softer/flicker with DLSS/FSR)."; Opts = @("default", "on", "off") },
-    @{ Key = "max_settings";        Cat = "boot"; Quick = $false; Label = "Force PCMR Max Settings"; Hint = "LARP_MAX_SETTINGS=1";       Impact = "Extreme VRAM & heavy GPU/CPU load. Forces native 4K, 150% densities, uncapped FPS, no-cap tex cache, BVH ultra+, full RT & all ultra tiers at boot."; Opts = @("default", "on", "off") },
-    @{ Key = "frame_warp";          Cat = "boot"; Quick = $false; Label = "Frame Warp (Exp)";      Hint = "LARP_FRAME_WARP=1";            Impact = "Opt-in experimental zero-VRAM latency/motion warp experiment. Leave default unless testing."; Opts = @("default", "on", "off") },
-    @{ Key = "mouse_thread";        Cat = "boot"; Quick = $false; Label = "Raw Mouse Thread";      Hint = "LARP_MOUSE_THREAD";            Impact = "Input responsiveness: moves raw mouse polling onto its own thread for lower camera stutter on CPU hitches."; Opts = @("default", "on", "off") },
-    @{ Key = "async_compute_enabled"; Cat = "boot"; Quick = $false; Label = "Async Compute*";      Hint = "Title queue (restart req)";    Impact = "Restart required. Lets title schedule async compute work; can help or slightly shift frametimes depending on GPU."; Opts = $script:BcSwitchOpts },
-    @{ Key = "transfer_queues_enabled"; Cat = "boot"; Quick = $false; Label = "Transfer Queues*";  Hint = "Copy queue (restart req)";     Impact = "Restart required. Uses async copy queues for uploads; default recommended."; Opts = $script:BcSwitchOpts },
-    @{ Key = "fast_play";           Cat = "boot"; Quick = $false; Label = "Fast Play Mode";        Hint = "LARP_FAST_PLAY=1";             Impact = "Much faster boot, but heavy in-game shader stutter until pipelines finish compiling."; Opts = @("default", "on", "off") },
-    @{ Key = "shader_cache_max_gb"; Cat = "boot"; Quick = $false; Label = "Shader Cache Cap (GB)"; Hint = "LARP_SHADER_CACHE_MAX_GB";     Impact = "Disk space only (default 4 GB). Raising to 8-16 GB avoids evicting old shaders across big map runs."; Opts = @("default", "4", "8", "12", "16", "32") },
-    @{ Key = "d3d12_dred";          Cat = "boot"; Quick = $false; Label = "Light DRED Breadcrumbs"; Hint = "LARP_D3D12_DRED=hw";          Impact = "Crash forensics: tiny overhead; captures GPU fault breadcrumbs when troubleshooting device removed crashes."; Opts = @("default", "hw", "off") },
-    @{ Key = "game_language";       Cat = "boot"; Quick = $false; Label = "Game Language";         Hint = "LARP_GAME_LANGUAGE";           Impact = "Zero perf impact. Overrides Windows display locale for the game."; Opts = @("default", "en-US", "es-MX", "fr-FR", "de-DE", "pt-BR", "it-IT", "ja-JP", "zh-CN", "ru-RU") },
-    @{ Key = "larp_fov";            Cat = "boot"; Quick = $false; Label = "Global FOV Override";   Hint = "LARP_FOV (45-120)";            Impact = "Tiny GPU/CPU impact. Overrides all camera FOVs globally at boot."; Opts = @("default", "60", "70", "80", "90", "100", "110", "120") },
-    @{ Key = "preload_threads";     Cat = "boot"; Quick = $false; Label = "Compile Workers";       Hint = "LARP_PRELOAD_THREADS";         Impact = "CPU vs boot time: higher speeds up shader compile (max=100% cores) but raises CPU heat/usage; low keeps PC responsive."; Opts = @("default", "low", "medium", "high", "max") },
-    @{ Key = "dstorage_workers";    Cat = "boot"; Quick = $false; Label = "DirectStorage CPUs";    Hint = "LARP_DSTORAGE_WORKERS";        Impact = "CPU & streaming IO: tunes NVMe asset decompression threads (lower reduces CPU spikes on 6-8 core CPUs)."; Opts = @("default", "2", "4", "8", "12", "16") },
-    @{ Key = "dstorage_staging_mb"; Cat = "boot"; Quick = $false; Label = "DStorage Staging (MB)"; Hint = "LARP_DSTORAGE_STAGING_MB";     Impact = "RAM/VRAM & IO: bigger staging (128-256 MB) helps fast NVMe streaming; uses more RAM."; Opts = @("default", "32", "64", "128", "256", "512") },
-    @{ Key = "pipeline_wait_ms";    Cat = "boot"; Quick = $false; Label = "Pipeline Wait (ms)";    Hint = "LARP_PIPELINE_WAIT_MS";        Impact = "Hitch vs FPS: waiting 4-8 ms per frame for compiling pipelines cuts pop-in & stutter during driving at small FPS dip."; Opts = @("default", "0", "4", "8", "12", "16") },
-    @{ Key = "fg_hudless";          Cat = "boot"; Quick = $false; Label = "FG HUD-Less Capture";   Hint = "LARP_FG_HUDLESS";              Impact = "Default ON: keeps UI crisp during Frame Gen. Turn off only if troubleshooting HUD-less capture issues."; Opts = $script:BcSwitchOpts },
-    @{ Key = "fg_pace_made";        Cat = "boot"; Quick = $false; Label = "FG Pace on Made";       Hint = "LARP_FG_PACE_MADE";            Impact = "Default ON: eliminates alternating short/long Frame Gen judder. Turn off only to compare legacy timing."; Opts = $script:BcSwitchOpts },
-    @{ Key = "skip_intro";          Cat = "boot"; Quick = $false; Label = "Skip Intro Movie";      Hint = "LARP_SKIP_INTRO=1";            Impact = "Faster boot straight to menu (skips only the first 4K intro movie)."; Opts = $script:BcSwitchOpts },
-    @{ Key = "skip_bink";           Cat = "boot"; Quick = $false; Label = "Skip Bink Movies";      Hint = "LARP_SKIP_BINK";               Impact = "1 skips logos/intros; all also skips looping menu backgrounds (dark menu)."; Opts = @("default", "0", "1", "all") },
-    @{ Key = "motion_blur_zero";    Cat = "boot"; Quick = $false; Label = "True Zero Motion Blur"; Hint = "LARP_MOTION_BLUR_ZERO=1";      Impact = "Zero perf impact. Removes retail minimal blur floor when motion_blur=off (test for black-screen risk)."; Opts = $script:BcSwitchOpts }
+    @{ Key = "stream_budget_mb";    Cat = "boot"; Quick = $false; Label = "Stream Budget (MB)";    Hint = "--stream-budget (0=auto)";     Default = "0 (auto)"; Impact = "High VRAM & pop-in control. Too low causes blurry textures; too high causes WDDM paging stutter on tight cards."; Opts = @("0", "1024", "1536", "2048", "2560", "3072", "4096", "6144", "8192") },
+    @{ Key = "ram_budget_mb";       Cat = "boot"; Quick = $false; Label = "RAM Budget (MB)";       Hint = "LARP_RAM_BUDGET_MB";           Default = "auto";     DefaultNote = "auto (host system RAM)"; Impact = "Host system RAM cap for low-RAM PCs (e.g. 12288 or 16384). Higher lets more copies stay cached in RAM."; Opts = @("default", "8192", "12288", "16384", "24576", "32768") },
+    @{ Key = "slim_vram_reserve";   Cat = "boot"; Quick = $false; Label = "Slim VRAM Reserve";     Hint = "LARP_SLIM_VRAM_RESERVE";       Default = "on";       DefaultNote = "on (128 MB reserve on <10 GB GPUs)"; Impact = "Default ON: tighter 128 MB reserve on <10 GB cards so more VRAM stays usable. Turn off only if seeing allocator pressure."; Opts = @("default", "on", "off") },
+    @{ Key = "vram_trim";           Cat = "boot"; Quick = $false; Label = "Proactive VRAM Trim";   Hint = "LARP_VRAM_TRIM";               Default = "on";       Impact = "Default ON: proactively trims idle GPU caches before hitting paging cliff. Tiny CPU tick; off may increase peak VRAM."; Opts = @("default", "on", "off") },
+    @{ Key = "keep_game_taa";       Cat = "boot"; Quick = $false; Label = "Keep Game TAA";         Hint = "LARP_KEEP_GAME_TAA";           Default = "on";       Impact = "Default ON: keeps upscaler camera jitter intact. off restores legacy TAA bypass (softer/flicker with DLSS/FSR)."; Opts = @("default", "on", "off") },
+    @{ Key = "max_settings";        Cat = "boot"; Quick = $false; Label = "Force PCMR Max Settings"; Hint = "LARP_MAX_SETTINGS=1";       Default = "off";      Impact = "Extreme VRAM & heavy GPU/CPU load. Forces native 4K, 150% densities, uncapped FPS, no-cap tex cache, BVH ultra+, full RT & all ultra tiers at boot."; Opts = @("default", "on", "off") },
+    @{ Key = "frame_warp";          Cat = "boot"; Quick = $false; Label = "Frame Warp (Exp)";      Hint = "LARP_FRAME_WARP=1";            Default = "off";      Impact = "Opt-in experimental zero-VRAM latency/motion warp experiment. Leave default unless testing."; Opts = @("default", "on", "off") },
+    @{ Key = "mouse_thread";        Cat = "boot"; Quick = $false; Label = "Raw Mouse Thread";      Hint = "LARP_MOUSE_THREAD";            Default = "off";      Impact = "Input responsiveness: moves raw mouse polling onto its own thread for lower camera stutter on CPU hitches."; Opts = @("default", "on", "off") },
+    @{ Key = "async_compute_enabled"; Cat = "boot"; Quick = $false; Label = "Async Compute*";      Hint = "Title queue (restart req)";    Default = "title";    DefaultNote = "title/console default"; Impact = "Restart required. Lets title schedule async compute work; can help or slightly shift frametimes depending on GPU."; Opts = $script:BcSwitchOpts },
+    @{ Key = "transfer_queues_enabled"; Cat = "boot"; Quick = $false; Label = "Transfer Queues*";  Hint = "Copy queue (restart req)";     Default = "title";    DefaultNote = "title/console default"; Impact = "Restart required. Uses async copy queues for uploads; default recommended."; Opts = $script:BcSwitchOpts },
+    @{ Key = "fast_play";           Cat = "boot"; Quick = $false; Label = "Fast Play Mode";        Hint = "LARP_FAST_PLAY=1";             Default = "off";      DefaultNote = "off (full precompile before play)"; Impact = "Much faster boot, but heavy in-game shader stutter until pipelines finish compiling."; Opts = @("default", "on", "off") },
+    @{ Key = "shader_cache_max_gb"; Cat = "boot"; Quick = $false; Label = "Shader Cache Cap (GB)"; Hint = "LARP_SHADER_CACHE_MAX_GB";     Default = "4 GB";     Impact = "Disk space only (default 4 GB). Raising to 8-16 GB avoids evicting old shaders across big map runs."; Opts = @("default", "4", "8", "12", "16", "32") },
+    @{ Key = "d3d12_dred";          Cat = "boot"; Quick = $false; Label = "Light DRED Breadcrumbs"; Hint = "LARP_D3D12_DRED=hw";          Default = "off";      Impact = "Crash forensics: tiny overhead; captures GPU fault breadcrumbs when troubleshooting device removed crashes."; Opts = @("default", "hw", "off") },
+    @{ Key = "game_language";       Cat = "boot"; Quick = $false; Label = "Game Language";         Hint = "LARP_GAME_LANGUAGE";           Default = "OS locale"; Impact = "Zero perf impact. Overrides Windows display locale for the game."; Opts = @("default", "en-US", "es-MX", "fr-FR", "de-DE", "pt-BR", "it-IT", "ja-JP", "zh-CN", "ru-RU") },
+    @{ Key = "larp_fov";            Cat = "boot"; Quick = $false; Label = "Global FOV Override";   Hint = "LARP_FOV (45-120)";            Default = "title";    DefaultNote = "title default"; Impact = "Tiny GPU/CPU impact. Overrides all camera FOVs globally at boot."; Opts = @("default", "60", "70", "80", "90", "100", "110", "120") },
+    @{ Key = "preload_threads";     Cat = "boot"; Quick = $false; Label = "Compile Workers";       Hint = "LARP_PRELOAD_THREADS";         Default = "high";     DefaultNote = "high (~75% logical cores)"; Impact = "CPU vs boot time: higher speeds up shader compile (max=100% cores) but raises CPU heat/usage; low keeps PC responsive."; Opts = @("default", "low", "medium", "high", "max") },
+    @{ Key = "dstorage_workers";    Cat = "boot"; Quick = $false; Label = "DirectStorage CPUs";    Hint = "LARP_DSTORAGE_WORKERS";        Default = "auto";     DefaultNote = "auto (logical CPU cores)"; Impact = "CPU & streaming IO: tunes NVMe asset decompression threads (lower reduces CPU spikes on 6-8 core CPUs)."; Opts = @("default", "2", "4", "8", "12", "16") },
+    @{ Key = "dstorage_staging_mb"; Cat = "boot"; Quick = $false; Label = "DStorage Staging (MB)"; Hint = "LARP_DSTORAGE_STAGING_MB";     Default = "32 MB";    Impact = "RAM/VRAM & IO: bigger staging (128-256 MB) helps fast NVMe streaming; uses more RAM."; Opts = @("default", "32", "64", "128", "256", "512") },
+    @{ Key = "pipeline_wait_ms";    Cat = "boot"; Quick = $false; Label = "Pipeline Wait (ms)";    Hint = "LARP_PIPELINE_WAIT_MS";        Default = "0 (off)";  Impact = "Hitch vs FPS: waiting 4-8 ms per frame for compiling pipelines cuts pop-in & stutter during driving at small FPS dip."; Opts = @("default", "0", "4", "8", "12", "16") },
+    @{ Key = "fg_hudless";          Cat = "boot"; Quick = $false; Label = "FG HUD-Less Capture";   Hint = "LARP_FG_HUDLESS";              Default = "on";       Impact = "Default ON: keeps UI crisp during Frame Gen. Turn off only if troubleshooting HUD-less capture issues."; Opts = $script:BcSwitchOpts },
+    @{ Key = "fg_pace_made";        Cat = "boot"; Quick = $false; Label = "FG Pace on Made";       Hint = "LARP_FG_PACE_MADE";            Default = "on";       Impact = "Default ON: eliminates alternating short/long Frame Gen judder. Turn off only to compare legacy timing."; Opts = $script:BcSwitchOpts },
+    @{ Key = "skip_intro";          Cat = "boot"; Quick = $false; Label = "Skip Intro Movie";      Hint = "LARP_SKIP_INTRO=1";            Default = "off";      Impact = "Faster boot straight to menu (skips only the first 4K intro movie)."; Opts = $script:BcSwitchOpts },
+    @{ Key = "skip_bink";           Cat = "boot"; Quick = $false; Label = "Skip Bink Movies";      Hint = "LARP_SKIP_BINK";               Default = "0 (off)";  Impact = "1 skips logos/intros; all also skips looping menu backgrounds (dark menu)."; Opts = @("default", "0", "1", "all") },
+    @{ Key = "motion_blur_zero";    Cat = "boot"; Quick = $false; Label = "True Zero Motion Blur"; Hint = "LARP_MOTION_BLUR_ZERO=1";      Default = "off";      Impact = "Zero perf impact. Removes retail minimal blur floor when motion_blur=off (test for black-screen risk)."; Opts = $script:BcSwitchOpts }
 )
+
+$script:BcWbDefByKey = @{}
+foreach ($__d in $script:BcWorkbenchSettingsSchema) {
+    $script:BcWbDefByKey[[string]$__d.Key] = $__d
+}
+
+function Get-WbDefByKey([string]$Key) {
+    if ($script:BcWbDefByKey -and $script:BcWbDefByKey.ContainsKey($Key)) {
+        return $script:BcWbDefByKey[$Key]
+    }
+    return $null
+}
+
+function Get-WbDefaultText {
+    param(
+        $Def,
+        [string]$BaseVal = "default",
+        [switch]$Detailed
+    )
+    $cleanBase = ([string]$BaseVal).Trim()
+    if (-not [string]::IsNullOrWhiteSpace($cleanBase) -and -not $cleanBase.Equals("default", [System.StringComparison]::OrdinalIgnoreCase)) {
+        if ($Def -and [string]$Def.Key -eq "stream_budget_mb" -and $cleanBase -eq "0") {
+            return "0 (auto)"
+        }
+        return $cleanBase
+    }
+    if (-not $Def) { return "title" }
+    if ($Detailed -and $Def.ContainsKey('DefaultNote') -and -not [string]::IsNullOrWhiteSpace([string]$Def.DefaultNote)) {
+        return [string]$Def.DefaultNote
+    }
+    if ($Def.ContainsKey('Default') -and -not [string]::IsNullOrWhiteSpace([string]$Def.Default)) {
+        return [string]$Def.Default
+    }
+    return "title"
+}
+
+function Format-WbOptionLabel($Def, [string]$OptVal) {
+    $cv = [string]$OptVal
+    if ($cv.Equals("default", [System.StringComparison]::OrdinalIgnoreCase)) {
+        $dTxt = Get-WbDefaultText -Def $Def -BaseVal "default"
+        return "default: $dTxt"
+    }
+    if ($Def -and [string]$Def.Key -eq "stream_budget_mb" -and $cv -eq "0") {
+        return "0 (auto)"
+    }
+    return $cv
+}
+
+function Get-WbTooltipDefaultBlock($Def, [string]$BaseVal) {
+    $cleanBase = ([string]$BaseVal).Trim()
+    $engDet = Get-WbDefaultText -Def $Def -BaseVal "default" -Detailed
+    if ([string]::IsNullOrWhiteSpace($cleanBase) -or $cleanBase.Equals("default", [System.StringComparison]::OrdinalIgnoreCase)) {
+        return "Default: $engDet"
+    }
+    $effBase = Get-WbDefaultText -Def $Def -BaseVal $cleanBase
+    if ($effBase.Equals($engDet, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return "Default: $effBase"
+    }
+    return "Default: $effBase (base preset; engine default: $engDet)"
+}
+
+function Format-WbDiffDisplayValue([string]$Key, [string]$Val) {
+    $cv = ([string]$Val).Trim()
+    if ($cv.Equals("default", [System.StringComparison]::OrdinalIgnoreCase)) {
+        $def = Get-WbDefByKey $Key
+        if ($def) { return "default ($(Get-WbDefaultText -Def $def -BaseVal 'default'))" }
+    }
+    if ($Key -eq "stream_budget_mb" -and $cv -eq "0") { return "0 (auto)" }
+    return $cv
+}
+
+# Precomputed lowercase search index (built once at dot-source time for instant multi-word ranked search)
+$script:BcWbCatDisplayMap = @{
+    display  = "display upscaling hdr"
+    graphics = "graphics ray tracing rt"
+    world    = "world camera ai physics"
+    hud      = "hud audio ui overlay"
+    vendor   = "vendor hardware gpu opt-in"
+    boot     = "adv boot advanced engine env"
+}
+$script:BcWbSearchIndex = New-Object System.Collections.Generic.List[object]
+for ($__i = 0; $__i -lt $script:BcWorkbenchSettingsSchema.Count; $__i++) {
+    $__d = $script:BcWorkbenchSettingsSchema[$__i]
+    $__lbl = ([string]$__d.Label).ToLowerInvariant()
+    $__key = ([string]$__d.Key).ToLowerInvariant()
+    $__hint = if ($__d.ContainsKey('Hint')) { ([string]$__d.Hint).ToLowerInvariant() } else { "" }
+    $__cat = ([string]$__d.Cat).ToLowerInvariant()
+    $__catDisp = if ($script:BcWbCatDisplayMap.ContainsKey($__cat)) { $script:BcWbCatDisplayMap[$__cat] } else { $__cat }
+    $__vnd = if ($__d.ContainsKey('Vendor')) { ([string]$__d.Vendor).ToLowerInvariant() } else { "" }
+    $__defTxt = if ($__d.ContainsKey('Default')) { ([string]$__d.Default).ToLowerInvariant() } else { "" }
+    $__defNote = if ($__d.ContainsKey('DefaultNote')) { ([string]$__d.DefaultNote).ToLowerInvariant() } else { "" }
+    $__imp = if ($__d.ContainsKey('Impact')) { ([string]$__d.Impact).ToLowerInvariant() } else { "" }
+    $__defAll = ("$__defTxt $__defNote").Trim()
+    $__all = "$__lbl $__key $__hint $__cat $__catDisp $__vnd $__defAll $__imp"
+    $script:BcWbSearchIndex.Add([PSCustomObject]@{
+        OrderIdx  = $__i
+        Def       = $__d
+        Label     = $__lbl
+        Key       = $__key
+        VendorCat = "$__vnd $__cat $__catDisp"
+        HintDef   = "$__hint $__defAll"
+        Impact    = $__imp
+        All       = $__all
+    })
+}
+
+function Find-WbMatchingSettings {
+    param(
+        [string]$Query = "",
+        [int]$MaxResults = 40
+    )
+    $rawQ = ([string]$Query).Trim().ToLowerInvariant()
+    if ([string]::IsNullOrEmpty($rawQ)) {
+        return [PSCustomObject]@{ Matches = @(); Total = 0; Capped = $false; Tokens = @(); Query = "" }
+    }
+    $tokSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    $tokens = New-Object System.Collections.Generic.List[string]
+    foreach ($part in ($rawQ -split '\s+')) {
+        if ($part -and $tokSet.Add($part)) { $tokens.Add($part) }
+    }
+    $scored = New-Object System.Collections.Generic.List[object]
+    foreach ($entry in $script:BcWbSearchIndex) {
+        $all = $entry.All
+        $ok = $true
+        foreach ($tok in $tokens) {
+            if ($all.IndexOf($tok, [System.StringComparison]::Ordinal) -lt 0) { $ok = $false; break }
+        }
+        if (-not $ok) { continue }
+        $score = 0
+        if ($entry.Key -eq $rawQ -or $entry.Label -eq $rawQ) { $score += 1000 }
+        elseif ($entry.Label.StartsWith($rawQ, [System.StringComparison]::Ordinal) -or $entry.Key.StartsWith($rawQ, [System.StringComparison]::Ordinal)) { $score += 400 }
+        foreach ($tok in $tokens) {
+            if ($entry.Label.StartsWith($tok, [System.StringComparison]::Ordinal)) { $score += 60 }
+            elseif ($entry.Label.IndexOf($tok, [System.StringComparison]::Ordinal) -ge 0) { $score += 40 }
+            elseif ($entry.Key.IndexOf($tok, [System.StringComparison]::Ordinal) -ge 0) { $score += 35 }
+            elseif ($entry.VendorCat.IndexOf($tok, [System.StringComparison]::Ordinal) -ge 0) { $score += 25 }
+            elseif ($entry.HintDef.IndexOf($tok, [System.StringComparison]::Ordinal) -ge 0) { $score += 18 }
+            else { $score += 5 }
+        }
+        $scored.Add([PSCustomObject]@{ Score = $score; OrderIdx = $entry.OrderIdx; Def = $entry.Def })
+    }
+    $total = $scored.Count
+    if ($total -eq 0) {
+        return [PSCustomObject]@{ Matches = @(); Total = 0; Capped = $false; Tokens = $tokens.ToArray(); Query = $rawQ }
+    }
+    $ordered = @($scored | Sort-Object @{ Expression = { $_.Score }; Descending = $true }, @{ Expression = { $_.OrderIdx }; Ascending = $true })
+    $take = [Math]::Min($total, $MaxResults)
+    $out = New-Object System.Collections.Generic.List[object]
+    for ($i = 0; $i -lt $take; $i++) { $out.Add($ordered[$i].Def) }
+    return [PSCustomObject]@{
+        Matches = $out.ToArray()
+        Total   = $total
+        Capped  = ($total -gt $MaxResults)
+        Tokens  = $tokens.ToArray()
+        Query   = $rawQ
+    }
+}
 
 $script:BcStandardPresetMeta = @(
     [PSCustomObject]@{ Id = "vram4gb";     Title = "3-4 GB / GTX 970M";   Sub = "540p Ultra-Low - 30 FPS";       Exp = $false; Desc = "3 GB 970M: 14.7 Avg/17.7 Med, 3,000 MiB, 0 OOM. 540p 0.333x, Tex -3, 64mb." },
@@ -468,7 +625,9 @@ function Prompt-WbTextDialog([string]$Title, [string]$Prompt, [string]$DefaultTe
         $lb.Font = $fontSmall; $lb.BackColor = $colCard; $lb.ForeColor = $colWarnFg
         $lb.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
         foreach ($di in @($DiffItems)) {
-            [void]$lb.Items.Add("$($di.Key):  $($di.BaseValue)  ->  $($di.Value)")
+            $bDisp = Format-WbDiffDisplayValue -Key ([string]$di.Key) -Val ([string]$di.BaseValue)
+            $nDisp = Format-WbDiffDisplayValue -Key ([string]$di.Key) -Val ([string]$di.Value)
+            [void]$lb.Items.Add("$($di.Key):  $bDisp  ->  $nDisp")
         }
         $d.Controls.Add($lb)
         $by = 224
@@ -671,7 +830,9 @@ function Show-WbImportDialog([string]$PrefillText = "", [string]$CaptureTo = "")
             $lPrev.ForeColor = $colOkFg
             $lPrev.Text = "[VALID $($res.Format)] '$($res.Name)' - based on $($bm.Title) ($($res.Diffs.Count) tweaks)"
             foreach ($di in @($res.Diffs)) {
-                [void]$lbDiff.Items.Add("$($di.Key):  $($di.BaseValue)  ->  $($di.Value)")
+                $bDisp = Format-WbDiffDisplayValue -Key ([string]$di.Key) -Val ([string]$di.BaseValue)
+                $nDisp = Format-WbDiffDisplayValue -Key ([string]$di.Key) -Val ([string]$di.Value)
+                [void]$lbDiff.Items.Add("$($di.Key):  $bDisp  ->  $nDisp")
             }
             if ($res.Diffs.Count -eq 0) { [void]$lbDiff.Items.Add("(Matches base preset exactly - 0 overrides)") }
             $bImp.Enabled = $true
@@ -951,10 +1112,17 @@ function Sync-WbRowObject($Row, $Meta, $Eff, $BaseFlat, [bool]$ForceResItems = $
     $baseVal = if ($BaseFlat.ContainsKey($def.Key)) { [string]$BaseFlat[$def.Key] } else { [string]$def.Opts[0] }
     $curVal = if ($Eff.ContainsKey($def.Key)) { [string]$eff[$def.Key] } else { $baseVal }
     $Row.BaseVal = $baseVal
+    $baseIsDef = [string]::IsNullOrWhiteSpace($baseVal) -or $baseVal.Equals("default", [System.StringComparison]::OrdinalIgnoreCase)
+    $baseShort = Get-WbDefaultText -Def $def -BaseVal $baseVal
+    $defBlock = Get-WbTooltipDefaultBlock -Def $def -BaseVal $baseVal
 
+    $optValues = $Row.OptValues
+    $idxExisting = -1
+    for ($oi = 0; $oi -lt $optValues.Count; $oi++) {
+        if (([string]$optValues[$oi]).Equals($curVal, [System.StringComparison]::OrdinalIgnoreCase)) { $idxExisting = $oi; break }
+    }
     $needResRebuild = $false
     if ($def.Key -eq "resolution") {
-        $idxExisting = $Row.Combo.Items.IndexOf($curVal)
         $needResRebuild = $ForceResItems -or ($Row.LastAspect -ne $script:wbAspectFilter) -or ($Row.HasExtraVal -and $idxExisting -lt 0) -or ($idxExisting -lt 0)
     }
 
@@ -974,7 +1142,13 @@ function Sync-WbRowObject($Row, $Meta, $Eff, $BaseFlat, [bool]$ForceResItems = $
         $Row.ResetBtn.Cursor = if ($isMod) { [System.Windows.Forms.Cursors]::Hand } else { [System.Windows.Forms.Cursors]::Default }
     }
 
-    $capTxt = if ($isMod) { "base: $baseVal" } elseif ($Row.VendorStatus) { $Row.VendorStatus } else { [string]$def.Hint }
+    $capTxt = if ($isMod) {
+        if ($baseIsDef) { "default: $baseShort" } else { "base: $baseShort" }
+    } elseif ($Row.VendorStatus) {
+        $Row.VendorStatus
+    } else {
+        [string]$def.Hint
+    }
     if ($Row.Cap.Text -ne $capTxt) { $Row.Cap.Text = $capTxt }
     $capCol = if ($isMod) { $colWarnFg } elseif ($Row.VendorIsMatch) { $colOkFg } else { $script:colWbSubtle }
     if ($Row.Cap.ForeColor -ne $capCol) { $Row.Cap.ForeColor = $capCol }
@@ -984,34 +1158,42 @@ function Sync-WbRowObject($Row, $Meta, $Eff, $BaseFlat, [bool]$ForceResItems = $
     try {
         if ($needResRebuild) {
             $effOpts = Get-WbResOptsForAspect $script:wbAspectFilter
+            $newVals = New-Object System.Collections.Generic.List[string]
             $Row.Combo.BeginUpdate()
             try {
                 $Row.Combo.Items.Clear()
                 $selIdx = 0
                 $hasExtra = $false
                 for ($oi = 0; $oi -lt $effOpts.Count; $oi++) {
-                    [void]$Row.Combo.Items.Add([string]$effOpts[$oi])
-                    if (([string]$effOpts[$oi]).Equals($curVal, [System.StringComparison]::OrdinalIgnoreCase)) { $selIdx = $oi }
+                    $cv = [string]$effOpts[$oi]
+                    [void]$newVals.Add($cv)
+                    [void]$Row.Combo.Items.Add((Format-WbOptionLabel -Def $def -OptVal $cv))
+                    if ($cv.Equals($curVal, [System.StringComparison]::OrdinalIgnoreCase)) { $selIdx = $oi }
                 }
-                if ($Row.Combo.Items.IndexOf($curVal) -lt 0 -and -not [string]::IsNullOrWhiteSpace($curVal)) {
-                    [void]$Row.Combo.Items.Add($curVal)
-                    $selIdx = $Row.Combo.Items.Count - 1
+                $foundExtra = $false
+                foreach ($nv in $newVals) {
+                    if ($nv.Equals($curVal, [System.StringComparison]::OrdinalIgnoreCase)) { $foundExtra = $true; break }
+                }
+                if (-not $foundExtra -and -not [string]::IsNullOrWhiteSpace($curVal)) {
+                    [void]$newVals.Add($curVal)
+                    [void]$Row.Combo.Items.Add((Format-WbOptionLabel -Def $def -OptVal $curVal))
+                    $selIdx = $newVals.Count - 1
                     $hasExtra = $true
                 }
+                $Row.OptValues = $newVals
+                $Row.Combo.Tag = @{ Key = $def.Key; Values = $newVals }
                 $Row.Combo.SelectedIndex = $selIdx
                 $Row.LastAspect = $script:wbAspectFilter
                 $Row.HasExtraVal = $hasExtra
             } finally {
                 $Row.Combo.EndUpdate()
             }
-        } elseif ($Row.LastCurVal -ne $curVal -or [string]$Row.Combo.SelectedItem -ne $curVal) {
-            $foundIdx = -1
-            for ($oi = 0; $oi -lt $Row.Combo.Items.Count; $oi++) {
-                if (([string]$Row.Combo.Items[$oi]).Equals($curVal, [System.StringComparison]::OrdinalIgnoreCase)) { $foundIdx = $oi; break }
-            }
+        } else {
+            $foundIdx = $idxExisting
             if ($foundIdx -lt 0 -and -not [string]::IsNullOrWhiteSpace($curVal)) {
-                [void]$Row.Combo.Items.Add($curVal)
-                $foundIdx = $Row.Combo.Items.Count - 1
+                [void]$Row.OptValues.Add($curVal)
+                [void]$Row.Combo.Items.Add((Format-WbOptionLabel -Def $def -OptVal $curVal))
+                $foundIdx = $Row.OptValues.Count - 1
                 $Row.HasExtraVal = $true
             }
             if ($foundIdx -ge 0 -and $Row.Combo.SelectedIndex -ne $foundIdx) {
@@ -1022,8 +1204,8 @@ function Sync-WbRowObject($Row, $Meta, $Eff, $BaseFlat, [bool]$ForceResItems = $
         $script:wbState.SuppressUi = $prevSup
     }
 
-    $impactLine = "$($def.Label) [$($def.Key)] (base: $baseVal)  --  $($def.Impact)"
-    $tipTxt = "$($def.Label) [$($def.Key)]`r`nDefault/base: $baseVal`r`n$($def.Impact)"
+    $impactLine = "$($def.Label) [$($def.Key)] ($defBlock)  --  $($def.Impact)"
+    $tipTxt = "$($def.Label) [$($def.Key)]`r`n$defBlock`r`n$($def.Impact)"
     if ($Row.LastTipText -ne $tipTxt) {
         $Row.LastTipText = $tipTxt
         $Row.ImpactLine = $impactLine
@@ -1032,8 +1214,9 @@ function Sync-WbRowObject($Row, $Meta, $Eff, $BaseFlat, [bool]$ForceResItems = $
             if ($script:wbToolTip) { $script:wbToolTip.SetToolTip($rc, $tipTxt) }
         }
     }
-    $rstTip = if ($isMod) { "Reset $($def.Label) back to '$baseVal'" } else { "$($def.Label) already matches base '$baseVal'" }
-    $rstImpact = if ($isMod) { "Click to reset $($def.Label) back to base '$baseVal'.  --  $($def.Impact)" } else { $impactLine }
+    $rstBaseDesc = if ($baseIsDef) { "default ($baseShort)" } else { "'$baseShort'" }
+    $rstTip = if ($isMod) { "Reset $($def.Label) back to $rstBaseDesc" } else { "$($def.Label) already matches $rstBaseDesc" }
+    $rstImpact = if ($isMod) { "Click to reset $($def.Label) back to $rstBaseDesc.  --  $($def.Impact)" } else { $impactLine }
     if ($Row.LastRstTip -ne $rstTip) {
         $Row.LastRstTip = $rstTip
         $script:wbImpactMap[$Row.ResetBtn] = $rstImpact
@@ -1043,6 +1226,294 @@ function Sync-WbRowObject($Row, $Meta, $Eff, $BaseFlat, [bool]$ForceResItems = $
     $Row.LastCurVal = $curVal
     $Row.LastBaseVal = $baseVal
     $Row.LastIsMod = $isMod
+}
+
+function New-WbSettingRowObject {
+    param(
+        [string]$TabKey,
+        $Def,
+        [int]$Rx,
+        [int]$Y,
+        [int]$ColW,
+        $Meta,
+        $Eff,
+        $BaseFlat,
+        $ParentPanel
+    )
+    $vStat = if ($Def.ContainsKey('Vendor')) { Get-WbVendorTagStatus ([string]$Def.Vendor) } else { "" }
+    $vMatch = ($vStat -match 'MATCH|APPLIES|RECOMMENDED')
+    $baseVal = if ($BaseFlat.ContainsKey($Def.Key)) { [string]$BaseFlat[$Def.Key] } else { [string]$Def.Opts[0] }
+    $curVal = if ($Eff.ContainsKey($Def.Key)) { [string]$Eff[$Def.Key] } else { $baseVal }
+    $isMod = $Meta.Overrides.Contains($Def.Key)
+
+    $baseIsDef = [string]::IsNullOrWhiteSpace($baseVal) -or $baseVal.Equals("default", [System.StringComparison]::OrdinalIgnoreCase)
+    $baseShort = Get-WbDefaultText -Def $Def -BaseVal $baseVal
+    $defBlock = Get-WbTooltipDefaultBlock -Def $Def -BaseVal $baseVal
+
+    $rp = New-Object System.Windows.Forms.Panel
+    $rp.Location = New-Object System.Drawing.Point($Rx, $Y)
+    $rp.Size = New-Object System.Drawing.Size($ColW, 42)
+    $rp.BackColor = if ($isMod) { $script:colWbModRowBg } else { $colBg }
+    $rp.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $rp.Add_MouseWheel($script:wbSettingsWheel)
+
+    $mb = New-Object System.Windows.Forms.Panel
+    $mb.Location = New-Object System.Drawing.Point(0, 0); $mb.Size = New-Object System.Drawing.Size(3, 42)
+    $mb.BackColor = $colWarnFg; $mb.Visible = $isMod
+    $rp.Controls.Add($mb)
+
+    $rl = New-Object System.Windows.Forms.Label
+    $rl.UseMnemonic = $false; $rl.AutoEllipsis = $true; $rl.Text = $Def.Label
+    $rl.Font = if ($isMod) { $script:wbFontRowBold } else { $script:wbFontRow }
+    $rl.ForeColor = $colText
+    $rl.Location = New-Object System.Drawing.Point(9, 4)
+    $rl.Size = New-Object System.Drawing.Size(($ColW - 194), 17)
+    $rl.Add_MouseWheel($script:wbSettingsWheel)
+    $rp.Controls.Add($rl)
+
+    $rcap = New-Object System.Windows.Forms.Label
+    $rcap.UseMnemonic = $false; $rcap.AutoEllipsis = $true
+    $rcap.Text = if ($isMod) {
+        if ($baseIsDef) { "default: $baseShort" } else { "base: $baseShort" }
+    } elseif ($vStat) {
+        $vStat
+    } else {
+        [string]$Def.Hint
+    }
+    $rcap.Font = $script:wbFontCap
+    $rcap.ForeColor = if ($isMod) { $colWarnFg } elseif ($vMatch) { $colOkFg } else { $script:colWbSubtle }
+    $rcap.Location = New-Object System.Drawing.Point(9, 22)
+    $rcap.Size = New-Object System.Drawing.Size(($ColW - 194), 15)
+    $rcap.Add_MouseWheel($script:wbSettingsWheel)
+    $rp.Controls.Add($rcap)
+
+    $effOpts = if ($Def.Key -eq "resolution") { Get-WbResOptsForAspect $script:wbAspectFilter } else { @($Def.Opts) }
+    $optVals = New-Object System.Collections.Generic.List[string]
+    $cb = New-Object System.Windows.Forms.ComboBox
+    $cb.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+    $cb.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $cb.Font = $script:wbFontCombo
+    $cb.BackColor = $colInputBg
+    $cb.ForeColor = if ($isMod) { $colAccent } else { $colText }
+    $cb.Location = New-Object System.Drawing.Point(($ColW - 180), 9)
+    $cb.Size = New-Object System.Drawing.Size(148, 22)
+    $cb.DropDownWidth = 200
+    $selIdx = 0
+    $hasExtra = $false
+    for ($oi = 0; $oi -lt $effOpts.Count; $oi++) {
+        $cv = [string]$effOpts[$oi]
+        [void]$optVals.Add($cv)
+        [void]$cb.Items.Add((Format-WbOptionLabel -Def $Def -OptVal $cv))
+        if ($cv.Equals($curVal, [System.StringComparison]::OrdinalIgnoreCase)) { $selIdx = $oi }
+    }
+    $foundInList = $false
+    foreach ($ovItem in $optVals) {
+        if ($ovItem.Equals($curVal, [System.StringComparison]::OrdinalIgnoreCase)) { $foundInList = $true; break }
+    }
+    if (-not $foundInList -and -not [string]::IsNullOrWhiteSpace($curVal)) {
+        [void]$optVals.Add($curVal)
+        [void]$cb.Items.Add((Format-WbOptionLabel -Def $Def -OptVal $curVal))
+        $selIdx = $optVals.Count - 1
+        $hasExtra = $true
+    }
+    $cb.Tag = @{ Key = $Def.Key; Values = $optVals }
+    $cb.SelectedIndex = $selIdx
+    $cb.Add_MouseWheel($script:wbSettingsWheel)
+    $cb.Add_SelectedIndexChanged({
+        if ($script:wbState.SuppressUi) { return }
+        $tagObj = $this.Tag
+        $idx = $this.SelectedIndex
+        if ($tagObj -and $idx -ge 0 -and $idx -lt $tagObj.Values.Count) {
+            Apply-WbSettingValue -Key ([string]$tagObj.Key) -Value ([string]$tagObj.Values[$idx])
+        }
+    })
+    $rp.Controls.Add($cb)
+
+    $rb = New-Object System.Windows.Forms.Button
+    $rb.UseMnemonic = $false; $rb.Text = [string][char]0x21B6
+    $rb.Font = $script:wbFontRst
+    $rb.Location = New-Object System.Drawing.Point(($ColW - 28), 9)
+    $rb.Size = New-Object System.Drawing.Size(22, 23)
+    $rb.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $rb.Enabled = $isMod
+    $rb.BackColor = if ($isMod) { $colWarnCard } else { $colBg }
+    $rb.ForeColor = if ($isMod) { $colWarnFg } else { $script:colWbSubtle }
+    $rb.FlatAppearance.BorderColor = if ($isMod) { $colWarnFg } else { $colBorder }
+    $rb.Cursor = if ($isMod) { [System.Windows.Forms.Cursors]::Hand } else { [System.Windows.Forms.Cursors]::Default }
+    $rb.Add_Click({
+        $r = $this.Tag
+        Apply-WbSettingValue -Key ([string]$r.Key) -Value ([string]$r.BaseVal)
+    })
+    $rp.Controls.Add($rb)
+
+    $impactLine = "$($Def.Label) [$($Def.Key)] ($defBlock)  --  $($Def.Impact)"
+    $tipTxt = "$($Def.Label) [$($Def.Key)]`r`n$defBlock`r`n$($Def.Impact)"
+    $hoverCtls = @($rp, $rl, $rcap, $cb)
+    foreach ($hc in $hoverCtls) { Set-WbImpactBinding -Control $hc -ImpactText $impactLine -TooltipText $tipTxt }
+    $rstBaseDesc = if ($baseIsDef) { "default ($baseShort)" } else { "'$baseShort'" }
+    $rstTip = if ($isMod) { "Reset $($Def.Label) back to $rstBaseDesc" } else { "$($Def.Label) already matches $rstBaseDesc" }
+    $rstImpact = if ($isMod) { "Click to reset $($Def.Label) back to $rstBaseDesc.  --  $($Def.Impact)" } else { $impactLine }
+    Set-WbImpactBinding -Control $rb -ImpactText $rstImpact -TooltipText $rstTip
+
+    $rowObj = [PSCustomObject]@{
+        TabKey        = $TabKey
+        Key           = $Def.Key
+        Def           = $Def
+        Panel         = $rp
+        ModBar        = $mb
+        Label         = $rl
+        Cap           = $rcap
+        Combo         = $cb
+        OptValues     = $optVals
+        ResetBtn      = $rb
+        HoverControls = $hoverCtls
+        VendorStatus  = $vStat
+        VendorIsMatch = $vMatch
+        BaseVal       = $baseVal
+        LastCurVal    = $curVal
+        LastBaseVal   = $baseVal
+        LastIsMod     = $isMod
+        LastAspect    = if ($Def.Key -eq "resolution") { $script:wbAspectFilter } else { "" }
+        HasExtraVal   = $hasExtra
+        LastTipText   = $tipTxt
+        LastRstTip    = $rstTip
+        ImpactLine    = $impactLine
+    }
+    $rb.Tag = $rowObj
+
+    if ($TabKey -ne "__modified") {
+        if (-not $script:wbRowsByKey.ContainsKey($Def.Key)) {
+            $script:wbRowsByKey[$Def.Key] = New-Object System.Collections.Generic.List[object]
+        }
+        $script:wbRowsByKey[$Def.Key].Add($rowObj)
+    }
+
+    $ParentPanel.Controls.Add($rp)
+    return $rowObj
+}
+
+function Ensure-WbSearchPanel {
+    if ($script:wbTabCache.ContainsKey("__search")) { return $script:wbTabCache["__search"] }
+    $panel = New-Object System.Windows.Forms.Panel
+    $panel.Location = New-Object System.Drawing.Point(0, 94)
+    $panel.Size = New-Object System.Drawing.Size(806, 298)
+    $panel.BackColor = $colCard
+    $panel.AutoScroll = $true
+    $panel.HorizontalScroll.Enabled = $false; $panel.HorizontalScroll.Visible = $false
+    $panel.Visible = $false
+    Set-DoubleBuffered $panel
+    $panel.Add_MouseWheel($script:wbSettingsWheel)
+
+    $sw = 768
+    $nb = New-Object System.Windows.Forms.Panel
+    $nb.Location = New-Object System.Drawing.Point(8, 6); $nb.Size = New-Object System.Drawing.Size($sw, 28)
+    $nb.BackColor = $colBtnBlue; $nb.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $nl = New-Object System.Windows.Forms.Label
+    $nl.UseMnemonic = $false; $nl.AutoEllipsis = $true
+    $nl.Font = $script:wbFontBanner; $nl.ForeColor = $colAccent
+    $nl.Location = New-Object System.Drawing.Point(10, 5); $nl.Size = New-Object System.Drawing.Size(($sw - 20), 17)
+    $nb.Controls.Add($nl); $nb.Add_MouseWheel($script:wbSettingsWheel)
+    $panel.Controls.Add($nb)
+
+    $em = New-Object System.Windows.Forms.Label
+    $em.UseMnemonic = $false; $em.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $em.Font = $fontSmall; $em.ForeColor = $script:colWbSubtle
+    $em.Location = New-Object System.Drawing.Point(8, 64); $em.Size = New-Object System.Drawing.Size($sw, 28)
+    $em.Visible = $false
+    $panel.Controls.Add($em)
+
+    $script:wbRightPane.Controls.Add($panel)
+    $script:wbSearchRowPool = @{}
+    $script:wbSearchVisibleRows = @()
+    $script:wbSearchBannerLbl = $nl
+    $script:wbSearchEmptyLbl = $em
+
+    $tabObj = [PSCustomObject]@{
+        TabKey     = "__search"
+        Panel      = $panel
+        Banner     = [PSCustomObject]@{ Panel = $nb; Label = $nl }
+        AspButtons = $null
+        Rows       = @()
+        Dirty      = $false
+        Sig        = ""
+    }
+    $script:wbTabCache["__search"] = $tabObj
+    return $tabObj
+}
+
+function Update-WbSearchPanel([string]$Query, $Meta, $Eff, $BaseFlat, [bool]$QueryChanged) {
+    $tabObj = Ensure-WbSearchPanel
+    $panel = $tabObj.Panel
+    $sw = 768
+    $colW = [int][Math]::Floor(($sw - 10) / 2)
+    $res = Find-WbMatchingSettings -Query $Query -MaxResults 40
+
+    if ($res.Total -eq 0) {
+        $script:wbSearchBannerLbl.Text = "No matches for '$($res.Query)' across $($script:BcWorkbenchSettingsSchema.Count) settings  |  Try: shadow, rt, vram, nvidia, off, restart"
+        $script:wbSearchEmptyLbl.Text = "No matching settings. Press Esc or click x to clear search."
+    } elseif ($res.Capped) {
+        $script:wbSearchBannerLbl.Text = "Showing top $($res.Matches.Count) of $($res.Total) matches for '$($res.Query)'  |  Add another word to narrow  |  Esc to clear"
+    } else {
+        $word = if ($res.Total -eq 1) { "match" } else { "matches" }
+        $script:wbSearchBannerLbl.Text = "$($res.Total) $word for '$($res.Query)' (multi-word search across names, keys, env, defaults & impact)  |  Esc to clear"
+    }
+
+    $doUpdate = {
+        $panel.SuspendLayout()
+        try {
+            if ($QueryChanged) {
+                $panel.AutoScrollPosition = New-Object System.Drawing.Point(0, 0)
+            }
+            $prevSup = $script:wbState.SuppressUi
+            $script:wbState.SuppressUi = $true
+            try {
+                $wantedKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+                foreach ($def in $res.Matches) { [void]$wantedKeys.Add([string]$def.Key) }
+
+                foreach ($oldRow in $script:wbSearchVisibleRows) {
+                    if (-not $wantedKeys.Contains([string]$oldRow.Key) -and $oldRow.Panel.Visible) {
+                        $oldRow.Panel.Visible = $false
+                    }
+                }
+
+                $script:wbSearchEmptyLbl.Visible = ($res.Total -eq 0)
+                $visList = New-Object System.Collections.Generic.List[object]
+                $y = 40
+                for ($i = 0; $i -lt $res.Matches.Count; $i++) {
+                    $def = $res.Matches[$i]
+                    $colIdx = $i % 2
+                    $rx = 8 + ($colIdx * ($colW + 10))
+                    $key = [string]$def.Key
+                    if ($script:wbSearchRowPool.ContainsKey($key)) {
+                        $rObj = $script:wbSearchRowPool[$key]
+                        if ($rObj.Panel.Location.X -ne $rx -or $rObj.Panel.Location.Y -ne $y) {
+                            $rObj.Panel.Location = New-Object System.Drawing.Point($rx, $y)
+                        }
+                        Sync-WbRowObject -Row $rObj -Meta $Meta -Eff $Eff -BaseFlat $BaseFlat
+                        if (-not $rObj.Panel.Visible) { $rObj.Panel.Visible = $true }
+                    } else {
+                        $rObj = New-WbSettingRowObject -TabKey "__search" -Def $def -Rx $rx -Y $y -ColW $colW -Meta $Meta -Eff $Eff -BaseFlat $BaseFlat -ParentPanel $panel
+                        $script:wbSearchRowPool[$key] = $rObj
+                    }
+                    $visList.Add($rObj)
+                    if ($colIdx -eq 1 -or $i -eq ($res.Matches.Count - 1)) { $y += 48 }
+                }
+                $script:wbSearchVisibleRows = $visList.ToArray()
+                $tabObj.Rows = $script:wbSearchVisibleRows
+            } finally {
+                $script:wbState.SuppressUi = $prevSup
+            }
+        } finally {
+            $panel.ResumeLayout($true)
+        }
+    }
+
+    if ($panel.IsHandleCreated -and (Get-Command Invoke-LockedRedraw -ErrorAction SilentlyContinue)) {
+        Invoke-LockedRedraw $panel $doUpdate
+    } else {
+        & $doUpdate
+    }
+    return $tabObj
 }
 
 function Build-WbTabPanel([string]$TabKey, $RowsDef, $Meta, $Eff, $BaseFlat) {
@@ -1146,131 +1617,8 @@ function Build-WbTabPanel([string]$TabKey, $RowsDef, $Meta, $Eff, $BaseFlat) {
             $def = $RowsDef[$i]
             $colIdx = $i % 2
             $rx = 8 + ($colIdx * ($colW + 10))
-            $vStat = if ($def.ContainsKey('Vendor')) { Get-WbVendorTagStatus ([string]$def.Vendor) } else { "" }
-            $vMatch = ($vStat -match 'MATCH|APPLIES|RECOMMENDED')
-            $baseVal = if ($BaseFlat.ContainsKey($def.Key)) { [string]$BaseFlat[$def.Key] } else { [string]$def.Opts[0] }
-            $curVal = if ($Eff.ContainsKey($def.Key)) { [string]$Eff[$def.Key] } else { $baseVal }
-            $isMod = $Meta.Overrides.Contains($def.Key)
-
-            $rp = New-Object System.Windows.Forms.Panel
-            $rp.Location = New-Object System.Drawing.Point($rx, $y)
-            $rp.Size = New-Object System.Drawing.Size($colW, 42)
-            $rp.BackColor = if ($isMod) { $script:colWbModRowBg } else { $colBg }
-            $rp.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-            $rp.Add_MouseWheel($script:wbSettingsWheel)
-
-            $mb = New-Object System.Windows.Forms.Panel
-            $mb.Location = New-Object System.Drawing.Point(0, 0); $mb.Size = New-Object System.Drawing.Size(3, 42)
-            $mb.BackColor = $colWarnFg; $mb.Visible = $isMod
-            $rp.Controls.Add($mb)
-
-            $rl = New-Object System.Windows.Forms.Label
-            $rl.UseMnemonic = $false; $rl.AutoEllipsis = $true; $rl.Text = $def.Label
-            $rl.Font = if ($isMod) { $script:wbFontRowBold } else { $script:wbFontRow }
-            $rl.ForeColor = $colText
-            $rl.Location = New-Object System.Drawing.Point(9, 4)
-            $rl.Size = New-Object System.Drawing.Size(($colW - 180), 17)
-            $rl.Add_MouseWheel($script:wbSettingsWheel)
-            $rp.Controls.Add($rl)
-
-            $rcap = New-Object System.Windows.Forms.Label
-            $rcap.UseMnemonic = $false; $rcap.AutoEllipsis = $true
-            $rcap.Text = if ($isMod) { "base: $baseVal" } elseif ($vStat) { $vStat } else { [string]$def.Hint }
-            $rcap.Font = $script:wbFontCap
-            $rcap.ForeColor = if ($isMod) { $colWarnFg } elseif ($vMatch) { $colOkFg } else { $script:colWbSubtle }
-            $rcap.Location = New-Object System.Drawing.Point(9, 22)
-            $rcap.Size = New-Object System.Drawing.Size(($colW - 180), 15)
-            $rcap.Add_MouseWheel($script:wbSettingsWheel)
-            $rp.Controls.Add($rcap)
-
-            $effOpts = if ($def.Key -eq "resolution") { Get-WbResOptsForAspect $script:wbAspectFilter } else { @($def.Opts) }
-            $cb = New-Object System.Windows.Forms.ComboBox
-            $cb.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-            $cb.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-            $cb.Font = $script:wbFontCombo
-            $cb.BackColor = $colInputBg
-            $cb.ForeColor = if ($isMod) { $colAccent } else { $colText }
-            $cb.Location = New-Object System.Drawing.Point(($colW - 166), 9)
-            $cb.Size = New-Object System.Drawing.Size(134, 22)
-            $cb.Tag = $def.Key
-            $selIdx = 0
-            $hasExtra = $false
-            for ($oi = 0; $oi -lt $effOpts.Count; $oi++) {
-                [void]$cb.Items.Add([string]$effOpts[$oi])
-                if (([string]$effOpts[$oi]).Equals($curVal, [System.StringComparison]::OrdinalIgnoreCase)) { $selIdx = $oi }
-            }
-            if ($cb.Items.IndexOf($curVal) -lt 0 -and -not [string]::IsNullOrWhiteSpace($curVal)) {
-                [void]$cb.Items.Add($curVal)
-                $selIdx = $cb.Items.Count - 1
-                $hasExtra = $true
-            }
-            $cb.SelectedIndex = $selIdx
-            $cb.Add_MouseWheel($script:wbSettingsWheel)
-            $cb.Add_SelectedIndexChanged({
-                if ($script:wbState.SuppressUi) { return }
-                Apply-WbSettingValue -Key ([string]$this.Tag) -Value ([string]$this.SelectedItem)
-            })
-            $rp.Controls.Add($cb)
-
-            $rb = New-Object System.Windows.Forms.Button
-            $rb.UseMnemonic = $false; $rb.Text = [string][char]0x21B6
-            $rb.Font = $script:wbFontRst
-            $rb.Location = New-Object System.Drawing.Point(($colW - 28), 9)
-            $rb.Size = New-Object System.Drawing.Size(22, 23)
-            $rb.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-            $rb.Enabled = $isMod
-            $rb.BackColor = if ($isMod) { $colWarnCard } else { $colBg }
-            $rb.ForeColor = if ($isMod) { $colWarnFg } else { $script:colWbSubtle }
-            $rb.FlatAppearance.BorderColor = if ($isMod) { $colWarnFg } else { $colBorder }
-            $rb.Cursor = if ($isMod) { [System.Windows.Forms.Cursors]::Hand } else { [System.Windows.Forms.Cursors]::Default }
-            $rb.Add_Click({
-                $r = $this.Tag
-                Apply-WbSettingValue -Key ([string]$r.Key) -Value ([string]$r.BaseVal)
-            })
-            $rp.Controls.Add($rb)
-
-            $impactLine = "$($def.Label) [$($def.Key)] (base: $baseVal)  --  $($def.Impact)"
-            $tipTxt = "$($def.Label) [$($def.Key)]`r`nDefault/base: $baseVal`r`n$($def.Impact)"
-            $hoverCtls = @($rp, $rl, $rcap, $cb)
-            foreach ($hc in $hoverCtls) { Set-WbImpactBinding -Control $hc -ImpactText $impactLine -TooltipText $tipTxt }
-            $rstTip = if ($isMod) { "Reset $($def.Label) back to '$baseVal'" } else { "$($def.Label) already matches base '$baseVal'" }
-            $rstImpact = if ($isMod) { "Click to reset $($def.Label) back to base '$baseVal'.  --  $($def.Impact)" } else { $impactLine }
-            Set-WbImpactBinding -Control $rb -ImpactText $rstImpact -TooltipText $rstTip
-
-            $rowObj = [PSCustomObject]@{
-                TabKey        = $TabKey
-                Key           = $def.Key
-                Def           = $def
-                Panel         = $rp
-                ModBar        = $mb
-                Label         = $rl
-                Cap           = $rcap
-                Combo         = $cb
-                ResetBtn      = $rb
-                HoverControls = $hoverCtls
-                VendorStatus  = $vStat
-                VendorIsMatch = $vMatch
-                BaseVal       = $baseVal
-                LastCurVal    = $curVal
-                LastBaseVal   = $baseVal
-                LastIsMod     = $isMod
-                LastAspect    = if ($def.Key -eq "resolution") { $script:wbAspectFilter } else { "" }
-                HasExtraVal   = $hasExtra
-                LastTipText   = $tipTxt
-                LastRstTip    = $rstTip
-                ImpactLine    = $impactLine
-            }
-            $rb.Tag = $rowObj
+            $rowObj = New-WbSettingRowObject -TabKey $TabKey -Def $def -Rx $rx -Y $y -ColW $colW -Meta $Meta -Eff $Eff -BaseFlat $BaseFlat -ParentPanel $panel
             $rowObjects.Add($rowObj)
-
-            if ($TabKey -notin @("__modified", "__search")) {
-                if (-not $script:wbRowsByKey.ContainsKey($def.Key)) {
-                    $script:wbRowsByKey[$def.Key] = New-Object System.Collections.Generic.List[object]
-                }
-                $script:wbRowsByKey[$def.Key].Add($rowObj)
-            }
-
-            $panel.Controls.Add($rp)
             if ($colIdx -eq 1 -or $i -eq ($RowsDef.Count - 1)) { $y += 48 }
         }
     }
@@ -1617,21 +1965,30 @@ function Render-WbPresetList {
 }
 
 function Render-WbInspector {
+    param([switch]$SearchOnly)
     if (-not $script:wbRightPane -or -not $script:wbTabCache) { return }
-    $m = Get-WbActiveMeta
-    $eff = Get-WbEffectiveValues $m
-    $baseFlat = if ($m.Kind -eq "unlocked") { $eff } else { Get-FlatPresetDefaultMap $m.BaseId }
-
-    Update-WbHeaderChrome $m
-
     $q = ([string]$script:wbState.Search).Trim().ToLowerInvariant()
     $targetKey = if ($q) { "__search" } elseif ($script:wbState.Category -eq "modified") { "__modified" } else { [string]$script:wbState.Category }
-    $ctxSig = "$($m.Id)|$($m.BaseId)|$(Get-WbOverrideSig $m.Overrides)|$($m.DiffCount)"
-    if ($targetKey -eq "__search") { $ctxSig = "$ctxSig|q:$q" }
+
+    if ($SearchOnly -and $script:wbPresetCtxCache) {
+        $m = $script:wbPresetCtxCache.Meta
+        $eff = $script:wbPresetCtxCache.Eff
+        $baseFlat = $script:wbPresetCtxCache.BaseFlat
+        $presetSig = $script:wbPresetCtxCache.PresetSig
+    } else {
+        $m = Get-WbActiveMeta
+        $eff = Get-WbEffectiveValues $m
+        $baseFlat = if ($m.Kind -eq "unlocked") { $eff } else { Get-FlatPresetDefaultMap $m.BaseId }
+        $presetSig = "$($m.Id)|$($m.BaseId)|$(Get-WbOverrideSig $m.Overrides)|$($m.DiffCount)"
+        $script:wbPresetCtxCache = [PSCustomObject]@{ Meta = $m; Eff = $eff; BaseFlat = $baseFlat; PresetSig = $presetSig }
+        Update-WbHeaderChrome $m
+    }
+
+    $ctxSig = if ($targetKey -eq "__search") { "$presetSig|q:$q" } else { $presetSig }
 
     # Mark cached static tabs dirty when the active preset context changed
-    if ($script:wbLastCtxSig -ne $ctxSig) {
-        $script:wbLastCtxSig = $ctxSig
+    if ($script:wbLastPresetSig -ne $presetSig) {
+        $script:wbLastPresetSig = $presetSig
         foreach ($tk in @($script:wbTabCache.Keys)) {
             if ($tk -notin @("__modified", "__search")) {
                 $script:wbTabCache[$tk].Dirty = $true
@@ -1640,7 +1997,17 @@ function Render-WbInspector {
     }
 
     $tabObj = $null
-    if ($targetKey -in @("__modified", "__search")) {
+    if ($targetKey -eq "__search") {
+        $prevSearchSig = if ($script:wbTabCache.ContainsKey("__search")) { $script:wbTabCache["__search"].Sig } else { "" }
+        if ($prevSearchSig -ne $ctxSig) {
+            $queryChanged = ($script:wbLastSearchQuery -ne $q)
+            $script:wbLastSearchQuery = $q
+            $tabObj = Update-WbSearchPanel -Query $q -Meta $m -Eff $eff -BaseFlat $baseFlat -QueryChanged $queryChanged
+            $tabObj.Sig = $ctxSig
+        } else {
+            $tabObj = $script:wbTabCache["__search"]
+        }
+    } elseif ($targetKey -eq "__modified") {
         $needRebuild = (-not $script:wbTabCache.ContainsKey($targetKey)) -or ($script:wbTabCache[$targetKey].Sig -ne $ctxSig)
         if ($needRebuild) {
             if ($script:wbTabCache.ContainsKey($targetKey)) {
@@ -1650,13 +2017,7 @@ function Render-WbInspector {
                 try { $oldDyn.Dispose() } catch {}
                 $script:wbTabCache.Remove($targetKey)
             }
-            $rowsDef = @($script:BcWorkbenchSettingsSchema | Where-Object {
-                if ($targetKey -eq "__search") {
-                    $impTxt = if ($_.Impact) { [string]$_.Impact } else { "" }
-                    return ($_.Label.ToLowerInvariant().Contains($q) -or $_.Key.ToLowerInvariant().Contains($q) -or $impTxt.ToLowerInvariant().Contains($q))
-                }
-                return $m.Overrides.Contains($_.Key)
-            })
+            $rowsDef = @($script:BcWorkbenchSettingsSchema | Where-Object { $m.Overrides.Contains($_.Key) })
             $tabObj = Build-WbTabPanel -TabKey $targetKey -RowsDef $rowsDef -Meta $m -Eff $eff -BaseFlat $baseFlat
             $tabObj.Sig = $ctxSig
             $script:wbTabCache[$targetKey] = $tabObj
@@ -1778,11 +2139,17 @@ function Initialize-PresetWorkbenchV2 {
     $script:wbVramCardCache = @{}
     $script:wbActiveTabKey = ""
     $script:wbLastCtxSig = ""
+    $script:wbLastPresetSig = ""
+    $script:wbLastSearchQuery = ""
+    $script:wbPresetCtxCache = $null
+    $script:wbSearchRowPool = @{}
+    $script:wbSearchVisibleRows = @()
     $script:wbLastScrolledItemId = ""
     $script:wbLastHoverKey = ""
 
     if ($form) {
         $form.Add_FormClosed({
+            if ($script:wbSearchTimer) { try { $script:wbSearchTimer.Stop(); $script:wbSearchTimer.Dispose() } catch {}; $script:wbSearchTimer = $null }
             if ($script:wbToolTip) { try { $script:wbToolTip.Dispose() } catch {}; $script:wbToolTip = $null }
             foreach ($fObj in @(
                 $script:wbFontRow, $script:wbFontRowBold, $script:wbFontCap, $script:wbFontCombo, $script:wbFontRst,
@@ -2046,9 +2413,11 @@ function Initialize-PresetWorkbenchV2 {
         $ch.Location = New-Object System.Drawing.Point($cx, 6); $ch.Size = New-Object System.Drawing.Size($catDef.W, 24)
         $ch.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $ch.Cursor = [System.Windows.Forms.Cursors]::Hand
         $ch.Add_Click({
+            if ($script:wbSearchTimer) { $script:wbSearchTimer.Stop() }
             $script:wbState.Category = [string]$this.Tag
             $script:wbState.Search = ""
-            if ($script:wbSearchBox) { $script:wbSearchBox.Text = "" }
+            if ($script:wbSearchBox -and $script:wbSearchBox.Text -ne "") { $script:wbSearchBox.Text = "" }
+            if ($script:wbSearchClearBtn) { $script:wbSearchClearBtn.Enabled = $false; $script:wbSearchClearBtn.ForeColor = $script:colWbSubtle }
             Render-WbInspector
         })
         $cbBar.Controls.Add($ch)
@@ -2058,15 +2427,92 @@ function Initialize-PresetWorkbenchV2 {
     }
     $script:wbSearchBox = New-Object System.Windows.Forms.TextBox
     $script:wbSearchBox.Location = New-Object System.Drawing.Point(($cx + 4), 7)
-    $script:wbSearchBox.Size = New-Object System.Drawing.Size([Math]::Max(120, (798 - $cx - 4)), 22)
+    $script:wbSearchBox.Size = New-Object System.Drawing.Size([Math]::Max(96, (774 - $cx - 6)), 22)
     $script:wbSearchBox.Font = $fontSmall; $script:wbSearchBox.BackColor = $colInputBg; $script:wbSearchBox.ForeColor = $colText
     $script:wbSearchBox.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+
+    $script:wbSearchClearBtn = New-Object System.Windows.Forms.Button
+    $script:wbSearchClearBtn.UseMnemonic = $false
+    $script:wbSearchClearBtn.Text = "x"
+    $script:wbSearchClearBtn.Font = $script:wbFontChip
+    $script:wbSearchClearBtn.Location = New-Object System.Drawing.Point(774, 7)
+    $script:wbSearchClearBtn.Size = New-Object System.Drawing.Size(24, 22)
+    $script:wbSearchClearBtn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $script:wbSearchClearBtn.FlatAppearance.BorderColor = $colBorder
+    $script:wbSearchClearBtn.BackColor = $colBtnSec
+    $script:wbSearchClearBtn.ForeColor = $script:colWbSubtle
+    $script:wbSearchClearBtn.Enabled = $false
+    $script:wbSearchClearBtn.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $script:wbSearchClearBtn.Add_Click({
+        if ($script:wbSearchTimer) { $script:wbSearchTimer.Stop() }
+        $script:wbSearchBox.Text = ""
+        $script:wbState.Search = ""
+        $this.Enabled = $false; $this.ForeColor = $script:colWbSubtle
+        Render-WbInspector -SearchOnly
+        [void]$script:wbSearchBox.Focus()
+    })
+
+    $script:wbSearchTimer = New-Object System.Windows.Forms.Timer
+    $script:wbSearchTimer.Interval = 120
+    $script:wbSearchTimer.Add_Tick({
+        $script:wbSearchTimer.Stop()
+        $script:wbState.Search = if ($script:wbSearchBox) { $script:wbSearchBox.Text } else { "" }
+        Render-WbInspector -SearchOnly
+    })
+
     $script:wbSearchBox.Add_TextChanged({
-        $script:wbState.Search = $this.Text
-        Render-WbInspector
+        $hasTxt = -not [string]::IsNullOrWhiteSpace($this.Text)
+        if ($script:wbSearchClearBtn) {
+            $script:wbSearchClearBtn.Enabled = $hasTxt
+            $script:wbSearchClearBtn.ForeColor = if ($hasTxt) { $colAccent2 } else { $script:colWbSubtle }
+        }
+        if (-not $hasTxt) {
+            if ($script:wbSearchTimer) { $script:wbSearchTimer.Stop() }
+            if ($script:wbState.Search -ne "") {
+                $script:wbState.Search = ""
+                Render-WbInspector -SearchOnly
+            }
+            return
+        }
+        if ($script:wbSearchTimer) {
+            $script:wbSearchTimer.Stop()
+            $script:wbSearchTimer.Start()
+        }
+    })
+    $script:wbSearchBox.Add_KeyDown({
+        param($s, $e)
+        if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Escape) {
+            $e.SuppressKeyPress = $true
+            if ($script:wbSearchTimer) { $script:wbSearchTimer.Stop() }
+            $this.Text = ""
+            $script:wbState.Search = ""
+            if ($script:wbSearchClearBtn) { $script:wbSearchClearBtn.Enabled = $false; $script:wbSearchClearBtn.ForeColor = $script:colWbSubtle }
+            Render-WbInspector -SearchOnly
+        } elseif ($e.KeyCode -eq [System.Windows.Forms.Keys]::Enter) {
+            $e.SuppressKeyPress = $true
+            if ($script:wbSearchTimer) { $script:wbSearchTimer.Stop() }
+            $script:wbState.Search = $this.Text
+            Render-WbInspector -SearchOnly
+        }
+    })
+    $script:wbSearchBox.Add_HandleCreated({
+        try {
+            if ('BcNativeProbe' -as [type]) {
+                $ptr = [System.Runtime.InteropServices.Marshal]::StringToHGlobalUni("Search settings...")
+                try {
+                    [void][BcNativeProbe]::SendMessage($this.Handle, 0x1501, [IntPtr]1, $ptr)
+                } finally {
+                    [System.Runtime.InteropServices.Marshal]::FreeHGlobal($ptr)
+                }
+            }
+        } catch {}
     })
     $cbBar.Controls.Add($script:wbSearchBox)
-    if ($script:wbToolTip) { $script:wbToolTip.SetToolTip($script:wbSearchBox, "Type to search across all $($script:BcWorkbenchSettingsSchema.Count) options & impact notes.") }
+    $cbBar.Controls.Add($script:wbSearchClearBtn)
+    if ($script:wbToolTip) {
+        $script:wbToolTip.SetToolTip($script:wbSearchBox, "Instant multi-word search across all $($script:BcWorkbenchSettingsSchema.Count) settings (names, keys, env vars, defaults & impact). Enter = now, Esc = clear.")
+        $script:wbToolTip.SetToolTip($script:wbSearchClearBtn, "Clear search (Esc)")
+    }
 
     # Shared mousewheel handler (scrolls whichever cached tab panel is currently active)
     $script:wbSettingsScroll = $null

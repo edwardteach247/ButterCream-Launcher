@@ -3215,6 +3215,89 @@ size = 14702080
         Write-Host "  [SKIP] No --dump-settings-schema capable larp.exe or BC_SETTINGS_SCHEMA_JSON found; schema parity skipped." -ForegroundColor Yellow
     }
 
+    Write-Host "`n[51] Preset Workbench Informative Default Labels & Canonical Value Preservation" -ForegroundColor Cyan
+    $wbPath = Join-Path $launcherBinDir "presets-ui.ps1"
+    $wbText = [System.IO.File]::ReadAllText($wbPath)
+    Assert-True ($wbText -notmatch 'Default/base:') "presets-ui.ps1 removes vague 'Default/base:' tooltip text"
+    Assert-Match $wbText '\$cb\.Tag\s*=\s*@\{\s*Key\s*=\s*\$def\.Key;\s*Values\s*=\s*\$optVals\s*\}' "presets-ui.ps1 binds canonical option values separately from display text"
+    Assert-True ($wbText -notmatch 'Apply-WbSettingValue\s+-Key\s+\(\[string\]\$this\.Tag\)\s+-Value\s+\(\[string\]\$this\.SelectedItem\)') "presets-ui.ps1 never passes display label SelectedItem into Apply-WbSettingValue"
+
+    # Extract schema + default-display + search index helpers in isolation (no WinForms form required)
+    $mWbHelpers = [regex]::Match($wbText, '(?s)(\$script:BcQualityOpts\s*=.*?function Find-WbMatchingSettings\b.*?\r?\n\})')
+    Assert-True $mWbHelpers.Success "Extracted Workbench schema, default helpers & search index"
+    $script:BcRes24Opts = @("default", "1920x1080", "2560x1440")
+    Invoke-Expression $mWbHelpers.Groups[1].Value
+    Assert-Equal $script:BcWorkbenchSettingsSchema.Count 208 "Workbench schema contains 208 options"
+    $seenWbKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $badDefaults = New-Object System.Collections.Generic.List[string]
+    $dupWbKeys = New-Object System.Collections.Generic.List[string]
+    foreach ($wd in $script:BcWorkbenchSettingsSchema) {
+        if (-not $seenWbKeys.Add([string]$wd.Key)) { $dupWbKeys.Add([string]$wd.Key) }
+        if (-not $wd.ContainsKey('Default') -or [string]::IsNullOrWhiteSpace([string]$wd.Default) -or ([string]$wd.Default).Equals('default', [System.StringComparison]::OrdinalIgnoreCase)) {
+            $badDefaults.Add([string]$wd.Key)
+        }
+    }
+    Assert-Equal $dupWbKeys.Count 0 ("0 duplicate Workbench keys: " + ($dupWbKeys -join ', '))
+    Assert-Equal $badDefaults.Count 0 ("Every Workbench option declares an informative non-'default' Default: " + ($badDefaults -join ', '))
+
+    Assert-Equal (Format-WbOptionLabel -Def (Get-WbDefByKey "hdr") -OptVal "default") "default: off" "HDR default displays 'default: off'"
+    Assert-Equal (Format-WbOptionLabel -Def (Get-WbDefByKey "hdr") -OptVal "on") "on" "HDR explicit 'on' stays 'on'"
+    Assert-Equal (Format-WbOptionLabel -Def (Get-WbDefByKey "distant_rt_shadows") -OptVal "default") "default: on" "Distant RT shadows default displays 'default: on'"
+    Assert-Equal (Format-WbOptionLabel -Def (Get-WbDefByKey "graphics") -OptVal "default") "default: console" "Graphics tier avoids 'default: default'"
+    Assert-Equal (Format-WbOptionLabel -Def (Get-WbDefByKey "stream_budget_mb") -OptVal "0") "0 (auto)" "stream_budget_mb 0 displays '0 (auto)'"
+    Assert-Equal (Format-WbOptionLabel -Def (Get-WbDefByKey "audio_buffer_ms") -OptVal "default") "default: 60 ms" "audio_buffer_ms default displays 'default: 60 ms'"
+    Assert-Equal (Format-WbOptionLabel -Def (Get-WbDefByKey "tree_tessellation_enabled") -OptVal "default") "default: off" "tree_tessellation_enabled default displays 'default: off'"
+    Assert-Equal (Get-WbTooltipDefaultBlock -Def (Get-WbDefByKey "hdr") -BaseVal "default") "Default: off" "Tooltip default block shows real engine default"
+    Assert-Equal (Get-WbTooltipDefaultBlock -Def (Get-WbDefByKey "reflection_resolution") -BaseVal "full") "Default: full (base preset; engine default: half (engine stock; presets may override to full))" "Tooltip distinguishes base preset override from engine default"
+    Assert-Equal (Get-WbTooltipDefaultBlock -Def (Get-WbDefByKey "ray_tracing") -BaseVal "full") "Default: full" "Tooltip does not duplicate identical base and engine defaults"
+    Assert-Equal (Format-WbDiffDisplayValue -Key "hdr" -Val "default") "default (off)" "Diff display annotates canonical default"
+    Assert-Equal (Format-WbDiffDisplayValue -Key "stream_budget_mb" -Val "0") "0 (auto)" "Diff display annotates stream_budget_mb 0"
+
+    # Canonical default round-trip: Get-PresetDiffList & Export-PresetShareCode never contain display text
+    $cpRtCode = Export-PresetShareCode -Name "Canon Test" -BasePreset "seriesx" -Overrides @{ hdr = "default"; ray_tracing = "off" }
+    $cpRtImp = Import-PresetAnyFormat -RawText $cpRtCode
+    Assert-True $cpRtImp.Ok "BC2 share code round-trips canonical defaults"
+    Assert-Equal ([string]$cpRtImp.Overrides["hdr"]) "default" "Canonical 'default' preserved in BC2 (never 'default: off')"
+
+    # Search responsiveness & multi-word ranked relevance checks
+    Assert-Match $wbText '\$script:wbSearchTimer\s*=\s*New-Object\s+System\.Windows\.Forms\.Timer' "Search uses debounced WinForms Timer"
+    Assert-Match $wbText '\$script:wbSearchTimer\.Interval\s*=\s*120' "Search debounce interval is 120 ms"
+    Assert-Match $wbText '\$script:wbSearchRowPool\s*=' "Search pools row panels to avoid HWND destroy/recreate thrash"
+    Assert-Match $wbText '\$script:wbSearchClearBtn\s*=' "Search includes dedicated clear button"
+    Assert-Match $wbText '0x1501' "Search sets EM_SETCUEBANNER placeholder hint"
+    Assert-Match $wbText 'Keys\]::Escape' "Search handles Esc to clear"
+    Assert-Match $wbText 'Keys\]::Enter' "Search handles Enter to run immediately"
+    $srEmpty = Find-WbMatchingSettings -Query "   "
+    Assert-Equal $srEmpty.Total 0 "Whitespace query returns 0 matches"
+    $srBroad = Find-WbMatchingSettings -Query "e" -MaxResults 40
+    Assert-True $srBroad.Capped "Broad single-letter search caps visible row creation at 40"
+    Assert-Equal $srBroad.Matches.Count 40 "Broad search returns exactly 40 top matches"
+    $srRt1 = Find-WbMatchingSettings -Query "rt shadow"
+    $srRt2 = Find-WbMatchingSettings -Query "shadow rt"
+    Assert-True ($srRt1.Total -ge 4) "Multi-word 'rt shadow' finds RT shadow settings"
+    Assert-Equal $srRt1.Total $srRt2.Total "Multi-word AND search is order-independent"
+    $srHdr = Find-WbMatchingSettings -Query "hdr"
+    Assert-Equal ([string]$srHdr.Matches[0].Key) "hdr" "Exact key 'hdr' ranks #1 in search results"
+    $srEnv = Find-WbMatchingSettings -Query "LARP_AUDIO_BUFFER_MS"
+    Assert-True ($srEnv.Total -eq 1 -and [string]$srEnv.Matches[0].Key -eq "audio_buffer_ms") "Search matches env var names from Hint"
+    $srNvFg = Find-WbMatchingSettings -Query "nvidia fg"
+    Assert-True ($srNvFg.Total -ge 1) "Search matches vendor + keyword ('nvidia fg')"
+
+    if ($null -ne $schemaObj) {
+        $abbrevAllow = @("upscaler", "frame_generator", "reflex", "color_filter", "hdr_paper_white")
+        $engMismatch = New-Object System.Collections.Generic.List[string]
+        foreach ($wd in $script:BcWorkbenchSettingsSchema) {
+            if ($sMap.ContainsKey($wd.Key) -and ($abbrevAllow -notcontains $wd.Key)) {
+                $engDef = [string]$sMap[$wd.Key].default
+                $normEng = switch ($engDef) { "0" { "off" } "1" { "on" } default { $engDef } }
+                if ($engDef -ne "title" -and $engDef -ne "default" -and [string]$wd.Default -ne $engDef -and [string]$wd.Default -ne $normEng) {
+                    $engMismatch.Add("$($wd.Key): wb='$($wd.Default)' vs engine='$engDef'")
+                }
+            }
+        }
+        Assert-Equal $engMismatch.Count 0 ("Workbench defaults match larp.exe --dump-settings-schema: " + ($engMismatch -join '; '))
+    }
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
