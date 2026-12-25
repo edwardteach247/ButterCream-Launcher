@@ -1536,8 +1536,28 @@ if ($Preset -ne "ingame") {
                 elseif ($k -eq "dlss_preset" -and $vl -notin @("default", "") -and $vl -match '^(auto|[a-o]|\d{1,2})$') {
                     $env:LARP_DLSS_PRESET = $vl; $ovApplied++
                 }
-                elseif ($k -eq "dlss_nr_scale" -and $v -in @("2", "3", "4")) {
-                    $env:LARP_DLSS_NR_SCALE = $v; $ovApplied++
+                elseif ($k -eq "dlss_nr_scale") {
+                    $nrScaleMapped = switch ($vl) {
+                        "2"   { "50" }
+                        "3"   { "75" }
+                        "4"   { "100" }
+                        "50"  { "50" }
+                        "67"  { "67" }
+                        "75"  { "75" }
+                        "100" { "100" }
+                        default { "" }
+                    }
+                    if ($nrScaleMapped) { $env:LARP_DLSS_NR_SCALE = $nrScaleMapped; $ovApplied++ }
+                }
+                elseif ($k -eq "dlss_nr_style" -and $vl -in @("standard", "natural", "cinematic")) {
+                    $env:LARP_DLSS_NR_STYLE = $vl; $ovApplied++
+                }
+                elseif ($k -eq "dlss_nr_intensity" -and $v -match '^(?:0?\.\d+|1(?:\.0+)?)$') {
+                    $nrIntVal = [double]::Parse($v, [System.Globalization.CultureInfo]::InvariantCulture)
+                    if ($nrIntVal -ge 0.20 -and $nrIntVal -le 1.00) {
+                        $env:LARP_DLSS_NR_INTENSITY = $nrIntVal.ToString("0.00", [System.Globalization.CultureInfo]::InvariantCulture)
+                        $ovApplied++
+                    }
                 }
                 elseif ($k -eq "legacy_bary" -and $vl -in @("fast", "exact")) {
                     $env:LARP_LEGACY_BARY = $vl; $ovApplied++

@@ -1081,7 +1081,7 @@ $script:BcStandardPresetIds = @("vram4gb", "uma", "gtx1080", "maxfps", "performa
 $script:BcAllowedExtraPresetKeys = @(
     "rt_minimize_memory", "low_vram_mode", "uma_mode", "slim_vram_reserve", "vram_trim",
     "stream_budget_mb", "ram_budget_mb",
-    "dlss_preset", "rr_raw", "dlss_nr", "dlss_nr_scale", "mfg_unlocker", "compact_8gb_amd",
+    "dlss_preset", "rr_raw", "dlss_nr", "dlss_nr_scale", "dlss_nr_style", "dlss_nr_intensity", "mfg_unlocker", "compact_8gb_amd",
     "fg_backend", "fg_hudless", "fg_pace_made", "amd_glass_prepass",
     "legacy_bary", "skip_shadow_mesh", "legacy_skip_grass", "nan_scrub",
     "keep_game_taa", "frame_warp", "audio_buffer_ms", "audio_mmcss",
@@ -1308,6 +1308,10 @@ function Get-FlatPresetDefaultMap([string]$BasePresetId) {
     if (-not $flat.ContainsKey("hud_scale"))     { $flat["hud_scale"] = "default" }
     if (-not $flat.ContainsKey("anti_lag2"))     { $flat["anti_lag2"] = "default" }
     if (-not $flat.ContainsKey("frame_generator")) { $flat["frame_generator"] = "default" }
+    if (-not $flat.ContainsKey("dlss_nr"))           { $flat["dlss_nr"] = "off" }
+    if (-not $flat.ContainsKey("dlss_nr_scale"))     { $flat["dlss_nr_scale"] = "67" }
+    if (-not $flat.ContainsKey("dlss_nr_style"))     { $flat["dlss_nr_style"] = "natural" }
+    if (-not $flat.ContainsKey("dlss_nr_intensity")) { $flat["dlss_nr_intensity"] = "1.00" }
     return $flat
 }
 
@@ -1432,7 +1436,7 @@ function Import-PresetAnyFormat([string]$RawText) {
     return (& $fail "Paste a BC2:... code or load a ButterCream preset .json file.")
 }
 
-# --- Isolated Per-Preset settings.ini & Full 208-Key F10 Sync / Pending Queue ---
+# --- Isolated Per-Preset settings.ini & Full 210-Key F10 Sync / Pending Queue ---
 # Non-graphics global preferences that should not spawn a new graphics Custom Preset when tweaked in F10.
 $script:BcF10GlobalIgnoreKeys = @(
     "perf_overlay", "language", "exit_game", "ds_trigger_strength",
@@ -1619,6 +1623,40 @@ function Save-PendingF10SyncData([string]$DataDir, $Data) {
     Write-ProfileTextAtomic -FilePath $path -Content ($payload | ConvertTo-Json -Depth 6)
 }
 
+function ConvertTo-NormalizedF10SyncValue([string]$Key, [string]$Value) {
+    $k = ([string]$Key).Trim().ToLowerInvariant()
+    $v = ([string]$Value).Trim()
+    $vl = $v.ToLowerInvariant()
+    switch ($k) {
+        "dlss_nr" {
+            if ($vl -in @("1", "on", "true")) { return "on" }
+            if ($vl -in @("0", "off", "false")) { return "off" }
+            return $vl
+        }
+        "dlss_nr_scale" {
+            switch ($vl) {
+                "2" { return "50" }
+                "3" { return "75" }
+                "4" { return "100" }
+                default { return $vl }
+            }
+        }
+        "dlss_nr_style" {
+            return $vl
+        }
+        "dlss_nr_intensity" {
+            if ($v -match '^(?:0?\.\d+|1(?:\.0+)?)$') {
+                $parsed = [double]::Parse($v, [System.Globalization.CultureInfo]::InvariantCulture)
+                if ($parsed -ge 0.20 -and $parsed -le 1.00) {
+                    return $parsed.ToString("0.00", [System.Globalization.CultureInfo]::InvariantCulture)
+                }
+            }
+            return $v
+        }
+        default { return $v }
+    }
+}
+
 function ConvertFrom-F10SyncFile([string]$SyncFilePath) {
     $out = [PSCustomObject]@{ Ok = $false; Globals = [ordered]@{}; Changes = [ordered]@{} }
     if ([string]::IsNullOrWhiteSpace($SyncFilePath) -or -not (Test-Path -LiteralPath $SyncFilePath -PathType Leaf)) { return $out }
@@ -1629,6 +1667,7 @@ function ConvertFrom-F10SyncFile([string]$SyncFilePath) {
             $k = ([string]$prop.Name).Trim().ToLowerInvariant()
             $v = ([string]$prop.Value).Trim()
             if (-not $k -or -not (Test-SafeIniValue $v)) { continue }
+            $v = ConvertTo-NormalizedF10SyncValue -Key $k -Value $v
             if ($k -eq "perf_overlay") {
                 $out.Globals[$k] = $v
             } elseif (Test-AllowedPresetOverrideKey $k) {
@@ -1735,7 +1774,7 @@ function Apply-F10SyncToCustomPreset([string]$RootDir, [string]$CustomPresetId, 
     $applied = 0
     foreach ($k in $cleanNew.Keys) {
         if ($script:BcF10GlobalIgnoreKeys -contains $k) { continue }
-        $newVal = [string]$cleanNew[$k]
+        $newVal = ConvertTo-NormalizedF10SyncValue -Key $k -Value ([string]$cleanNew[$k])
         $baseVal = if ($baseFlat.ContainsKey($k)) { [string]$baseFlat[$k] } else { "default" }
         if ($baseVal.Equals($newVal, [System.StringComparison]::OrdinalIgnoreCase)) {
             if ($ov.Contains($k)) { $ov.Remove($k); $applied++ }

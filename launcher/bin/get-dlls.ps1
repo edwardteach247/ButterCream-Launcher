@@ -106,6 +106,19 @@ function Assert-AuthenticodeSigned([string]$Path, [string]$PublisherPattern, [st
     Write-Host ("     [OK] Authenticode verified: {0}" -f $Label) -ForegroundColor DarkGreen
 }
 
+function Write-DlssNrStatusHint([string]$TargetDlssDir) {
+    $nrPath = Join-Path $TargetDlssDir "nvngx_dlssnr.dll"
+    if (Test-Path -LiteralPath $nrPath -PathType Leaf) {
+        if (Test-AuthenticodeSigned $nrPath 'O=NVIDIA Corporation') {
+            Write-Host "  [INFO] Optional DLSS 5 NR (RTX 50): signed nvngx_dlssnr.dll detected in bin\dlss\." -ForegroundColor DarkGreen
+        } else {
+            Write-Host "  [WARN] Optional DLSS 5 NR (RTX 50): bin\dlss\nvngx_dlssnr.dll failed NVIDIA signature check - replace via Launcher's 'DLSS 5 DLL...' setup modal." -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "  [INFO] Optional DLSS 5 NR (RTX 50): nvngx_dlssnr.dll is not hosted on NVIDIA/DLSS GitHub. Use the Launcher's 'DLSS 5 DLL...' setup modal to scan installed games or import a signed copy." -ForegroundColor DarkGray
+    }
+}
+
 function Get-AgilitySdkMinor([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
     try {
@@ -509,6 +522,7 @@ try {
                 $dlssdOut = Join-Path $dlssDir "nvngx_dlssd.dll"
                 if (-not $Force -and (Test-AuthenticodeSigned $dlssOut 'O=NVIDIA Corporation') -and (Test-AuthenticodeSigned $dlssgOut 'O=NVIDIA Corporation') -and (Test-AuthenticodeSigned $dlssdOut 'O=NVIDIA Corporation')) {
                     Write-Host "[SKIP] NVIDIA DLSS SR, Frame Gen & Ray Reconstruction already present & NVIDIA-signed." -ForegroundColor DarkGray
+                    Write-DlssNrStatusHint -TargetDlssDir $dlssDir
                     continue
                 }
                 Write-Host "[3] NVIDIA DLSS Super Resolution, Frame Generation & Ray Reconstruction (Official NVIDIA/DLSS GitHub)" -ForegroundColor Yellow
@@ -541,6 +555,7 @@ try {
                     $errors.Add("NVIDIA DLSS: $($_.Exception.Message)")
                     Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
                 }
+                Write-DlssNrStatusHint -TargetDlssDir $dlssDir
                 Write-Host ""
             }
 

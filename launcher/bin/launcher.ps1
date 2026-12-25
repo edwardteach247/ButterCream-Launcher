@@ -7612,6 +7612,7 @@ function Get-VramEstimateModel {
   "graphicsTierDeltaMb": { "maxSettingsPresetMb": 2150, "inGameUltraTierMb": 1500 },
   "untestedQualityDeltaMb": { "low": -120, "medium": -50, "default": 0, "high": 0, "ultra": 160 },
   "frameGenDeltaMb": { "off": 0, "default": 0, "2x": 400, "3x": 550, "4x": 700, "mfgUnlockerExtraMb": 350 },
+  "dlssNrDeltaMb": 650,
   "densityPerPctMb": { "drawScale": 8.0, "crowdDensity": 3.0, "trafficDensity": 4.0 },
   "streamBudgetModel": { "seriesSDefaultMb": 3000, "seriesXDefaultMb": 3800, "scaleFactor": 0.75, "minSaveMb": -2200, "maxAddMb": 1800 },
   "smallGpuAutoTrimMb": { "under95GbNormal": -600, "under95GbMaxSettings": -350, "under70GbNormal": -1000, "under70GbMaxSettings": -500 }
@@ -8119,6 +8120,27 @@ function Get-PresetVramEstimate {
     }
     $gameMb += $fgMb
 
+    # 5b. Optional DLSS 5 Neural Rendering (RTX 50 Blackwell opt-in; 0 B when off)
+    $dlssNrOn = $false
+    if ($PresetId -eq "ingame" -and $ig -and $ig.ContainsKey("dlss_nr")) {
+        $dlssNrOn = (([string]$ig["dlss_nr"]).Trim().ToLowerInvariant() -in @("on", "1", "true"))
+    }
+    if (-not $dlssNrOn -and $ov) {
+        foreach ($nrProp in @("dlssNr", "dlss_nr")) {
+            if ($ov.PSObject.Properties[$nrProp]) {
+                $nrOvRaw = ([string]$ov.$nrProp).Trim().ToLowerInvariant()
+                if ($nrOvRaw -in @("on", "1", "true")) { $dlssNrOn = $true; break }
+            }
+        }
+    }
+    if ($dlssNrOn) {
+        $nrMb = if ($m.PSObject.Properties['dlssNrDeltaMb']) { [double]$m.dlssNrDeltaMb } else { 650.0 }
+        if ($nrMb -ne 0) {
+            $gameMb += $nrMb
+            $parts.Add([PSCustomObject]@{ Name = "DLSS 5 Neural Rendering"; Mb = [int][math]::Round($nrMb); Detail = "Opt-in RTX 50 Blackwell neural rendering working buffers (conservative estimate)" })
+        }
+    }
+
     # 6. Draw Distance / Crowd / Traffic Density
     $densMb = (($drawPct - 100) * [double]$m.densityPerPctMb.drawScale) + (($crowdPct - 100) * [double]$m.densityPerPctMb.crowdDensity) + (($trafficPct - 100) * [double]$m.densityPerPctMb.trafficDensity)
     if ([math]::Abs($densMb) -ge 15) {
@@ -8507,6 +8529,479 @@ function Import-LocalDlssDlls($FoundMap) {
         } catch {}
     }
     return $copied.ToArray()
+}
+
+function ConvertTo-NvidiaDriverString([string]$RawVersion) {
+    if ([string]::IsNullOrWhiteSpace($RawVersion)) { return "" }
+    $t = $RawVersion.Trim()
+    # Direct marketing format from nvidia-smi (e.g. "610.88" or "591.44")
+    if ($t -match '^(\d{3,4})\.(\d{1,2})(?:\.\d+)*$') {
+        return ("{0}.{1}" -f $Matches[1], $Matches[2].PadLeft(2, '0'))
+    }
+    # Windows WDDM format from registry/WMI (e.g. "32.0.16.1088" -> "610.88")
+    if ($t -match '^\d+\.\d+\.(\d{2})\.(\d{4})$') {
+        $g1 = [int]$Matches[1]
+        $g2 = $Matches[2]
+        if ($g1 -ge 13 -and $g1 -le 30) {
+            $maj = (($g1 - 10) * 100) + [int]$g2.Substring(0, 2)
+            $min = $g2.Substring(2, 2)
+            return ("{0}.{1}" -f $maj, $min)
+        }
+    }
+    return ""
+}
+
+function Get-LocalNvidiaDriverVersion {
+    $smi = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
+    if (-not $smi) {
+        $fb = Join-Path $env:SystemRoot "System32\nvidia-smi.exe"
+        if (Test-Path -LiteralPath $fb -PathType Leaf) { $smi = $fb }
+    }
+    if ($smi) {
+        try {
+            $exe = if ($smi -is [string]) { $smi } else { $smi.Source }
+            $raw = ((& $exe --query-gpu=driver_version --format=csv,noheader 2>$null) | Select-Object -First 1)
+            if ($LASTEXITCODE -eq 0 -and $raw) {
+                $norm = ConvertTo-NvidiaDriverString ([string]$raw)
+                if ($norm) { return $norm }
+            }
+        } catch {}
+    }
+    try {
+        $regPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*"
+        $hits = @(Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue | Where-Object { $_.DriverDesc -match 'NVIDIA' -and $_.DriverVersion })
+        foreach ($h in $hits) {
+            $norm = ConvertTo-NvidiaDriverString ([string]$h.DriverVersion)
+            if ($norm) { return $norm }
+        }
+    } catch {}
+    return ""
+}
+
+function Test-NvidiaDriverAtLeast([string]$DriverVer, [int]$ReqMajor = 610, [int]$ReqMinor = 88) {
+    if ([string]::IsNullOrWhiteSpace($DriverVer)) { return $false }
+    if ($DriverVer.Trim() -match '^(\d+)\.(\d+)') {
+        $maj = [int]$Matches[1]
+        $min = [int]$Matches[2]
+        return (($maj -gt $ReqMajor) -or ($maj -eq $ReqMajor -and $min -ge $ReqMinor))
+    }
+    return $false
+}
+
+function Test-AuthenticodeSignedNvidiaLeaf([string]$FilePath) {
+    if ([string]::IsNullOrWhiteSpace($FilePath) -or -not (Test-Path -LiteralPath $FilePath -PathType Leaf)) { return $false }
+    try {
+        $fi = Get-Item -LiteralPath $FilePath -Force -ErrorAction Stop
+        if (($fi.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+        if ($fi.Length -lt 1024) { return $false }
+        $fs = [System.IO.File]::OpenRead($FilePath)
+        try {
+            $b0 = $fs.ReadByte()
+            $b1 = $fs.ReadByte()
+            if (([char]$b0 + [char]$b1) -ne "MZ") { return $false }
+        } finally {
+            $fs.Dispose()
+        }
+        $sig = Get-AuthenticodeSignature -LiteralPath $FilePath -ErrorAction SilentlyContinue
+        if ($null -eq $sig -or $sig.Status -ne [System.Management.Automation.SignatureStatus]::Valid) { return $false }
+        if ($null -eq $sig.SignerCertificate) { return $false }
+        return ($sig.SignerCertificate.Subject -match 'O=NVIDIA Corporation')
+    } catch {
+        return $false
+    }
+}
+
+function Test-DlssNrDllStatus {
+    param(
+        [string]$BinDirOverride = "",
+        [object]$GpuInfoOverride = $null,
+        [string]$DriverVersionOverride = ""
+    )
+    $effBin = if (-not [string]::IsNullOrWhiteSpace($BinDirOverride)) { $BinDirOverride } else { $binDir }
+    $effGpu = if ($null -ne $GpuInfoOverride) { $GpuInfoOverride } else { $script:gpuInfo }
+
+    $isNv = [bool]($effGpu -and $effGpu.PSObject.Properties['IsNvidia'] -and $effGpu.IsNvidia)
+    $isBlackwell = $false
+    if ($isNv) {
+        $archOk = [bool]($effGpu.PSObject.Properties['Arch'] -and ([string]$effGpu.Arch).Equals('blackwell', [System.StringComparison]::OrdinalIgnoreCase))
+        $serOk  = [bool]($effGpu.PSObject.Properties['RtxSeries'] -and [int]$effGpu.RtxSeries -eq 50)
+        $nmOk   = [bool]($effGpu.PSObject.Properties['Name'] -and ([string]$effGpu.Name -match '(?i)\b(RTX\s*50\d\d|RTX\s+PRO\s+\d+\s+BLACKWELL)\b'))
+        $isBlackwell = ($archOk -or $serOk -or $nmOk)
+    }
+
+    $drvVer = if (-not [string]::IsNullOrWhiteSpace($DriverVersionOverride)) {
+        ConvertTo-NvidiaDriverString $DriverVersionOverride
+    } elseif ($isNv) {
+        Get-LocalNvidiaDriverVersion
+    } else {
+        ""
+    }
+    $drvOk = if ($isNv) { Test-NvidiaDriverAtLeast -DriverVer $drvVer -ReqMajor 610 -ReqMinor 88 } else { $false }
+
+    $hasStreamline = (Test-Path -LiteralPath (Join-Path $effBin "streamline\sl.interposer.dll") -PathType Leaf) -and
+                     (Test-Path -LiteralPath (Join-Path $effBin "streamline\sl.dlss_g.dll") -PathType Leaf) -and
+                     (Test-Path -LiteralPath (Join-Path $effBin "dlss\nvngx_dlssg.dll") -PathType Leaf)
+
+    $directChecks = @(
+        @{ Path = (Join-Path $effBin "dlss\nvngx_dlssnr.dll");       Source = "bin\dlss";       IsBinDlss = $true  },
+        @{ Path = (Join-Path $effBin "streamline\nvngx_dlssnr.dll"); Source = "bin\streamline"; IsBinDlss = $false }
+    )
+    $invalidInBin = $false
+    $invalidPath = ""
+    foreach ($dc in $directChecks) {
+        if (Test-Path -LiteralPath $dc.Path -PathType Leaf) {
+            if (Test-AuthenticodeSignedNvidiaLeaf $dc.Path) {
+                $fi = Get-Item -LiteralPath $dc.Path -Force -ErrorAction SilentlyContinue
+                $fvi = $fi.VersionInfo
+                $ver = try { [version]"$($fvi.FileMajorPart).$($fvi.FileMinorPart).$($fvi.FileBuildPart).$($fvi.FilePrivatePart)" } catch { [version]"0.0.0.0" }
+                return [PSCustomObject]@{
+                    Found              = $true
+                    InstalledInBinDlss = [bool]$dc.IsBinDlss
+                    Path               = $dc.Path
+                    Source             = $dc.Source
+                    Version            = $ver
+                    VerText            = $ver.ToString()
+                    SizeMb             = [math]::Round($fi.Length / 1MB, 1)
+                    SignedNvidia       = $true
+                    HasInvalidInBin    = $false
+                    IsBlackwell        = $isBlackwell
+                    DriverOk           = $drvOk
+                    DriverVersion      = $drvVer
+                    HasStreamline      = $hasStreamline
+                }
+            } elseif ($dc.IsBinDlss) {
+                $invalidInBin = $true
+                $invalidPath = $dc.Path
+            }
+        }
+    }
+
+    # Check HKLM NGXCore paths and ProgramData NGX OTA cache (depth 4, skip reparse points)
+    $ngxRoots = New-Object System.Collections.Generic.List[object]
+    foreach ($rk in @("HKLM:\SOFTWARE\NVIDIA Corporation\Global\NGXCore", "HKLM:\SOFTWARE\WOW6432Node\NVIDIA Corporation\Global\NGXCore")) {
+        try {
+            $props = Get-ItemProperty -LiteralPath $rk -ErrorAction SilentlyContinue
+            if ($props) {
+                foreach ($pn in @("FullPath", "ModelPath")) {
+                    $pv = [string]($props.$pn)
+                    if (-not [string]::IsNullOrWhiteSpace($pv) -and (Test-Path -LiteralPath $pv -PathType Container)) {
+                        $ngxRoots.Add(@{ Root = (Normalize-FolderPath $pv); Source = "NVIDIA NGXCore" })
+                    }
+                }
+            }
+        } catch {}
+    }
+    $otaRoot = "C:\ProgramData\NVIDIA\NGX\models\dlssnr"
+    if (Test-Path -LiteralPath $otaRoot -PathType Container) {
+        $ngxRoots.Add(@{ Root = $otaRoot; Source = "NVIDIA NGX OTA Cache" })
+    }
+
+    $seenDirs = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $best = $null
+    $visited = 0
+    foreach ($nr in $ngxRoots) {
+        if (-not $seenDirs.Add([string]$nr.Root)) { continue }
+        $q = New-Object System.Collections.Queue
+        $q.Enqueue(@([string]$nr.Root, 0))
+        while ($q.Count -gt 0 -and $visited -lt 600) {
+            $it = $q.Dequeue()
+            $cur = [string]$it[0]
+            $dep = [int]$it[1]
+            $visited++
+            try {
+                $di = New-Object System.IO.DirectoryInfo($cur)
+                if (($di.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                $fp = Join-Path $cur "nvngx_dlssnr.dll"
+                if (Test-AuthenticodeSignedNvidiaLeaf $fp) {
+                    $fi = Get-Item -LiteralPath $fp -Force -ErrorAction Stop
+                    $fvi = $fi.VersionInfo
+                    $ver = try { [version]"$($fvi.FileMajorPart).$($fvi.FileMinorPart).$($fvi.FileBuildPart).$($fvi.FilePrivatePart)" } catch { [version]"0.0.0.0" }
+                    if ($null -eq $best -or $ver -gt $best.Version -or ($ver -eq $best.Version -and $fi.LastWriteTimeUtc -gt $best.WriteUtc)) {
+                        $best = [PSCustomObject]@{
+                            Path     = $fp
+                            Source   = [string]$nr.Source
+                            Version  = $ver
+                            VerText  = $ver.ToString()
+                            SizeMb   = [math]::Round($fi.Length / 1MB, 1)
+                            WriteUtc = $fi.LastWriteTimeUtc
+                        }
+                    }
+                }
+                if ($dep -lt 4) {
+                    foreach ($sub in $di.GetDirectories()) {
+                        if (($sub.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                            $q.Enqueue(@($sub.FullName, ($dep + 1)))
+                        }
+                    }
+                }
+            } catch {}
+        }
+    }
+
+    if ($null -ne $best) {
+        return [PSCustomObject]@{
+            Found              = $true
+            InstalledInBinDlss = $false
+            Path               = $best.Path
+            Source             = $best.Source
+            Version            = $best.Version
+            VerText            = $best.VerText
+            SizeMb             = $best.SizeMb
+            SignedNvidia       = $true
+            HasInvalidInBin    = $invalidInBin
+            IsBlackwell        = $isBlackwell
+            DriverOk           = $drvOk
+            DriverVersion      = $drvVer
+            HasStreamline      = $hasStreamline
+        }
+    }
+
+    return [PSCustomObject]@{
+        Found              = $false
+        InstalledInBinDlss = $false
+        Path               = $invalidPath
+        Source             = if ($invalidInBin) { "bin\dlss (UNSIGNED/INVALID)" } else { "" }
+        Version            = [version]"0.0.0.0"
+        VerText            = ""
+        SizeMb             = 0.0
+        SignedNvidia       = $false
+        HasInvalidInBin    = $invalidInBin
+        IsBlackwell        = $isBlackwell
+        DriverOk           = $drvOk
+        DriverVersion      = $drvVer
+        HasStreamline      = $hasStreamline
+    }
+}
+
+function Find-LocalDlssNrDll([string]$ExtraRoot = "") {
+    $scanRoots = New-Object System.Collections.Generic.List[object]
+    $seenRoots = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $addRoot = {
+        param([string]$Path, [string]$Label, [int]$MaxDepth = 6)
+        if ([string]::IsNullOrWhiteSpace($Path)) { return }
+        try {
+            $norm = Normalize-FolderPath $Path
+            if ((Test-Path -LiteralPath $norm -PathType Container) -and $seenRoots.Add($norm)) {
+                $scanRoots.Add([PSCustomObject]@{ Root = $norm; Label = $Label; MaxDepth = $MaxDepth })
+            }
+        } catch {}
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ExtraRoot)) {
+        & $addRoot $ExtraRoot "Selected Folder" 6
+    } else {
+        # 1. NVIDIA NGX OTA cache & NGXCore registry paths
+        & $addRoot "C:\ProgramData\NVIDIA\NGX\models\dlssnr" "NVIDIA NGX OTA Cache" 4
+        foreach ($rk in @("HKLM:\SOFTWARE\NVIDIA Corporation\Global\NGXCore", "HKLM:\SOFTWARE\WOW6432Node\NVIDIA Corporation\Global\NGXCore")) {
+            try {
+                $props = Get-ItemProperty -LiteralPath $rk -ErrorAction SilentlyContinue
+                if ($props) {
+                    foreach ($pn in @("FullPath", "ModelPath")) {
+                        if ($props.$pn) { & $addRoot ([string]$props.$pn) "NVIDIA NGXCore" 4 }
+                    }
+                }
+            } catch {}
+        }
+
+        # 2. Steam libraryfolders.vdf -> steamapps\common
+        $steamCandidates = New-Object System.Collections.Generic.List[string]
+        foreach ($rk in @("HKCU:\Software\Valve\Steam", "HKLM:\SOFTWARE\WOW6432Node\Valve\Steam", "HKLM:\SOFTWARE\Valve\Steam")) {
+            try {
+                $p = (Get-ItemProperty -LiteralPath $rk -ErrorAction SilentlyContinue).SteamPath
+                if (-not $p) { $p = (Get-ItemProperty -LiteralPath $rk -ErrorAction SilentlyContinue).InstallPath }
+                if ($p) {
+                    $norm = Normalize-FolderPath ($p -replace '/', '\')
+                    if ((Test-Path -LiteralPath $norm -PathType Container) -and -not $steamCandidates.Contains($norm)) {
+                        $steamCandidates.Add($norm)
+                    }
+                }
+            } catch {}
+        }
+        foreach ($sp in $steamCandidates) {
+            & $addRoot (Join-Path $sp "steamapps\common") "Steam Library" 6
+            $vdf = Join-Path $sp "steamapps\libraryfolders.vdf"
+            if (Test-Path -LiteralPath $vdf -PathType Leaf) {
+                try {
+                    $raw = Get-Content -LiteralPath $vdf -Raw -ErrorAction SilentlyContinue
+                    foreach ($m in [regex]::Matches($raw, '"path"\s+"([^"]+)"')) {
+                        $lib = Normalize-FolderPath ($m.Groups[1].Value -replace '\\\\', '\')
+                        & $addRoot (Join-Path $lib "steamapps\common") "Steam Library" 6
+                    }
+                } catch {}
+            }
+        }
+
+        # 3. Epic Games manifests
+        $epicManifestDir = "C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests"
+        if (Test-Path -LiteralPath $epicManifestDir -PathType Container) {
+            foreach ($mf in @(Get-ChildItem -LiteralPath $epicManifestDir -Filter "*.item" -File -ErrorAction SilentlyContinue)) {
+                try {
+                    $mj = Get-Content -LiteralPath $mf.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                    if ($mj -and $mj.InstallLocation) {
+                        & $addRoot ([string]$mj.InstallLocation) "Epic Games" 6
+                    }
+                } catch {}
+            }
+        }
+
+        # 4. Common EA, Ubisoft, XboxGames & NVIDIA RTX Remix folders
+        if ($env:ProgramFiles) {
+            & $addRoot (Join-Path $env:ProgramFiles "EA Games") "EA Games" 6
+            & $addRoot (Join-Path $env:ProgramFiles "NVIDIA Corporation\RTX Remix") "NVIDIA RTX Remix" 6
+        }
+        if (${env:ProgramFiles(x86)}) {
+            & $addRoot (Join-Path ${env:ProgramFiles(x86)} "Origin Games") "EA/Origin Games" 6
+            & $addRoot (Join-Path ${env:ProgramFiles(x86)} "Ubisoft\Ubisoft Game Launcher\games") "Ubisoft Connect" 6
+        }
+        if ($env:LOCALAPPDATA) {
+            & $addRoot (Join-Path $env:LOCALAPPDATA "ov\pkg") "NVIDIA RTX Remix" 6
+        }
+        foreach ($drv in @([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.DriveType -eq [System.IO.DriveType]::Fixed })) {
+            & $addRoot (Join-Path $drv.RootDirectory.FullName "XboxGames") "Xbox Games" 6
+            & $addRoot (Join-Path $drv.RootDirectory.FullName "EA Games") "EA Games" 6
+        }
+    }
+
+    $best = $null
+    $maxDirsVisited = 4000
+    $visited = 0
+    foreach ($sr in $scanRoots) {
+        $queue = New-Object System.Collections.Queue
+        $queue.Enqueue(@($sr.Root, 0))
+        while ($queue.Count -gt 0 -and $visited -lt $maxDirsVisited) {
+            $item = $queue.Dequeue()
+            $curDir = [string]$item[0]
+            $depth = [int]$item[1]
+            $visited++
+            try {
+                $di = New-Object System.IO.DirectoryInfo($curDir)
+                if (($di.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                $fp = Join-Path $curDir "nvngx_dlssnr.dll"
+                if (Test-AuthenticodeSignedNvidiaLeaf $fp) {
+                    $fi = Get-Item -LiteralPath $fp -Force -ErrorAction Stop
+                    $fvi = $fi.VersionInfo
+                    $ver = try { [version]"$($fvi.FileMajorPart).$($fvi.FileMinorPart).$($fvi.FileBuildPart).$($fvi.FilePrivatePart)" } catch { [version]"0.0.0.0" }
+                    if ($null -eq $best -or $ver -gt $best.Version -or ($ver -eq $best.Version -and $fi.LastWriteTimeUtc -gt $best.WriteUtc)) {
+                        $best = [PSCustomObject]@{
+                            Name        = "nvngx_dlssnr.dll"
+                            Path        = $fp
+                            Version     = $ver
+                            VerText     = $ver.ToString()
+                            SizeMb      = [math]::Round($fi.Length / 1MB, 1)
+                            SourceLabel = $sr.Label
+                            WriteUtc    = $fi.LastWriteTimeUtc
+                        }
+                    }
+                }
+                if ($depth -lt $sr.MaxDepth) {
+                    foreach ($sub in $di.GetDirectories()) {
+                        if (($sub.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                            $queue.Enqueue(@($sub.FullName, ($depth + 1)))
+                        }
+                    }
+                }
+            } catch {}
+        }
+    }
+    if ($null -eq $best) { return $null }
+    return [PSCustomObject]@{
+        Name        = $best.Name
+        Path        = $best.Path
+        Version     = $best.Version
+        VerText     = $best.VerText
+        SizeMb      = $best.SizeMb
+        SourceLabel = $best.SourceLabel
+    }
+}
+
+function Import-SignedDlssNrDll {
+    param(
+        [Parameter(Mandatory = $true)][string]$SourcePath,
+        [string]$DestDir = ""
+    )
+    $effDestDir = if (-not [string]::IsNullOrWhiteSpace($DestDir)) { $DestDir } else { Join-Path $binDir "dlss" }
+    $fail = {
+        param([string]$Msg)
+        [PSCustomObject]@{ Ok = $false; Error = $Msg; DestPath = ""; VerText = ""; SizeMb = 0.0 }
+    }
+    if ([string]::IsNullOrWhiteSpace($SourcePath) -or -not (Test-Path -LiteralPath $SourcePath -PathType Leaf)) {
+        return (& $fail "Selected file does not exist.")
+    }
+    $leafName = [System.IO.Path]::GetFileName($SourcePath)
+    if (-not $leafName.Equals("nvngx_dlssnr.dll", [System.StringComparison]::OrdinalIgnoreCase)) {
+        return (& $fail "Expected exact filename 'nvngx_dlssnr.dll' (got '$leafName').")
+    }
+    try {
+        $srcItem = Get-Item -LiteralPath $SourcePath -Force -ErrorAction Stop
+    } catch {
+        return (& $fail ("Could not inspect selected file: " + $_.Exception.Message))
+    }
+    if (($srcItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        return (& $fail "Refused symlink/reparse point. Please select a real nvngx_dlssnr.dll file.")
+    }
+    if ($srcItem.Length -lt 1024) {
+        return (& $fail "Selected file is too small to be a valid nvngx_dlssnr.dll binary.")
+    }
+    try {
+        $fs = [System.IO.File]::OpenRead($SourcePath)
+        try {
+            $b0 = $fs.ReadByte(); $b1 = $fs.ReadByte()
+            if (([char]$b0 + [char]$b1) -ne "MZ") {
+                return (& $fail "Selected file failed PE header (MZ) verification.")
+            }
+        } finally {
+            $fs.Dispose()
+        }
+        $sig = Get-AuthenticodeSignature -LiteralPath $SourcePath -ErrorAction Stop
+        if ($null -eq $sig -or $sig.Status -ne [System.Management.Automation.SignatureStatus]::Valid) {
+            $st = if ($sig) { $sig.Status.ToString() } else { "Unknown" }
+            return (& $fail "Signature check failed (Authenticode status: $st). Only unmodified official NVIDIA-signed nvngx_dlssnr.dll files are accepted.")
+        }
+        $subj = if ($sig.SignerCertificate) { [string]$sig.SignerCertificate.Subject } else { "" }
+        if ($subj -notmatch 'O=NVIDIA Corporation') {
+            return (& $fail "Signer '$subj' is not NVIDIA Corporation. Only official NVIDIA-signed nvngx_dlssnr.dll files are accepted.")
+        }
+    } catch {
+        return (& $fail ("Authenticode verification error: " + $_.Exception.Message))
+    }
+
+    $fvi = $srcItem.VersionInfo
+    $ver = try { [version]"$($fvi.FileMajorPart).$($fvi.FileMinorPart).$($fvi.FileBuildPart).$($fvi.FilePrivatePart)" } catch { [version]"0.0.0.0" }
+    $sizeMb = [math]::Round($srcItem.Length / 1MB, 1)
+    $destPath = Join-Path $effDestDir "nvngx_dlssnr.dll"
+
+    try {
+        if (-not (Test-Path -LiteralPath $effDestDir -PathType Container)) {
+            New-Item -ItemType Directory -Path $effDestDir -Force | Out-Null
+        }
+        $fullSrc = [System.IO.Path]::GetFullPath($SourcePath)
+        $fullDst = [System.IO.Path]::GetFullPath($destPath)
+        if ($fullSrc.Equals($fullDst, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return [PSCustomObject]@{ Ok = $true; Error = ""; DestPath = $destPath; VerText = $ver.ToString(); SizeMb = $sizeMb }
+        }
+        if (Test-Path -LiteralPath $destPath -PathType Leaf) {
+            $dstItem = Get-Item -LiteralPath $destPath -Force -ErrorAction Stop
+            if (($dstItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                return (& $fail "Destination bin\dlss\nvngx_dlssnr.dll is a symlink/reparse point; refusing to overwrite.")
+            }
+        }
+        $tmpDest = $destPath + ".tmp." + $PID
+        try {
+            Copy-Item -LiteralPath $SourcePath -Destination $tmpDest -Force -ErrorAction Stop
+            if (-not (Test-AuthenticodeSignedNvidiaLeaf $tmpDest)) {
+                Remove-Item -LiteralPath $tmpDest -Force -ErrorAction SilentlyContinue
+                return (& $fail "Copied temporary file failed post-copy NVIDIA Authenticode verification.")
+            }
+            Move-Item -LiteralPath $tmpDest -Destination $destPath -Force -ErrorAction Stop
+        } catch {
+            if (Test-Path -LiteralPath $tmpDest -PathType Leaf) { Remove-Item -LiteralPath $tmpDest -Force -ErrorAction SilentlyContinue }
+            throw
+        }
+    } catch {
+        return (& $fail ("Install failed: " + $_.Exception.Message))
+    }
+
+    return [PSCustomObject]@{ Ok = $true; Error = ""; DestPath = $destPath; VerText = $ver.ToString(); SizeMb = $sizeMb }
 }
 
 function Invoke-DllDownload([string[]]$PackIds) {
@@ -10121,7 +10616,7 @@ $btnCheckDlls = New-Object System.Windows.Forms.Button
 $btnCheckDlls.Text = "Check Again"
 $btnCheckDlls.Font = $fontBtn
 $btnCheckDlls.Location = New-Object System.Drawing.Point(20, 104)
-$btnCheckDlls.Size = New-Object System.Drawing.Size(146, 36)
+$btnCheckDlls.Size = New-Object System.Drawing.Size(104, 36)
 $btnCheckDlls.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnCheckDlls.FlatAppearance.BorderColor = $colBorder
 $btnCheckDlls.BackColor = $colBtnSec
@@ -10130,10 +10625,10 @@ $btnCheckDlls.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlDlls.Controls.Add($btnCheckDlls)
 
 $btnGetDlls = New-Object System.Windows.Forms.Button
-$btnGetDlls.Text = "Download / Manage DLLs..."
+$btnGetDlls.Text = "Manage DLLs..."
 $btnGetDlls.Font = $fontBtn
-$btnGetDlls.Location = New-Object System.Drawing.Point(178, 104)
-$btnGetDlls.Size = New-Object System.Drawing.Size(220, 36)
+$btnGetDlls.Location = New-Object System.Drawing.Point(132, 104)
+$btnGetDlls.Size = New-Object System.Drawing.Size(176, 36)
 $btnGetDlls.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnGetDlls.FlatAppearance.BorderColor = $colAccent
 $btnGetDlls.BackColor = $colBtnBlue
@@ -10141,11 +10636,23 @@ $btnGetDlls.ForeColor = $colText
 $btnGetDlls.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlDlls.Controls.Add($btnGetDlls)
 
+$btnDlss5Dll = New-Object System.Windows.Forms.Button
+$btnDlss5Dll.Text = "DLSS 5 DLL..."
+$btnDlss5Dll.Font = $fontBtn
+$btnDlss5Dll.Location = New-Object System.Drawing.Point(316, 104)
+$btnDlss5Dll.Size = New-Object System.Drawing.Size(118, 36)
+$btnDlss5Dll.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnDlss5Dll.FlatAppearance.BorderColor = $colAccent2
+$btnDlss5Dll.BackColor = $colBtnBlue
+$btnDlss5Dll.ForeColor = $colText
+$btnDlss5Dll.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlDlls.Controls.Add($btnDlss5Dll)
+
 $btnOpenBinMain = New-Object System.Windows.Forms.Button
 $btnOpenBinMain.Text = "Open bin\ Folder"
 $btnOpenBinMain.Font = $fontSmall
-$btnOpenBinMain.Location = New-Object System.Drawing.Point(410, 104)
-$btnOpenBinMain.Size = New-Object System.Drawing.Size(154, 36)
+$btnOpenBinMain.Location = New-Object System.Drawing.Point(442, 104)
+$btnOpenBinMain.Size = New-Object System.Drawing.Size(122, 36)
 $btnOpenBinMain.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnOpenBinMain.FlatAppearance.BorderColor = $colBorder
 $btnOpenBinMain.BackColor = $colBtnSec
@@ -14218,12 +14725,423 @@ function Update-GameFolderStatus([switch]$Persist) {
     return $res
 }
 
-function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
+function Show-Dlss5DllDialog {
+    param(
+        [string]$CaptureTo = "",
+        [object]$MockStatus = $null
+    )
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "DLSS 5 Neural Rendering - DLL Setup (RTX 50 Opt-In)"
+    $dlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $dlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $dlg.ClientSize = New-Object System.Drawing.Size(700, 644)
+    $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $dlg.BackColor = $colBg
+    $dlg.ForeColor = $colText
+    Enable-DarkTitleBar $dlg
+
+    # Signature ButterCream Gold -> Berry Rose 3px top bar
+    $dlg.Add_Paint({
+        param($s, $e)
+        $barRect = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $lgb = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            $barRect, $colAccent, $colAccent2, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal
+        )
+        try { $e.Graphics.FillRectangle($lgb, $barRect) } finally { $lgb.Dispose() }
+    })
+
+    $lblHdr = New-Object System.Windows.Forms.Label
+    $lblHdr.UseMnemonic = $false
+    $lblHdr.Text = "DLSS 5 Neural Rendering - Official DLL Setup"
+    $lblHdr.Font = $fontCardTit
+    $lblHdr.ForeColor = $colAccent
+    $lblHdr.Location = New-Object System.Drawing.Point(20, 14)
+    $lblHdr.Size = New-Object System.Drawing.Size(660, 22)
+    $dlg.Controls.Add($lblHdr)
+
+    $lblSub = New-Object System.Windows.Forms.Label
+    $lblSub.UseMnemonic = $false
+    $lblSub.Text = "Optional RTX 50 Blackwell feature. Default OFF (0 B VRAM when disabled). Official NVIDIA-signed nvngx_dlssnr.dll required."
+    $lblSub.Font = $fontSmall
+    $lblSub.ForeColor = $colMuted
+    $lblSub.Location = New-Object System.Drawing.Point(20, 38)
+    $lblSub.Size = New-Object System.Drawing.Size(660, 18)
+    $dlg.Controls.Add($lblSub)
+
+    # 1. Live 3-Check Pre-Flight Readiness Strip
+    $mkCheckCard = {
+        param([int]$X, [string]$Cap)
+        $cp = New-Object System.Windows.Forms.Panel
+        $cp.Location = New-Object System.Drawing.Point($X, 64)
+        $cp.Size = New-Object System.Drawing.Size(212, 74)
+        $cp.BackColor = $colCard
+        $cp.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+        $dlg.Controls.Add($cp)
+
+        $cl = New-Object System.Windows.Forms.Label
+        $cl.UseMnemonic = $false
+        $cl.Text = $Cap
+        $cl.Font = $fontCardTag
+        $cl.ForeColor = $colMuted
+        $cl.Location = New-Object System.Drawing.Point(10, 8)
+        $cl.Size = New-Object System.Drawing.Size(120, 16)
+        $cp.Controls.Add($cl)
+
+        $cbdg = New-Object System.Windows.Forms.Label
+        $cbdg.UseMnemonic = $false
+        $cbdg.Font = $fontCardTag
+        $cbdg.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+        $cbdg.Location = New-Object System.Drawing.Point(132, 8)
+        $cbdg.Size = New-Object System.Drawing.Size(70, 16)
+        $cp.Controls.Add($cbdg)
+
+        $cdet = New-Object System.Windows.Forms.Label
+        $cdet.UseMnemonic = $false
+        $cdet.AutoEllipsis = $true
+        $cdet.Font = $fontSmall
+        $cdet.ForeColor = $colText
+        $cdet.Location = New-Object System.Drawing.Point(10, 29)
+        $cdet.Size = New-Object System.Drawing.Size(192, 36)
+        $cp.Controls.Add($cdet)
+
+        return [PSCustomObject]@{ Panel = $cp; Badge = $cbdg; Detail = $cdet }
+    }
+    $chkGpu = & $mkCheckCard 20  "1. GPU"
+    $chkDrv = & $mkCheckCard 244 "2. DRIVER"
+    $chkDll = & $mkCheckCard 468 "3. DLL + FG"
+
+    # 2. Special Instructions & Qualifying Installed Games Card
+    $pnlGuide = New-Object System.Windows.Forms.Panel
+    $pnlGuide.Location = New-Object System.Drawing.Point(20, 148)
+    $pnlGuide.Size = New-Object System.Drawing.Size(660, 164)
+    $pnlGuide.BackColor = $colCard
+    $pnlGuide.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $dlg.Controls.Add($pnlGuide)
+
+    $lblGuideHdr = New-Object System.Windows.Forms.Label
+    $lblGuideHdr.UseMnemonic = $false
+    $lblGuideHdr.Text = "HOW TO GET OFFICIAL nvngx_dlssnr.dll (NO EXTRA .bin WEIGHTS NEEDED)"
+    $lblGuideHdr.Font = $fontCardTag
+    $lblGuideHdr.ForeColor = $colAccent
+    $lblGuideHdr.Location = New-Object System.Drawing.Point(14, 10)
+    $lblGuideHdr.Size = New-Object System.Drawing.Size(632, 18)
+    $pnlGuide.Controls.Add($lblGuideHdr)
+
+    $lblGuideBody = New-Object System.Windows.Forms.Label
+    $lblGuideBody.UseMnemonic = $false
+    $lblGuideBody.Font = $fontSmall
+    $lblGuideBody.ForeColor = $colText
+    $lblGuideBody.Location = New-Object System.Drawing.Point(14, 32)
+    $lblGuideBody.Size = New-Object System.Drawing.Size(632, 124)
+    $lblGuideBody.Text = (
+        "Unlike nvngx_dlss, nvngx_dlssg, and nvngx_dlssd in Get DLLs, NVIDIA does not currently host a standalone nvngx_dlssnr.dll download on NVIDIA/DLSS GitHub. No separate .bin weight files are required.`r`n`r`n" +
+        "Official NVIDIA-signed copies are already bundled inside these qualifying installed titles/tools:`r`n" +
+        "  - NBA 2K27    - Hogwarts Legacy (DLSS 5 update)    - Where Winds Meet    - NVIDIA RTX Remix`r`n" +
+        "Click 'Auto-Scan PC & Games' to check Steam, Epic, EA, Ubisoft, XboxGames, RTX Remix, and Driver 610.88+ NGX OTA cache, and import a verified copy straight into bin\dlss\."
+    )
+    $pnlGuide.Controls.Add($lblGuideBody)
+
+    # Live current file status strip
+    $lblCurFile = New-Object System.Windows.Forms.Label
+    $lblCurFile.UseMnemonic = $false
+    $lblCurFile.AutoEllipsis = $true
+    $lblCurFile.Font = $fontSmall
+    $lblCurFile.Location = New-Object System.Drawing.Point(20, 320)
+    $lblCurFile.Size = New-Object System.Drawing.Size(660, 22)
+    $dlg.Controls.Add($lblCurFile)
+
+    # 3. Unofficial Sources Notice & Safe-Verification Signals Card (zero third-party URLs!)
+    $pnlNotice = New-Object System.Windows.Forms.Panel
+    $pnlNotice.Location = New-Object System.Drawing.Point(20, 348)
+    $pnlNotice.Size = New-Object System.Drawing.Size(660, 202)
+    $pnlNotice.BackColor = $colCard
+    $pnlNotice.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $dlg.Controls.Add($pnlNotice)
+
+    $barNotice = New-Object System.Windows.Forms.Panel
+    $barNotice.Location = New-Object System.Drawing.Point(0, 0)
+    $barNotice.Size = New-Object System.Drawing.Size(3, 202)
+    $barNotice.BackColor = $colAccent2
+    $pnlNotice.Controls.Add($barNotice)
+
+    $lblNoticeHdr = New-Object System.Windows.Forms.Label
+    $lblNoticeHdr.UseMnemonic = $false
+    $lblNoticeHdr.Text = "UNOFFICIAL SOURCES NOTICE & SAFE-VERIFICATION SIGNALS"
+    $lblNoticeHdr.Font = $fontCardTag
+    $lblNoticeHdr.ForeColor = $colAccent2
+    $lblNoticeHdr.Location = New-Object System.Drawing.Point(16, 10)
+    $lblNoticeHdr.Size = New-Object System.Drawing.Size(628, 18)
+    $pnlNotice.Controls.Add($lblNoticeHdr)
+
+    $lblNoticeBody = New-Object System.Windows.Forms.Label
+    $lblNoticeBody.UseMnemonic = $false
+    $lblNoticeBody.Font = $fontSmall
+    $lblNoticeBody.ForeColor = $colMuted
+    $lblNoticeBody.Location = New-Object System.Drawing.Point(16, 32)
+    $lblNoticeBody.Size = New-Object System.Drawing.Size(628, 162)
+    $lblNoticeBody.Text = (
+        "Unofficial community copies of nvngx_dlssnr.dll circulate online, but ButterCream cannot host, download, or link to third-party NVIDIA binary mirrors.`r`n`r`n" +
+        "If locating it independently, verify these safety signals:`r`n" +
+        "  - Exact file & version family: nvngx_dlssnr.dll (DLSS 5 / Neural Rendering / NGX Feature 18, version 310.8.x / 310.9.x+, typical size ~158-276 MB).`r`n" +
+        "  - Community terms: tracked in PC DLSS version-tracker / DLSS Swapper / OptiScaler / RenoDX discussions (avoid modified/unsigned openNR builds - RTX 50 requires the unmodified official DLL).`r`n" +
+        "  - Verification signal: Right-click -> Properties -> Digital Signatures MUST show a valid NVIDIA Corporation signature. ButterCream verifies this automatically on import and launch and rejects unsigned/patched files."
+    )
+    $pnlNotice.Controls.Add($lblNoticeBody)
+
+    # 4. Action Buttons Row (660px wide, 8px gaps)
+    $btnAutoScan = New-Object System.Windows.Forms.Button
+    $btnAutoScan.UseMnemonic = $false
+    $btnAutoScan.Text = "Auto-Scan PC & Games"
+    $btnAutoScan.Font = $fontBtn
+    $btnAutoScan.Location = New-Object System.Drawing.Point(20, 564)
+    $btnAutoScan.Size = New-Object System.Drawing.Size(178, 38)
+    $btnAutoScan.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnAutoScan.FlatAppearance.BorderSize = 0
+    $btnAutoScan.FlatAppearance.MouseOverBackColor = $colLaunchHov
+    $btnAutoScan.BackColor = $colLaunch
+    $btnAutoScan.ForeColor = $colAccentFg
+    $btnAutoScan.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $dlg.Controls.Add($btnAutoScan)
+
+    $btnBrowseNr = New-Object System.Windows.Forms.Button
+    $btnBrowseNr.UseMnemonic = $false
+    $btnBrowseNr.Text = "Browse for File..."
+    $btnBrowseNr.Font = $fontBtn
+    $btnBrowseNr.Location = New-Object System.Drawing.Point(206, 564)
+    $btnBrowseNr.Size = New-Object System.Drawing.Size(134, 38)
+    $btnBrowseNr.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnBrowseNr.FlatAppearance.BorderColor = $colAccent
+    $btnBrowseNr.BackColor = $colBtnBlue
+    $btnBrowseNr.ForeColor = $colText
+    $btnBrowseNr.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $dlg.Controls.Add($btnBrowseNr)
+
+    $btnOpenDlssDir = New-Object System.Windows.Forms.Button
+    $btnOpenDlssDir.UseMnemonic = $false
+    $btnOpenDlssDir.Text = "Open bin\dlss\"
+    $btnOpenDlssDir.Font = $fontSmall
+    $btnOpenDlssDir.Location = New-Object System.Drawing.Point(348, 564)
+    $btnOpenDlssDir.Size = New-Object System.Drawing.Size(112, 38)
+    $btnOpenDlssDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnOpenDlssDir.FlatAppearance.BorderColor = $colBorder
+    $btnOpenDlssDir.BackColor = $colBtnSec
+    $btnOpenDlssDir.ForeColor = $colText
+    $btnOpenDlssDir.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $dlg.Controls.Add($btnOpenDlssDir)
+
+    $btnGetSlFg = New-Object System.Windows.Forms.Button
+    $btnGetSlFg.UseMnemonic = $false
+    $btnGetSlFg.Text = "Get Streamline FG"
+    $btnGetSlFg.Font = $fontSmall
+    $btnGetSlFg.Location = New-Object System.Drawing.Point(468, 564)
+    $btnGetSlFg.Size = New-Object System.Drawing.Size(128, 38)
+    $btnGetSlFg.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnGetSlFg.FlatAppearance.BorderColor = $colBorder
+    $btnGetSlFg.BackColor = $colBtnSec
+    $btnGetSlFg.ForeColor = $colText
+    $btnGetSlFg.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $dlg.Controls.Add($btnGetSlFg)
+
+    $btnCloseNr = New-Object System.Windows.Forms.Button
+    $btnCloseNr.UseMnemonic = $false
+    $btnCloseNr.Text = "Close"
+    $btnCloseNr.Font = $fontSmall
+    $btnCloseNr.Location = New-Object System.Drawing.Point(604, 564)
+    $btnCloseNr.Size = New-Object System.Drawing.Size(76, 38)
+    $btnCloseNr.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnCloseNr.FlatAppearance.BorderColor = $colBorder
+    $btnCloseNr.BackColor = $colBtnSec
+    $btnCloseNr.ForeColor = $colText
+    $btnCloseNr.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $dlg.Controls.Add($btnCloseNr)
+
+    $lblSecFoot = New-Object System.Windows.Forms.Label
+    $lblSecFoot.UseMnemonic = $false
+    $lblSecFoot.Text = "Security: Imports verify Authenticode (O=NVIDIA Corporation) and skip symlinks/reparse points. Pair with Streamline FG/MFG in-game."
+    $lblSecFoot.Font = New-Object System.Drawing.Font("Segoe UI", 7.75)
+    $lblSecFoot.ForeColor = $colMuted
+    $lblSecFoot.Location = New-Object System.Drawing.Point(20, 612)
+    $lblSecFoot.Size = New-Object System.Drawing.Size(660, 22)
+    $dlg.Controls.Add($lblSecFoot)
+
+    $refreshNr = {
+        $ns = if ($null -ne $MockStatus) { $MockStatus } else { Test-DlssNrDllStatus }
+        $gpuNameNow = if ($script:gpuInfo -and $script:gpuInfo.Name) { [string]$script:gpuInfo.Name } else { "Unknown GPU" }
+        if ($ns.IsBlackwell) {
+            $chkGpu.Badge.Text = "OK"
+            $chkGpu.Badge.ForeColor = $colOkFg
+            $chkGpu.Detail.Text = "$gpuNameNow`r`nRTX 50 Blackwell ready"
+        } else {
+            $chkGpu.Badge.Text = "NON-50"
+            $chkGpu.Badge.ForeColor = $colWarnFg
+            $chkGpu.Detail.Text = "$gpuNameNow`r`nNon-Blackwell (opt-in note)"
+        }
+
+        if ($ns.DriverOk) {
+            $chkDrv.Badge.Text = "OK"
+            $chkDrv.Badge.ForeColor = $colOkFg
+            $chkDrv.Detail.Text = "NVIDIA $($ns.DriverVersion)`r`nMeets 610.88+ requirement"
+        } elseif ($ns.DriverVersion) {
+            $chkDrv.Badge.Text = "UPDATE"
+            $chkDrv.Badge.ForeColor = $colWarnFg
+            $chkDrv.Detail.Text = "NVIDIA $($ns.DriverVersion)`r`nNeed Driver 610.88+"
+        } else {
+            $chkDrv.Badge.Text = "CHECK"
+            $chkDrv.Badge.ForeColor = $colWarnFg
+            $chkDrv.Detail.Text = "Driver not detected`r`nNeed NVIDIA 610.88+"
+        }
+
+        $slTxt = if ($ns.HasStreamline) { "Streamline FG: Ready" } else { "Streamline FG: Missing" }
+        if ($ns.Found -and $ns.SignedNvidia -and $ns.InstalledInBinDlss) {
+            $chkDll.Badge.Text = if ($ns.HasStreamline) { "READY" } else { "PARTIAL" }
+            $chkDll.Badge.ForeColor = if ($ns.HasStreamline) { $colOkFg } else { $colWarnFg }
+            $chkDll.Detail.Text = "DLL: v$($ns.VerText) ($($ns.SizeMb) MB)`r`n$slTxt"
+            $lblCurFile.ForeColor = $colOkFg
+            $lblCurFile.Text = "[OK] Installed in bin\dlss\nvngx_dlssnr.dll  |  v$($ns.VerText)  ($($ns.SizeMb) MB)  |  Valid NVIDIA Corporation signature"
+        } elseif ($ns.Found -and $ns.SignedNvidia) {
+            $chkDll.Badge.Text = "FOUND"
+            $chkDll.Badge.ForeColor = $colWarnFg
+            $chkDll.Detail.Text = "Found in $($ns.Source)`r`n$slTxt"
+            $lblCurFile.ForeColor = $colWarnFg
+            $lblCurFile.Text = "[INFO] Signed copy found via $($ns.Source) (v$($ns.VerText), $($ns.SizeMb) MB) - click Auto-Scan to copy into bin\dlss\"
+        } elseif ($ns.HasInvalidInBin) {
+            $chkDll.Badge.Text = "INVALID"
+            $chkDll.Badge.ForeColor = $colErrFg
+            $chkDll.Detail.Text = "Unsigned/invalid DLL!`r`n$slTxt"
+            $lblCurFile.ForeColor = $colErrFg
+            $lblCurFile.Text = "[REJECTED] bin\dlss\nvngx_dlssnr.dll failed NVIDIA Corporation Authenticode check - replace with an unmodified official DLL."
+        } else {
+            $chkDll.Badge.Text = "MISSING"
+            $chkDll.Badge.ForeColor = $colWarnFg
+            $chkDll.Detail.Text = "nvngx_dlssnr.dll missing`r`n$slTxt"
+            $lblCurFile.ForeColor = $colMuted
+            $lblCurFile.Text = "Current bin\dlss\nvngx_dlssnr.dll: not installed (optional - game launches normally without it)."
+        }
+
+        if ($ns.HasStreamline) {
+            $btnGetSlFg.Text = "Streamline Ready"
+            $btnGetSlFg.ForeColor = $colOkFg
+            $btnGetSlFg.FlatAppearance.BorderColor = $colOkFg
+        } else {
+            $btnGetSlFg.Text = "Get Streamline FG"
+            $btnGetSlFg.ForeColor = $colText
+            $btnGetSlFg.FlatAppearance.BorderColor = $colAccent
+        }
+        return $ns
+    }
+
+    $btnAutoScan.Add_Click({
+        $btnAutoScan.Enabled = $false
+        $btnAutoScan.Text = "Scanning PC..."
+        [System.Windows.Forms.Application]::DoEvents()
+        try {
+            $cand = Find-LocalDlssNrDll
+            if ($null -eq $cand) {
+                [System.Windows.Forms.MessageBox]::Show(
+                    $dlg,
+                    "No valid NVIDIA-signed nvngx_dlssnr.dll was found in Steam, Epic, EA, Ubisoft, XboxGames, RTX Remix, or the NVIDIA NGX cache.`r`n`r`nIf you have it in another folder, click 'Browse for File...'.",
+                    "DLSS 5 DLL Not Found",
+                    [System.Windows.Forms.MessageBoxButtons]::OK,
+                    [System.Windows.Forms.MessageBoxIcon]::Information
+                ) | Out-Null
+                return
+            }
+            $cf = [System.Windows.Forms.MessageBox]::Show(
+                $dlg,
+                "Found NVIDIA-signed nvngx_dlssnr.dll:`r`n`r`n  Source:  $($cand.SourceLabel)`r`n  Version: v$($cand.VerText)`r`n  Size:    $($cand.SizeMb) MB`r`n  Path:    $($cand.Path)`r`n`r`nVerify & copy into bin\dlss\nvngx_dlssnr.dll now?",
+                "Confirm Signed DLSS 5 DLL Import",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Question
+            )
+            if ($cf -eq [System.Windows.Forms.DialogResult]::Yes) {
+                $imp = Import-SignedDlssNrDll -SourcePath $cand.Path -DestDir (Join-Path $binDir "dlss")
+                if ($imp.Ok) {
+                    [void](Update-DllStatus)
+                    [void](& $refreshNr)
+                    [System.Windows.Forms.MessageBox]::Show($dlg, "Imported & verified bin\dlss\nvngx_dlssnr.dll (v$($imp.VerText), $($imp.SizeMb) MB).", "DLSS 5 DLL Ready", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                } else {
+                    [System.Windows.Forms.MessageBox]::Show($dlg, $imp.Error, "DLSS 5 Import Rejected", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+                }
+            }
+        } finally {
+            $btnAutoScan.Enabled = $true
+            $btnAutoScan.Text = "Auto-Scan PC & Games"
+        }
+    })
+
+    $btnBrowseNr.Add_Click({
+        $ofd = New-Object System.Windows.Forms.OpenFileDialog
+        $ofd.Title = "Select Official NVIDIA-Signed nvngx_dlssnr.dll"
+        $ofd.Filter = "nvngx_dlssnr.dll|nvngx_dlssnr.dll|DLL Files (*.dll)|*.dll"
+        $ofd.CheckFileExists = $true
+        $res = $ofd.ShowDialog($dlg)
+        $pickedPath = $ofd.FileName
+        $ofd.Dispose()
+        if ($res -ne [System.Windows.Forms.DialogResult]::OK -or [string]::IsNullOrWhiteSpace($pickedPath)) { return }
+        $imp = Import-SignedDlssNrDll -SourcePath $pickedPath -DestDir (Join-Path $binDir "dlss")
+        if ($imp.Ok) {
+            [void](Update-DllStatus)
+            [void](& $refreshNr)
+            [System.Windows.Forms.MessageBox]::Show($dlg, "Verified & installed bin\dlss\nvngx_dlssnr.dll (v$($imp.VerText), $($imp.SizeMb) MB).", "DLSS 5 DLL Ready", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        } else {
+            [System.Windows.Forms.MessageBox]::Show($dlg, $imp.Error, "Signature Verification Failed", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        }
+    })
+
+    $btnOpenDlssDir.Add_Click({
+        $dlssTarget = Join-Path $binDir "dlss"
+        if (-not (Test-Path -LiteralPath $dlssTarget -PathType Container)) {
+            New-Item -ItemType Directory -Path $dlssTarget -Force | Out-Null
+        }
+        Start-Process explorer.exe -ArgumentList "`"$dlssTarget`""
+    })
+
+    $btnGetSlFg.Add_Click({
+        $btnGetSlFg.Enabled = $false
+        try {
+            $ok = Invoke-DllDownload -PackIds @("skodar")
+            [void](Update-DllStatus)
+            [void](& $refreshNr)
+            if ($ok) {
+                [System.Windows.Forms.MessageBox]::Show($dlg, "NVIDIA Streamline Frame Gen (Skodar FG) installed & verified.", "Streamline FG Ready", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            }
+        } finally {
+            $btnGetSlFg.Enabled = $true
+        }
+    })
+
+    $btnCloseNr.Add_Click({ $dlg.Close() })
+
+    [void](& $refreshNr)
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $capParent = Split-Path -Parent $CaptureTo
+        if ($capParent -and -not (Test-Path -LiteralPath $capParent -PathType Container)) {
+            New-Item -ItemType Directory -Path $capParent -Force | Out-Null
+        }
+        $dlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 100
+            $bmp = New-Object System.Drawing.Bitmap($dlg.Width, $dlg.Height)
+            $dlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $dlg.Width, $dlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $dlg.Close()
+        })
+    }
+    [void]$dlg.ShowDialog($form)
+    $dlg.Dispose()
+    return (Test-DlssNrDllStatus)
+}
+
+function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch, [string]$CaptureTo = "") {
     $dlg = New-Object System.Windows.Forms.Form
     $dlg.Text = if ($TriggeredByLaunch) { "Missing Required Runtime DLLs" } else { "Runtime DLLs & Upscaler / Frame Gen Manager" }
     $dlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
     $dlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $dlg.ClientSize = New-Object System.Drawing.Size(700, 620)
+    $dlg.ClientSize = New-Object System.Drawing.Size(700, 672)
     $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $dlg.MaximizeBox = $false
     $dlg.MinimizeBox = $false
@@ -14350,6 +15268,17 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
             }
         }
         $btnDlMfg.Text = if ($s.HasMfg) { "Re-download MFG-Unlocker (Installed)" } else { "Download Optional MFG-Unlocker (MIT)..." }
+        $nrStat = Test-DlssNrDllStatus
+        if ($nrStat.Found -and $nrStat.SignedNvidia -and $nrStat.InstalledInBinDlss) {
+            $lblDlss5.Text = "DLSS 5 Neural Rendering (RTX 50 Opt-In): Installed v$($nrStat.VerText) ($($nrStat.SizeMb) MB, NVIDIA-signed)"
+            $lblDlss5.ForeColor = $colOkFg
+        } elseif ($nrStat.HasInvalidInBin) {
+            $lblDlss5.Text = "DLSS 5 Neural Rendering (RTX 50 Opt-In): UNSIGNED/INVALID DLL in bin\dlss\ - click Setup to replace"
+            $lblDlss5.ForeColor = $colErrFg
+        } else {
+            $lblDlss5.Text = "DLSS 5 Neural Rendering (RTX 50 Opt-In): Not in bin\dlss\ - scan installed games or import signed DLL"
+            $lblDlss5.ForeColor = $colMuted
+        }
         return $s
     }
 
@@ -14411,10 +15340,45 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $btnImpLocalDlss.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pnlDlssImp.Controls.Add($btnImpLocalDlss)
 
+    # DLSS 5 Neural Rendering (RTX 50 Opt-In) row
+    $pnlDlss5 = New-Object System.Windows.Forms.Panel
+    $pnlDlss5.Location = New-Object System.Drawing.Point(20, 568)
+    $pnlDlss5.Size = New-Object System.Drawing.Size(660, 44)
+    $pnlDlss5.BackColor = $colCard
+    $pnlDlss5.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $dlg.Controls.Add($pnlDlss5)
+
+    $barDlss5 = New-Object System.Windows.Forms.Panel
+    $barDlss5.Location = New-Object System.Drawing.Point(0, 0)
+    $barDlss5.Size = New-Object System.Drawing.Size(3, 44)
+    $barDlss5.BackColor = $colAccent2
+    $pnlDlss5.Controls.Add($barDlss5)
+
+    $lblDlss5 = New-Object System.Windows.Forms.Label
+    $lblDlss5.UseMnemonic = $false
+    $lblDlss5.Text = "DLSS 5 Neural Rendering (RTX 50 Opt-In): Checking bin\dlss\..."
+    $lblDlss5.Font = $fontSmall
+    $lblDlss5.ForeColor = $colMuted
+    $lblDlss5.Location = New-Object System.Drawing.Point(12, 6)
+    $lblDlss5.Size = New-Object System.Drawing.Size(436, 32)
+    $pnlDlss5.Controls.Add($lblDlss5)
+
+    $btnDlss5Setup = New-Object System.Windows.Forms.Button
+    $btnDlss5Setup.Text = "Setup / Import DLSS 5..."
+    $btnDlss5Setup.Font = $fontSmall
+    $btnDlss5Setup.Location = New-Object System.Drawing.Point(456, 7)
+    $btnDlss5Setup.Size = New-Object System.Drawing.Size(194, 28)
+    $btnDlss5Setup.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnDlss5Setup.FlatAppearance.BorderColor = $colAccent2
+    $btnDlss5Setup.BackColor = $colBtnBlue
+    $btnDlss5Setup.ForeColor = $colText
+    $btnDlss5Setup.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pnlDlss5.Controls.Add($btnDlss5Setup)
+
     $btnOpenBin = New-Object System.Windows.Forms.Button
     $btnOpenBin.Text = "Open bin\ Folder"
     $btnOpenBin.Font = $fontSmall
-    $btnOpenBin.Location = New-Object System.Drawing.Point(20, 572)
+    $btnOpenBin.Location = New-Object System.Drawing.Point(20, 624)
     $btnOpenBin.Size = New-Object System.Drawing.Size(124, 34)
     $btnOpenBin.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnOpenBin.FlatAppearance.BorderColor = $colBorder
@@ -14426,7 +15390,7 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $btnRecheck = New-Object System.Windows.Forms.Button
     $btnRecheck.Text = "Check Again"
     $btnRecheck.Font = $fontBtn
-    $btnRecheck.Location = New-Object System.Drawing.Point(154, 572)
+    $btnRecheck.Location = New-Object System.Drawing.Point(154, 624)
     $btnRecheck.Size = New-Object System.Drawing.Size(114, 34)
     $btnRecheck.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnRecheck.FlatAppearance.BorderColor = $colBorder
@@ -14438,7 +15402,7 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $btnDlNow = New-Object System.Windows.Forms.Button
     $btnDlNow.Text = "Download Selected Packs"
     $btnDlNow.Font = $fontBtn
-    $btnDlNow.Location = New-Object System.Drawing.Point(278, 572)
+    $btnDlNow.Location = New-Object System.Drawing.Point(278, 624)
     $btnDlNow.Size = New-Object System.Drawing.Size(286, 34)
     $btnDlNow.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnDlNow.FlatAppearance.BorderSize = 0
@@ -14450,7 +15414,7 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $btnClose = New-Object System.Windows.Forms.Button
     $btnClose.Text = "Close"
     $btnClose.Font = $fontSmall
-    $btnClose.Location = New-Object System.Drawing.Point(574, 572)
+    $btnClose.Location = New-Object System.Drawing.Point(574, 624)
     $btnClose.Size = New-Object System.Drawing.Size(106, 34)
     $btnClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnClose.FlatAppearance.BorderColor = $colBorder
@@ -14458,6 +15422,11 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $btnClose.ForeColor = $colText
     $btnClose.Cursor = [System.Windows.Forms.Cursors]::Hand
     $dlg.Controls.Add($btnClose)
+
+    $btnDlss5Setup.Add_Click({
+        [void](Show-Dlss5DllDialog)
+        [void](& $refreshDialog)
+    })
 
     $btnDlMfg.Add_Click({
         $ans = [System.Windows.Forms.MessageBox]::Show(
@@ -14555,6 +15524,21 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch) {
     $btnClose.Add_Click({ $dlg.Close() })
 
     [void](& $refreshDialog)
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $capParent = Split-Path -Parent $CaptureTo
+        if ($capParent -and -not (Test-Path -LiteralPath $capParent -PathType Container)) {
+            New-Item -ItemType Directory -Path $capParent -Force | Out-Null
+        }
+        $dlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 100
+            $bmp = New-Object System.Drawing.Bitmap($dlg.Width, $dlg.Height)
+            $dlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $dlg.Width, $dlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $dlg.Close()
+        })
+    }
     [void]$dlg.ShowDialog($form)
     $dlg.Dispose()
     return (Update-DllStatus)
@@ -27606,6 +28590,7 @@ $btnCheckDlls.Add_Click({
     }
 })
 $btnGetDlls.Add_Click({ [void](Show-RuntimeDllsDialog) })
+$btnDlss5Dll.Add_Click({ [void](Show-Dlss5DllDialog); [void](Update-DllStatus) })
 
 $btnPerfBoostsPlay.Add_Click({
     Show-SystemCheckDialog -FocusBoosts
@@ -28893,6 +29878,8 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
             $advBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
             $form.DrawToBitmap($advBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
             $advBmp.Save((Join-Path $CaptureDir "36-advanced-easymode-top-and-footer.png"), [System.Drawing.Imaging.ImageFormat]::Png); $advBmp.Dispose()
+            [void](Show-RuntimeDllsDialog -CaptureTo (Join-Path $CaptureDir "37-runtime-dlls-dlss5.png"))
+            [void](Show-Dlss5DllDialog -CaptureTo (Join-Path $CaptureDir "38-dlss5-dll-setup.png"))
         }
         $form.Close()
     })

@@ -2116,7 +2116,7 @@ function Show-BcEasyMode {
         $bn.Size = New-Object System.Drawing.Size(218, 48)
         $c.Controls.Add($bn)
 
-        return [PSCustomObject]@{ Card = $c; Badge = $bdg; Status = $sl; Btn = $bn }
+        return [PSCustomObject]@{ Card = $c; Badge = $bdg; Title = $tl; Desc = $dl; Status = $sl; Btn = $bn }
     }
 
     $cBuild = & $newEssCard 218 "ButterCream Game" "Download and install the latest Windows release build." "Download Latest"
@@ -2168,11 +2168,34 @@ function Show-BcEasyMode {
     })
 
     $cDll = & $newEssCard 490 "Runtime DLLs" "Official D3D12 Agility SDK, DXC, DLSS, FSR & XeSS files." "Get DLLs..."
+    $cDll.Title.Size = New-Object System.Drawing.Size(456, 26)
+    $cDll.Desc.Size = New-Object System.Drawing.Size(456, 22)
+    $cDll.Status.Size = New-Object System.Drawing.Size(456, 22)
+    $cDll.Btn.Location = New-Object System.Drawing.Point(564, 33)
+    $cDll.Btn.Size = New-Object System.Drawing.Size(136, 48)
     $cDll.Btn.Add_Click({
         [void](Show-RuntimeDllsDialog)
         [void](Update-DllStatus)
         Refresh-BcEasyEssentials
     })
+
+    $btnEasyDlss5 = New-Object System.Windows.Forms.Button
+    $btnEasyDlss5.UseMnemonic = $false
+    $btnEasyDlss5.Text = "DLSS 5 DLL..."
+    $btnEasyDlss5.Font = $fBtnMd
+    $btnEasyDlss5.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnEasyDlss5.Location = New-Object System.Drawing.Point(708, 33)
+    $btnEasyDlss5.Size = New-Object System.Drawing.Size(126, 48)
+    Set-BcEasyButtonTone $btnEasyDlss5 "espresso"
+    $btnEasyDlss5.FlatAppearance.BorderColor = $t.Berry
+    $btnEasyDlss5.Add_Click({
+        if (Get-Command Show-Dlss5DllDialog -ErrorAction SilentlyContinue) {
+            [void](Show-Dlss5DllDialog)
+            [void](Update-DllStatus)
+            Refresh-BcEasyEssentials
+        }
+    })
+    $cDll.Card.Controls.Add($btnEasyDlss5)
 
     & $addFootRule $pgEss
     $btnEssBack = New-Object System.Windows.Forms.Button
@@ -3245,7 +3268,7 @@ function Show-BcEasyMode {
         Ess            = @{
             BuildBadge  = $cBuild.Badge; BuildStatus = $cBuild.Status; BuildBtn = $cBuild.Btn
             DirBadge    = $cDir.Badge;   DirStatus   = $cDir.Status;   DirBtn   = $cDir.Btn
-            DllBadge    = $cDll.Badge;   DllStatus   = $cDll.Status;   DllBtn   = $cDll.Btn
+            DllBadge    = $cDll.Badge;   DllStatus   = $cDll.Status;   DllBtn   = $cDll.Btn;   Dlss5Btn = $btnEasyDlss5
             FootHint    = $lblEssFoot;   BtnNext     = $btnEssNext
         }
         Saves          = @{

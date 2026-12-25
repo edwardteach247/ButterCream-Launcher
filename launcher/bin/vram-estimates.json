@@ -103,6 +103,7 @@
     "4x": 700,
     "mfgUnlockerExtraMb": 350
   },
+  "dlssNrDeltaMb": 650,
   "densityPerPctMb": {
     "drawScale": 8.0,
     "crowdDensity": 3.0,

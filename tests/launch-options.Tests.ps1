@@ -3046,7 +3046,7 @@ size = 14702080
     Assert-Match $drBoot.Text 'LARP_SHADER_CACHE_MAX_GB=16' "PresetOverridesFile sets LARP_SHADER_CACHE_MAX_GB=16"
     Assert-Match $drBoot.Text 'untested\.ai_behavior_quality=low' "PresetOverridesFile writes ai_behavior_quality=low to settings.ini"
 
-    Write-Host "`n[49] Isolated Per-Preset settings.ini & Full 208-Key F10 Sync" -ForegroundColor Cyan
+    Write-Host "`n[49] Isolated Per-Preset settings.ini & Full 210-Key F10 Sync" -ForegroundColor Cyan
     $isoData = Join-Path $tmpRoot "iso-data"
     $isoRoot = Join-Path $tmpRoot "iso-root"
     New-Item -ItemType Directory -Path (Join-Path $isoData "7952987A"), $isoRoot -Force | Out-Null
@@ -3194,7 +3194,7 @@ size = 14702080
         $launcherEnvOnlyAllow = @(
             'console','game_language','display_mode',
             'amd_glass_prepass','audio_buffer_ms','audio_mmcss','compact_8gb_amd','d3d12_dred',
-            'dlss_nr','dlss_nr_scale','dlss_preset','dstorage_staging_mb','dstorage_workers',
+            'dlss_preset','dstorage_staging_mb','dstorage_workers',
             'fast_play','fg_backend','fg_hudless','fg_pace_made','frame_warp','keep_game_taa',
             'keyboard_driving','larp_fov','legacy_bary','low_vram_mode','map_mouse','max_settings',
             'motion_blur_zero','mouse_camera_direct','mouse_thread','nan_scrub','pipeline_wait_ms',
@@ -3227,7 +3227,7 @@ size = 14702080
     Assert-True $mWbHelpers.Success "Extracted Workbench schema, default helpers & search index"
     $script:BcRes24Opts = @("default", "1920x1080", "2560x1440")
     Invoke-Expression $mWbHelpers.Groups[1].Value
-    Assert-Equal $script:BcWorkbenchSettingsSchema.Count 208 "Workbench schema contains 208 options"
+    Assert-Equal $script:BcWorkbenchSettingsSchema.Count 210 "Workbench schema contains 210 options"
     $seenWbKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     $badDefaults = New-Object System.Collections.Generic.List[string]
     $dupWbKeys = New-Object System.Collections.Generic.List[string]
@@ -3649,6 +3649,127 @@ size = 14702080
     Assert-Match $ln60 '\$btnEasyModeTop\.Add_Click\(\$openEasyModeFromAdv\)' "Top-right Easy Mode button shares resume handler"
     Assert-Match $ln60 '\$btnEasySetup\.Add_Click\(\$openEasyModeFromAdv\)' "Setup tab Easy Setup button shares resume handler"
     Assert-Match $em60 'Easy Mode \(top right\)' "Easy Mode Play footer points to top-right Easy Mode button"
+
+    # [63] DLSS 5 Neural Rendering (1B-Pure 4-Control Parity, Signed DLL Import, Modal & VRAM Estimate)
+    Write-Host "`n[63] DLSS 5 Neural Rendering (4-Control Parity, Signed Import, Modal & VRAM Estimate)" -ForegroundColor Cyan
+    $d5Nr = Get-WbDefByKey "dlss_nr"
+    $d5Sc = Get-WbDefByKey "dlss_nr_scale"
+    $d5St = Get-WbDefByKey "dlss_nr_style"
+    $d5In = Get-WbDefByKey "dlss_nr_intensity"
+    Assert-True ($null -ne $d5Nr -and $d5Nr.Default -eq "off" -and (($d5Nr.Opts -join ",") -eq "default,on,off")) "dlss_nr matches 1B-Pure canonical schema"
+    Assert-True ($null -ne $d5Sc -and $d5Sc.Default -eq "67" -and (($d5Sc.Opts -join ",") -eq "default,50,67,75,100")) "dlss_nr_scale matches 1B-Pure canonical schema"
+    Assert-True ($null -ne $d5St -and $d5St.Default -eq "natural" -and (($d5St.Opts -join ",") -eq "default,standard,natural,cinematic")) "dlss_nr_style matches 1B-Pure canonical schema"
+    Assert-True ($null -ne $d5In -and $d5In.Default -eq "1.00" -and (($d5In.Opts -join ",") -eq "default,0.20,0.40,0.60,0.80,1.00")) "dlss_nr_intensity matches 1B-Pure canonical schema"
+    Assert-True (Test-AllowedPresetOverrideKey "dlss_nr") "profiles.ps1 allows dlss_nr"
+    Assert-True (Test-AllowedPresetOverrideKey "dlss_nr_scale") "profiles.ps1 allows dlss_nr_scale"
+    Assert-True (Test-AllowedPresetOverrideKey "dlss_nr_style") "profiles.ps1 allows dlss_nr_style"
+    Assert-True (Test-AllowedPresetOverrideKey "dlss_nr_intensity") "profiles.ps1 allows dlss_nr_intensity"
+
+    # run-game.ps1 forwards canonical & legacy DLSS 5 options cleanly
+    $ovD5File = Join-Path $tmpRoot "dlss5-ov.json"
+    [System.IO.File]::WriteAllText($ovD5File, '{"dlss_nr":"on","dlss_nr_scale":"75","dlss_nr_style":"cinematic","dlss_nr_intensity":"0.6"}')
+    $drD5 = Invoke-RunGameDryRun @("-Preset", "seriesx", "-PresetOverridesFile", $ovD5File)
+    Assert-Match $drD5.Text 'LARP_DLSS_NR=1' "run-game forwards dlss_nr=on -> LARP_DLSS_NR=1"
+    Assert-Match $drD5.Text 'LARP_DLSS_NR_SCALE=75' "run-game forwards dlss_nr_scale=75"
+    Assert-Match $drD5.Text 'LARP_DLSS_NR_STYLE=cinematic' "run-game forwards dlss_nr_style=cinematic"
+    Assert-Match $drD5.Text 'LARP_DLSS_NR_INTENSITY=0\.60' "run-game forwards dlss_nr_intensity=0.60"
+
+    $ovD5Leg = Join-Path $tmpRoot "dlss5-ov-leg.json"
+    [System.IO.File]::WriteAllText($ovD5Leg, '{"dlss_nr":"on","dlss_nr_scale":"3"}')
+    $drD5Leg = Invoke-RunGameDryRun @("-Preset", "seriesx", "-PresetOverridesFile", $ovD5Leg)
+    Assert-Match $drD5Leg.Text 'LARP_DLSS_NR_SCALE=75' "run-game migrates legacy dlss_nr_scale=3 -> 75"
+    [System.IO.File]::WriteAllText($ovD5Leg, '{"dlss_nr":"on","dlss_nr_scale":"2"}')
+    $drD5Leg2 = Invoke-RunGameDryRun @("-Preset", "seriesx", "-PresetOverridesFile", $ovD5Leg)
+    Assert-Match $drD5Leg2.Text 'LARP_DLSS_NR_SCALE=50' "run-game migrates legacy dlss_nr_scale=2 -> 50"
+    [System.IO.File]::WriteAllText($ovD5Leg, '{"dlss_nr":"on","dlss_nr_scale":"4"}')
+    $drD5Leg4 = Invoke-RunGameDryRun @("-Preset", "seriesx", "-PresetOverridesFile", $ovD5Leg)
+    Assert-Match $drD5Leg4.Text 'LARP_DLSS_NR_SCALE=100' "run-game migrates legacy dlss_nr_scale=4 -> 100"
+
+    # f10-sync.json ingestion normalizes 1/0 -> on/off, legacy 2/3/4 -> 50/75/100, intensity -> F2
+    $d5SyncFile = Join-Path $tmpRoot "dlss5-f10-sync.json"
+    [System.IO.File]::WriteAllText($d5SyncFile, '{"version":1,"changes":{"dlss_nr":"1","dlss_nr_scale":"2","dlss_nr_style":"cinematic","dlss_nr_intensity":"0.8"}}')
+    $d5Parsed = ConvertFrom-F10SyncFile -SyncFilePath $d5SyncFile
+    Assert-True $d5Parsed.Ok "ConvertFrom-F10SyncFile parses all 4 dlss_nr* keys"
+    Assert-Equal $d5Parsed.Changes["dlss_nr"] "on" "f10-sync maps dlss_nr 1 -> on"
+    Assert-Equal $d5Parsed.Changes["dlss_nr_scale"] "50" "f10-sync migrates legacy dlss_nr_scale 2 -> 50"
+    Assert-Equal $d5Parsed.Changes["dlss_nr_style"] "cinematic" "f10-sync preserves dlss_nr_style"
+    Assert-Equal $d5Parsed.Changes["dlss_nr_intensity"] "0.80" "f10-sync formats dlss_nr_intensity -> 0.80"
+
+    $cpD5 = New-CustomPreset -RootDir (Join-Path $tmpRoot "d5-root") -Name "DLSS5 Sync" -BasePreset "seriesx" -Overrides @{ dlss_nr = "on"; dlss_nr_scale = "75" }
+    $cpD5Off = Apply-F10SyncToCustomPreset -RootDir (Join-Path $tmpRoot "d5-root") -CustomPresetId $cpD5.Preset.id -ChangesDict @{ dlss_nr = "0"; dlss_nr_scale = "67"; dlss_nr_style = "standard"; dlss_nr_intensity = "0.4" }
+    Assert-True $cpD5Off.Ok "Apply-F10SyncToCustomPreset handles dlss_nr=0 revert & updates"
+    $cpD5After = (Get-CustomPresetsRegistry -RootDir (Join-Path $tmpRoot "d5-root")).presets | Where-Object { $_.id -eq $cpD5.Preset.id } | Select-Object -First 1
+    Assert-True ($null -eq $cpD5After.overrides.PSObject.Properties['dlss_nr']) "dlss_nr=0 reverts to base off and removes override"
+    Assert-True ($null -eq $cpD5After.overrides.PSObject.Properties['dlss_nr_scale']) "dlss_nr_scale=67 reverts to base 67 and removes override"
+    Assert-Equal ([string]$cpD5After.overrides.dlss_nr_style) "standard" "dlss_nr_style saved to custom preset"
+    Assert-Equal ([string]$cpD5After.overrides.dlss_nr_intensity) "0.40" "dlss_nr_intensity saved formatted to custom preset"
+
+    # Extract DLSS 5 security helpers & test fail-closed rejection on unsigned dummy DLL and wrong filename
+    $d5HelperMatch = [regex]::Match($ln60, '(?s)(function ConvertTo-NvidiaDriverString\b.*?function Import-SignedDlssNrDll\b.*?\r?\n\})')
+    Assert-True $d5HelperMatch.Success "Extracted DLSS 5 helpers from launcher.ps1"
+    Invoke-Expression $d5HelperMatch.Groups[1].Value
+    Assert-Equal (ConvertTo-NvidiaDriverString "32.0.16.1088") "610.88" "WDDM 32.0.16.1088 -> 610.88"
+    Assert-Equal (ConvertTo-NvidiaDriverString "32.0.15.9144") "591.44" "WDDM 32.0.15.9144 -> 591.44"
+    Assert-True (Test-NvidiaDriverAtLeast -DriverVer "610.88") "610.88 satisfies >= 610.88"
+    Assert-True (-not (Test-NvidiaDriverAtLeast -DriverVer "610.87")) "610.87 rejected (< 610.88)"
+    Assert-True (-not (Test-NvidiaDriverAtLeast -DriverVer "591.44")) "591.44 rejected (< 610.88)"
+
+    $d5Stage = Join-Path $tmpRoot "d5-import-stage"
+    $d5Dest  = Join-Path $tmpRoot "d5-import-dest"
+    New-Item -ItemType Directory -Path $d5Stage, $d5Dest -Force | Out-Null
+    $badNameDll = Join-Path $d5Stage "nvngx_dlss.dll"
+    $unsignedNr = Join-Path $d5Stage "nvngx_dlssnr.dll"
+    $dummyBytes = New-Object byte[] 2048
+    $dummyBytes[0] = 0x4D; $dummyBytes[1] = 0x5A # MZ header, unsigned
+    [System.IO.File]::WriteAllBytes($badNameDll, $dummyBytes)
+    [System.IO.File]::WriteAllBytes($unsignedNr, $dummyBytes)
+    $impWrong = Import-SignedDlssNrDll -SourcePath $badNameDll -DestDir $d5Dest
+    Assert-True (-not $impWrong.Ok) "Import-SignedDlssNrDll rejects wrong filename"
+    $impUnsigned = Import-SignedDlssNrDll -SourcePath $unsignedNr -DestDir $d5Dest
+    Assert-True (-not $impUnsigned.Ok) "Import-SignedDlssNrDll fails closed on unsigned dummy DLL"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $d5Dest "nvngx_dlssnr.dll"))) "Unsigned dummy DLL is never copied into dest"
+    $impMissing = Import-SignedDlssNrDll -SourcePath (Join-Path $d5Stage "missing.dll") -DestDir $d5Dest
+    Assert-True (-not $impMissing.Ok) "Import-SignedDlssNrDll fails closed on missing file"
+    $scanEmpty = Find-LocalDlssNrDll -ExtraRoot $d5Stage
+    Assert-True ($null -eq $scanEmpty) "Find-LocalDlssNrDll ignores unsigned dummy DLL"
+
+    # Modal + 3 entry points + zero third-party URLs in Show-Dlss5DllDialog
+    $d5ModalMatch = [regex]::Match($ln60, '(?s)function Show-Dlss5DllDialog\b.*?\r?\n\}')
+    Assert-True $d5ModalMatch.Success "Show-Dlss5DllDialog exists in launcher.ps1"
+    Assert-True ($d5ModalMatch.Value -notmatch 'https?://') "Show-Dlss5DllDialog contains zero external/third-party URLs"
+    Assert-Match $d5ModalMatch.Value 'NBA 2K27' "Show-Dlss5DllDialog lists NBA 2K27"
+    Assert-Match $d5ModalMatch.Value 'Hogwarts Legacy' "Show-Dlss5DllDialog lists Hogwarts Legacy"
+    Assert-Match $d5ModalMatch.Value 'Where Winds Meet' "Show-Dlss5DllDialog lists Where Winds Meet"
+    Assert-Match $d5ModalMatch.Value 'NVIDIA RTX Remix' "Show-Dlss5DllDialog lists NVIDIA RTX Remix"
+    Assert-Match $em60 'DLSS 5 DLL\.\.\.' "Easy Mode Runtime DLLs card exposes DLSS 5 DLL... button"
+    Assert-Match $ln60 '\$btnDlss5Dll\.Text\s*=\s*"DLSS 5 DLL\.\.\."' "Advanced Mode Step 3 exposes DLSS 5 DLL... button"
+    Assert-Match $ln60 'Setup / Import DLSS 5\.\.\.' "Shared Runtime DLLs Manager exposes Setup / Import DLSS 5... button"
+    Assert-Match ([System.IO.File]::ReadAllText((Join-Path $launcherBinDir "get-dlls.ps1"))) 'Write-DlssNrStatusHint' "get-dlls.ps1 prints read-only DLSS 5 status hint"
+
+    # VRAM estimate dlssNrDeltaMb parity & delta check (extract pure estimator functions)
+    $vramDiskD5 = Get-Content -LiteralPath (Join-Path $launcherBinDir "vram-estimates.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+    Assert-Equal ([int]$vramDiskD5.dlssNrDeltaMb) 650 "vram-estimates.json includes dlssNrDeltaMb=650"
+    $vramFnNames = @("Get-VramEstimateModel", "Get-ModelLookupNumber", "Parse-ResolutionSpec", "Get-FriendlyPresetName", "Get-PresetVramEstimate")
+    $lnAstTok = $null; $lnAstErr = $null
+    $lnAst = [System.Management.Automation.Language.Parser]::ParseFile($launcherPath, [ref]$lnAstTok, [ref]$lnAstErr)
+    $foundVramFns = @{}
+    foreach ($fnAst in $lnAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+        if ($vramFnNames -contains $fnAst.Name) { $foundVramFns[$fnAst.Name] = $fnAst.Extent.Text }
+    }
+    foreach ($fnName in $vramFnNames) {
+        Assert-True $foundVramFns.ContainsKey($fnName) "Extracted $fnName via AST for isolated VRAM delta test"
+        if ($foundVramFns.ContainsKey($fnName)) { Invoke-Expression $foundVramFns[$fnName] }
+    }
+    $script:vramModelCache = $null
+    $vramModelFile = Join-Path $launcherBinDir "vram-estimates.json"
+    $emptyOvD5 = [PSCustomObject]@{ resolution = "default"; keptMipsMb = "auto"; drawScale = 100; crowdDensity = 100; trafficDensity = 100; streamBudgetMb = 0; enableMfgUnlocker = $false; compact8GbAmd = $false; compact6Gb = $false; dlssNr = "off" }
+    $vOff = Get-PresetVramEstimate -PresetId "ingame" -GpuVramGb 16 -OverridesObj $emptyOvD5 -InGameMap @{ dlss_nr = "off" } -SkipRecLookup
+    $vOn  = Get-PresetVramEstimate -PresetId "ingame" -GpuVramGb 16 -OverridesObj $emptyOvD5 -InGameMap @{ dlss_nr = "on" } -SkipRecLookup
+    Assert-Equal ($vOn.GameMb - $vOff.GameMb) 650 "Get-PresetVramEstimate adds +650 MiB when dlss_nr=on vs off"
+    $vStdOff = Get-PresetVramEstimate -PresetId "seriesx" -GpuVramGb 16 -OverridesObj $emptyOvD5 -InGameMap @{} -SkipRecLookup
+    $ovOnD5 = [PSCustomObject]@{ resolution = "default"; keptMipsMb = "auto"; drawScale = 100; crowdDensity = 100; trafficDensity = 100; streamBudgetMb = 0; enableMfgUnlocker = $false; compact8GbAmd = $false; compact6Gb = $false; dlssNr = "on" }
+    $vStdOn  = Get-PresetVramEstimate -PresetId "seriesx" -GpuVramGb 16 -OverridesObj $ovOnD5 -InGameMap @{} -SkipRecLookup
+    Assert-Equal ($vStdOn.GameMb - $vStdOff.GameMb) 650 "Get-PresetVramEstimate adds +650 MiB when custom override dlssNr=on vs off"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
