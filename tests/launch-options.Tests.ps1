@@ -3361,6 +3361,57 @@ size = 14702080
     Assert-Match $ln52Src 'precompile-prev\.log' "Invoke-PrecompileShaders archives previous precompile-last.log"
     Assert-Match $ln52Src '-LogHeader\s+\$logHeaderLines' "Invoke-PrecompileShaders writes diagnostic command header into precompile-last.log"
 
+    Write-Host "`n[53] First-time Welcome Splash, Easy Mode Wizard & redundant Fix NVIDIA Heap removal" -ForegroundColor Cyan
+    $easyPath = Join-Path $launcherBinDir "easy-mode.ps1"
+    Assert-True (Test-Path -LiteralPath $easyPath -PathType Leaf) "easy-mode.ps1 module exists"
+    . $easyPath
+    $applySrc53 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "apply-launcher-update.ps1"))
+    Assert-Match $applySrc53 'bin\\easy-mode\.ps1' "apply-launcher-update.ps1 allowlists bin\easy-mode.ps1"
+    Assert-True ($ln52Src -notmatch '\$btnSysNvQuick\b') "Redundant Tab 1 Fix NVIDIA Heap button removed"
+    Assert-True ($ln52Src -notmatch '\$btnNvFix\b') "Redundant Tab 2 Fix NVIDIA Heap button removed"
+    Assert-Match $ln52Src 'System Check & Boosts' "Tab 2 promotes unified System Check & Boosts button"
+    Assert-Match $ln52Src 'welcomeChosen' "launcher.ps1 persists welcomeChosen flag"
+    Assert-Match $ln52Src 'Show-BcEasyMode\s+-Parent\s+\$form\s+-InitialStep\s+"welcome"' "First boot opens Welcome Splash"
+    Assert-Match $ln52Src 'Invoke-SystemAuditCardAction' "System Check dialog and Easy Mode share Invoke-SystemAuditCardAction"
+
+    $fakeMap = @{
+        vram4gb = 2.8; uma = 5.8; gtx1080 = 5.6; maxfps = 5.5; performance = 6.7
+        seriess = 7.7; balanced = 8.9; seriesx = 9.1; ps5pro = 10.6; ultra = 13.8; maxsettings = 18.2
+    }
+    $fakeDefs = @(
+        [PSCustomObject]@{ Id = "vram4gb"; Title = "3-4 GB"; Desc = "" },
+        [PSCustomObject]@{ Id = "uma"; Title = "UMA"; Desc = "" },
+        [PSCustomObject]@{ Id = "gtx1080"; Title = "GTX 1080"; Desc = "" },
+        [PSCustomObject]@{ Id = "maxfps"; Title = "Max FPS"; Desc = "" },
+        [PSCustomObject]@{ Id = "performance"; Title = "Performance"; Desc = "" },
+        [PSCustomObject]@{ Id = "seriess"; Title = "Series S"; Desc = "" },
+        [PSCustomObject]@{ Id = "balanced"; Title = "Balanced"; Desc = "" },
+        [PSCustomObject]@{ Id = "seriesx"; Title = "Series X"; Desc = "" },
+        [PSCustomObject]@{ Id = "ps5pro"; Title = "PS5 Pro"; Desc = "" },
+        [PSCustomObject]@{ Id = "ultra"; Title = "Ultra"; Desc = "" },
+        [PSCustomObject]@{ Id = "maxsettings"; Title = "Max Settings"; Desc = "" }
+    )
+    $r3 = Get-BestFittingPresetForVram -GpuVramGb 3.0 -PresetDefs $fakeDefs -PresetVramMap $fakeMap
+    Assert-Equal $r3.RecommendedId "vram4gb" "3 GB GPU picks vram4gb (highest fitting)"
+    $r8 = Get-BestFittingPresetForVram -GpuVramGb 8.0 -PresetDefs $fakeDefs -PresetVramMap $fakeMap
+    Assert-Equal $r8.RecommendedId "seriess" "8 GB GPU picks seriess (7.7 GB <= 8 GB)"
+    $r10 = Get-BestFittingPresetForVram -GpuVramGb 10.0 -PresetDefs $fakeDefs -PresetVramMap $fakeMap
+    Assert-Equal $r10.RecommendedId "seriesx" "10 GB GPU picks seriesx (9.1 GB <= 10 GB)"
+    $r12 = Get-BestFittingPresetForVram -GpuVramGb 12.0 -PresetDefs $fakeDefs -PresetVramMap $fakeMap
+    Assert-Equal $r12.RecommendedId "ps5pro" "12 GB GPU picks ps5pro (10.6 GB <= 12 GB)"
+    $r16 = Get-BestFittingPresetForVram -GpuVramGb 16.0 -PresetDefs $fakeDefs -PresetVramMap $fakeMap
+    Assert-Equal $r16.RecommendedId "ultra" "16 GB GPU picks ultra (13.8 GB <= 16 GB)"
+    $r24 = Get-BestFittingPresetForVram -GpuVramGb 24.0 -PresetDefs $fakeDefs -PresetVramMap $fakeMap
+    Assert-Equal $r24.RecommendedId "maxsettings" "24 GB GPU picks maxsettings (18.2 GB <= 24 GB)"
+    $r0 = Get-BestFittingPresetForVram -GpuVramGb 0.0 -PresetDefs $fakeDefs -PresetVramMap $fakeMap
+    Assert-Equal $r0.RecommendedId "seriess" "Unknown 0 GB GPU safely falls back to seriess"
+    $rGtx = Get-BestFittingPresetForVram -GpuVramGb 8.0 -GpuInfo ([PSCustomObject]@{ Name = "NVIDIA GeForce GTX 1080"; IsNonRtxNvidia = $true }) -PresetDefs $fakeDefs -PresetVramMap $fakeMap
+    Assert-True (@($rGtx.Presets | Where-Object { $_.Id -eq "gtx1080" }).Count -eq 1) "Legacy GTX 1080 sees gtx1080 preset"
+    Assert-True (@($r8.Presets | Where-Object { $_.Id -eq "gtx1080" }).Count -eq 0) "Modern RTX GPU hides gtx1080 preset in Easy Mode"
+    Assert-True (@($r8.Presets | Where-Object { $_.Id -eq "uma" }).Count -eq 0) "Discrete GPU hides UMA preset in Easy Mode"
+    $rUma = Get-BestFittingPresetForVram -GpuVramGb 8.0 -GpuInfo ([PSCustomObject]@{ Name = "AMD Radeon 780M Graphics" }) -PresetDefs $fakeDefs -PresetVramMap $fakeMap
+    Assert-True (@($rUma.Presets | Where-Object { $_.Id -eq "uma" }).Count -eq 1) "APU/iGPU exposes UMA preset in Easy Mode"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

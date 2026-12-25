@@ -194,6 +194,7 @@ try {
         "bin\profiles.ps1",
         "bin\presets-ui.ps1",
         "bin\buildview.ps1",
+        "bin\easy-mode.ps1",
         "bin\hdrshots.ps1",
         "bin\controls-editor.ps1",
         "bin\mods.ps1",

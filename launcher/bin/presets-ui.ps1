@@ -2583,8 +2583,7 @@ function Initialize-PresetWorkbenchV2 {
     $chkHighPerf.Location = New-Object System.Drawing.Point(242, 11)
     $chkAutoMinPlay.Location = New-Object System.Drawing.Point(520, 11)
     $lblNvStatus.Visible = $false
-    $btnNvFix.Location = New-Object System.Drawing.Point(770, 7); $btnNvFix.Size = New-Object System.Drawing.Size(124, 28)
-    $btnPerfBoostsPlay.Location = New-Object System.Drawing.Point(900, 7); $btnPerfBoostsPlay.Size = New-Object System.Drawing.Size(148, 28)
+    $btnPerfBoostsPlay.Location = New-Object System.Drawing.Point(816, 7); $btnPerfBoostsPlay.Size = New-Object System.Drawing.Size(232, 28)
     $btnAdvanced.Text = "Tools & System ->"
     $btnAdvanced.Location = New-Object System.Drawing.Point(1054, 7); $btnAdvanced.Size = New-Object System.Drawing.Size(128, 28)
     $btnDesktop.Visible = $false; $btnOpenRoot.Visible = $false

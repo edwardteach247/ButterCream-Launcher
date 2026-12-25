@@ -71,6 +71,7 @@ $savesHelperScript = Join-Path $binDir "saves.ps1"
 $profilesHelperScript = Join-Path $binDir "profiles.ps1"
 $presetsUiScript = Join-Path $binDir "presets-ui.ps1"
 $buildViewScript = Join-Path $binDir "buildview.ps1"
+$easyModeScript = Join-Path $binDir "easy-mode.ps1"
 $hdrShotsScript = Join-Path $binDir "hdrshots.ps1"
 $controlsEditorScript = Join-Path $binDir "controls-editor.ps1"
 $modsHelperScript = Join-Path $binDir "mods.ps1"
@@ -91,7 +92,7 @@ $engineSwitchesFile = Join-Path $binDir "engine-switches.txt"
 $script:legacyGpuCompatCertified = $true
 
 # Dot-source optional modular helpers if present
-foreach ($modScript in @($savesHelperScript, $profilesHelperScript, $presetsUiScript, $buildViewScript, $hdrShotsScript, $controlsEditorScript, $modsHelperScript, $playReportScript, $benchShareScript)) {
+foreach ($modScript in @($savesHelperScript, $profilesHelperScript, $presetsUiScript, $buildViewScript, $easyModeScript, $hdrShotsScript, $controlsEditorScript, $modsHelperScript, $playReportScript, $benchShareScript)) {
     if (Test-Path -LiteralPath $modScript -PathType Leaf) {
         try { . $modScript } catch {}
     }
@@ -792,6 +793,8 @@ function Load-Prefs {
         showPrereleases      = $false
         overlayTheme         = "buttercream"
         bypassSetupTab       = $false
+        welcomeChosen        = $false
+        uiMode               = "easy"
         showBenchmarkMaxFps  = $false
         setupSeen            = $false
         desktopShortcutAsked         = $false
@@ -869,6 +872,12 @@ function Load-Prefs {
             if ($null -ne $parsed.showPrereleases) { $defaults.showPrereleases = [bool]$parsed.showPrereleases }
             if ($parsed.overlayTheme -in @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")) { $defaults.overlayTheme = [string]$parsed.overlayTheme }
             if ($null -ne $parsed.bypassSetupTab) { $defaults.bypassSetupTab = [bool]$parsed.bypassSetupTab }
+            if ($parsed.PSObject.Properties['welcomeChosen'] -and $null -ne $parsed.welcomeChosen) {
+                $defaults.welcomeChosen = [bool]$parsed.welcomeChosen
+            } elseif ($null -ne $parsed.setupSeen -and [bool]$parsed.setupSeen) {
+                $defaults.welcomeChosen = $true
+            }
+            if ($parsed.PSObject.Properties['uiMode'] -and ($parsed.uiMode -in @("easy", "advanced"))) { $defaults.uiMode = [string]$parsed.uiMode }
             if ($null -ne $parsed.showBenchmarkMaxFps) { $defaults.showBenchmarkMaxFps = [bool]$parsed.showBenchmarkMaxFps }
             if ($null -ne $parsed.setupSeen) { $defaults.setupSeen = [bool]$parsed.setupSeen }
             if ($null -ne $parsed.desktopShortcutAsked) { $defaults.desktopShortcutAsked = [bool]$parsed.desktopShortcutAsked }
@@ -922,7 +931,7 @@ function Load-Prefs {
         try {
             $gp = (Read-TextFileWithRetry -FilePath $prefsFile -MaxWaitMs 2000) | ConvertFrom-Json
             foreach ($gk in @(
-                "localReleaseSource", "showPrereleases", "bypassSetupTab", "setupSeen",
+                "localReleaseSource", "showPrereleases", "bypassSetupTab", "welcomeChosen", "uiMode", "setupSeen",
                 "desktopShortcutAsked", "rebarWarningShown", "win10DevModeRebarWarningShown", "precompileHandledBuild",
                 "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
                 "ignoredDiagMismatchPair", "ignoredViperUpdateKeys", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
@@ -948,6 +957,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curLocal = if ($null -ne $LocalReleaseSource) { $LocalReleaseSource } else { [string]$p.localReleaseSource }
         $curTheme = if ($p.PSObject.Properties['overlayTheme'] -and $p.overlayTheme) { [string]$p.overlayTheme } else { "buttercream" }
         $curBypass = if ($p.PSObject.Properties['bypassSetupTab']) { [bool]$p.bypassSetupTab } else { $false }
+        $curWelcome = if ($p.PSObject.Properties['welcomeChosen']) { [bool]$p.welcomeChosen } else { $false }
+        $curUiMode = if ($p.PSObject.Properties['uiMode'] -and ($p.uiMode -in @("easy", "advanced"))) { [string]$p.uiMode } else { "easy" }
         $curSeen = if ($p.PSObject.Properties['setupSeen']) { [bool]$p.setupSeen } else { $false }
         $curDeskAsked = if ($p.PSObject.Properties['desktopShortcutAsked']) { [bool]$p.desktopShortcutAsked } else { $false }
         $curRebarShown = if ($p.PSObject.Properties['rebarWarningShown']) { [bool]$p.rebarWarningShown } else { $false }
@@ -1015,6 +1026,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             showPrereleases      = [bool]$p.showPrereleases
             overlayTheme         = $curTheme
             bypassSetupTab       = $curBypass
+            welcomeChosen        = $curWelcome
+            uiMode               = $curUiMode
             showBenchmarkMaxFps  = $curShowBenchMax
             setupSeen            = $curSeen
             desktopShortcutAsked         = $curDeskAsked
@@ -1062,7 +1075,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
                     [PSCustomObject]@{}
                 }
                 foreach ($gk in @(
-                    "localReleaseSource", "showPrereleases", "bypassSetupTab", "setupSeen",
+                    "localReleaseSource", "showPrereleases", "bypassSetupTab", "welcomeChosen", "uiMode", "setupSeen",
                     "desktopShortcutAsked", "rebarWarningShown", "win10DevModeRebarWarningShown", "precompileHandledBuild",
                     "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
                     "ignoredDiagMismatchPair", "ignoredViperUpdateKeys", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
@@ -10163,25 +10176,13 @@ $btnSysCheck.UseMnemonic = $false
 $btnSysCheck.Text = "System Check & 1-Click Fixes..."
 $btnSysCheck.Font = $fontBtn
 $btnSysCheck.Location = New-Object System.Drawing.Point(20, 280)
-$btnSysCheck.Size = New-Object System.Drawing.Size(238, 34)
+$btnSysCheck.Size = New-Object System.Drawing.Size(420, 34)
 $btnSysCheck.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSysCheck.FlatAppearance.BorderColor = $colBorder
 $btnSysCheck.BackColor = $colBtnSec
 $btnSysCheck.ForeColor = $colText
 $btnSysCheck.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlSys.Controls.Add($btnSysCheck)
-
-$btnSysNvQuick = New-Object System.Windows.Forms.Button
-$btnSysNvQuick.Text = "Fix NVIDIA Heap"
-$btnSysNvQuick.Font = $fontSmall
-$btnSysNvQuick.Location = New-Object System.Drawing.Point(270, 280)
-$btnSysNvQuick.Size = New-Object System.Drawing.Size(170, 34)
-$btnSysNvQuick.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnSysNvQuick.FlatAppearance.BorderColor = $colBorder
-$btnSysNvQuick.BackColor = $colBtnSec
-$btnSysNvQuick.ForeColor = $colText
-$btnSysNvQuick.Cursor = [System.Windows.Forms.Cursors]::Hand
-$pnlSys.Controls.Add($btnSysNvQuick)
 
 $btnSysRefreshInline = New-Object System.Windows.Forms.Button
 $btnSysRefreshInline.Text = "Refresh"
@@ -10273,12 +10274,25 @@ $chkBypassSetup.AutoSize = $true
 $chkBypassSetup.Checked = [bool]$prefs.bypassSetupTab
 $pnlSetupFoot.Controls.Add($chkBypassSetup)
 
+$btnEasySetup = New-Object System.Windows.Forms.Button
+$btnEasySetup.UseMnemonic = $false
+$btnEasySetup.Text = "Easy Setup..."
+$btnEasySetup.Font = $fontSmall
+$btnEasySetup.Location = New-Object System.Drawing.Point(562, 6)
+$btnEasySetup.Size = New-Object System.Drawing.Size(118, 30)
+$btnEasySetup.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnEasySetup.FlatAppearance.BorderColor = $colAccent
+$btnEasySetup.BackColor = $colBtnSec
+$btnEasySetup.ForeColor = $colAccent
+$btnEasySetup.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlSetupFoot.Controls.Add($btnEasySetup)
+
 $lblSetupReadyMsg = New-Object System.Windows.Forms.Label
 $lblSetupReadyMsg.UseMnemonic = $false
 $lblSetupReadyMsg.AutoEllipsis = $true
 $lblSetupReadyMsg.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-$lblSetupReadyMsg.Location = New-Object System.Drawing.Point(590, 11)
-$lblSetupReadyMsg.Size = New-Object System.Drawing.Size(346, 20)
+$lblSetupReadyMsg.Location = New-Object System.Drawing.Point(690, 11)
+$lblSetupReadyMsg.Size = New-Object System.Drawing.Size(246, 20)
 $lblSetupReadyMsg.Font = $fontSmall
 $lblSetupReadyMsg.ForeColor = $colMuted
 $pnlSetupFoot.Controls.Add($lblSetupReadyMsg)
@@ -10712,25 +10726,16 @@ $lblNvStatus = New-Object System.Windows.Forms.Label
 $lblNvStatus.UseMnemonic = $false
 $lblNvStatus.AutoEllipsis = $true
 $lblNvStatus.Location = New-Object System.Drawing.Point(20, 44)
-$lblNvStatus.Size = New-Object System.Drawing.Size(320, 20)
+$lblNvStatus.Size = New-Object System.Drawing.Size(438, 20)
 $lblNvStatus.Font = $fontSmall
 $pnlOpts.Controls.Add($lblNvStatus)
 
-$btnNvFix = New-Object System.Windows.Forms.Button
-$btnNvFix.Text = "Fix NVIDIA Heap"
-$btnNvFix.Font = $fontSmall
-$btnNvFix.Location = New-Object System.Drawing.Point(352, 38)
-$btnNvFix.Size = New-Object System.Drawing.Size(150, 30)
-$btnNvFix.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnNvFix.Cursor = [System.Windows.Forms.Cursors]::Hand
-$pnlOpts.Controls.Add($btnNvFix)
-
 $btnPerfBoostsPlay = New-Object System.Windows.Forms.Button
 $btnPerfBoostsPlay.UseMnemonic = $false
-$btnPerfBoostsPlay.Text = "Performance Boosts..."
+$btnPerfBoostsPlay.Text = "System Check & Boosts..."
 $btnPerfBoostsPlay.Font = $fontSmall
-$btnPerfBoostsPlay.Location = New-Object System.Drawing.Point(514, 38)
-$btnPerfBoostsPlay.Size = New-Object System.Drawing.Size(178, 30)
+$btnPerfBoostsPlay.Location = New-Object System.Drawing.Point(470, 38)
+$btnPerfBoostsPlay.Size = New-Object System.Drawing.Size(222, 30)
 $btnPerfBoostsPlay.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnPerfBoostsPlay.FlatAppearance.BorderColor = $colBorder
 $btnPerfBoostsPlay.BackColor = $colBtnSec
@@ -12962,7 +12967,7 @@ function Update-SetupReadinessState {
         $shortMiss = ($missing | ForEach-Object { $_ -replace '^Game ', '' -replace '^Runtime ', '' }) -join ", "
         $lblReadyPill.Text = "Setup needed: $shortMiss"
         $lblReadyPill.ForeColor = $colWarnFg
-        $lblSetupReadyMsg.Text = "Missing: $missStr"
+        $lblSetupReadyMsg.Text = "Missing: $shortMiss"
         $lblSetupReadyMsg.ForeColor = $colWarnFg
         $btnGoPlay.BackColor = $colBtnSec
         $btnGoPlay.ForeColor = $colText
@@ -13370,59 +13375,14 @@ function Update-SystemBar([switch]$Reprobe) {
     Update-SetupReadinessState
 }
 
-function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [switch]$SkipInitialReprobe) {
-    if (-not $SkipInitialReprobe -or $null -eq $script:sysAudit) {
-        $script:gpuInfo = Get-GpuSummary
-        $script:sysAudit = Get-SystemAudit $script:gpuInfo $txtGameDir.Text
-    }
-    Update-SystemBar
-
-    $sdlg = New-Object System.Windows.Forms.Form
-    $sdlg.Text = "System Requirements & Performance Check"
-    $sdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
-    $sdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $sdlg.ClientSize = New-Object System.Drawing.Size(780, 700)
-    $sdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
-    $sdlg.MaximizeBox = $false
-    $sdlg.MinimizeBox = $false
-    $sdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
-    $sdlg.BackColor = $colBg
-    $sdlg.ForeColor = $colText
-    Enable-DarkTitleBar $sdlg
-    Set-DoubleBuffered $sdlg
-
-    $sTitle = New-Object System.Windows.Forms.Label
-    $sTitle.UseMnemonic = $false
-    $sTitle.Text = "ButterCream - System Readiness & Performance Boosts"
-    $sTitle.Font = $fontCardTit
-    $sTitle.ForeColor = $colText
-    $sTitle.Location = New-Object System.Drawing.Point(20, 14)
-    $sTitle.AutoSize = $true
-    $sdlg.Controls.Add($sTitle)
-
-    $sSub = New-Object System.Windows.Forms.Label
-    $sSub.UseMnemonic = $false
-    $sSub.Text = "Checks required hardware (x86-64-v3 AVX2/SSE4.2, 64-bit OS, GPU, RAM) and optional performance boosts. Use the colored button inside any item to toggle or apply it directly."
-    $sSub.Font = $fontSmall
-    $sSub.ForeColor = $colMuted
-    $sSub.Location = New-Object System.Drawing.Point(20, 40)
-    $sSub.Size = New-Object System.Drawing.Size(740, 36)
-    $sdlg.Controls.Add($sSub)
-
-    $scroll = New-Object System.Windows.Forms.Panel
-    $scroll.Location = New-Object System.Drawing.Point(20, 82)
-    $scroll.Size = New-Object System.Drawing.Size(740, 548)
-    $scroll.AutoScroll = $true
-    $scroll.BackColor = $colBg
-    Set-DoubleBuffered $scroll
-    $sdlg.Controls.Add($scroll)
-
-    $script:sysPerfHeaderY = 0
-
-    $invokeCardAction = {
-        param([string]$ActionId)
-        $changed = $false
-        switch ($ActionId) {
+function Invoke-SystemAuditCardAction {
+    param(
+        [Parameter(Mandatory = $true)][string]$ActionId,
+        [Parameter(Mandatory = $true)]$OwnerForm
+    )
+    $sdlg = $OwnerForm
+    $changed = $false
+    switch ($ActionId) {
             "pagefile" {
                 $ans = [System.Windows.Forms.MessageBox]::Show($sdlg, "Set Windows Pagefile on $($env:SystemDrive) to System Managed (requires Admin UAC and a Windows reboot)?`r`n`r`nThis fixes OOM / paging file too small (error 1455) crashes.", "Set Pagefile System Managed", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
                 if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
@@ -13616,27 +13576,32 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
                 }
             }
         }
-        if ($changed) {
-            $script:gpuInfo = Get-GpuSummary
-            Update-NvidiaBadge
-            Update-SystemBar -Reprobe
-            & $populateAudit
-        }
-    }
+    return $changed
+}
 
+function Add-SystemAuditCardsToPanel {
+    param(
+        [Parameter(Mandatory = $true)]$ScrollPanel,
+        [int]$CardWidth = 712,
+        [scriptblock]$OnAction = $null
+    )
+    $scroll = $ScrollPanel
     $colActDisBg = [System.Drawing.Color]::FromArgb(62, 26, 40)
     $colActOkBg  = [System.Drawing.Color]::FromArgb(20, 46, 36)
     $colActWrnBg = [System.Drawing.Color]::FromArgb(72, 24, 34)
+    $isWide = ($CardWidth -ge 900)
+    $btnW = if ($isWide) { 174 } else { 154 }
+    $btnH = if ($isWide) { 34 } else { 30 }
+    $padX = if ($isWide) { 16 } else { 2 }
+    $badgeW = if ($isWide) { 78 } else { 68 }
+    $txtX = $padX + $badgeW + 10
 
-    $addAuditCard = {
+    $addCardLocal = {
         param($Item, [int]$YPos, [bool]$IsPerf)
         $wrapFlags = [System.Windows.Forms.TextFormatFlags]::WordBreak
-        $cardW = 712
-        $txtX = 80
-        $btnW = 154
-        $btnH = 30
         $hasAct = ($Item.PSObject.Properties['ActionId'] -and -not [string]::IsNullOrWhiteSpace([string]$Item.ActionId))
-        $txtW = if ($hasAct) { 452 } else { 620 }
+        $txtW = if ($hasAct) { ($CardWidth - $txtX - $btnW - 30) } else { ($CardWidth - $txtX - 20) }
+        if ($txtW -lt 220) { $txtW = 220 }
         $measureW = $txtW - 10
 
         $nmTxt = [string]($Item.Name + "  -  " + $Item.Value)
@@ -13645,13 +13610,14 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
         $ntSz = [System.Windows.Forms.TextRenderer]::MeasureText($ntTxt, $fontSmall, (New-Object System.Drawing.Size($measureW, 0)), $wrapFlags)
         $nmH = [Math]::Max(20, ($nmSz.Height + 4))
         $ntH = [Math]::Max(18, ($ntSz.Height + 6))
-        $cardH = 8 + $nmH + 4 + $ntH + 8
-        if ($hasAct) { $cardH = [Math]::Max(58, $cardH) }
+        $padV = if ($isWide) { 12 } else { 8 }
+        $cardH = $padV + $nmH + 4 + $ntH + $padV
+        if ($hasAct) { $cardH = [Math]::Max($(if ($isWide) { 68 } else { 58 }), $cardH) }
 
         $isCrit = ($Item.PSObject.Properties['Highlight'] -and [string]$Item.Highlight -eq "danger")
         $pCard = New-Object System.Windows.Forms.Panel
-        $pCard.Location = New-Object System.Drawing.Point(2, $YPos)
-        $pCard.Size = New-Object System.Drawing.Size($cardW, $cardH)
+        $pCard.Location = New-Object System.Drawing.Point($(if ($isWide) { 10 } else { 2 }), $YPos)
+        $pCard.Size = New-Object System.Drawing.Size($CardWidth, $cardH)
         if ($isCrit) {
             $pCard.BackColor = $colErrCard
         } elseif ($IsPerf) {
@@ -13666,8 +13632,8 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
         $badge.Text = if ($Item.PSObject.Properties['BadgeText'] -and -not [string]::IsNullOrWhiteSpace([string]$Item.BadgeText)) { [string]$Item.BadgeText } else { "[" + $Item.Status + "]" }
         $badge.Font = $fontCardTag
         $badge.ForeColor = if ($isCrit) { $colErrFg } elseif ($Item.Status -in @("PASS", "OK")) { $colOkFg } elseif ($Item.Status -in @("WARN", "TIP")) { $colWarnFg } elseif ($Item.Status -eq "INFO") { $colMuted } else { $colErrFg }
-        $badge.Location = New-Object System.Drawing.Point(8, 9)
-        $badge.Size = New-Object System.Drawing.Size(68, 20)
+        $badge.Location = New-Object System.Drawing.Point($padX, ($padV + 1))
+        $badge.Size = New-Object System.Drawing.Size($badgeW, 20)
         $pCard.Controls.Add($badge)
 
         $nm = New-Object System.Windows.Forms.Label
@@ -13676,7 +13642,7 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
         $nm.Text = $nmTxt
         $nm.Font = $fontBtn
         $nm.ForeColor = if ($isCrit) { $colErrFg } else { $colText }
-        $nm.Location = New-Object System.Drawing.Point($txtX, 8)
+        $nm.Location = New-Object System.Drawing.Point($txtX, $padV)
         $nm.Size = New-Object System.Drawing.Size($txtW, $nmH)
         $pCard.Controls.Add($nm)
 
@@ -13686,7 +13652,7 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
         $nt.Text = $ntTxt
         $nt.Font = $fontSmall
         $nt.ForeColor = if ($isCrit) { $colText } elseif ($IsPerf -and $Item.Status -eq "TIP") { $colWarnFg } else { $colMuted }
-        $nt.Location = New-Object System.Drawing.Point($txtX, (8 + $nmH + 4))
+        $nt.Location = New-Object System.Drawing.Point($txtX, ($padV + $nmH + 4))
         $nt.Size = New-Object System.Drawing.Size($txtW, $ntH)
         $pCard.Controls.Add($nt)
 
@@ -13695,8 +13661,8 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
             $actBtn.UseMnemonic = $false
             $actBtn.Text = [string]$Item.ActionLabel
             $actBtn.Font = $fontCardTag
-            $actBtn.Tag = [string]$Item.ActionId
-            $actBtn.Location = New-Object System.Drawing.Point(($cardW - $btnW - 12), ([Math]::Max(10, [int][Math]::Floor(($cardH - $btnH) / 2))))
+            $actBtn.Tag = @{ ActionId = [string]$Item.ActionId; Handler = $OnAction }
+            $actBtn.Location = New-Object System.Drawing.Point(($CardWidth - $btnW - 14), ([Math]::Max(10, [int][Math]::Floor(($cardH - $btnH) / 2))))
             $actBtn.Size = New-Object System.Drawing.Size($btnW, $btnH)
             $actBtn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
             $actBtn.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -13730,56 +13696,125 @@ function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [
             }
             $actBtn.Add_Click({
                 param($s, $e)
-                & $invokeCardAction ([string]$s.Tag)
+                if ($s.Tag -and $s.Tag.Handler) {
+                    & $s.Tag.Handler ([string]$s.Tag.ActionId)
+                }
             })
             $pCard.Controls.Add($actBtn)
         }
 
         $scroll.Controls.Add($pCard)
-        return ($YPos + $cardH + 8)
+        return ($YPos + $cardH + $(if ($isWide) { 10 } else { 8 }))
+    }
+
+    $savedScrollY = 0
+    try { $savedScrollY = -[int]$scroll.AutoScrollPosition.Y } catch {}
+    $perfHeaderY = 0
+    Invoke-LockedRedraw $scroll {
+        $scroll.AutoScrollPosition = New-Object System.Drawing.Point(0, 0)
+        $scroll.Controls.Clear()
+        $y = if ($isWide) { 10 } else { 4 }
+        $hx = if ($isWide) { 10 } else { 2 }
+
+        $h1 = New-Object System.Windows.Forms.Label
+        $h1.UseMnemonic = $false
+        $h1.Text = "REQUIRED HARDWARE & OS"
+        $h1.Font = $fontSecTitle
+        $h1.ForeColor = $colAccent
+        $h1.Location = New-Object System.Drawing.Point($hx, $y)
+        $h1.AutoSize = $true
+        $scroll.Controls.Add($h1)
+        $y += 26
+
+        foreach ($item in $script:sysAudit.ReqItems) {
+            $y = & $addCardLocal $item $y $false
+        }
+
+        $y += 12
+        $perfHeaderY = [Math]::Max(0, ($y - 6))
+        $h2 = New-Object System.Windows.Forms.Label
+        $h2.UseMnemonic = $false
+        $h2.Text = "PERFORMANCE BOOSTS & 1-CLICK TOGGLES (NOT REQUIRED)"
+        $h2.Font = $fontSecTitle
+        $h2.ForeColor = $colAccent
+        $h2.Location = New-Object System.Drawing.Point($hx, $y)
+        $h2.AutoSize = $true
+        $scroll.Controls.Add($h2)
+        $y += 26
+
+        foreach ($item in $script:sysAudit.PerfItems) {
+            $y = & $addCardLocal $item $y $true
+        }
+    }
+    if ($savedScrollY -gt 0) {
+        try { $scroll.AutoScrollPosition = New-Object System.Drawing.Point(0, $savedScrollY) } catch {}
+    }
+    return $perfHeaderY
+}
+
+function Show-SystemCheckDialog([switch]$FocusBoosts, [string]$CaptureTo = "", [switch]$SkipInitialReprobe) {
+    if (-not $SkipInitialReprobe -or $null -eq $script:sysAudit) {
+        $script:gpuInfo = Get-GpuSummary
+        $script:sysAudit = Get-SystemAudit $script:gpuInfo $txtGameDir.Text
+    }
+    Update-SystemBar
+
+    $sdlg = New-Object System.Windows.Forms.Form
+    $sdlg.Text = "System Requirements & Performance Check"
+    $sdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $sdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $sdlg.ClientSize = New-Object System.Drawing.Size(780, 700)
+    $sdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $sdlg.MaximizeBox = $false
+    $sdlg.MinimizeBox = $false
+    $sdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $sdlg.BackColor = $colBg
+    $sdlg.ForeColor = $colText
+    Enable-DarkTitleBar $sdlg
+    Set-DoubleBuffered $sdlg
+
+    $sTitle = New-Object System.Windows.Forms.Label
+    $sTitle.UseMnemonic = $false
+    $sTitle.Text = "ButterCream - System Readiness & Performance Boosts"
+    $sTitle.Font = $fontCardTit
+    $sTitle.ForeColor = $colText
+    $sTitle.Location = New-Object System.Drawing.Point(20, 14)
+    $sTitle.AutoSize = $true
+    $sdlg.Controls.Add($sTitle)
+
+    $sSub = New-Object System.Windows.Forms.Label
+    $sSub.UseMnemonic = $false
+    $sSub.Text = "Checks required hardware (x86-64-v3 AVX2/SSE4.2, 64-bit OS, GPU, RAM) and optional performance boosts. Use the colored button inside any item to toggle or apply it directly."
+    $sSub.Font = $fontSmall
+    $sSub.ForeColor = $colMuted
+    $sSub.Location = New-Object System.Drawing.Point(20, 40)
+    $sSub.Size = New-Object System.Drawing.Size(740, 36)
+    $sdlg.Controls.Add($sSub)
+
+    $scroll = New-Object System.Windows.Forms.Panel
+    $scroll.Location = New-Object System.Drawing.Point(20, 82)
+    $scroll.Size = New-Object System.Drawing.Size(740, 548)
+    $scroll.AutoScroll = $true
+    $scroll.BackColor = $colBg
+    Set-DoubleBuffered $scroll
+    $sdlg.Controls.Add($scroll)
+
+    $script:sysPerfHeaderY = 0
+    $colActDisBg = [System.Drawing.Color]::FromArgb(62, 26, 40)
+
+    $invokeCardAction = {
+        param([string]$ActionId)
+        $changed = Invoke-SystemAuditCardAction -ActionId $ActionId -OwnerForm $sdlg
+        if ($changed) {
+            $script:gpuInfo = Get-GpuSummary
+            Update-NvidiaBadge
+            Update-SystemBar -Reprobe
+            & $populateAudit
+        }
     }
 
     $populateAudit = {
-        $savedScrollY = 0
-        try { $savedScrollY = -[int]$scroll.AutoScrollPosition.Y } catch {}
-        Invoke-LockedRedraw $scroll {
-            $scroll.AutoScrollPosition = New-Object System.Drawing.Point(0, 0)
-            $scroll.Controls.Clear()
-            $y = 4
-
-            $h1 = New-Object System.Windows.Forms.Label
-            $h1.UseMnemonic = $false
-            $h1.Text = "REQUIRED HARDWARE & OS"
-            $h1.Font = $fontSecTitle
-            $h1.ForeColor = $colAccent
-            $h1.Location = New-Object System.Drawing.Point(2, $y)
-            $h1.AutoSize = $true
-            $scroll.Controls.Add($h1)
-            $y += 24
-
-            foreach ($item in $script:sysAudit.ReqItems) {
-                $y = & $addAuditCard $item $y $false
-            }
-
-            $y += 10
-            $script:sysPerfHeaderY = [Math]::Max(0, ($y - 6))
-            $h2 = New-Object System.Windows.Forms.Label
-            $h2.UseMnemonic = $false
-            $h2.Text = "PERFORMANCE BOOSTS & 1-CLICK TOGGLES (NOT REQUIRED)"
-            $h2.Font = $fontSecTitle
-            $h2.ForeColor = $colAccent
-            $h2.Location = New-Object System.Drawing.Point(2, $y)
-            $h2.AutoSize = $true
-            $scroll.Controls.Add($h2)
-            $y += 24
-
-            foreach ($item in $script:sysAudit.PerfItems) {
-                $y = & $addAuditCard $item $y $true
-            }
-        }
-        if ($savedScrollY -gt 0) {
-            try { $scroll.AutoScrollPosition = New-Object System.Drawing.Point(0, $savedScrollY) } catch {}
-        }
+        $script:sysPerfHeaderY = Add-SystemAuditCardsToPanel -ScrollPanel $scroll -CardWidth 712 -OnAction $invokeCardAction
     }
 
     $btnSysRefresh = New-Object System.Windows.Forms.Button
@@ -13907,12 +13942,12 @@ function Update-DevModeButtons {
     if (-not $btnPerfBoostsPlay) { return }
     $tipCount = if ($script:sysAudit -and $script:sysAudit.PerfTips) { @($script:sysAudit.PerfTips).Count } else { 0 }
     if ($tipCount -gt 0) {
-        $btnPerfBoostsPlay.Text = "Performance Boosts ($tipCount)"
+        $btnPerfBoostsPlay.Text = "System Check & Boosts ($tipCount)"
         $btnPerfBoostsPlay.BackColor = $colWarnBg
         $btnPerfBoostsPlay.ForeColor = $colWarnFg
         $btnPerfBoostsPlay.FlatAppearance.BorderColor = $colWarnFg
     } else {
-        $btnPerfBoostsPlay.Text = "Performance Boosts [OK]"
+        $btnPerfBoostsPlay.Text = "System Check & Boosts [OK]"
         $btnPerfBoostsPlay.BackColor = $colBtnSec
         $btnPerfBoostsPlay.ForeColor = $colOkFg
         $btnPerfBoostsPlay.FlatAppearance.BorderColor = $colOkFg
@@ -14040,49 +14075,27 @@ function Update-Rx9000StatusHint {
 
 function Update-NvidiaBadge {
     $script:gpuInfo = Get-GpuSummary
+    $lblNvStatus.Width = 438
     $isLegacyHeapOkGtx = [bool]($script:gpuInfo.PSObject.Properties['LegacyCompat'] -and $script:gpuInfo.LegacyCompat -and $script:gpuInfo.LegacyCompat.Applies -and $script:gpuInfo.LegacyCompat.BaselineOk)
     if ($script:gpuInfo.IsNvidia -and $script:gpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and $script:gpuInfo.IsUnsupportedGtx -and -not $isLegacyHeapOkGtx) {
-        $lblNvStatus.Width = 336
         $lblNvStatus.Text = "NVIDIA GTX (Unsupported): RTX 20+ required"
         $lblNvStatus.ForeColor = $colErrFg
-        $btnNvFix.Visible = $false
-        if ($btnSysNvQuick) { $btnSysNvQuick.Visible = $false }
         if ($script:advToolTip -and $script:gpuInfo.GtxInfo) {
             $script:advToolTip.SetToolTip($lblNvStatus, $script:gpuInfo.GtxInfo.Detail)
         }
     } elseif ($script:gpuInfo.IsNvidia) {
-        $lblNvStatus.Width = 212
-        $btnNvFix.Visible = $true
-        if ($btnSysNvQuick) { $btnSysNvQuick.Visible = $true }
         if ($script:gpuInfo.HeapOk) {
             $lblNvStatus.Text = "NVIDIA: " + $script:gpuInfo.HeapLabel
             $lblNvStatus.ForeColor = $colOkFg
-            foreach ($nb in @($btnNvFix, $btnSysNvQuick)) {
-                if (-not $nb) { continue }
-                $nb.BackColor = $colBtnSec
-                $nb.ForeColor = $colText
-                $nb.FlatAppearance.BorderColor = $colBorder
-            }
         } else {
-            $lblNvStatus.Text = "NVIDIA: " + $script:gpuInfo.HeapLabel
+            $lblNvStatus.Text = "NVIDIA: " + $script:gpuInfo.HeapLabel + " (fix via System Check)"
             $lblNvStatus.ForeColor = $colWarnFg
-            foreach ($nb in @($btnNvFix, $btnSysNvQuick)) {
-                if (-not $nb) { continue }
-                $nb.BackColor = $colWarnBg
-                $nb.ForeColor = $colWarnFg
-                $nb.FlatAppearance.BorderColor = $colWarnFg
-            }
         }
     } elseif ($script:gpuInfo.PSObject.Properties['IsAmdRx9000'] -and $script:gpuInfo.IsAmdRx9000) {
-        $btnNvFix.Visible = $false
-        if ($btnSysNvQuick) { $btnSysNvQuick.Visible = $false }
         Update-Rx9000StatusHint
     } else {
-        $lblNvStatus.Width = 336
         $lblNvStatus.Text = "GPU Ready: " + $script:gpuInfo.HeapLabel
         $lblNvStatus.ForeColor = $colOkFg
-        $btnNvFix.Visible = $false
-        if ($btnSysNvQuick) { $btnSysNvQuick.Visible = $false }
     }
 }
 
@@ -23468,6 +23481,9 @@ function Start-GameUpdateCheckAsync {
                         $script:gameUpdateInfo = $gInfo
                         Update-GameUpdateButton
                         Update-SetupReadinessState
+                        if ($script:easyState -and $script:easyState.Step -eq "essentials" -and (Get-Command Refresh-BcEasyEssentials -ErrorAction SilentlyContinue)) {
+                            Refresh-BcEasyEssentials
+                        }
                     }
                 }
             } catch {
@@ -27325,6 +27341,11 @@ $btnAdvClearCache.Add_Click({
 })
 
 $btnSysCheck.Add_Click({ Show-SystemCheckDialog })
+$btnEasySetup.Add_Click({
+    if (Get-Command Show-BcEasyMode -ErrorAction SilentlyContinue) {
+        Show-BcEasyMode -Parent $form -InitialStep "welcome"
+    }
+})
 $btnSaves.Add_Click({ Show-SaveManagerDialog })
 $btnFixLogs.Add_Click({ Show-DiagnosticsHubDialog -InitialTab "diag" })
 if ($script:advToolTip) {
@@ -27426,30 +27447,6 @@ $btnCheckDlls.Add_Click({
 })
 $btnGetDlls.Add_Click({ [void](Show-RuntimeDllsDialog) })
 
-$onNvFixClick = {
-    if (-not (Get-BcAnyToolExe $binDir)) {
-        [System.Windows.Forms.MessageBox]::Show($form, "Please download the Normal Game Build in Setup (Step 1) first before running the NVIDIA Shader Heap tool.", "Download Build First", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
-        return
-    }
-    $rec = $script:gpuInfo.RecHeapMb
-    $msg = "Apply the recommended NVIDIA Driver Shader Heap ($rec MiB) + Isolated Unlimited DXCache?`r`n`r`nYes = Apply Shader Heap ($rec MiB) + DXCache Isolation (recommended)`r`nNo  = Apply Shader Heap ($rec MiB) only`r`nCancel = Abort`r`n`r`nRequires a quick Administrator UAC prompt."
-    $ans = [System.Windows.Forms.MessageBox]::Show($form, $msg, "Fix NVIDIA Shader Heap & DXCache", [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Question)
-    if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
-        if (-not (Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache)) {
-            Show-NvidiaHeapFixFailure $form
-        }
-        Update-NvidiaBadge
-        Update-SystemBar -Reprobe
-    } elseif ($ans -eq [System.Windows.Forms.DialogResult]::No) {
-        if (-not (Invoke-NvidiaHeapFix -TargetMb $rec)) {
-            Show-NvidiaHeapFixFailure $form
-        }
-        Update-NvidiaBadge
-        Update-SystemBar -Reprobe
-    }
-}
-$btnNvFix.Add_Click($onNvFixClick)
-$btnSysNvQuick.Add_Click($onNvFixClick)
 $btnPerfBoostsPlay.Add_Click({
     Show-SystemCheckDialog -FocusBoosts
 })
@@ -28056,9 +28053,13 @@ $form.Add_Shown({
         [void]$btnLaunch.Focus()
     }
 
-    # Paint the dark-theme window completely before popping any optional first-start modal (prevents white-screen flash/hang)
+    # Paint the dark-theme window completely before popping any first-time welcome splash or optional modal
     $form.Refresh()
-    if ($script:startupShowCarryOver -and $script:startupPriorInstalls.Count -gt 0) {
+    $showWelcomeFirst = (-not $script:prefs.welcomeChosen -and -not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoLaunch -and (Get-Command Show-BcEasyMode -ErrorAction SilentlyContinue))
+    if ($showWelcomeFirst) {
+        $script:startupShowCarryOver = $false
+        Show-BcEasyMode -Parent $form -InitialStep "welcome"
+    } elseif ($script:startupShowCarryOver -and $script:startupPriorInstalls.Count -gt 0) {
         $script:startupShowCarryOver = $false
         $form.BeginInvoke([System.Windows.Forms.MethodInvoker]{
             try {
@@ -28614,6 +28615,56 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
             $bvFullBmp.Save((Join-Path $CaptureDir "13b-buildview-full.png"), [System.Drawing.Imaging.ImageFormat]::Png)
             $bvFullBmp.Dispose()
             Close-BuildView
+        }
+        if (Get-Command Show-BcEasyMode -ErrorAction SilentlyContinue) {
+            Show-BcEasyMode -Parent $form -InitialStep "welcome" -SkipAutoScan
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
+            $ewBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($ewBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $ewBmp.Save((Join-Path $CaptureDir "29-welcome-splash.png"), [System.Drawing.Imaging.ImageFormat]::Png); $ewBmp.Dispose()
+
+            Set-BcEasyStep "essentials" -SkipAutoScan
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
+            $eeBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($eeBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $eeBmp.Save((Join-Path $CaptureDir "30-easy-essentials-needed.png"), [System.Drawing.Imaging.ImageFormat]::Png); $eeBmp.Dispose()
+
+            $savedB = $script:buildState; $savedG = $script:gameFolderState; $savedD = $script:dllState
+            try {
+                $script:buildState = [PSCustomObject]@{ HasNormal = $true; HasDiag = $false; NormalLabel = "6.13.0-pre.2"; NormalMeta = [PSCustomObject]@{ tag = "6.13.0-pre.2" } }
+                $script:gameFolderState = [PSCustomObject]@{ Valid = $true; Path = "C:\Games\GTAVI" }
+                $script:dllState = [PSCustomObject]@{ AllRequiredOk = $true; Packs = @([PSCustomObject]@{ Present = $true; Required = $true }, [PSCustomObject]@{ Present = $true; Required = $true }, [PSCustomObject]@{ Present = $true; Required = $true }) }
+                Refresh-BcEasyEssentials
+                [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 80
+                $eerBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+                $form.DrawToBitmap($eerBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+                $eerBmp.Save((Join-Path $CaptureDir "30b-easy-essentials-ready.png"), [System.Drawing.Imaging.ImageFormat]::Png); $eerBmp.Dispose()
+            } finally {
+                $script:buildState = $savedB; $script:gameFolderState = $savedG; $script:dllState = $savedD
+            }
+
+            Set-BcEasyStep "saves" -SkipAutoScan
+            Populate-BcEasySaveSources @(
+                [PSCustomObject]@{ Source = "Prior ButterCream Install"; SavesPath = "C:\Games\ButterCream-Old\data\7952987A\saves"; SlotCount = 3; HasSaves = $true },
+                [PSCustomObject]@{ Source = "ReVIctory Launcher"; SavesPath = "C:\Games\ReVIctory\saves"; SlotCount = 1; HasSaves = $true }
+            )
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100
+            $esBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($esBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $esBmp.Save((Join-Path $CaptureDir "31-easy-saves.png"), [System.Drawing.Imaging.ImageFormat]::Png); $esBmp.Dispose()
+
+            Set-BcEasyStep "presets" -SkipAutoScan
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
+            $epBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($epBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $epBmp.Save((Join-Path $CaptureDir "32-easy-presets.png"), [System.Drawing.Imaging.ImageFormat]::Png); $epBmp.Dispose()
+
+            Set-BcEasyStep "upgrades" -SkipAutoScan
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 140
+            $euBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($euBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $euBmp.Save((Join-Path $CaptureDir "33-easy-perf-upgrades.png"), [System.Drawing.Imaging.ImageFormat]::Png); $euBmp.Dispose()
+            Close-BcEasyMode
         }
         $form.Close()
     })
