@@ -3554,7 +3554,7 @@ size = 14702080
 
     # [57] Easy Mode Step 5 Optional VIper Mods & Clickable Step-Pill Quick Navigation
     Write-Host "`n[57] Easy Mode VIper Mods Step & Clickable Quick-Tab Navigation" -ForegroundColor Cyan
-    Assert-Equal ((Get-BcEasyStepOrder) -join ',') "essentials,saves,presets,upgrades,mods,ready" "Easy Mode step order places mods after upgrades and before ready"
+    Assert-Equal ((Get-BcEasyStepOrder) -join ',') "welcome,essentials,saves,presets,upgrades,mods,ready" "Easy Mode step order includes welcome/Intro pill followed by 6 steps"
     Assert-Match $em56 '"Optional Mods \(VIper Framework\)"' "Easy Mode adds optional VIper Mods page"
     Assert-Match $em56 'Powered by viper-mods\.com' "Easy Mode Mods page credits viper-mods.com"
     Assert-Match $em56 'Privacy: OFFLINE' "Easy Mode Mods page keeps privacy OFFLINE by default"
@@ -3567,7 +3567,7 @@ size = 14702080
 
     # Exercise progressive pill unlock rules using lightweight stub labels
     $fakePills = New-Object System.Collections.Generic.List[object]
-    for ($pi = 0; $pi -lt 6; $pi++) {
+    for ($pi = 0; $pi -lt 7; $pi++) {
         $fl = New-Object System.Windows.Forms.Label
         $fakePills.Add($fl)
     }
@@ -3576,17 +3576,17 @@ size = 14702080
         $script:easyState = @{
             MaxUnlockedIdx = 0
             StepPills      = $fakePills
-            StepPillLabels = @("Essentials", "Saves", "Preset", "Upgrades", "Mods", "Play")
+            StepPillLabels = @("Intro", "Essentials", "Saves", "Preset", "Upgrades", "Mods", "Play")
         }
-        Update-BcEasyStepPills "essentials"
-        Assert-Equal $script:easyState.MaxUnlockedIdx 0 "New user at Essentials has only step 0 unlocked"
-        Assert-Equal $fakePills[0].Cursor ([System.Windows.Forms.Cursors]::Hand) "Current step pill shows Hand cursor"
-        Assert-Equal $fakePills[2].Cursor ([System.Windows.Forms.Cursors]::Default) "Unvisited future step pill stays locked"
+        Update-BcEasyStepPills "welcome"
+        Assert-Equal $script:easyState.MaxUnlockedIdx 0 "New user at Intro has only step 0 unlocked"
+        Assert-Equal $fakePills[0].Cursor ([System.Windows.Forms.Cursors]::Hand) "Current Intro pill shows Hand cursor"
+        Assert-Equal $fakePills[3].Cursor ([System.Windows.Forms.Cursors]::Default) "Unvisited future step pill stays locked"
         Update-BcEasyStepPills "ready"
-        Assert-Equal $script:easyState.MaxUnlockedIdx 5 "Reaching Play unlocks all 6 pills"
-        Update-BcEasyStepPills "presets"
-        Assert-Equal $script:easyState.MaxUnlockedIdx 5 "Jumping back to Preset keeps Play unlocked"
-        Assert-Equal $fakePills[5].Cursor ([System.Windows.Forms.Cursors]::Hand) "Previously visited Play pill stays clickable"
+        Assert-Equal $script:easyState.MaxUnlockedIdx 6 "Reaching Play unlocks all 7 pills"
+        Update-BcEasyStepPills "welcome"
+        Assert-Equal $script:easyState.MaxUnlockedIdx 6 "Returning to Intro keeps all 7 pills unlocked"
+        Assert-Equal $fakePills[6].Cursor ([System.Windows.Forms.Cursors]::Hand) "Previously visited Play pill stays clickable from Intro"
     } finally {
         $script:easyState = $savedEasy
     }
@@ -3612,6 +3612,18 @@ size = 14702080
     Assert-Match $upd59 '-ThemesPath' "apply-launcher-update.ps1 passes -ThemesPath to splash.ps1"
     Assert-Match $upd59 '-PrefsPath' "apply-launcher-update.ps1 passes -PrefsPath to splash.ps1"
     Assert-Match $upd59 '-ThemeId' "apply-launcher-update.ps1 passes -ThemeId to splash.ps1"
+
+    # [60] Easy Mode persists last step & unlocked pills across Advanced/reboot + Intro pill visible on splash
+    Write-Host "`n[60] Easy Mode Step Persistence & Intro Pill" -ForegroundColor Cyan
+    $ln60 = Get-Content -LiteralPath (Join-Path $launcherBinDir "launcher.ps1") -Raw
+    $em60 = Get-Content -LiteralPath (Join-Path $launcherBinDir "easy-mode.ps1") -Raw
+    Assert-Match $ln60 'easyLastStep' "launcher.ps1 persists easyLastStep in prefs"
+    Assert-Match $ln60 'easyMaxUnlockedIdx' "launcher.ps1 persists easyMaxUnlockedIdx in prefs"
+    Assert-Match $ln60 '\$openEasyOnBoot\s*=' "launcher.ps1 reopens Easy Mode on boot when uiMode=easy"
+    Assert-Match $ln60 '\$resumeEasy\s*=' "Easy Setup button in Advanced resumes last Easy Mode page"
+    Assert-Match $em60 '\$st\.Chrome\.Visible\s*=\s*\$true' "Easy Mode top pill chrome stays visible on Intro page"
+    Assert-Match $em60 '\$pgShift in @\(\$pgWelcome,' "Intro page shifts cleanly below top pill chrome"
+    Assert-Match $em60 '\$stepPillLabels\s*=\s*@\("Intro",' "Easy Mode includes dedicated Intro pill at top"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {

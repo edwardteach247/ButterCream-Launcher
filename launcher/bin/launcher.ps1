@@ -830,6 +830,8 @@ function Load-Prefs {
         steadierSound                = $false
         resAspect                    = "all"
         gpuCrashAuto                 = $true
+        easyLastStep                 = "welcome"
+        easyMaxUnlockedIdx           = 0
     }
     $activeProf = Get-ActiveProfilePaths
     $activePrefsPath = $activeProf.PrefsFile
@@ -877,6 +879,8 @@ function Load-Prefs {
                 $defaults.welcomeChosen = [bool]$parsed.welcomeChosen
             }
             if ($parsed.PSObject.Properties['uiMode'] -and ($parsed.uiMode -in @("easy", "advanced"))) { $defaults.uiMode = [string]$parsed.uiMode }
+            if ($parsed.PSObject.Properties['easyLastStep'] -and ($parsed.easyLastStep -in @("welcome", "essentials", "saves", "presets", "upgrades", "mods", "ready"))) { $defaults.easyLastStep = [string]$parsed.easyLastStep }
+            if ($parsed.PSObject.Properties['easyMaxUnlockedIdx'] -and $null -ne $parsed.easyMaxUnlockedIdx) { $defaults.easyMaxUnlockedIdx = [Math]::Max(0, [Math]::Min(6, [int]$parsed.easyMaxUnlockedIdx)) }
             if ($null -ne $parsed.showBenchmarkMaxFps) { $defaults.showBenchmarkMaxFps = [bool]$parsed.showBenchmarkMaxFps }
             if ($null -ne $parsed.setupSeen) { $defaults.setupSeen = [bool]$parsed.setupSeen }
             if ($null -ne $parsed.desktopShortcutAsked) { $defaults.desktopShortcutAsked = [bool]$parsed.desktopShortcutAsked }
@@ -930,7 +934,7 @@ function Load-Prefs {
         try {
             $gp = (Read-TextFileWithRetry -FilePath $prefsFile -MaxWaitMs 2000) | ConvertFrom-Json
             foreach ($gk in @(
-                "localReleaseSource", "showPrereleases", "bypassSetupTab", "welcomeChosen", "uiMode", "setupSeen",
+                "localReleaseSource", "showPrereleases", "bypassSetupTab", "welcomeChosen", "uiMode", "easyLastStep", "easyMaxUnlockedIdx", "setupSeen",
                 "desktopShortcutAsked", "rebarWarningShown", "win10DevModeRebarWarningShown", "precompileHandledBuild",
                 "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
                 "ignoredDiagMismatchPair", "ignoredViperUpdateKeys", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
@@ -994,6 +998,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curSteadierSnd = if ($p.PSObject.Properties['steadierSound']) { [bool]$p.steadierSound } else { $false }
         $curResAspect = if ($p.PSObject.Properties['resAspect'] -and ($p.resAspect -in @("all", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2"))) { [string]$p.resAspect } else { "all" }
         $curGpuCrashAuto = if ($p.PSObject.Properties['gpuCrashAuto']) { [bool]$p.gpuCrashAuto } else { $true }
+        $curEasyLastStep = if ($p.PSObject.Properties['easyLastStep'] -and ($p.easyLastStep -in @("welcome", "essentials", "saves", "presets", "upgrades", "mods", "ready"))) { [string]$p.easyLastStep } else { "welcome" }
+        $curEasyMaxIdx = if ($p.PSObject.Properties['easyMaxUnlockedIdx'] -and $null -ne $p.easyMaxUnlockedIdx) { [Math]::Max(0, [Math]::Min(6, [int]$p.easyMaxUnlockedIdx)) } else { 0 }
         $curF10SyncMode = if ($p.PSObject.Properties['f10SyncMode'] -and ($p.f10SyncMode -in @("prompt", "auto"))) { [string]$p.f10SyncMode } else { "prompt" }
         $curShowBenchMax = if ($p.PSObject.Properties['showBenchmarkMaxFps']) { [bool]$p.showBenchmarkMaxFps } else { $false }
         $obj = [PSCustomObject]@{
@@ -1061,6 +1067,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             steadierSound                = $curSteadierSnd
             resAspect                    = $curResAspect
             gpuCrashAuto                 = $curGpuCrashAuto
+            easyLastStep                 = $curEasyLastStep
+            easyMaxUnlockedIdx           = $curEasyMaxIdx
         }
         $json = $obj | ConvertTo-Json -Depth 6
         $activeProf = Get-ActiveProfilePaths
@@ -1074,7 +1082,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
                     [PSCustomObject]@{}
                 }
                 foreach ($gk in @(
-                    "localReleaseSource", "showPrereleases", "bypassSetupTab", "welcomeChosen", "uiMode", "setupSeen",
+                    "localReleaseSource", "showPrereleases", "bypassSetupTab", "welcomeChosen", "uiMode", "easyLastStep", "easyMaxUnlockedIdx", "setupSeen",
                     "desktopShortcutAsked", "rebarWarningShown", "win10DevModeRebarWarningShown", "precompileHandledBuild",
                     "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
                     "ignoredDiagMismatchPair", "ignoredViperUpdateKeys", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
@@ -27431,7 +27439,14 @@ $btnAdvClearCache.Add_Click({
 $btnSysCheck.Add_Click({ Show-SystemCheckDialog })
 $btnEasySetup.Add_Click({
     if (Get-Command Show-BcEasyMode -ErrorAction SilentlyContinue) {
-        Show-BcEasyMode -Parent $form -InitialStep "welcome"
+        $resumeEasy = if ($script:prefs -and $script:prefs.PSObject.Properties['easyLastStep'] -and ($script:prefs.easyLastStep -in @("welcome", "essentials", "saves", "presets", "upgrades", "mods", "ready"))) {
+            [string]$script:prefs.easyLastStep
+        } else { "welcome" }
+        if ($script:prefs) {
+            $script:prefs.uiMode = "easy"
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        }
+        Show-BcEasyMode -Parent $form -InitialStep $resumeEasy
     }
 })
 $btnSaves.Add_Click({ Show-SaveManagerDialog })
@@ -28143,10 +28158,17 @@ $form.Add_Shown({
 
     # Paint the dark-theme window completely before popping any first-time welcome splash or optional modal
     $form.Refresh()
-    $showWelcomeFirst = (-not $script:prefs.welcomeChosen -and -not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoLaunch -and (Get-Command Show-BcEasyMode -ErrorAction SilentlyContinue))
-    if ($showWelcomeFirst) {
+    $openEasyOnBoot = ((-not $script:prefs.welcomeChosen) -or ($script:prefs.uiMode -eq "easy")) -and -not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoLaunch -and (Get-Command Show-BcEasyMode -ErrorAction SilentlyContinue)
+    if ($openEasyOnBoot) {
         $script:startupShowCarryOver = $false
-        Show-BcEasyMode -Parent $form -InitialStep "welcome"
+        $bootEasyStep = if (-not $script:prefs.welcomeChosen) {
+            "welcome"
+        } elseif ($script:prefs.PSObject.Properties['easyLastStep'] -and ($script:prefs.easyLastStep -in @("welcome", "essentials", "saves", "presets", "upgrades", "mods", "ready"))) {
+            [string]$script:prefs.easyLastStep
+        } else {
+            "welcome"
+        }
+        Show-BcEasyMode -Parent $form -InitialStep $bootEasyStep
     } elseif ($script:startupShowCarryOver -and $script:startupPriorInstalls.Count -gt 0) {
         $script:startupShowCarryOver = $false
         $form.BeginInvoke([System.Windows.Forms.MethodInvoker]{
@@ -28800,6 +28822,12 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
             $erBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
             $form.DrawToBitmap($erBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
             $erBmp.Save((Join-Path $CaptureDir "34-easy-precompile-launch.png"), [System.Drawing.Imaging.ImageFormat]::Png); $erBmp.Dispose()
+
+            Set-BcEasyStep "welcome" -SkipAutoScan
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100
+            $ewuBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($ewuBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $ewuBmp.Save((Join-Path $CaptureDir "29g-welcome-unlocked.png"), [System.Drawing.Imaging.ImageFormat]::Png); $ewuBmp.Dispose()
             Close-BcEasyMode
         }
         $form.Close()

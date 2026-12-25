@@ -442,7 +442,7 @@ function Resolve-BcEasySaveSource($Src) {
 }
 
 function Get-BcEasyStepOrder {
-    return @("essentials", "saves", "presets", "upgrades", "mods", "ready")
+    return @("welcome", "essentials", "saves", "presets", "upgrades", "mods", "ready")
 }
 
 function Update-BcEasyStepPills([string]$ActiveStep) {
@@ -1059,7 +1059,7 @@ function Refresh-BcEasyTheme([hashtable]$OldRemap = $null) {
     Update-BcEasyThemeSwatches $activeId
     if ($st.BtnEasyStart) { Set-BcEasyButtonTone $st.BtnEasyStart "gold" }
     if ($st.BtnAdvSkip) { Set-BcEasyButtonTone $st.BtnAdvSkip "espresso" }
-    if ($st.Step -and $st.Step -ne "welcome") {
+    if ($st.Step) {
         Update-BcEasyStepPills $st.Step
         switch ($st.Step) {
             "essentials" { Refresh-BcEasyEssentials }
@@ -1443,14 +1443,15 @@ function Refresh-BcEasyMods {
 function Set-BcEasyStep {
     param(
         [ValidateSet("welcome", "essentials", "saves", "presets", "upgrades", "mods", "ready")][string]$Step,
-        [switch]$SkipAutoScan
+        [switch]$SkipAutoScan,
+        [switch]$NoPersist
     )
     $st = $script:easyState
     if (-not $st) { return }
     $st.Step = $Step
     $isSplash = ($Step -eq "welcome")
     Invoke-LockedRedraw $st.Host {
-        $st.Chrome.Visible = (-not $isSplash)
+        $st.Chrome.Visible = $true
         $st.Pages.welcome.Visible = $isSplash
         $st.Pages.essentials.Visible = ($Step -eq "essentials")
         $st.Pages.saves.Visible = ($Step -eq "saves")
@@ -1459,11 +1460,25 @@ function Set-BcEasyStep {
         $st.Pages.mods.Visible = ($Step -eq "mods")
         $st.Pages.ready.Visible = ($Step -eq "ready")
         $st.Host.BackgroundImage = if ($isSplash) { $st.SplashBg } else { $st.PageBg }
-        if (-not $isSplash) {
-            $st.Chrome.BringToFront()
-            Update-BcEasyStepPills $Step
-            $st.Chrome.Invalidate($true)
-            $st.Chrome.Update()
+        $st.Chrome.BringToFront()
+        Update-BcEasyStepPills $Step
+        $st.Chrome.Invalidate($true)
+        $st.Chrome.Update()
+    }
+
+    if (-not $NoPersist -and -not $SkipAutoScan -and $script:prefs) {
+        $changedEasyPref = $false
+        if ($script:prefs.PSObject.Properties['easyLastStep'] -and [string]$script:prefs.easyLastStep -ne $Step) {
+            $script:prefs.easyLastStep = $Step
+            $changedEasyPref = $true
+        }
+        $curMaxP = if ($script:prefs.PSObject.Properties['easyMaxUnlockedIdx'] -and $null -ne $script:prefs.easyMaxUnlockedIdx) { [int]$script:prefs.easyMaxUnlockedIdx } else { 0 }
+        if ([int]$st.MaxUnlockedIdx -gt $curMaxP -and $script:prefs.PSObject.Properties['easyMaxUnlockedIdx']) {
+            $script:prefs.easyMaxUnlockedIdx = [int]$st.MaxUnlockedIdx
+            $changedEasyPref = $true
+        }
+        if ($changedEasyPref -and (Get-Command Save-Prefs -ErrorAction SilentlyContinue)) {
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
         }
     }
 
@@ -1525,12 +1540,12 @@ function Show-BcEasyMode {
     $fSmall    = New-Object System.Drawing.Font("Segoe UI", 8.75, [System.Drawing.FontStyle]::Regular)
     $fPill     = New-Object System.Drawing.Font("Segoe UI", 8.25, [System.Drawing.FontStyle]::Bold)
 
-    # --- Shared Top Chrome (Pages 1-4) ---
+    # --- Shared Top Chrome (Visible on ALL Easy Mode pages incl. Intro) ---
     $chrome = New-Object System.Windows.Forms.Panel
     $chrome.Location = New-Object System.Drawing.Point(0, 0)
     $chrome.Size = New-Object System.Drawing.Size($w, 72)
     $chrome.BackColor = [System.Drawing.Color]::Transparent
-    $chrome.Visible = $false
+    $chrome.Visible = $true
     $hostPnl.Controls.Add($chrome)
 
     $picCorner = New-Object System.Windows.Forms.PictureBox
@@ -1562,10 +1577,10 @@ function Show-BcEasyMode {
     $chrome.Controls.Add($lblCornerVer)
 
     $stepOrder = Get-BcEasyStepOrder
-    $stepPillLabels = @("Essentials", "Saves", "Preset", "Upgrades", "Mods", "Play")
+    $stepPillLabels = @("Intro", "Essentials", "Saves", "Preset", "Upgrades", "Mods", "Play")
     $stepPills = New-Object System.Collections.Generic.List[object]
-    $pillWidths = @(102, 86, 86, 102, 84, 84)
-    $px = 328
+    $pillWidths = @(68, 92, 74, 74, 92, 72, 72)
+    $px = 320
     for ($si = 0; $si -lt $stepPillLabels.Count; $si++) {
         $pl = New-Object System.Windows.Forms.Label
         $pl.UseMnemonic = $false
@@ -1586,7 +1601,7 @@ function Show-BcEasyMode {
         })
         $chrome.Controls.Add($pl)
         $stepPills.Add($pl)
-        $px += ($pillWidths[$si] + 8)
+        $px += ($pillWidths[$si] + 6)
     }
 
     $btnSwitchAdv = New-Object System.Windows.Forms.Button
@@ -3009,8 +3024,8 @@ function Show-BcEasyMode {
     })
     $pgReady.Controls.Add($btnRdyFluxer)
 
-    # Place all 6 wizard pages cleanly below the 72px header chrome (zero overlap in live WinForms and DrawToBitmap)
-    foreach ($pgShift in @($pgEss, $pgSaves, $pgPre, $pgUpg, $pgMods, $pgReady)) {
+    # Place all 7 Easy Mode pages (incl. Intro) cleanly below the 72px header chrome (zero overlap in live WinForms and DrawToBitmap)
+    foreach ($pgShift in @($pgWelcome, $pgEss, $pgSaves, $pgPre, $pgUpg, $pgMods, $pgReady)) {
         $pgShift.Dock = [System.Windows.Forms.DockStyle]::None
         $pgShift.Location = New-Object System.Drawing.Point(0, 72)
         $pgShift.Size = New-Object System.Drawing.Size($w, ($h - 72))
@@ -3022,6 +3037,10 @@ function Show-BcEasyMode {
 
     $initOrdIdx = [array]::IndexOf($stepOrder, $InitialStep)
     if ($initOrdIdx -lt 0) { $initOrdIdx = 0 }
+    $savedMaxIdx = if (-not $SkipAutoScan -and $script:prefs -and $script:prefs.PSObject.Properties['easyMaxUnlockedIdx'] -and $null -ne $script:prefs.easyMaxUnlockedIdx) {
+        [Math]::Max(0, [Math]::Min(($stepOrder.Count - 1), [int]$script:prefs.easyMaxUnlockedIdx))
+    } else { 0 }
+    $startMaxIdx = [Math]::Max($initOrdIdx, $savedMaxIdx)
 
     $script:easyState = @{
         Parent         = $Parent
@@ -3037,7 +3056,7 @@ function Show-BcEasyMode {
         ThemeCards     = $themeCards
         HiddenControls = $hidden
         Step           = $InitialStep
-        MaxUnlockedIdx = $initOrdIdx
+        MaxUnlockedIdx = $startMaxIdx
         StepPills      = $stepPills
         StepPillLabels = $stepPillLabels
         Pages          = @{ welcome = $pgWelcome; essentials = $pgEss; saves = $pgSaves; presets = $pgPre; upgrades = $pgUpg; mods = $pgMods; ready = $pgReady }
