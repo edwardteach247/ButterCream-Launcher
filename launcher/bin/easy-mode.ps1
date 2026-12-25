@@ -898,6 +898,188 @@ function Refresh-BcEasyUpgrades {
     }
 }
 
+function Show-BcEasyLauncherUpdatePrompt {
+    <#
+    .SYNOPSIS
+      Easy Mode launcher update prompt with literal OK / No / Cancel buttons.
+      Returns: "ok" (upgrade now), "no" (ignore until newer version), or "cancel" (remind next launch).
+    #>
+    param(
+        $OwnerForm = $null,
+        [string]$CurrentVersion = "",
+        [Parameter(Mandatory = $true)][string]$LatestVersion,
+        [string]$Notes = "",
+        [string]$CaptureTo = ""
+    )
+    $t = $script:BcEasyTheme
+    $hasNotes = (-not [string]::IsNullOrWhiteSpace($Notes))
+    $dlgH = if ($hasNotes) { 276 } else { 206 }
+
+    $ud = New-Object System.Windows.Forms.Form
+    $ud.Text = "Launcher Update Available"
+    $ud.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $ud.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $ud.ClientSize = New-Object System.Drawing.Size(496, $dlgH)
+    $ud.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $ud.MaximizeBox = $false
+    $ud.MinimizeBox = $false
+    $ud.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $ud.BackColor = $t.Bg
+    $ud.ForeColor = $t.Ink
+    if (Get-Command Enable-DarkTitleBar -ErrorAction SilentlyContinue) { Enable-DarkTitleBar $ud }
+    if (Get-Command Set-DoubleBuffered -ErrorAction SilentlyContinue) { Set-DoubleBuffered $ud }
+
+    # Signature 3px theme top accent bar
+    $topBar = New-Object System.Windows.Forms.Panel
+    $topBar.Location = New-Object System.Drawing.Point(0, 0)
+    $topBar.Size = New-Object System.Drawing.Size(496, 3)
+    $topBar.Add_Paint({
+        param($s, $e)
+        $r = New-Object System.Drawing.Rectangle(0, 0, $s.Width, $s.Height)
+        $gb = New-Object System.Drawing.Drawing2D.LinearGradientBrush($r, $t.Gold, $t.Berry, 0.0)
+        try { $e.Graphics.FillRectangle($gb, $r) } finally { $gb.Dispose() }
+    })
+    $ud.Controls.Add($topBar)
+
+    $lblH = New-Object System.Windows.Forms.Label
+    $lblH.UseMnemonic = $false
+    $lblH.Text = "New Launcher Update Available"
+    $lblH.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
+    $lblH.ForeColor = $t.Gold
+    $lblH.Location = New-Object System.Drawing.Point(22, 18)
+    $lblH.Size = New-Object System.Drawing.Size(452, 24)
+    $ud.Controls.Add($lblH)
+
+    $verLine = if ($CurrentVersion) { "v$CurrentVersion  ->  v$LatestVersion" } else { "v$LatestVersion" }
+    $lblV = New-Object System.Windows.Forms.Label
+    $lblV.UseMnemonic = $false
+    $lblV.Text = "ButterCream Launcher  $verLine"
+    $lblV.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
+    $lblV.ForeColor = $t.Ink
+    $lblV.Location = New-Object System.Drawing.Point(22, 48)
+    $lblV.Size = New-Object System.Drawing.Size(452, 22)
+    $ud.Controls.Add($lblV)
+
+    $yNext = 76
+    if ($hasNotes) {
+        $txtN = New-Object System.Windows.Forms.TextBox
+        $txtN.Location = New-Object System.Drawing.Point(22, $yNext)
+        $txtN.Size = New-Object System.Drawing.Size(452, 62)
+        $txtN.Multiline = $true
+        $txtN.ReadOnly = $true
+        $txtN.WordWrap = $true
+        $txtN.ScrollBars = [System.Windows.Forms.ScrollBars]::Vertical
+        $txtN.BackColor = $t.Card
+        $txtN.ForeColor = $t.Muted
+        $txtN.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+        $txtN.Font = New-Object System.Drawing.Font("Segoe UI", 8.5, [System.Drawing.FontStyle]::Regular)
+        $txtN.TabStop = $false
+        $txtN.Text = ($Notes -replace "`r?`n", "`r`n")
+        $txtN.SelectionStart = 0
+        $txtN.SelectionLength = 0
+        $ud.Controls.Add($txtN)
+        $yNext += 72
+    }
+
+    $lblHint = New-Object System.Windows.Forms.Label
+    $lblHint.UseMnemonic = $false
+    $lblHint.Text = "OK = Upgrade now   |   No = Skip until a newer version   |   Cancel = Remind next launch"
+    $lblHint.Font = New-Object System.Drawing.Font("Segoe UI", 8.0, [System.Drawing.FontStyle]::Regular)
+    $lblHint.ForeColor = $t.Muted
+    $lblHint.Location = New-Object System.Drawing.Point(22, $yNext)
+    $lblHint.Size = New-Object System.Drawing.Size(452, 34)
+    $ud.Controls.Add($lblHint)
+
+    $script:bcEasyUpdChoice = "cancel"
+    $btnY = $dlgH - 54
+
+    $btnOk = New-Object System.Windows.Forms.Button
+    $btnOk.UseMnemonic = $false
+    $btnOk.Text = "OK"
+    $btnOk.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
+    $btnOk.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnOk.Location = New-Object System.Drawing.Point(22, $btnY)
+    $btnOk.Size = New-Object System.Drawing.Size(148, 36)
+    $btnOk.TabIndex = 0
+    Set-BcEasyButtonTone $btnOk "gold"
+    $btnOk.Add_Click({
+        $script:bcEasyUpdChoice = "ok"
+        $ud.Close()
+    })
+    $ud.Controls.Add($btnOk)
+
+    $btnNo = New-Object System.Windows.Forms.Button
+    $btnNo.UseMnemonic = $false
+    $btnNo.Text = "No"
+    $btnNo.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
+    $btnNo.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnNo.Location = New-Object System.Drawing.Point(180, $btnY)
+    $btnNo.Size = New-Object System.Drawing.Size(142, 36)
+    Set-BcEasyButtonTone $btnNo "espresso"
+    $btnNo.Add_Click({
+        $script:bcEasyUpdChoice = "no"
+        $ud.Close()
+    })
+    $ud.Controls.Add($btnNo)
+
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.UseMnemonic = $false
+    $btnCancel.Text = "Cancel"
+    $btnCancel.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
+    $btnCancel.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnCancel.Location = New-Object System.Drawing.Point(332, $btnY)
+    $btnCancel.Size = New-Object System.Drawing.Size(142, 36)
+    Set-BcEasyButtonTone $btnCancel "espresso"
+    $btnCancel.Add_Click({
+        $script:bcEasyUpdChoice = "cancel"
+        $ud.Close()
+    })
+    $ud.Controls.Add($btnCancel)
+
+    $ud.AcceptButton = $btnOk
+    $ud.CancelButton = $btnCancel
+    $ud.ActiveControl = $btnOk
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $ud.Add_Shown({
+            if ($txtN) { $txtN.SelectionStart = 0; $txtN.SelectionLength = 0 }
+            [void]$btnOk.Focus()
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 100
+            $bmp = New-Object System.Drawing.Bitmap($ud.Width, $ud.Height)
+            $ud.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $ud.Width, $ud.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $ud.Close()
+        })
+    } else {
+        $ud.Add_Shown({
+            if ($txtN) { $txtN.SelectionStart = 0; $txtN.SelectionLength = 0 }
+            [void]$btnOk.Focus()
+        })
+    }
+
+    if ($OwnerForm) { [void]$ud.ShowDialog($OwnerForm) } else { [void]$ud.ShowDialog() }
+    $choice = $script:bcEasyUpdChoice
+    $ud.Dispose()
+    return $choice
+}
+
+function Should-ShowEasyLauncherUpdatePrompt {
+    param(
+        [bool]$InEasyMode,
+        [string]$LatestVersion,
+        [string]$IgnoredVersion = "",
+        [bool]$AlreadyShownThisSession = $false
+    )
+    if (-not $InEasyMode -or $AlreadyShownThisSession) { return $false }
+    if ([string]::IsNullOrWhiteSpace($LatestVersion)) { return $false }
+    if (-not [string]::IsNullOrWhiteSpace($IgnoredVersion) -and ($IgnoredVersion.Trim().TrimStart('v', 'V') -eq $LatestVersion.Trim().TrimStart('v', 'V'))) {
+        return $false
+    }
+    return $true
+}
+
 function Test-BcHasPipelineCatalog {
     if (-not (Get-Command Get-ActiveCacheDir -ErrorAction SilentlyContinue)) { return $false }
     try {
@@ -2989,7 +3171,7 @@ function Show-BcEasyMode {
 
     $lblRdyFoot = New-Object System.Windows.Forms.Label
     $lblRdyFoot.UseMnemonic = $false
-    $lblRdyFoot.Text = "Press Easy Setup... on Setup anytime to revisit this wizard."
+    $lblRdyFoot.Text = "Press Easy Mode (top right) anytime to revisit this wizard."
     $lblRdyFoot.Font = $fSmall
     $lblRdyFoot.ForeColor = $t.Subtle
     $lblRdyFoot.BackColor = [System.Drawing.Color]::Transparent

@@ -3625,6 +3625,31 @@ size = 14702080
     Assert-Match $em60 '\$pgShift in @\(\$pgWelcome,' "Intro page shifts cleanly below top pill chrome"
     Assert-Match $em60 '\$stepPillLabels\s*=\s*@\("Intro",' "Easy Mode includes dedicated Intro pill at top"
 
+    # [61] Easy Mode boot launcher-update prompt (OK / No / Cancel)
+    Write-Host "`n[61] Easy Mode Launcher Update Prompt (OK / No / Cancel)" -ForegroundColor Cyan
+    Assert-True (Should-ShowEasyLauncherUpdatePrompt -InEasyMode $true -LatestVersion "2.61.0" -IgnoredVersion "") "Easy Mode shows update prompt for new version"
+    Assert-True (-not (Should-ShowEasyLauncherUpdatePrompt -InEasyMode $false -LatestVersion "2.61.0" -IgnoredVersion "")) "Advanced Mode does not show Easy Mode popup"
+    Assert-True (-not (Should-ShowEasyLauncherUpdatePrompt -InEasyMode $true -LatestVersion "2.61.0" -IgnoredVersion "2.61.0")) "Clicking No suppresses reminders for same version"
+    Assert-True (-not (Should-ShowEasyLauncherUpdatePrompt -InEasyMode $true -LatestVersion "2.61.0" -IgnoredVersion "v2.61.0")) "Ignored version comparison ignores leading v"
+    Assert-True (Should-ShowEasyLauncherUpdatePrompt -InEasyMode $true -LatestVersion "2.62.0" -IgnoredVersion "2.61.0") "Newer version re-enables Easy Mode update prompt"
+    Assert-True (-not (Should-ShowEasyLauncherUpdatePrompt -InEasyMode $true -LatestVersion "2.62.0" -IgnoredVersion "" -AlreadyShownThisSession $true)) "Prompt shows at most once per session"
+    Assert-Match $ln60 'ignoredLauncherUpdateVersion' "launcher.ps1 persists ignoredLauncherUpdateVersion"
+    Assert-Match $ln60 'Show-BcEasyLauncherUpdatePrompt' "Async update check invokes Easy Mode update prompt"
+    Assert-Match $em60 '\$btnOk\.Text\s*=\s*"OK"' "Update prompt provides literal OK button"
+    Assert-Match $em60 '\$btnNo\.Text\s*=\s*"No"' "Update prompt provides literal No button"
+    Assert-Match $em60 '\$btnCancel\.Text\s*=\s*"Cancel"' "Update prompt provides literal Cancel button"
+    Assert-Match $em60 '\$txtN\.TabStop\s*=\s*\$false' "Update prompt notes box does not grab initial blue selection focus"
+    Assert-Match $em60 '\$ud\.ActiveControl\s*=\s*\$btnOk' "Update prompt focuses OK button initially"
+
+    # [62] Advanced top-right Easy Mode button & bottom footer Ready badge
+    Write-Host "`n[62] Advanced Top-Right Easy Mode Button & Footer Ready Badge" -ForegroundColor Cyan
+    Assert-Match $ln60 '\$btnEasyModeTop\.Text\s*=\s*"Easy Mode"' "Top-right button labeled Easy Mode"
+    Assert-Match $ln60 '\$pnlTabBar\.Controls\.Add\(\$btnEasyModeTop\)' "Easy Mode button placed in top-right tab bar slot"
+    Assert-Match $ln60 '\$form\.Controls\.Add\(\$lblReadyPill\)' "Ready status pill moved down into main form bottom footer"
+    Assert-Match $ln60 '\$btnEasyModeTop\.Add_Click\(\$openEasyModeFromAdv\)' "Top-right Easy Mode button shares resume handler"
+    Assert-Match $ln60 '\$btnEasySetup\.Add_Click\(\$openEasyModeFromAdv\)' "Setup tab Easy Setup button shares resume handler"
+    Assert-Match $em60 'Easy Mode \(top right\)' "Easy Mode Play footer points to top-right Easy Mode button"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

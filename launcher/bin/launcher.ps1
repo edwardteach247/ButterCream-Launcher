@@ -806,6 +806,7 @@ function Load-Prefs {
         firstLaunchPrecompileInfoShown = $false
         skipNewBuildPrecompilePrompt = $false
         ignoredDiagMismatchPair      = ""
+        ignoredLauncherUpdateVersion = ""
         ignoredViperUpdateKeys       = @()
         autoLiteDiagAfterCrash       = $false
         pendingLiteDiagProfile       = ""
@@ -891,6 +892,7 @@ function Load-Prefs {
             if ($null -ne $parsed.firstLaunchPrecompileInfoShown) { $defaults.firstLaunchPrecompileInfoShown = [bool]$parsed.firstLaunchPrecompileInfoShown }
             if ($null -ne $parsed.skipNewBuildPrecompilePrompt) { $defaults.skipNewBuildPrecompilePrompt = [bool]$parsed.skipNewBuildPrecompilePrompt }
             if ($null -ne $parsed.ignoredDiagMismatchPair) { $defaults.ignoredDiagMismatchPair = [string]$parsed.ignoredDiagMismatchPair }
+            if ($parsed.PSObject.Properties['ignoredLauncherUpdateVersion'] -and $null -ne $parsed.ignoredLauncherUpdateVersion) { $defaults.ignoredLauncherUpdateVersion = [string]$parsed.ignoredLauncherUpdateVersion }
             if ($parsed.PSObject.Properties['ignoredViperUpdateKeys'] -and $null -ne $parsed.ignoredViperUpdateKeys) {
                 $defaults.ignoredViperUpdateKeys = @($parsed.ignoredViperUpdateKeys | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
             }
@@ -937,7 +939,7 @@ function Load-Prefs {
                 "localReleaseSource", "showPrereleases", "bypassSetupTab", "welcomeChosen", "uiMode", "easyLastStep", "easyMaxUnlockedIdx", "setupSeen",
                 "desktopShortcutAsked", "rebarWarningShown", "win10DevModeRebarWarningShown", "precompileHandledBuild",
                 "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
-                "ignoredDiagMismatchPair", "ignoredViperUpdateKeys", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
+                "ignoredDiagMismatchPair", "ignoredLauncherUpdateVersion", "ignoredViperUpdateKeys", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
                 "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
                 "liteDiagCardTimesAll", "liteDiagHeavyD3d12", "diagTraceAdminEtw",
                 "autoOpenBugReportAfterDiag", "carryOverAsk",
@@ -971,6 +973,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curFirstPcInfo = if ($p.PSObject.Properties['firstLaunchPrecompileInfoShown']) { [bool]$p.firstLaunchPrecompileInfoShown } else { $false }
         $curSkipPcPrompt = if ($p.PSObject.Properties['skipNewBuildPrecompilePrompt']) { [bool]$p.skipNewBuildPrecompilePrompt } else { $false }
         $curIgnDiagPair = if ($p.PSObject.Properties['ignoredDiagMismatchPair']) { [string]$p.ignoredDiagMismatchPair } else { "" }
+        $curIgnLauncherVer = if ($p.PSObject.Properties['ignoredLauncherUpdateVersion']) { [string]$p.ignoredLauncherUpdateVersion } else { "" }
         $curIgnViperKeys = if ($p.PSObject.Properties['ignoredViperUpdateKeys'] -and $null -ne $p.ignoredViperUpdateKeys) { @($p.ignoredViperUpdateKeys | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) } else { @() }
         $curAutoLite = if ($p.PSObject.Properties['autoLiteDiagAfterCrash']) { [bool]$p.autoLiteDiagAfterCrash } else { $false }
         $curPendLite = if ($p.PSObject.Properties['pendingLiteDiagProfile']) { [string]$p.pendingLiteDiagProfile } else { "" }
@@ -1043,6 +1046,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             firstLaunchPrecompileInfoShown = $curFirstPcInfo
             skipNewBuildPrecompilePrompt = $curSkipPcPrompt
             ignoredDiagMismatchPair      = $curIgnDiagPair
+            ignoredLauncherUpdateVersion = $curIgnLauncherVer
             ignoredViperUpdateKeys       = $curIgnViperKeys
             autoLiteDiagAfterCrash       = $curAutoLite
             pendingLiteDiagProfile       = $curPendLite
@@ -1085,7 +1089,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
                     "localReleaseSource", "showPrereleases", "bypassSetupTab", "welcomeChosen", "uiMode", "easyLastStep", "easyMaxUnlockedIdx", "setupSeen",
                     "desktopShortcutAsked", "rebarWarningShown", "win10DevModeRebarWarningShown", "precompileHandledBuild",
                     "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
-                    "ignoredDiagMismatchPair", "ignoredViperUpdateKeys", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
+                    "ignoredDiagMismatchPair", "ignoredLauncherUpdateVersion", "ignoredViperUpdateKeys", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
                     "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
                     "liteDiagCardTimesAll", "liteDiagHeavyD3d12", "diagTraceAdminEtw",
                     "autoOpenBugReportAfterDiag", "carryOverAsk",
@@ -9906,15 +9910,19 @@ $btnTabMods.FlatAppearance.BorderSize = 1
 $btnTabMods.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlTabBar.Controls.Add($btnTabMods)
 
-$lblReadyPill = New-Object System.Windows.Forms.Label
-$lblReadyPill.UseMnemonic = $false
-$lblReadyPill.AutoEllipsis = $true
-$lblReadyPill.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-$lblReadyPill.Location = New-Object System.Drawing.Point(886, 9)
-$lblReadyPill.Size = New-Object System.Drawing.Size(306, 22)
-$lblReadyPill.Font = $fontCardTag
-$lblReadyPill.ForeColor = $colMuted
-$pnlTabBar.Controls.Add($lblReadyPill)
+$btnEasyModeTop = New-Object System.Windows.Forms.Button
+$btnEasyModeTop.UseMnemonic = $false
+$btnEasyModeTop.Text = "Easy Mode"
+$btnEasyModeTop.Font = New-Object System.Drawing.Font("Segoe UI", 10.5, [System.Drawing.FontStyle]::Bold)
+$btnEasyModeTop.Location = New-Object System.Drawing.Point(920, 0)
+$btnEasyModeTop.Size = New-Object System.Drawing.Size(272, 38)
+$btnEasyModeTop.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnEasyModeTop.FlatAppearance.BorderSize = 0
+$btnEasyModeTop.FlatAppearance.MouseOverBackColor = $colLaunchHov
+$btnEasyModeTop.BackColor = $colAccent
+$btnEasyModeTop.ForeColor = $colAccentFg
+$btnEasyModeTop.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlTabBar.Controls.Add($btnEasyModeTop)
 
 $pnlTabLine = New-Object System.Windows.Forms.Panel
 $pnlTabLine.Location = New-Object System.Drawing.Point(0, 40)
@@ -12351,7 +12359,7 @@ $picVramMeter.Add_Paint({
 # Persistent Bottom Action Footer (Live Readiness + Keys + Launch CTA)
 # ==============================================================================
 $pnlFootLine = New-Object System.Windows.Forms.Panel
-$pnlFootLine.Location = New-Object System.Drawing.Point(24, 778)
+$pnlFootLine.Location = New-Object System.Drawing.Point(24, 774)
 $pnlFootLine.Size = New-Object System.Drawing.Size(1192, 1)
 $pnlFootLine.BackColor = $colBorder
 $form.Controls.Add($pnlFootLine)
@@ -12359,19 +12367,29 @@ $form.Controls.Add($pnlFootLine)
 $lblFooterStatus = New-Object System.Windows.Forms.Label
 $lblFooterStatus.UseMnemonic = $false
 $lblFooterStatus.AutoEllipsis = $true
-$lblFooterStatus.Location = New-Object System.Drawing.Point(24, 788)
-$lblFooterStatus.Size = New-Object System.Drawing.Size(616, 22)
+$lblFooterStatus.Location = New-Object System.Drawing.Point(24, 780)
+$lblFooterStatus.Size = New-Object System.Drawing.Size(616, 20)
 $lblFooterStatus.Font = $fontBtn
 $lblFooterStatus.ForeColor = $colAccent
 $form.Controls.Add($lblFooterStatus)
+
+$lblReadyPill = New-Object System.Windows.Forms.Label
+$lblReadyPill.UseMnemonic = $false
+$lblReadyPill.AutoEllipsis = $true
+$lblReadyPill.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+$lblReadyPill.Location = New-Object System.Drawing.Point(24, 801)
+$lblReadyPill.Size = New-Object System.Drawing.Size(616, 18)
+$lblReadyPill.Font = $fontCardTag
+$lblReadyPill.ForeColor = $colMuted
+$form.Controls.Add($lblReadyPill)
 
 $lblKeys = New-Object System.Windows.Forms.Label
 $lblKeys.UseMnemonic = $false
 $lblKeys.Text = "In-Game Keys:  F9 = Perf Overlay   |   F10 = Settings Menu   |   F7 = First Person`r`nPre-compile: Wait for the top shader bar to hit 100% before pressing inputs."
 $lblKeys.Font = $fontSmall
 $lblKeys.ForeColor = $colMuted
-$lblKeys.Location = New-Object System.Drawing.Point(24, 814)
-$lblKeys.Size = New-Object System.Drawing.Size(616, 36)
+$lblKeys.Location = New-Object System.Drawing.Point(24, 821)
+$lblKeys.Size = New-Object System.Drawing.Size(616, 33)
 $form.Controls.Add($lblKeys)
 
 $lblFooterProfile = New-Object System.Windows.Forms.Label
@@ -23481,6 +23499,42 @@ function Start-LauncherUpdateCheckAsync {
                         $btnLauncherUpd.BackColor = [System.Drawing.Color]::FromArgb(22, 101, 52)
                         $btnLauncherUpd.FlatAppearance.BorderColor = $colOkFg
                         $btnLauncherUpd.ForeColor = $colText
+
+                        $inEasyNow = ($null -ne $script:easyState)
+                        $ignVer = if ($script:prefs -and $script:prefs.PSObject.Properties['ignoredLauncherUpdateVersion']) { [string]$script:prefs.ignoredLauncherUpdateVersion } else { "" }
+                        $shouldPopEasy = (Get-Command Should-ShowEasyLauncherUpdatePrompt -ErrorAction SilentlyContinue) -and (
+                            Should-ShowEasyLauncherUpdatePrompt -InEasyMode $inEasyNow -LatestVersion ([string]$info.latestVersion) -IgnoredVersion $ignVer -AlreadyShownThisSession ([bool]$script:easyLauncherUpdPromptShown)
+                        )
+                        if ($shouldPopEasy) {
+                            $script:easyLauncherUpdPromptShown = $true
+                            $script:easyPendingLauncherUpdInfo = $info
+                            $form.BeginInvoke([System.Windows.Forms.MethodInvoker]{
+                                try {
+                                    $uInfo = $script:easyPendingLauncherUpdInfo
+                                    if (-not $uInfo -or $form.IsDisposed) { return }
+                                    $ans = Show-BcEasyLauncherUpdatePrompt -OwnerForm $form -CurrentVersion ([string]$script:launcherCfg.launcherVersion) -LatestVersion ([string]$uInfo.latestVersion) -Notes ([string]$uInfo.notes)
+                                    if ($ans -eq "ok") {
+                                        $uArgsEasy = @("-Action", "update-launcher", "-WaitPid", "$PID", "-Relaunch")
+                                        $uResEasy = Invoke-BuildJson $uArgsEasy
+                                        if ($uResEasy -and $uResEasy.ok -and $uResEasy.updated) {
+                                            $form.Close()
+                                            [System.Windows.Forms.Application]::Exit()
+                                            Release-LauncherGuiMutex
+                                            [Environment]::Exit(0)
+                                        } else {
+                                            $errEasy = if ($uResEasy -and $uResEasy.error) { [string]$uResEasy.error } else { "Update failed (no response from get-build.ps1)." }
+                                            [System.Windows.Forms.MessageBox]::Show($form, $errEasy, "Update Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+                                        }
+                                    } elseif ($ans -eq "no") {
+                                        if ($script:prefs) {
+                                            $script:prefs.ignoredLauncherUpdateVersion = [string]$uInfo.latestVersion
+                                            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                                        }
+                                    }
+                                    # "cancel" leaves ignoredLauncherUpdateVersion untouched so the prompt reappears next launch
+                                } catch {}
+                            }) | Out-Null
+                        }
                     }
                 }
             } catch {
@@ -27437,7 +27491,7 @@ $btnAdvClearCache.Add_Click({
 })
 
 $btnSysCheck.Add_Click({ Show-SystemCheckDialog })
-$btnEasySetup.Add_Click({
+$openEasyModeFromAdv = {
     if (Get-Command Show-BcEasyMode -ErrorAction SilentlyContinue) {
         $resumeEasy = if ($script:prefs -and $script:prefs.PSObject.Properties['easyLastStep'] -and ($script:prefs.easyLastStep -in @("welcome", "essentials", "saves", "presets", "upgrades", "mods", "ready"))) {
             [string]$script:prefs.easyLastStep
@@ -27448,10 +27502,13 @@ $btnEasySetup.Add_Click({
         }
         Show-BcEasyMode -Parent $form -InitialStep $resumeEasy
     }
-})
+}
+$btnEasyModeTop.Add_Click($openEasyModeFromAdv)
+$btnEasySetup.Add_Click($openEasyModeFromAdv)
 $btnSaves.Add_Click({ Show-SaveManagerDialog })
 $btnFixLogs.Add_Click({ Show-DiagnosticsHubDialog -InitialTab "diag" })
 if ($script:advToolTip) {
+    $script:advToolTip.SetToolTip($btnEasyModeTop, "Switch back to Easy Mode (remembers your last page and unlocked steps).")
     $script:advToolTip.SetToolTip($btnSaves, "Manage current saves, automatic backups, named save sets, and import saves from other repos or prior installs.")
     $script:advToolTip.SetToolTip($btnFixLogs, "Open unified Diagnostics, Lite/Full Traces, Common Fixes, Live Logs & GitHub Bug Reporter.")
 }
@@ -28828,7 +28885,14 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
             $ewuBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
             $form.DrawToBitmap($ewuBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
             $ewuBmp.Save((Join-Path $CaptureDir "29g-welcome-unlocked.png"), [System.Drawing.Imaging.ImageFormat]::Png); $ewuBmp.Dispose()
+            if (Get-Command Show-BcEasyLauncherUpdatePrompt -ErrorAction SilentlyContinue) {
+                [void](Show-BcEasyLauncherUpdatePrompt -OwnerForm $form -CurrentVersion ([string]$script:launcherCfg.launcherVersion) -LatestVersion "2.99.0" -Notes "Sample release notes: faster boot & themed updates." -CaptureTo (Join-Path $CaptureDir "35-easy-launcher-update-prompt.png"))
+            }
             Close-BcEasyMode
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
+            $advBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($advBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $advBmp.Save((Join-Path $CaptureDir "36-advanced-easymode-top-and-footer.png"), [System.Drawing.Imaging.ImageFormat]::Png); $advBmp.Dispose()
         }
         $form.Close()
     })
