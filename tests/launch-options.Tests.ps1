@@ -3167,7 +3167,7 @@ size = 14702080
         }
         Assert-Equal $dupKeys.Count 0 ("SETTINGS_SCHEMA has 0 duplicate keys: " + ($dupKeys -join ', '))
         Assert-Equal $emptyConsumers.Count 0 ("SETTINGS_SCHEMA has 0 unconsumed keys: " + ($emptyConsumers -join ', '))
-        Assert-Equal (($cacheKeys | Sort-Object) -join ',') 'distant_rt_shadows,heat_haze' "SETTINGS_SCHEMA marks exact shader-cache-affecting keys"
+        Assert-Equal (($cacheKeys | Sort-Object) -join ',') 'distant_rt_shadows' "SETTINGS_SCHEMA marks exact shader-cache-affecting keys"
 
         # Every key in every standard Launcher preset blueprint must exist in settings.ini schema with a live consumer
         $presetMissing = New-Object System.Collections.Generic.List[string]
