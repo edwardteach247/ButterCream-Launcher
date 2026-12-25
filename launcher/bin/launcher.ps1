@@ -397,7 +397,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion       = "2.55.0"
+        launcherVersion       = "2.56.0"
         gameRepo              = "edwardteach247/ButterCream"
         launcherRepo          = "edwardteach247/ButterCream-Launcher"
         fallbackGameRepos     = @("https://git.gtahub.st/edwearteach247/ButterCream")
@@ -28643,8 +28643,8 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
 
             Set-BcEasyStep "saves" -SkipAutoScan
             Populate-BcEasySaveSources @(
-                [PSCustomObject]@{ Label = "LARP / ButterCream AppData"; Kind = "XGameSave folder"; SavesDir = "C:\Users\Demo\AppData\Local\larp\data\7952987A\saves"; SlotCount = 1; TotalBytes = 320224; LatestWrite = [datetime]"2026-12-13T01:02:42"; HasSaves = $true; MetaSummary = "10.9% complete  |  (Autosave) Feng Shui  |  Dec 13, 2026 1:02 AM" },
-                [PSCustomObject]@{ Label = "LARP / ButterCream AppData"; Kind = "XGameSave folder"; SavesDir = "C:\Users\Demo\AppData\Local\larp\data\7952987A - counselor boat\saves"; SlotCount = 1; TotalBytes = 275512; LatestWrite = [datetime]"2026-12-06T04:28:44"; HasSaves = $true; MetaSummary = "2.0% complete  |  (Autosave) Prologue  |  Dec 6, 2026 4:28 AM" }
+                [PSCustomObject]@{ Label = "Prior ButterCream Install"; Kind = "XGameSave folder"; SavesDir = "C:\ButterCream-Old\data\7952987A\saves"; SlotCount = 1; TotalBytes = 320224; LatestWrite = [datetime]"2026-12-13T01:02:42"; HasSaves = $true; MetaSummary = "10.9% complete  |  (Autosave) Feng Shui  |  Dec 13, 2026 1:02 AM" },
+                [PSCustomObject]@{ Label = "ReVIctory Launcher"; Kind = "XGameSave folder"; SavesDir = "C:\ReVIctory\data\7952987A\saves"; SlotCount = 1; TotalBytes = 275512; LatestWrite = [datetime]"2026-12-06T04:28:44"; HasSaves = $true; MetaSummary = "2.0% complete  |  (Autosave) Prologue  |  Dec 6, 2026 4:28 AM" }
             )
             [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100
             $esBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
