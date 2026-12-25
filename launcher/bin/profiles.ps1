@@ -981,7 +981,7 @@ function Import-UserSettingsBundle([string]$JsonText) {
     }
     $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
-    $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
+    $validThemes  = @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "64", "256", "512", "1024", "2048", "4096", "-1")
 
     $prefsOut = @{}

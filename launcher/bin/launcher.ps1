@@ -69,6 +69,7 @@ $getDllsScript = Join-Path $binDir "get-dlls.ps1"
 $getBuildScript = Join-Path $binDir "get-build.ps1"
 $savesHelperScript = Join-Path $binDir "saves.ps1"
 $profilesHelperScript = Join-Path $binDir "profiles.ps1"
+$themesHelperScript = Join-Path $binDir "themes.ps1"
 $presetsUiScript = Join-Path $binDir "presets-ui.ps1"
 $buildViewScript = Join-Path $binDir "buildview.ps1"
 $easyModeScript = Join-Path $binDir "easy-mode.ps1"
@@ -92,7 +93,7 @@ $engineSwitchesFile = Join-Path $binDir "engine-switches.txt"
 $script:legacyGpuCompatCertified = $true
 
 # Dot-source optional modular helpers if present
-foreach ($modScript in @($savesHelperScript, $profilesHelperScript, $presetsUiScript, $buildViewScript, $easyModeScript, $hdrShotsScript, $controlsEditorScript, $modsHelperScript, $playReportScript, $benchShareScript)) {
+foreach ($modScript in @($savesHelperScript, $profilesHelperScript, $themesHelperScript, $presetsUiScript, $buildViewScript, $easyModeScript, $hdrShotsScript, $controlsEditorScript, $modsHelperScript, $playReportScript, $benchShareScript)) {
     if (Test-Path -LiteralPath $modScript -PathType Leaf) {
         try { . $modScript } catch {}
     }
@@ -870,7 +871,7 @@ function Load-Prefs {
             if ($parsed.PSObject.Properties['presetDrafts'] -and $null -ne $parsed.presetDrafts) { $defaults.presetDrafts = $parsed.presetDrafts }
             if ($parsed.PSObject.Properties['f10SyncMode'] -and ($parsed.f10SyncMode -in @("prompt", "auto"))) { $defaults.f10SyncMode = [string]$parsed.f10SyncMode }
             if ($null -ne $parsed.showPrereleases) { $defaults.showPrereleases = [bool]$parsed.showPrereleases }
-            if ($parsed.overlayTheme -in @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")) { $defaults.overlayTheme = [string]$parsed.overlayTheme }
+            if ($parsed.overlayTheme -in @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame")) { $defaults.overlayTheme = [string]$parsed.overlayTheme }
             if ($null -ne $parsed.bypassSetupTab) { $defaults.bypassSetupTab = [bool]$parsed.bypassSetupTab }
             if ($parsed.PSObject.Properties['welcomeChosen'] -and $null -ne $parsed.welcomeChosen) {
                 $defaults.welcomeChosen = [bool]$parsed.welcomeChosen
@@ -1112,7 +1113,7 @@ function Export-LauncherProfileCode($PrefsObj) {
     }
     $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
-    $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
+    $validThemes  = @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "64", "256", "512", "1024", "2048", "4096", "-1")
 
     $p   = ([string](& $getProp $PrefsObj "preset" "seriesx")).Trim().ToLowerInvariant()
@@ -1175,7 +1176,7 @@ function Import-LauncherProfileCode([string]$Code) {
 
     $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
-    $validThemes  = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
+    $validThemes  = @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "64", "256", "512", "1024", "2048", "4096", "-1")
     $keyMap = @{
         p = "preset"; pm = "pipelineMode"; ov = "perfOverlay"; res = "resolution"; km = "keptMipsMb";
@@ -9384,6 +9385,14 @@ $colText      = [System.Drawing.Color]::FromArgb(255, 245, 228)  # #FFF5E4 Vanil
 $colMuted     = [System.Drawing.Color]::FromArgb(203, 185, 166)  # #CBB9A6 Warm Oat
 $colInputBg   = [System.Drawing.Color]::FromArgb(22, 17, 14)     # #16110E
 
+# Apply saved user theme from launcher-prefs.json before constructing any WinForms controls
+if (Get-Command Apply-BcThemeToGlobals -ErrorAction SilentlyContinue) {
+    $initThemeChoice = if ($prefs -and $prefs.PSObject.Properties['overlayTheme'] -and $prefs.overlayTheme -and $prefs.overlayTheme -ne "ingame") {
+        [string]$prefs.overlayTheme
+    } else { "buttercream" }
+    [void](Apply-BcThemeToGlobals $initThemeChoice)
+}
+
 # Fonts
 $fontHeader   = New-Object System.Drawing.Font("Segoe UI", 14.5, [System.Drawing.FontStyle]::Bold)
 $fontSubHdr   = New-Object System.Drawing.Font("Segoe UI", 9)
@@ -9416,7 +9425,8 @@ function Enable-DarkTitleBar($WinForm) {
     $apply = {
         param($s, $e)
         try {
-            $val = 1
+            $isLightBar = ((Get-Command Get-BcThemeSpec -ErrorAction SilentlyContinue) -and [bool](Get-BcThemeSpec).IsLight)
+            $val = if ($isLightBar) { 0 } else { 1 }
             $hr = [BcNativeProbe]::DwmSetWindowAttribute($s.Handle, 20, [ref]$val, 4)
             if ($hr -ne 0) {
                 [void][BcNativeProbe]::DwmSetWindowAttribute($s.Handle, 19, [ref]$val, 4)
@@ -9662,7 +9672,7 @@ $script:DecorBmp = $null
 $script:DecorKey = ""
 function Ensure-FormDecorBitmap([int]$W, [int]$H) {
     if ($W -le 0 -or $H -le 0) { return $null }
-    $key = "$W,$H"
+    $key = "$W,$H,$($script:BcActiveThemeId)"
     if ($script:DecorBmp -and $script:DecorKey -eq $key) { return $script:DecorBmp }
     if ($script:DecorBmp) { $script:DecorBmp.Dispose(); $script:DecorBmp = $null }
     $bmp = New-Object System.Drawing.Bitmap($W, $H, [System.Drawing.Imaging.PixelFormat]::Format32bppPArgb)
@@ -9733,6 +9743,7 @@ $lblTitle.UseMnemonic = $false
 $lblTitle.Text = "ButterCream"
 $lblTitle.Font = $fontHeader
 $lblTitle.ForeColor = $colAccent
+$lblTitle.BackColor = [System.Drawing.Color]::Transparent
 $lblTitle.Location = New-Object System.Drawing.Point(82, 12)
 $lblTitle.AutoSize = $true
 $form.Controls.Add($lblTitle)
@@ -9776,6 +9787,7 @@ $lblSub.AutoEllipsis = $true
 $lblSub.Text = "Launcher v$($script:launcherCfg.launcherVersion)  |  GPU: $gpuText"
 $lblSub.Font = $fontSubHdr
 $lblSub.ForeColor = $colMuted
+$lblSub.BackColor = [System.Drawing.Color]::Transparent
 $lblSub.Location = New-Object System.Drawing.Point(82, 45)
 $lblSub.Size = New-Object System.Drawing.Size(520, 20)
 $form.Controls.Add($lblSub)
@@ -11045,7 +11057,7 @@ $inGameSections = @(
             @{ Store = "picture"; Key = "traffic_density";   Label = "Traffic Density"; Default = "default";     Opts = @("default", "0%", "10%", "25%", "40%", "50%", "65%", "75%", "85%", "100%", "125%", "150%") },
             @{ Store = "picture"; Key = "hud_placement";     Label = "HUD Placement";   Default = "default";     Opts = @("default", "centered", "screen edges") },
             @{ Store = "picture"; Key = "hud_scale";         Label = "HUD Scale";       Default = "default";     Opts = @("default", "50%", "75%", "100%", "125%", "150%") },
-            @{ Store = "menu";    Key = "overlay_theme";     Label = "Overlay Theme";   Default = "buttercream"; Opts = @("buttercream", "velvet", "midnight", "obsidian", "frosting") },
+            @{ Store = "menu";    Key = "overlay_theme";     Label = "Overlay Theme";   Default = "buttercream"; Opts = @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting") },
             @{ Store = "menu";    Key = "panel_style";       Label = "F9 Panel Style";  Default = "sleek";       Opts = @("sleek", "classic") },
             @{ Store = "menu";    Key = "panel_corner";      Label = "F9 Corner";       Default = "top-left";    Opts = @("top-left", "top-right", "bottom-left", "bottom-right") },
             @{ Store = "menu";    Key = "prompts";           Label = "Button Prompts";  Default = "auto";        Opts = @("auto", "xbox", "playstation", "nintendo", "keys") }
@@ -11281,15 +11293,28 @@ $cmbAdvTheme.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
 $cmbAdvTheme.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $cmbAdvTheme.Location = New-Object System.Drawing.Point(130, 81); $cmbAdvTheme.Size = New-Object System.Drawing.Size(394, 22)
 $cmbAdvTheme.Font = $fontSmall; $cmbAdvTheme.BackColor = $colInputBg; $cmbAdvTheme.ForeColor = $colText
-$script:advThemeKeys = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
-$script:advThemeLabels = @(
-    "ButterCream (Espresso + Gold + Berry)",
-    "Red Velvet (Dark Cocoa + Berry + Gold)",
-    "Vice Night (Deep Night + Gold + Berry)",
-    "Obsidian (Minimal Charcoal + White)",
-    "Light Frosting (Warm Cream + Caramel)",
-    "In-Game F10 (Unlocked - use menu_style.ini)"
-)
+$script:advThemeKeys = if (Get-Command Get-BcThemeKeysForDropdown -ErrorAction SilentlyContinue) {
+    Get-BcThemeKeysForDropdown -IncludeInGame
+} else {
+    @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame")
+}
+$script:advThemeLabels = if (Get-Command Get-BcThemeLabelsForDropdown -ErrorAction SilentlyContinue) {
+    Get-BcThemeLabelsForDropdown -IncludeInGame
+} else {
+    @(
+        "ButterCream (Espresso + Gold + Berry - Default)",
+        "Bright ButterCream (Warm Cream + Caramel + Berry)",
+        "Dark ButterCream (Deep Cocoa + Amber Gold)",
+        "Tokyo High Contrast (Indigo + Cyan + Sakura)",
+        "Vice City (Miami Blue + Synthwave Purple)",
+        "Matrix Green (CRT Black + Phosphor Green)",
+        "Red Velvet (Dark Cocoa + Berry + Gold)",
+        "Vice Night (Deep Night + Gold + Berry)",
+        "Obsidian (Minimal Charcoal + White)",
+        "Light Frosting (Warm Cream + Caramel)",
+        "In-Game F10 (Unlocked - use menu_style.ini)"
+    )
+}
 foreach ($tl in $script:advThemeLabels) { [void]$cmbAdvTheme.Items.Add($tl) }
 $pnlAdvOv.Controls.Add($cmbAdvTheme)
 
@@ -18406,15 +18431,28 @@ function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
     $cmbTheme.Font = $fontSmall
     $cmbTheme.BackColor = $colInputBg
     $cmbTheme.ForeColor = $colText
-    $themeKeys   = @("buttercream", "velvet", "midnight", "obsidian", "frosting", "ingame")
-    $themeLabels = @(
-        "ButterCream (Espresso + Gold + Berry - Default)",
-        "Red Velvet (Dark Cocoa + Berry + Gold)",
-        "Vice Night (Deep Night + Gold + Neon Berry)",
-        "Obsidian (Minimal Charcoal + White)",
-        "Light Frosting (Warm Cream + Caramel)",
-        "In-Game F10 (Unlocked - use F10 Menu choice)"
-    )
+    $themeKeys = if (Get-Command Get-BcThemeKeysForDropdown -ErrorAction SilentlyContinue) {
+        Get-BcThemeKeysForDropdown -IncludeInGame
+    } else {
+        @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame")
+    }
+    $themeLabels = if (Get-Command Get-BcThemeLabelsForDropdown -ErrorAction SilentlyContinue) {
+        Get-BcThemeLabelsForDropdown -IncludeInGame
+    } else {
+        @(
+            "ButterCream (Espresso + Gold + Berry - Default)",
+            "Bright ButterCream (Warm Cream + Caramel + Berry)",
+            "Dark ButterCream (Deep Cocoa + Amber Gold)",
+            "Tokyo High Contrast (Indigo + Cyan + Sakura)",
+            "Vice City (Miami Blue + Synthwave Purple)",
+            "Matrix Green (CRT Black + Phosphor Green)",
+            "Red Velvet (Dark Cocoa + Berry + Gold)",
+            "Vice Night (Deep Night + Gold + Neon Berry)",
+            "Obsidian (Minimal Charcoal + White)",
+            "Light Frosting (Warm Cream + Caramel)",
+            "In-Game F10 (Unlocked - use F10 Menu choice)"
+        )
+    }
     foreach ($tl in $themeLabels) { [void]$cmbTheme.Items.Add($tl) }
     $curThemeKey = if ($script:prefs.PSObject.Properties['overlayTheme'] -and $script:prefs.overlayTheme) { [string]$script:prefs.overlayTheme } else { "buttercream" }
     $tIdx = [Array]::IndexOf($themeKeys, $curThemeKey)
@@ -18634,7 +18672,8 @@ function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
         $script:prefs.resolution = [string]$cmbRes.SelectedItem
         $script:prefs.keptMipsMb = [string]$cmbMips.SelectedItem
         $selThemeIdx = if ($cmbTheme.SelectedIndex -ge 0 -and $cmbTheme.SelectedIndex -lt $themeKeys.Count) { $cmbTheme.SelectedIndex } else { 0 }
-        $script:prefs.overlayTheme = $themeKeys[$selThemeIdx]
+        $newThKey = $themeKeys[$selThemeIdx]
+        $script:prefs.overlayTheme = $newThKey
         $script:prefs.fov = [int]$numFov.Value
         $script:prefs.drawScale = [int]$numDraw.Value
         $script:prefs.crowdDensity = [int]$numCrowd.Value
@@ -18644,6 +18683,13 @@ function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
         $script:prefs.autoMinimize = $chkAutoMin.Checked
         $script:prefs.enableMfgUnlocker = $chkMfgOn.Checked
         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        if ($newThKey -ne "ingame" -and (Get-Command Set-BcMenuStyleTheme -ErrorAction SilentlyContinue)) {
+            $apAdv = Get-ActiveProfilePaths
+            if ($apAdv -and $apAdv.MenuStyleIni) { [void](Set-BcMenuStyleTheme -MenuStyleIniPath $apAdv.MenuStyleIni -ThemeId $newThKey) }
+        }
+        if (Get-Command Invoke-BcLiveThemeSwitch -ErrorAction SilentlyContinue) {
+            [void](Invoke-BcLiveThemeSwitch -ThemeId $newThKey -RootForm $form)
+        }
         $adlg.Close()
     })
 
@@ -26306,6 +26352,13 @@ $onAdvOverrideChanged = {
         $script:suppressVramEvents = $false
     }
     [void](Save-InGameSettingsFromControls -SwitchToInGamePreset -SilentError)
+    if ($themeVal -ne "ingame" -and (Get-Command Set-BcMenuStyleTheme -ErrorAction SilentlyContinue)) {
+        $apOv = Get-ActiveProfilePaths
+        if ($apOv -and $apOv.MenuStyleIni) { [void](Set-BcMenuStyleTheme -MenuStyleIniPath $apOv.MenuStyleIni -ThemeId $themeVal) }
+    }
+    if (Get-Command Invoke-BcLiveThemeSwitch -ErrorAction SilentlyContinue) {
+        [void](Invoke-BcLiveThemeSwitch -ThemeId $themeVal -RootForm $form)
+    }
     Update-VramBudgetUi
     $lblAdvSaved.Text = "Saved (User Defined) " + (Get-Date -Format "HH:mm:ss")
 }
@@ -26733,6 +26786,13 @@ $btnApplyBasePreset.Add_Click({
         $script:suppressVramEvents = $false
     }
     [void](Save-InGameSettingsFromControls -SwitchToInGamePreset -SilentError)
+    if ($themeVal -ne "ingame" -and (Get-Command Set-BcMenuStyleTheme -ErrorAction SilentlyContinue)) {
+        $apOv = Get-ActiveProfilePaths
+        if ($apOv -and $apOv.MenuStyleIni) { [void](Set-BcMenuStyleTheme -MenuStyleIniPath $apOv.MenuStyleIni -ThemeId $themeVal) }
+    }
+    if (Get-Command Invoke-BcLiveThemeSwitch -ErrorAction SilentlyContinue) {
+        [void](Invoke-BcLiveThemeSwitch -ThemeId $themeVal -RootForm $form)
+    }
     Update-VramBudgetUi
     $lblIniStatus.Text = "Loaded '$bpLabel' into User Defined - tweak any setting to taste (auto-saves)."
     $lblIniStatus.ForeColor = $colOkFg
@@ -27155,6 +27215,13 @@ $btnApplyAdvOv.Add_Click({
     $script:prefs.trafficDensity = [int]$numAdvTraffic.Value
     $script:prefs.streamBudgetMb = [int]$numAdvStream.Value
     Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    if ($script:prefs.overlayTheme -ne "ingame" -and (Get-Command Set-BcMenuStyleTheme -ErrorAction SilentlyContinue)) {
+        $apSv = Get-ActiveProfilePaths
+        if ($apSv -and $apSv.MenuStyleIni) { [void](Set-BcMenuStyleTheme -MenuStyleIniPath $apSv.MenuStyleIni -ThemeId ([string]$script:prefs.overlayTheme)) }
+    }
+    if (Get-Command Invoke-BcLiveThemeSwitch -ErrorAction SilentlyContinue) {
+        [void](Invoke-BcLiveThemeSwitch -ThemeId ([string]$script:prefs.overlayTheme) -RootForm $form)
+    }
     Update-VramBudgetUi
     $lblAdvSaved.Text = "Saved at " + (Get-Date -Format "HH:mm:ss")
 })
@@ -27169,6 +27236,13 @@ $btnResetAdvOv.Add_Click({
     $script:prefs.streamBudgetMb = 0
     Sync-AdvOverridesFromPrefs
     Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    if (Get-Command Set-BcMenuStyleTheme -ErrorAction SilentlyContinue) {
+        $apRs = Get-ActiveProfilePaths
+        if ($apRs -and $apRs.MenuStyleIni) { [void](Set-BcMenuStyleTheme -MenuStyleIniPath $apRs.MenuStyleIni -ThemeId "buttercream") }
+    }
+    if (Get-Command Invoke-BcLiveThemeSwitch -ErrorAction SilentlyContinue) {
+        [void](Invoke-BcLiveThemeSwitch -ThemeId "buttercream" -RootForm $form)
+    }
     Update-VramBudgetUi
     $lblAdvSaved.Text = "Reset to defaults!"
 })
@@ -28621,7 +28695,37 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
             $form.DrawToBitmap($ewBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
             $ewBmp.Save((Join-Path $CaptureDir "29-welcome-splash.png"), [System.Drawing.Imaging.ImageFormat]::Png); $ewBmp.Dispose()
 
-            Set-BcEasyStep "essentials" -SkipAutoScan
+            foreach ($pairCap in @(
+                @("buttercream_bright", "29b-welcome-bright.png"),
+                @("buttercream_dark",   "29c-welcome-dark.png"),
+                @("tokyo_hc",           "29d-welcome-tokyo.png"),
+                @("vice_city",          "29e-welcome-vice.png"),
+                @("matrix",             "29f-welcome-matrix.png")
+            )) {
+                Select-BcEasyTheme -ThemeId $pairCap[0] -NoPersist
+                [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 80
+                $tBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+                $form.DrawToBitmap($tBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+                $tBmp.Save((Join-Path $CaptureDir $pairCap[1]), [System.Drawing.Imaging.ImageFormat]::Png); $tBmp.Dispose()
+            }
+            Select-BcEasyTheme -ThemeId "vice_city" -NoPersist
+            Close-BcEasyMode
+            Select-LauncherTab "setup"
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 90
+            $vcBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($vcBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $vcBmp.Save((Join-Path $CaptureDir "01b-tab-setup-vice.png"), [System.Drawing.Imaging.ImageFormat]::Png); $vcBmp.Dispose()
+            if (Get-Command Invoke-BcLiveThemeSwitch -ErrorAction SilentlyContinue) {
+                [void](Invoke-BcLiveThemeSwitch -ThemeId "buttercream_bright" -RootForm $form)
+            }
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 90
+            $brBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($brBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $brBmp.Save((Join-Path $CaptureDir "01c-tab-setup-bright.png"), [System.Drawing.Imaging.ImageFormat]::Png); $brBmp.Dispose()
+            if (Get-Command Invoke-BcLiveThemeSwitch -ErrorAction SilentlyContinue) {
+                [void](Invoke-BcLiveThemeSwitch -ThemeId "buttercream" -RootForm $form)
+            }
+            Show-BcEasyMode -Parent $form -InitialStep "essentials" -SkipAutoScan
             [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
             $eeBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
             $form.DrawToBitmap($eeBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))

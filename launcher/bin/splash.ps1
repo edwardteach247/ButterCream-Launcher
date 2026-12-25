@@ -99,7 +99,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
-# Official ButterCream tokens (Whipped ButterCream & Berry Espresso)
+# Official ButterCream tokens (follows launcher-prefs.json overlayTheme when themes.ps1 is present)
 $colBg       = [System.Drawing.Color]::FromArgb(18, 14, 12)     # #120E0C Dark Espresso
 $colCard     = [System.Drawing.Color]::FromArgb(27, 21, 18)     # #1B1512 Mocha Roast
 $colTrack    = [System.Drawing.Color]::FromArgb(38, 30, 25)     # #261E19 Cocoa Velvet
@@ -109,6 +109,25 @@ $colBerry    = [System.Drawing.Color]::FromArgb(240, 110, 156)  # #F06E9C Berry 
 $colText     = [System.Drawing.Color]::FromArgb(255, 245, 228)  # #FFF5E4 Vanilla Frosting
 $colMuted    = [System.Drawing.Color]::FromArgb(203, 185, 166)  # #CBB9A6 Warm Oat
 $colSubtle   = [System.Drawing.Color]::FromArgb(140, 120, 104)  # #8C7868 Cinnamon Mist
+try {
+    $spThemes = Join-Path $binDir "themes.ps1"
+    if (Test-Path -LiteralPath $spThemes -PathType Leaf) {
+        . $spThemes
+        $spRoot = Split-Path -Parent $binDir
+        $spPrefs = Join-Path $spRoot "launcher-prefs.json"
+        $spThemeId = Read-BcThemeIdFromPrefs $spPrefs
+        $spSpec = Get-BcThemeSpec $spThemeId
+        $colBg       = $spSpec.Bg
+        $colCard     = $spSpec.Card
+        $colTrack    = $spSpec.Surface
+        $colBorderHi = $spSpec.BorderHi
+        $colGold     = $spSpec.Accent
+        $colBerry    = $spSpec.Accent2
+        $colText     = $spSpec.Ink
+        $colMuted    = $spSpec.Muted
+        $colSubtle   = $spSpec.Subtle
+    }
+} catch {}
 
 $fontTitle  = New-Object System.Drawing.Font("Segoe UI", 13.0, [System.Drawing.FontStyle]::Bold)
 $fontStatus = New-Object System.Drawing.Font("Segoe UI", 9.0, [System.Drawing.FontStyle]::Regular)

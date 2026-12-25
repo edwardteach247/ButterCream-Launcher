@@ -1573,7 +1573,7 @@ if ($Preset -ne "ingame") {
                         $ovApplied++
                     }
                 }
-                elseif ($k -eq "overlay_theme" -and $vl -in @("buttercream","velvet","midnight","obsidian","frosting")) {
+                elseif ($k -eq "overlay_theme" -and $vl -in @("buttercream","buttercream_bright","buttercream_dark","tokyo_hc","vice_city","matrix","velvet","midnight","obsidian","frosting")) {
                     $env:LARP_OVERLAY_THEME = $vl; $ovApplied++
                 }
                 elseif ($k -eq "panel_style" -and $vl -in @("sleek", "classic")) {

@@ -3499,6 +3499,59 @@ size = 14702080
     Assert-Match $mdNoZip '\*\*Attached:\*\* None' "Format-PlayReportMarkdown defaults Attached to None"
     Assert-Match $mdWithZip '\*\*Attached:\*\* Log bundle \(\.zip\) attached with this feedback\.' "Format-PlayReportMarkdown supports custom AttachedNote"
 
+    # [56] Unified 6-theme system across Launcher, Easy Mode Welcome Splash & menu_style.ini
+    Write-Host "`n[56] Unified 6-Theme System & Easy Mode Welcome Selector" -ForegroundColor Cyan
+    $themesPath56 = Join-Path $launcherBinDir "themes.ps1"
+    Assert-True (Test-Path -LiteralPath $themesPath56 -PathType Leaf) "themes.ps1 module exists"
+    . $themesPath56
+
+    $apply56 = Get-Content -LiteralPath (Join-Path $launcherBinDir "apply-launcher-update.ps1") -Raw
+    Assert-Match $apply56 'bin\\themes\.ps1' "apply-launcher-update.ps1 allowlists bin\themes.ps1"
+
+    $choices56 = @(Get-BcLauncherThemeChoices)
+    Assert-Equal $choices56.Count 6 "Easy Mode exposes 6 primary themes"
+    Assert-Equal (@($choices56 | ForEach-Object { $_.Id }) -join ',') "buttercream,buttercream_bright,buttercream_dark,tokyo_hc,vice_city,matrix" "Primary theme order matches spec"
+    Assert-Equal (Resolve-BcThemeId "unknown-foo") "buttercream" "Unknown theme falls back to buttercream"
+    Assert-Equal (Resolve-BcThemeId "bright") "buttercream_bright" "Alias bright resolves to buttercream_bright"
+    Assert-Equal (Resolve-BcThemeId "tokyo") "tokyo_hc" "Alias tokyo resolves to tokyo_hc"
+    Assert-True (Get-BcThemeSpec "buttercream_bright").IsLight "buttercream_bright is marked IsLight"
+    Assert-True (-not (Get-BcThemeSpec "vice_city").IsLight) "vice_city is marked dark"
+    Assert-True (-not (Get-BcThemeSpec "matrix").IsLight) "matrix is marked dark"
+
+    $tmpMenuIni = Join-Path $tmpRoot "menu_style.ini"
+    [System.IO.File]::WriteAllText($tmpMenuIni, "console = series-x`npanel_color = navy`noverlay_theme = buttercream`n")
+    $okMenu1 = Set-BcMenuStyleTheme -MenuStyleIniPath $tmpMenuIni -ThemeId "vice_city"
+    Assert-True $okMenu1 "Set-BcMenuStyleTheme writes vice_city"
+    $menuTxt1 = [System.IO.File]::ReadAllText($tmpMenuIni)
+    Assert-Match $menuTxt1 '(?m)^console = series-x$' "Set-BcMenuStyleTheme preserves console key"
+    Assert-Match $menuTxt1 '(?m)^panel_color = navy$' "Set-BcMenuStyleTheme preserves panel_color key"
+    Assert-Match $menuTxt1 '(?m)^overlay_theme = vice_city$' "Set-BcMenuStyleTheme updates overlay_theme key"
+    [void](Set-BcMenuStyleTheme -MenuStyleIniPath $tmpMenuIni -ThemeId "ingame")
+    $menuTxt2 = [System.IO.File]::ReadAllText($tmpMenuIni)
+    Assert-Match $menuTxt2 '(?m)^overlay_theme = vice_city$' "Set-BcMenuStyleTheme preserves menu_style.ini when theme is ingame"
+
+    $tmpPrefs56 = Join-Path $tmpRoot "prefs56.json"
+    [System.IO.File]::WriteAllText($tmpPrefs56, '{"overlayTheme":"tokyo_hc"}')
+    Assert-Equal (Read-BcThemeIdFromPrefs $tmpPrefs56) "tokyo_hc" "Read-BcThemeIdFromPrefs reads saved overlayTheme"
+
+    $rg56 = Get-Content -LiteralPath (Join-Path $launcherBinDir "run-game.ps1") -Raw
+    $prProf56 = Get-Content -LiteralPath (Join-Path $launcherBinDir "profiles.ps1") -Raw
+    $pui56 = Get-Content -LiteralPath (Join-Path $launcherBinDir "presets-ui.ps1") -Raw
+    $sp56 = Get-Content -LiteralPath (Join-Path $launcherBinDir "splash.ps1") -Raw
+    $em56 = Get-Content -LiteralPath (Join-Path $launcherBinDir "easy-mode.ps1") -Raw
+    $ln56 = Get-Content -LiteralPath (Join-Path $launcherBinDir "launcher.ps1") -Raw
+
+    foreach ($tk56 in @("buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix")) {
+        Assert-Match $rg56 $tk56 "run-game.ps1 accepts $tk56"
+        Assert-Match $prProf56 $tk56 "profiles.ps1 accepts $tk56"
+        Assert-Match $pui56 $tk56 "presets-ui.ps1 lists $tk56"
+        Assert-Match $ln56 $tk56 "launcher.ps1 accepts $tk56"
+    }
+    Assert-Match $sp56 'Read-BcThemeIdFromPrefs' "splash.ps1 reads saved theme from launcher-prefs.json"
+    Assert-Match $em56 'Select-BcEasyTheme' "easy-mode.ps1 wires live Select-BcEasyTheme"
+    Assert-Match $em56 'Set-BcMenuStyleTheme' "easy-mode.ps1 syncs menu_style.ini on theme selection"
+    Assert-Match $em56 'Refresh-BcEasyTheme' "easy-mode.ps1 supports live Refresh-BcEasyTheme"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

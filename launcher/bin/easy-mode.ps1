@@ -169,35 +169,41 @@ function New-BcEasyBackdropBitmap {
         $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
         $t = $script:BcEasyTheme
 
-        # Calm Espresso vertical gradient base
+        # Calm vertical gradient base (follows active theme palette)
         $bgRect = New-Object System.Drawing.Rectangle(0, 0, $w, $h)
-        $bgBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush($bgRect, $t.Bg, [System.Drawing.Color]::FromArgb(24, 18, 15), 90.0)
+        $bgBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush($bgRect, $t.Bg, $t.BgMid, 90.0)
         try { $g.FillRectangle($bgBrush, $bgRect) } finally { $bgBrush.Dispose() }
+
+        $isLightBg = ((0.299 * $t.Bg.R) + (0.587 * $t.Bg.G) + (0.114 * $t.Bg.B)) -gt 140
+        $gA = if ($isLightBg) { if ($SparseSplash) { 30 } else { 22 } } else { if ($SparseSplash) { 30 } else { 20 } }
+        $gB = if ($isLightBg) { 20 } else { 20 }
+        $latA1 = if ($isLightBg) { 20 } else { if ($SparseSplash) { 16 } else { 13 } }
+        $latA2 = if ($isLightBg) { 14 } else { if ($SparseSplash) { 11 } else { 9 } }
 
         # Soft ambient radial glow behind center (welcome) or top-right (wizard pages)
         $glowPath = New-Object System.Drawing.Drawing2D.GraphicsPath
         $gx = if ($SparseSplash) { [int]($w * 0.5) - 340 } else { [int]($w * 0.72) - 380 }
-        $gy = if ($SparseSplash) { [int]($h * 0.34) - 280 } else { -180 }
+        $gy = if ($SparseSplash) { [int]($h * 0.30) - 280 } else { -180 }
         $gw = if ($SparseSplash) { 680 } else { 760 }
         $gh = if ($SparseSplash) { 560 } else { 620 }
         $glowPath.AddEllipse($gx, $gy, $gw, $gh)
         $pgb = New-Object System.Drawing.Drawing2D.PathGradientBrush($glowPath)
-        $pgb.CenterColor = [System.Drawing.Color]::FromArgb($(if ($SparseSplash) { 26 } else { 18 }), 244, 201, 122)
-        $pgb.SurroundColors = @([System.Drawing.Color]::FromArgb(0, 18, 14, 12))
+        $pgb.CenterColor = [System.Drawing.Color]::FromArgb($gA, $t.Gold.R, $t.Gold.G, $t.Gold.B)
+        $pgb.SurroundColors = @([System.Drawing.Color]::FromArgb(0, $t.Bg.R, $t.Bg.G, $t.Bg.B))
         try { $g.FillPath($pgb, $glowPath) } finally { $pgb.Dispose(); $glowPath.Dispose() }
 
-        # Faint secondary berry aura on bottom-left edge for depth without clutter
+        # Faint secondary aura on bottom-left edge for depth without clutter
         $berryPath = New-Object System.Drawing.Drawing2D.GraphicsPath
         $berryPath.AddEllipse(-220, ($h - 420), 620, 620)
         $pgb2 = New-Object System.Drawing.Drawing2D.PathGradientBrush($berryPath)
-        $pgb2.CenterColor = [System.Drawing.Color]::FromArgb(18, 240, 110, 156)
-        $pgb2.SurroundColors = @([System.Drawing.Color]::FromArgb(0, 18, 14, 12))
+        $pgb2.CenterColor = [System.Drawing.Color]::FromArgb($gB, $t.Berry.R, $t.Berry.G, $t.Berry.B)
+        $pgb2.SurroundColors = @([System.Drawing.Color]::FromArgb(0, $t.Bg.R, $t.Bg.G, $t.Bg.B))
         try { $g.FillPath($pgb2, $berryPath) } finally { $pgb2.Dispose(); $berryPath.Dispose() }
 
         # Subtle architectural diamond / isometric line lattice (low alpha, never busy)
         $step = 88
-        $penLat = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb($(if ($SparseSplash) { 13 } else { 11 }), 244, 201, 122), 1.0)
-        $penLat2 = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb($(if ($SparseSplash) { 9 } else { 8 }), 240, 110, 156), 1.0)
+        $penLat = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb($latA1, $t.Gold.R, $t.Gold.G, $t.Gold.B), 1.0)
+        $penLat2 = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb($latA2, $t.Berry.R, $t.Berry.G, $t.Berry.B), 1.0)
         try {
             $maxSpan = $w + $h
             for ($d = -$h; $d -le $maxSpan; $d += $step) {
@@ -213,18 +219,18 @@ function New-BcEasyBackdropBitmap {
         $vigPath = New-Object System.Drawing.Drawing2D.GraphicsPath
         $vigPath.AddEllipse([int]($w * 0.10), [int]($h * 0.08), [int]($w * 0.80), [int]($h * 0.84))
         $vigBrush = New-Object System.Drawing.Drawing2D.PathGradientBrush($vigPath)
-        $vigBrush.CenterColor = [System.Drawing.Color]::FromArgb($(if ($SparseSplash) { 130 } else { 170 }), 18, 14, 12)
-        $vigBrush.SurroundColors = @([System.Drawing.Color]::FromArgb(0, 18, 14, 12))
+        $vigBrush.CenterColor = [System.Drawing.Color]::FromArgb($(if ($SparseSplash) { 120 } else { 165 }), $t.Bg.R, $t.Bg.G, $t.Bg.B)
+        $vigBrush.SurroundColors = @([System.Drawing.Color]::FromArgb(0, $t.Bg.R, $t.Bg.G, $t.Bg.B))
         try { $g.FillPath($vigBrush, $vigPath) } finally { $vigBrush.Dispose(); $vigPath.Dispose() }
 
         # Crisp minimal geometric accent arcs & tiny rotated diamonds near flanks
-        $pArcGold = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(30, 244, 201, 122), 1.2)
-        $pArcBerry = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(24, 240, 110, 156), 1.2)
-        $bNode = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(34, 244, 201, 122))
-        $bNode2 = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(28, 240, 110, 156))
+        $pArcGold = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb($(if ($isLightBg) { 48 } else { 36 }), $t.Gold.R, $t.Gold.G, $t.Gold.B), 1.2)
+        $pArcBerry = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb($(if ($isLightBg) { 38 } else { 28 }), $t.Berry.R, $t.Berry.G, $t.Berry.B), 1.2)
+        $bNode = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb($(if ($isLightBg) { 52 } else { 38 }), $t.Gold.R, $t.Gold.G, $t.Gold.B))
+        $bNode2 = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb($(if ($isLightBg) { 42 } else { 32 }), $t.Berry.R, $t.Berry.G, $t.Berry.B))
         try {
             if ($SparseSplash) {
-                $cx = [int]($w / 2); $cy = [int]($h * 0.31)
+                $cx = [int]($w / 2); $cy = [int]($h * 0.24)
                 $g.DrawEllipse($pArcGold, ($cx - 190), ($cy - 190), 380, 380)
                 $g.DrawEllipse($pArcBerry, ($cx - 265), ($cy - 265), 530, 530)
                 # Subtle rotated diamond frame around emblem zone
@@ -348,7 +354,7 @@ function Set-BcEasyButtonTone {
             $Button.BackColor = $t.Ok
             $Button.ForeColor = $t.InkOnGold
             $Button.FlatAppearance.BorderSize = 0
-            $Button.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(145, 240, 190)
+            $Button.FlatAppearance.MouseOverBackColor = if ($t.ContainsKey("OkHover")) { $t.OkHover } else { [System.Drawing.Color]::FromArgb(145, 240, 190) }
             $Button.Cursor = [System.Windows.Forms.Cursors]::Hand
         }
         "espresso" {
@@ -949,6 +955,102 @@ function Refresh-BcEasyReady {
     }
 }
 
+function Update-BcEasyThemeSwatches([string]$ActiveId) {
+    $st = $script:easyState
+    if (-not $st -or -not $st.ThemeCards) { return }
+    $t = $script:BcEasyTheme
+    $normId = if (Get-Command Resolve-BcThemeId -ErrorAction SilentlyContinue) { Resolve-BcThemeId $ActiveId } else { "buttercream" }
+    foreach ($entry in $st.ThemeCards) {
+        $isSel = ($entry.Id -eq $normId)
+        $entry.Card.BackColor = if ($isSel) { $t.CardSel } else { $t.Card }
+        $entry.NameLabel.ForeColor = if ($isSel) { $t.Gold } else { $t.Ink }
+        $entry.DescLabel.ForeColor = $t.Muted
+        $entry.Card.Invalidate()
+    }
+}
+
+function Refresh-BcEasyTheme([hashtable]$OldRemap = $null) {
+    $st = $script:easyState
+    if (-not $st -or -not $st.Host) { return }
+    $w = [Math]::Max(900, $st.Host.ClientSize.Width)
+    $h = [Math]::Max(680, $st.Host.ClientSize.Height)
+    $oldSplash = $st.SplashBg
+    $oldPage = $st.PageBg
+    $oldHero = $st.HeroLogo
+
+    $newSplash = New-BcEasyBackdropBitmap -Width $w -Height $h -SparseSplash
+    $newPage = New-BcEasyBackdropBitmap -Width $w -Height $h
+    $newHero = New-BcEasyCupcakeBitmap -Size 112 -WithHalo
+
+    $st.SplashBg = $newSplash
+    $st.PageBg = $newPage
+    $st.HeroLogo = $newHero
+    $st.Host.BackColor = $script:BcEasyTheme.Bg
+    $st.Host.BackgroundImage = if ($st.Step -eq "welcome") { $newSplash } else { $newPage }
+    if ($st.HeroPic) { $st.HeroPic.Image = $newHero }
+
+    if ($OldRemap -and (Get-Command Invoke-BcRemapControlColors -ErrorAction SilentlyContinue)) {
+        Invoke-BcRemapControlColors -Ctrl $st.Host -RemapTable $OldRemap
+    }
+    $activeId = if ($script:BcActiveThemeId) { [string]$script:BcActiveThemeId } else { "buttercream" }
+    Update-BcEasyThemeSwatches $activeId
+    if ($st.BtnEasyStart) { Set-BcEasyButtonTone $st.BtnEasyStart "gold" }
+    if ($st.BtnAdvSkip) { Set-BcEasyButtonTone $st.BtnAdvSkip "espresso" }
+    if ($st.Step -and $st.Step -ne "welcome") {
+        Update-BcEasyStepPills $st.Step
+        switch ($st.Step) {
+            "essentials" { Refresh-BcEasyEssentials }
+            "saves" { Update-BcEasySavesActionState }
+            "presets" { Refresh-BcEasyPresets }
+            "upgrades" { Refresh-BcEasyUpgrades }
+            "ready" { Refresh-BcEasyReady }
+        }
+    }
+    $st.Host.Invalidate($true)
+    foreach ($oldImg in @($oldSplash, $oldPage, $oldHero)) {
+        try { if ($oldImg -is [System.Drawing.Image]) { $oldImg.Dispose() } } catch {}
+    }
+}
+
+function Select-BcEasyTheme {
+    param(
+        [Parameter(Mandatory = $true)][string]$ThemeId,
+        [switch]$NoPersist
+    )
+    $st = $script:easyState
+    $parentWin = if ($st) { $st.Parent } else { $null }
+    $normId = if (Get-Command Resolve-BcThemeId -ErrorAction SilentlyContinue) { Resolve-BcThemeId $ThemeId } else { $ThemeId.Trim().ToLowerInvariant() }
+    if (Get-Command Invoke-BcLiveThemeSwitch -ErrorAction SilentlyContinue) {
+        [void](Invoke-BcLiveThemeSwitch -ThemeId $normId -RootForm $parentWin)
+    } elseif ($st) {
+        Update-BcEasyThemeSwatches $normId
+    }
+    if (-not $NoPersist) {
+        if ($script:prefs) {
+            $script:prefs.overlayTheme = $normId
+            if (Get-Command Save-Prefs -ErrorAction SilentlyContinue) {
+                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+            }
+        }
+        if ((Get-Command Get-ActiveProfilePaths -ErrorAction SilentlyContinue) -and (Get-Command Set-BcMenuStyleTheme -ErrorAction SilentlyContinue)) {
+            $apTheme = Get-ActiveProfilePaths
+            if ($apTheme -and $apTheme.MenuStyleIni) {
+                [void](Set-BcMenuStyleTheme -MenuStyleIniPath $apTheme.MenuStyleIni -ThemeId $normId)
+            }
+        }
+        if ($cmbAdvTheme -and $script:advThemeKeys) {
+            $prevSup = $script:suppressVramEvents
+            $script:suppressVramEvents = $true
+            try {
+                $ti = [Array]::IndexOf($script:advThemeKeys, $normId)
+                if ($ti -ge 0) { $cmbAdvTheme.SelectedIndex = $ti }
+            } finally {
+                $script:suppressVramEvents = $prevSup
+            }
+        }
+    }
+}
+
 function Set-BcEasyStep {
     param(
         [ValidateSet("welcome", "essentials", "saves", "presets", "upgrades", "ready")][string]$Step,
@@ -1119,7 +1221,7 @@ function Show-BcEasyMode {
     $picHero.SizeMode = [System.Windows.Forms.PictureBoxSizeMode]::Zoom
     $picHero.BackColor = [System.Drawing.Color]::Transparent
     $heroTotal = $heroLogo.Width
-    $picHero.Location = New-Object System.Drawing.Point([int](($w - $heroTotal) / 2), 166)
+    $picHero.Location = New-Object System.Drawing.Point([int](($w - $heroTotal) / 2), 108)
     $picHero.Size = New-Object System.Drawing.Size($heroTotal, $heroTotal)
     $pgWelcome.Controls.Add($picHero)
 
@@ -1130,7 +1232,7 @@ function Show-BcEasyMode {
     $lblHeroTitle.ForeColor = $t.Ink
     $lblHeroTitle.BackColor = [System.Drawing.Color]::Transparent
     $lblHeroTitle.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-    $lblHeroTitle.Location = New-Object System.Drawing.Point(0, 360)
+    $lblHeroTitle.Location = New-Object System.Drawing.Point(0, 294)
     $lblHeroTitle.Size = New-Object System.Drawing.Size($w, 64)
     $pgWelcome.Controls.Add($lblHeroTitle)
 
@@ -1141,7 +1243,7 @@ function Show-BcEasyMode {
     $lblHeroCatch.ForeColor = $t.Muted
     $lblHeroCatch.BackColor = [System.Drawing.Color]::Transparent
     $lblHeroCatch.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-    $lblHeroCatch.Location = New-Object System.Drawing.Point(0, 428)
+    $lblHeroCatch.Location = New-Object System.Drawing.Point(0, 360)
     $lblHeroCatch.Size = New-Object System.Drawing.Size($w, 30)
     $pgWelcome.Controls.Add($lblHeroCatch)
 
@@ -1152,7 +1254,7 @@ function Show-BcEasyMode {
     $lblHeroVer.ForeColor = $t.Subtle
     $lblHeroVer.BackColor = [System.Drawing.Color]::Transparent
     $lblHeroVer.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-    $lblHeroVer.Location = New-Object System.Drawing.Point(0, 464)
+    $lblHeroVer.Location = New-Object System.Drawing.Point(0, 396)
     $lblHeroVer.Size = New-Object System.Drawing.Size($w, 22)
     $pgWelcome.Controls.Add($lblHeroVer)
 
@@ -1161,7 +1263,7 @@ function Show-BcEasyMode {
     $btnEasyStart.Text = "Easy Setup"
     $btnEasyStart.Font = $fBtnLg
     $btnEasyStart.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnEasyStart.Location = New-Object System.Drawing.Point(([int]($w / 2) - 236), 518)
+    $btnEasyStart.Location = New-Object System.Drawing.Point(([int]($w / 2) - 236), 446)
     $btnEasyStart.Size = New-Object System.Drawing.Size(222, 54)
     Set-BcEasyButtonTone $btnEasyStart "gold"
     $btnEasyStart.Add_Click({
@@ -1179,7 +1281,7 @@ function Show-BcEasyMode {
     $btnAdvSkip.Text = "Advanced (Skip Setup)"
     $btnAdvSkip.Font = $fBtnLg
     $btnAdvSkip.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnAdvSkip.Location = New-Object System.Drawing.Point(([int]($w / 2) + 14), 518)
+    $btnAdvSkip.Location = New-Object System.Drawing.Point(([int]($w / 2) + 14), 446)
     $btnAdvSkip.Size = New-Object System.Drawing.Size(222, 54)
     Set-BcEasyButtonTone $btnAdvSkip "espresso"
     $btnAdvSkip.Add_Click({
@@ -1199,9 +1301,130 @@ function Show-BcEasyMode {
     $lblHeroNote.ForeColor = $t.Subtle
     $lblHeroNote.BackColor = [System.Drawing.Color]::Transparent
     $lblHeroNote.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-    $lblHeroNote.Location = New-Object System.Drawing.Point(0, 594)
+    $lblHeroNote.Location = New-Object System.Drawing.Point(0, 518)
     $lblHeroNote.Size = New-Object System.Drawing.Size($w, 22)
     $pgWelcome.Controls.Add($lblHeroNote)
+
+    # --- Theme Selector (applies live across Launcher & writes menu_style.ini for the game) ---
+    $lblThemeHdr = New-Object System.Windows.Forms.Label
+    $lblThemeHdr.UseMnemonic = $false
+    $lblThemeHdr.Text = "THEME  -  LAUNCHER & IN-GAME (F9 / F10)"
+    $lblThemeHdr.Font = $fPill
+    $lblThemeHdr.ForeColor = $t.Muted
+    $lblThemeHdr.BackColor = [System.Drawing.Color]::Transparent
+    $lblThemeHdr.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $lblThemeHdr.Location = New-Object System.Drawing.Point(0, 588)
+    $lblThemeHdr.Size = New-Object System.Drawing.Size($w, 20)
+    $pgWelcome.Controls.Add($lblThemeHdr)
+
+    $themeCards = New-Object System.Collections.Generic.List[object]
+    $themeChoices = if (Get-Command Get-BcLauncherThemeChoices -ErrorAction SilentlyContinue) {
+        Get-BcLauncherThemeChoices
+    } else {
+        @()
+    }
+    $activeThemeNow = if ($script:prefs -and $script:prefs.PSObject.Properties['overlayTheme'] -and $script:prefs.overlayTheme -and $script:prefs.overlayTheme -ne "ingame") {
+        if (Get-Command Resolve-BcThemeId -ErrorAction SilentlyContinue) { Resolve-BcThemeId $script:prefs.overlayTheme } else { [string]$script:prefs.overlayTheme }
+    } elseif ($script:BcActiveThemeId) {
+        [string]$script:BcActiveThemeId
+    } else {
+        "buttercream"
+    }
+
+    if ($themeChoices.Count -gt 0) {
+        $swW = 162; $swH = 78; $swGap = 12
+        $totRowW = ($themeChoices.Count * $swW) + (($themeChoices.Count - 1) * $swGap)
+        $sx = [int](($w - $totRowW) / 2)
+        $sy = 616
+        foreach ($tc in $themeChoices) {
+            $cardP = New-Object System.Windows.Forms.Panel
+            $cardP.Location = New-Object System.Drawing.Point($sx, $sy)
+            $cardP.Size = New-Object System.Drawing.Size($swW, $swH)
+            $isSelNow = ($tc.Id -eq $activeThemeNow)
+            $cardP.BackColor = if ($isSelNow) { $t.CardSel } else { $t.Card }
+            $cardP.Cursor = [System.Windows.Forms.Cursors]::Hand
+            $cardP.Tag = @{ Id = $tc.Id; Spec = $tc }
+            Set-DoubleBuffered $cardP
+            $cardP.Add_Paint({
+                param($s, $e)
+                $g = $e.Graphics
+                $info = $s.Tag
+                $spec = $info.Spec
+                $curT = $script:BcEasyTheme
+                $isActive = ($spec.Id -eq $script:BcActiveThemeId)
+                # Mini 3-swatch bar (Canvas | Primary Accent | Secondary Accent)
+                $bw = $s.ClientSize.Width - 20
+                $b1 = [int]($bw * 0.42)
+                $b2 = [int]($bw * 0.34)
+                $b3 = $bw - $b1 - $b2
+                $brBg = New-Object System.Drawing.SolidBrush($spec.Bg)
+                $brA1 = New-Object System.Drawing.SolidBrush($spec.Accent)
+                $brA2 = New-Object System.Drawing.SolidBrush($spec.Accent2)
+                $pSwBd = New-Object System.Drawing.Pen($spec.BorderHi, 1)
+                $pFrame = New-Object System.Drawing.Pen($(if ($isActive) { $curT.Gold } else { $curT.Border }), $(if ($isActive) { 2.0 } else { 1.0 }))
+                try {
+                    $g.FillRectangle($brBg, 10, 10, $b1, 14)
+                    $g.FillRectangle($brA1, (10 + $b1), 10, $b2, 14)
+                    $g.FillRectangle($brA2, (10 + $b1 + $b2), 10, $b3, 14)
+                    $g.DrawRectangle($pSwBd, 10, 10, $bw, 14)
+                    $ins = if ($isActive) { 1 } else { 0 }
+                    $g.DrawRectangle($pFrame, $ins, $ins, ($s.ClientSize.Width - 1 - (2 * $ins)), ($s.ClientSize.Height - 1 - (2 * $ins)))
+                } finally {
+                    $pFrame.Dispose(); $pSwBd.Dispose(); $brA2.Dispose(); $brA1.Dispose(); $brBg.Dispose()
+                }
+            })
+
+            $lblNm = New-Object System.Windows.Forms.Label
+            $lblNm.UseMnemonic = $false
+            $lblNm.Text = [string]$tc.ShortLabel
+            $lblNm.Font = New-Object System.Drawing.Font("Segoe UI", 9.25, [System.Drawing.FontStyle]::Bold)
+            $lblNm.ForeColor = if ($isSelNow) { $t.Gold } else { $t.Ink }
+            $lblNm.BackColor = [System.Drawing.Color]::Transparent
+            $lblNm.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+            $lblNm.Location = New-Object System.Drawing.Point(6, 31)
+            $lblNm.Size = New-Object System.Drawing.Size(($swW - 12), 20)
+            $lblNm.Cursor = [System.Windows.Forms.Cursors]::Hand
+            $lblNm.Tag = $tc.Id
+            $cardP.Controls.Add($lblNm)
+
+            $lblDs = New-Object System.Windows.Forms.Label
+            $lblDs.UseMnemonic = $false
+            $lblDs.AutoEllipsis = $true
+            $lblDs.Text = [string]$tc.Desc
+            $lblDs.Font = New-Object System.Drawing.Font("Segoe UI", 7.5, [System.Drawing.FontStyle]::Regular)
+            $lblDs.ForeColor = $t.Muted
+            $lblDs.BackColor = [System.Drawing.Color]::Transparent
+            $lblDs.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+            $lblDs.Location = New-Object System.Drawing.Point(6, 51)
+            $lblDs.Size = New-Object System.Drawing.Size(($swW - 12), 18)
+            $lblDs.Cursor = [System.Windows.Forms.Cursors]::Hand
+            $lblDs.Tag = $tc.Id
+            $cardP.Controls.Add($lblDs)
+
+            $onPickTheme = {
+                param($sender, $ev)
+                $tid = if ($sender.Tag -is [hashtable]) { [string]$sender.Tag.Id } else { [string]$sender.Tag }
+                if ($tid) { Select-BcEasyTheme -ThemeId $tid }
+            }
+            $cardP.Add_Click($onPickTheme)
+            $lblNm.Add_Click($onPickTheme)
+            $lblDs.Add_Click($onPickTheme)
+            $pgWelcome.Controls.Add($cardP)
+            $themeCards.Add([PSCustomObject]@{ Id = $tc.Id; Card = $cardP; NameLabel = $lblNm; DescLabel = $lblDs; Spec = $tc })
+            $sx += ($swW + $swGap)
+        }
+    }
+
+    $lblThemeFoot = New-Object System.Windows.Forms.Label
+    $lblThemeFoot.UseMnemonic = $false
+    $lblThemeFoot.Text = "Saved automatically for both ButterCream Launcher and in-game menus (menu_style.ini)."
+    $lblThemeFoot.Font = $fSmall
+    $lblThemeFoot.ForeColor = $t.Subtle
+    $lblThemeFoot.BackColor = [System.Drawing.Color]::Transparent
+    $lblThemeFoot.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $lblThemeFoot.Location = New-Object System.Drawing.Point(0, 706)
+    $lblThemeFoot.Size = New-Object System.Drawing.Size($w, 22)
+    $pgWelcome.Controls.Add($lblThemeFoot)
 
     # --- Helper for shared page footer rule ---
     $addFootRule = {
@@ -2111,6 +2334,10 @@ function Show-BcEasyMode {
         PageBg         = $pageBg
         HeroLogo       = $heroLogo
         CornerLogo     = $cornerLogo
+        HeroPic        = $picHero
+        BtnEasyStart   = $btnEasyStart
+        BtnAdvSkip     = $btnAdvSkip
+        ThemeCards     = $themeCards
         HiddenControls = $hidden
         Step           = $InitialStep
         StepPills      = $stepPills
