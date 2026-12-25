@@ -6420,11 +6420,23 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
         New-Item -ItemType Directory -Path $dataDir, $cacheDir -Force | Out-Null
         $progFile = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-precompile-" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".progress")
         $outLog = Join-Path $rootDir "logs\precompile-last.log"
+        $prevLog = Join-Path $rootDir "logs\precompile-prev.log"
         New-Item -ItemType Directory -Path (Split-Path -Parent $outLog) -Force | Out-Null
+        if (Test-Path -LiteralPath $outLog -PathType Leaf) {
+            try { Copy-Item -LiteralPath $outLog -Destination $prevLog -Force -ErrorAction SilentlyContinue } catch {}
+        }
 
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $toolExe
         $psi.Arguments = if ($AllPipelines) { "precompile --progress" } else { "precompile --used-only --progress" }
+        $logHeaderLines = @(
+            ("# timestamp=" + (Get-Date).ToUniversalTime().ToString("o")),
+            ("# exe=" + $toolExe),
+            ("# args=" + $psi.Arguments),
+            ("# scope=" + $(if ($AllPipelines) { "all" } else { "used" })),
+            ("# cache=" + $cacheDir),
+            ("# game=" + $cleanGame)
+        )
         $psi.WorkingDirectory = $binDir
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
@@ -6457,7 +6469,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
             $script:precompileProgFile = $progFile
             $script:precompileAfterComplete = $AfterComplete
             $script:precompileActiveScope = if ($AllPipelines) { "all" } else { "used" }
-            Show-BuildView -Parent $OwnerForm -ProgressFile $progFile -LogFile $outLog -LinePump $pump -RootDir $rootDir -Scope $script:precompileActiveScope `
+            Show-BuildView -Parent $OwnerForm -ProgressFile $progFile -LogFile $outLog -LogHeader $logHeaderLines -LinePump $pump -RootDir $rootDir -Scope $script:precompileActiveScope `
                 -IsAlive {
                     return ($null -ne $script:precompileProc -and -not $script:precompileProc.HasExited)
                 } `

@@ -317,6 +317,13 @@ function Parse-PrecompileProgressLine([string]$Line) {
         if ($phase -eq "merging") {
             return [PSCustomObject]@{ Kind = "merging"; Done = $d; Total = $tot; Fraction = 0.99; Label = "Merging compiled pipeline cache" }
         }
+        if ($phase -eq "rewarming") {
+            $frac = if ($tot -gt 0) { [Math]::Max(0.0, [Math]::Min(0.99, ($d / [double]$tot))) } else { 0.99 }
+            return [PSCustomObject]@{ Kind = "rewarming"; Done = $d; Total = $tot; Fraction = $frac; Label = "Rewarming active playing set for NVIDIA driver cache" }
+        }
+        if ($phase -notin @("compiling", "building", "pipelines")) {
+            return $null
+        }
         $frac = if ($tot -gt 0) { [Math]::Max(0.0, [Math]::Min(1.0, ($d / [double]$tot))) } else { 0.0 }
         return [PSCustomObject]@{ Kind = "progress"; Done = $d; Total = $tot; Fraction = $frac; Rate = ""; EtaSec = -1; What = "pipelines" }
     }
@@ -344,6 +351,9 @@ function Parse-PrecompileProgressLine([string]$Line) {
             Shaders    = [int]$Matches[2]
             Secs       = $Matches[3]
         }
+    }
+    if ($tr -match '^precompile\s+rewarming\b') {
+        return [PSCustomObject]@{ Kind = "rewarming"; Done = 0; Total = 0; Fraction = 0.99; Label = ($tr -replace '^precompile\s+', '').Trim() }
     }
     if ($tr -match '^precompile\s+dispatching\s+(\d+)\s+recipes?\s+across\s+(\d+)\s+worker process.*x\s+(\d+)\s+thread') {
         return [PSCustomObject]@{
@@ -379,7 +389,8 @@ function Parse-PrecompileProgressLine([string]$Line) {
         }
     }
 
-    if ($tr -match '(\d+)\s*/\s*(\d+)') {
+    # Strictly anchored legacy fallback so stray stderr ratios (e.g. `97/97 OptProfile pins`) never hijack progress.
+    if ($tr -match '^(?:compiling|compiled|pipelines?)\s+(\d+)\s*/\s*(\d+)(?:\s+(?:pipelines?|shaders?))?\b') {
         $d = [int]$Matches[1]; $tot = [int]$Matches[2]
         if ($tot -gt 0) {
             $frac = [Math]::Max(0.0, [Math]::Min(1.0, ($d / [double]$tot)))
@@ -407,12 +418,12 @@ function Apply-BcPrecompileEvent($Parsed) {
             $bv.PlanSelected = $Parsed.Selected
             $bv.Indeterminate = $true
             if ($Parsed.ToCompile -le 0) {
-                $bv.PhaseTitle = "CACHE ALREADY WARM"
-                $bv.PhaseBase = ("All {0:N0} selected pipelines are already cached" -f $Parsed.Selected)
-                $bv.Fraction = 1.0
-                $bv.DisplayFrac = 1.0
-                $bv.Indeterminate = $false
-                $bv.Pct = "100%"
+                $bv.PhaseTitle = "FINALIZING CACHE"
+                $bv.PhaseBase = ("All {0:N0} selected pipelines are already cached - verifying cache" -f $Parsed.Selected)
+                $bv.DetailNote = "Checking markers and finalizing before exit..."
+                $bv.Fraction = 0.99
+                $bv.Indeterminate = $true
+                $bv.Pct = "99%"
             } else {
                 $bv.PhaseTitle = "PRECOMPILING BUTTERCREAM SHADERS & PIPELINES"
                 $bv.PhaseBase = ("Found {0:N0} pipelines to compile ({1:N0} already cached)" -f $Parsed.ToCompile, $Parsed.Cached)
@@ -456,8 +467,27 @@ function Apply-BcPrecompileEvent($Parsed) {
             $bv.Fraction = 0.99
             $bv.PhaseTitle = "FINALIZING CACHE"
             $bv.PhaseBase = "Merging compiled pipeline markers into cache"
+            $bv.DetailNote = "Writing merged pipeline markers to disk cache..."
             $bv.Status = $bv.PhaseBase
             $bv.Pct = "99%"
+        }
+        "rewarming" {
+            $bv.PhaseTitle = "REWARMING DRIVER CACHE"
+            if ($Parsed.Total -gt 0 -and $Parsed.Done -gt 0) {
+                $rwFrac = [Math]::Max(0.0, [Math]::Min(0.99, ($Parsed.Done / [double]$Parsed.Total)))
+                $bv.Indeterminate = $false
+                $bv.Fraction = $rwFrac
+                $rwPct = [Math]::Min(99.0, (100.0 * $rwFrac))
+                $bv.Pct = if ($rwPct -gt 0 -and $rwPct -lt 10) { ("{0:0.0}%" -f $rwPct) } else { ("{0:0}%" -f $rwPct) }
+                $bv.PhaseBase = ("Rewarming {0:N0} of {1:N0} active pipelines in NVIDIA driver cache" -f $Parsed.Done, $Parsed.Total)
+            } else {
+                $bv.Indeterminate = $true
+                $bv.Fraction = 0.99
+                $bv.Pct = "99%"
+                $bv.PhaseBase = "Rewarming active playing set for NVIDIA driver cache"
+            }
+            $bv.DetailNote = "Keeping the active playing set hot in NVIDIA D3DSCache (up to ~2 min)..."
+            $bv.Status = $bv.PhaseBase
         }
         "summary" {
             $bv.Summary = $Parsed.Text
@@ -468,11 +498,12 @@ function Apply-BcPrecompileEvent($Parsed) {
             $bv.DetailNote = "Error: " + $Parsed.Text
         }
         "progress" {
-            $bv.Indeterminate = $false
-            $bv.PhaseTitle = "COMPILING D3D12 PIPELINES"
             $nowSec = $bv.Watch.Elapsed.TotalSeconds
             $done = $Parsed.Done
             $tot = $Parsed.Total
+            if ($bv.PlanSeen -and $bv.PlanSelected -gt 0 -and $tot -gt 0 -and $tot -ne $bv.PlanSelected -and $tot -ne $bv.ToCompile) {
+                return
+            }
             $useDelta = ($bv.PlanSeen -and $bv.ToCompile -gt 0 -and $bv.AlreadyCached -gt 0 -and $tot -ge $bv.AlreadyCached)
             if ($useDelta) {
                 $workDone = [Math]::Max(0, [Math]::Min($bv.ToCompile, ($done - $bv.AlreadyCached)))
@@ -490,9 +521,21 @@ function Apply-BcPrecompileEvent($Parsed) {
             } else {
                 $bv.MaxWorkDone = $workDone
             }
-            $frac = [Math]::Max(0.0, [Math]::Min(1.0, ($workDone / [double]$workTot)))
+            if ($workDone -ge $workTot) {
+                $bv.Indeterminate = $true
+                $bv.Fraction = 0.99
+                $bv.Pct = "99%"
+                $bv.PhaseTitle = "FINALIZING CACHE"
+                $bv.PhaseBase = ("Finished compiling {0:N0} pipelines - finalizing cache & waiting for workers" -f $workTot)
+                $bv.DetailNote = "Merging markers and finishing GPU driver cache writes before exit..."
+                $bv.Status = $bv.PhaseBase
+                return
+            }
+            $bv.Indeterminate = $false
+            $bv.PhaseTitle = "COMPILING D3D12 PIPELINES"
+            $frac = [Math]::Max(0.0, [Math]::Min(0.99, ($workDone / [double]$workTot)))
             $bv.Fraction = $frac
-            $pctNum = 100.0 * $frac
+            $pctNum = [Math]::Min(99.0, (100.0 * $frac))
             $bv.Pct = if ($pctNum -gt 0 -and $pctNum -lt 10) { ("{0:0.0}%" -f $pctNum) } else { ("{0:0}%" -f $pctNum) }
 
             # Rolling throughput & ETA
@@ -540,6 +583,7 @@ function Show-BuildView {
         [Parameter(Mandatory = $true)]$Parent,
         [string]$ProgressFile = "",
         [string]$LogFile = "",
+        [string[]]$LogHeader = @(),
         $LinePump = $null,
         [string]$RootDir = "",
         [string]$Scope = "used",
@@ -585,6 +629,11 @@ function Show-BuildView {
             New-Item -ItemType Directory -Path (Split-Path -Parent $LogFile) -Force | Out-Null
             $logWriter = New-Object System.IO.StreamWriter($LogFile, $false, (New-Object System.Text.UTF8Encoding($false)))
             $logWriter.AutoFlush = $true
+            if ($LogHeader -and $LogHeader.Count -gt 0) {
+                foreach ($hl in $LogHeader) {
+                    if ($null -ne $hl) { $logWriter.WriteLine([string]$hl) }
+                }
+            }
         } catch { $logWriter = $null }
     }
 
@@ -887,7 +936,7 @@ function Update-BuildView {
             ElapsedSec = $bv.Watch.Elapsed.TotalSeconds
             LogFile    = $bv.LogFile
         }
-        if ($bv.DoneSeen -or $bv.Fraction -ge 0.99 -or ($bv.PlanSeen -and $bv.ToCompile -eq 0)) {
+        if ($bv.DoneSeen -or ($bv.Fraction -ge 0.99 -and -not $bv.LastError) -or ($bv.PlanSeen -and $bv.ToCompile -eq 0 -and -not $bv.LastError)) {
             $bv.Indeterminate = $false
             $bv.DoneSeen = $true
             $bv.Fraction = 1.0

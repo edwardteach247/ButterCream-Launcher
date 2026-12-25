@@ -3298,6 +3298,69 @@ size = 14702080
         Assert-Equal $engMismatch.Count 0 ("Workbench defaults match larp.exe --dump-settings-schema: " + ($engMismatch -join '; '))
     }
 
+    Write-Host "`n[52] Precompile BuildView stray X/Y guard, 99% clamp & rewarming phase" -ForegroundColor Cyan
+    $retireLine = 'larp-shader: LARP_RETIRE_PROFILE_PINS active (default ON: retiring 97/97 OptProfile pins to continuous Auto VGPR budgeter; set =0 for shader_ab ~b)'
+    Assert-True ($null -eq (Parse-PrecompileProgressLine $retireLine)) "BuildView ignores 97/97 OptProfile pins stderr line"
+    Assert-True ($null -eq (Parse-PrecompileProgressLine 'RT-HOST 002e93a6cc2aa355: 2/4 sites fallback')) "BuildView ignores stray X/Y inside RT-HOST line"
+    Assert-True ($null -eq (Parse-PrecompileProgressLine 'note: driver quirk 1/2 enabled')) "BuildView ignores stray X/Y inside arbitrary note line"
+    $pTrLine = Parse-PrecompileProgressLine "progress 0/93780 translating 0"
+    Assert-Equal $pTrLine.Kind "translating" "BuildView parses translating phase"
+    $pRewarmProg = Parse-PrecompileProgressLine "progress 1200/7340 rewarming 16"
+    Assert-Equal $pRewarmProg.Kind "rewarming" "BuildView parses rewarming phase with progress counts"
+    Assert-Equal $pRewarmProg.Done 1200 "Rewarming done count parsed"
+    Assert-Equal $pRewarmProg.Total 7340 "Rewarming total count parsed"
+    $pRewarmText = Parse-PrecompileProgressLine "precompile     rewarming early set for NVIDIA driver cache..."
+    Assert-Equal $pRewarmText.Kind "rewarming" "BuildView parses text rewarming start line"
+    $pUnkPhase = Parse-PrecompileProgressLine "progress 5/10 unknownphase 50"
+    Assert-True ($null -eq $pUnkPhase) "BuildView ignores unknown progress phase tokens"
+
+    # Simulate exact 6.13.0-pre.1 full-catalog sequence with 97/97 stderr line injected during CPU translation
+    $script:bv = @{
+        Watch           = [System.Diagnostics.Stopwatch]::StartNew()
+        PlanSeen        = $false
+        PlanSelected    = 0
+        AlreadyCached   = 0
+        ToCompile       = 0
+        CompileStartSec = -1.0
+        CompileBaseDone = 0
+        MaxWorkDone     = 0
+        WorkersNote     = ""
+        Summary         = ""
+        LastError       = ""
+        DoneSeen        = $false
+        Indeterminate   = $true
+        Fraction        = 0.0
+        DisplayFrac     = 0.0
+        PhaseTitle      = ""
+        PhaseBase       = ""
+        Status          = ""
+        DetailNote      = ""
+        Pct             = "..."
+    }
+    Apply-BcPrecompileEvent (Parse-PrecompileProgressLine "precompile     93780 listed, 93780 selected (0 cached, 93780 to compile, 0 unresolved)")
+    Apply-BcPrecompileEvent (Parse-PrecompileProgressLine "progress 0/93780 translating 0")
+    $evRetire = Parse-PrecompileProgressLine $retireLine
+    if ($evRetire) { Apply-BcPrecompileEvent $evRetire }
+    Assert-Equal $script:bv.PhaseTitle "TRANSLATING SHADERS (CPU)" "97/97 line leaves BuildView in TRANSLATING SHADERS (CPU)"
+    Assert-True $script:bv.Indeterminate "97/97 line keeps BuildView indeterminate during CPU translation"
+    Assert-Equal $script:bv.MaxWorkDone 0 "97/97 line never pollutes MaxWorkDone"
+    Apply-BcPrecompileEvent (Parse-PrecompileProgressLine "progress 93780/93780 compiling 100")
+    Assert-Equal $script:bv.Pct "99%" "Compiling reaching total clamps at 99% until done arrives"
+    Assert-True $script:bv.Indeterminate "Compiling reaching total stays indeterminate while finalizing"
+    Assert-True (-not $script:bv.DoneSeen) "Compiling reaching total does not set DoneSeen"
+    Apply-BcPrecompileEvent (Parse-PrecompileProgressLine "progress 1200/7340 rewarming 16")
+    Assert-Equal $script:bv.PhaseTitle "REWARMING DRIVER CACHE" "Rewarming event updates PhaseTitle"
+    Assert-True ($script:bv.Pct -ne "100%") "Rewarming never displays 100%"
+    Apply-BcPrecompileEvent (Parse-PrecompileProgressLine "progress 93780/93780 done 100")
+    Assert-True $script:bv.DoneSeen "Explicit done 100 sets DoneSeen"
+    Assert-Equal $script:bv.Pct "100%" "Explicit done 100 displays 100%"
+    $script:bv.Watch.Stop()
+    $script:bv = @{}
+
+    $ln52Src = [System.IO.File]::ReadAllText($launcherPath)
+    Assert-Match $ln52Src 'precompile-prev\.log' "Invoke-PrecompileShaders archives previous precompile-last.log"
+    Assert-Match $ln52Src '-LogHeader\s+\$logHeaderLines' "Invoke-PrecompileShaders writes diagnostic command header into precompile-last.log"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
