@@ -319,7 +319,11 @@ function Parse-PrecompileProgressLine([string]$Line) {
         }
         if ($phase -eq "rewarming") {
             $frac = if ($tot -gt 0) { [Math]::Max(0.0, [Math]::Min(0.99, ($d / [double]$tot))) } else { 0.99 }
-            return [PSCustomObject]@{ Kind = "rewarming"; Done = $d; Total = $tot; Fraction = $frac; Label = "Rewarming active playing set for NVIDIA driver cache" }
+            $rwLoaded = -1; $rwCompiled = -1; $rwMissing = -1
+            if ($tr -match '\bloaded=(\d+)\b') { $rwLoaded = [int]$Matches[1] }
+            if ($tr -match '\bcompiled=(\d+)\b') { $rwCompiled = [int]$Matches[1] }
+            if ($tr -match '\bmissing=(\d+)\b') { $rwMissing = [int]$Matches[1] }
+            return [PSCustomObject]@{ Kind = "rewarming"; Done = $d; Total = $tot; Loaded = $rwLoaded; Compiled = $rwCompiled; Missing = $rwMissing; Fraction = $frac; Label = "Loading active playing set into Windows D3DSCache" }
         }
         if ($phase -notin @("compiling", "building", "pipelines")) {
             return $null
@@ -479,14 +483,18 @@ function Apply-BcPrecompileEvent($Parsed) {
                 $bv.Fraction = $rwFrac
                 $rwPct = [Math]::Min(99.0, (100.0 * $rwFrac))
                 $bv.Pct = if ($rwPct -gt 0 -and $rwPct -lt 10) { ("{0:0.0}%" -f $rwPct) } else { ("{0:0}%" -f $rwPct) }
-                $bv.PhaseBase = ("Rewarming {0:N0} of {1:N0} active pipelines in NVIDIA driver cache" -f $Parsed.Done, $Parsed.Total)
+                if ($Parsed.PSObject.Properties['Loaded'] -and $Parsed.Loaded -ge 0 -and $Parsed.PSObject.Properties['Compiled'] -and $Parsed.Compiled -ge 0) {
+                    $bv.PhaseBase = ("Active set {0:N0} / {1:N0} ({2:N0} cached, {3:N0} compiled)" -f $Parsed.Done, $Parsed.Total, $Parsed.Loaded, $Parsed.Compiled)
+                } else {
+                    $bv.PhaseBase = ("Loading {0:N0} of {1:N0} active pipelines into Windows D3DSCache" -f $Parsed.Done, $Parsed.Total)
+                }
             } else {
                 $bv.Indeterminate = $true
                 $bv.Fraction = 0.99
                 $bv.Pct = "99%"
-                $bv.PhaseBase = "Rewarming active playing set for NVIDIA driver cache"
+                $bv.PhaseBase = "Loading active playing set into Windows D3DSCache"
             }
-            $bv.DetailNote = "Keeping the active playing set hot in NVIDIA D3DSCache (up to ~2 min)..."
+            $bv.DetailNote = "Re-opening active playing set from disk cache into Windows D3DSCache (up to ~2 min)..."
             $bv.Status = $bv.PhaseBase
         }
         "summary" {

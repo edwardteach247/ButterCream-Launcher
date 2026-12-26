@@ -3813,6 +3813,19 @@ size = 14702080
     $script:easyState = $null
     Remove-Item Function:\Test-LarpProcessRunning, Function:\Set-BcEasyStep, Function:\Invoke-PrecompileShaders -ErrorAction SilentlyContinue
 
+    # [66] BuildView rewarming telemetry distinguishes cached loads vs compiles
+    Write-Host "`n[66] BuildView Rewarming Loaded vs Compiled Telemetry" -ForegroundColor Cyan
+    $evRwStats = Parse-PrecompileProgressLine "progress 3500/7010 rewarming 49 loaded=3488 compiled=12 missing=0"
+    Assert-Equal $evRwStats.Kind "rewarming" "Parses rewarming stats line kind"
+    Assert-Equal $evRwStats.Loaded 3488 "Parses loaded count from rewarming progress line"
+    Assert-Equal $evRwStats.Compiled 12 "Parses compiled count from rewarming progress line"
+    Assert-Equal $evRwStats.Missing 0 "Parses missing count from rewarming progress line"
+    $evRwOld = Parse-PrecompileProgressLine "progress 3500/7010 rewarming 49"
+    Assert-Equal $evRwOld.Kind "rewarming" "Still parses legacy rewarming line without stats"
+    Assert-Equal $evRwOld.Loaded -1 "Legacy rewarming line marks loaded unavailable (-1)"
+    $bv66 = Get-Content -LiteralPath (Join-Path $launcherBinDir "buildview.ps1") -Raw
+    Assert-Match $bv66 'cached, \{3:N0\} compiled' "BuildView formats live cached vs compiled counts during rewarm"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
