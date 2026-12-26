@@ -1094,6 +1094,12 @@ function Test-BcHasPipelineCatalog {
     }
 }
 
+function Get-BcEasyOwnerForm {
+    if ($script:easyState -and $script:easyState.Parent) { return $script:easyState.Parent }
+    if ($form -and -not $form.IsDisposed) { return $form }
+    return $null
+}
+
 function Invoke-BcEasyPostUpdateJumpAndPrecompile {
     param(
         $OwnerForm = $null,
@@ -1118,12 +1124,13 @@ function Invoke-BcEasyPostUpdateJumpAndPrecompile {
     $useAll = [bool]($script:prefs -and $script:prefs.PSObject.Properties['precompileScope'] -and $script:prefs.precompileScope -eq "all")
     if ($SkipInvokeForTest) { return $useAll }
     if (Get-Command Invoke-PrecompileShaders -ErrorAction SilentlyContinue) {
+        $effOwner = if ($OwnerForm) { $OwnerForm } else { Get-BcEasyOwnerForm }
         $afterCb = {
             if ($script:easyState -and $script:easyState.Step -eq "ready") {
                 Refresh-BcEasyReady
             }
         }
-        [void](Invoke-PrecompileShaders -SelectedGameDir $gNow.Path -AllPipelines:$useAll -OwnerForm $OwnerForm -AfterComplete $afterCb)
+        [void](Invoke-PrecompileShaders -SelectedGameDir $gNow.Path -AllPipelines:$useAll -OwnerForm $effOwner -AfterComplete $afterCb)
         return $true
     }
     return $false
@@ -2147,7 +2154,7 @@ function Show-BcEasyMode {
             Update-NvidiaBadge
             Update-SystemBar -Reprobe
             if ($okBuild -and $wasUpdate -and (Test-BcHasPipelineCatalog)) {
-                if (Invoke-BcEasyPostUpdateJumpAndPrecompile -OwnerForm $Parent) { return }
+                if (Invoke-BcEasyPostUpdateJumpAndPrecompile -OwnerForm (Get-BcEasyOwnerForm)) { return }
             }
         } else {
             Show-BuildsDialog
@@ -2288,7 +2295,7 @@ function Show-BcEasyMode {
         $ofd = New-Object System.Windows.Forms.OpenFileDialog
         $ofd.Title = "Select a save archive (.zip)"
         $ofd.Filter = "Zip Archives (*.zip)|*.zip|All Files (*.*)|*.*"
-        if ($ofd.ShowDialog($Parent) -eq [System.Windows.Forms.DialogResult]::OK) {
+        if ($ofd.ShowDialog((Get-BcEasyOwnerForm)) -eq [System.Windows.Forms.DialogResult]::OK) {
             Populate-BcEasySaveSources @([PSCustomObject]@{ Label = ("Zip Archive (" + [System.IO.Path]::GetFileName($ofd.FileName) + ")"); SavesDir = $ofd.FileName; HasSaves = $true; SlotCount = 0; TotalBytes = (Get-Item -LiteralPath $ofd.FileName).Length })
         }
         $ofd.Dispose()
@@ -2306,7 +2313,7 @@ function Show-BcEasyMode {
     $btnSavBrowse.Add_Click({
         $fbd = New-Object System.Windows.Forms.FolderBrowserDialog
         $fbd.Description = "Select a folder containing saves from another launcher or prior ButterCream install"
-        if ($fbd.ShowDialog($Parent) -eq [System.Windows.Forms.DialogResult]::OK) {
+        if ($fbd.ShowDialog((Get-BcEasyOwnerForm)) -eq [System.Windows.Forms.DialogResult]::OK) {
             $pickedDir = $fbd.SelectedPath
             $found = @()
             if (Get-Command Find-SaveSourcesInFolder -ErrorAction SilentlyContinue) {
@@ -2431,12 +2438,12 @@ function Show-BcEasyMode {
             $srcResolved = Resolve-BcEasySaveSource $sv.SelectedSource
             $srcPath = if ($srcResolved) { $srcResolved.Path } else { "" }
             if ([string]::IsNullOrWhiteSpace($srcPath)) {
-                [System.Windows.Forms.MessageBox]::Show($Parent, "Could not resolve a valid folder or .zip path for the selected save source.", "Save Import", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                [System.Windows.Forms.MessageBox]::Show((Get-BcEasyOwnerForm), "Could not resolve a valid folder or .zip path for the selected save source.", "Save Import", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
                 return
             }
             $imp = Import-LarpSaves -Root $rootDir -Source $srcPath -ForceKeepLocalSettings:([bool]$sv.ChkKeepSettings.Checked)
             if (-not $imp.Ok) {
-                [System.Windows.Forms.MessageBox]::Show($Parent, $imp.Message, "Save Import", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                [System.Windows.Forms.MessageBox]::Show((Get-BcEasyOwnerForm), $imp.Message, "Save Import", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
                 return
             }
         }
@@ -2644,7 +2651,7 @@ function Show-BcEasyMode {
     Set-BcEasyButtonTone $btnUpgRestore "espresso"
     $btnUpgRestore.FlatAppearance.BorderColor = $t.Berry
     $btnUpgRestore.Add_Click({
-        if (Show-RestorePcDefaultsDialog -OwnerForm $Parent) {
+        if (Show-RestorePcDefaultsDialog -OwnerForm (Get-BcEasyOwnerForm)) {
             $script:gpuInfo = Get-GpuSummary
             Update-NvidiaBadge
             Update-DevModeButtons
@@ -2749,7 +2756,7 @@ function Show-BcEasyMode {
     Set-BcEasyButtonTone $btnModViperAct "gold"
     $btnModViperAct.Add_Click({
         if (Test-LarpProcessRunning) {
-            [System.Windows.Forms.MessageBox]::Show($Parent, "Close the running game before changing VIper Framework.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            [System.Windows.Forms.MessageBox]::Show((Get-BcEasyOwnerForm), "Close the running game before changing VIper Framework.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
             return
         }
         if (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue) {
@@ -2781,7 +2788,7 @@ function Show-BcEasyMode {
         if ($stP.AllowTelemetry) {
             [void](Set-ViperTelemetryAllowed -RootDir $rootDir -BinDir $binDir -Allow $false)
         } elseif (Get-Command Show-ViperPrivacyWarningDialog -ErrorAction SilentlyContinue) {
-            if (Show-ViperPrivacyWarningDialog -OwnerForm $Parent) {
+            if (Show-ViperPrivacyWarningDialog -OwnerForm (Get-BcEasyOwnerForm)) {
                 [void](Set-ViperTelemetryAllowed -RootDir $rootDir -BinDir $binDir -Allow $true)
             }
         }
@@ -2804,7 +2811,7 @@ function Show-BcEasyMode {
         $ofd.Title = "Select a Mod File (.zip, .dll, .asi, .luau)"
         $ofd.Filter = "Mod Files (*.zip;*.dll;*.asi;*.luau;*.exe)|*.zip;*.dll;*.asi;*.luau;*.exe|All Files (*.*)|*.*"
         $ofd.Multiselect = $true
-        if ($ofd.ShowDialog($Parent) -eq [System.Windows.Forms.DialogResult]::OK) {
+        if ($ofd.ShowDialog((Get-BcEasyOwnerForm)) -eq [System.Windows.Forms.DialogResult]::OK) {
             Invoke-AddLocalModUi -Paths $ofd.FileNames
             Refresh-BcEasyMods
         }
@@ -3087,7 +3094,7 @@ function Show-BcEasyMode {
     $btnRdyPrecompile.Add_Click({
         if ([string]$this.Tag -eq "muted") { return }
         if (Test-LarpProcessRunning) {
-            [System.Windows.Forms.MessageBox]::Show($Parent, "Close the running game before precompiling shaders.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            [System.Windows.Forms.MessageBox]::Show((Get-BcEasyOwnerForm), "Close the running game before precompiling shaders.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
             return
         }
         $gNow = Update-GameFolderStatus
@@ -3098,7 +3105,7 @@ function Show-BcEasyMode {
                 Refresh-BcEasyReady
             }
         }
-        [void](Invoke-PrecompileShaders -SelectedGameDir $gNow.Path -AllPipelines:$useAll -OwnerForm $Parent -AfterComplete $afterCb)
+        [void](Invoke-PrecompileShaders -SelectedGameDir $gNow.Path -AllPipelines:$useAll -OwnerForm (Get-BcEasyOwnerForm) -AfterComplete $afterCb)
     })
     $cardPre.Controls.Add($btnRdyPrecompile)
 
@@ -3219,7 +3226,7 @@ function Show-BcEasyMode {
             Start-Process $fluxUrl | Out-Null
         } catch {
             [System.Windows.Forms.MessageBox]::Show(
-                $Parent,
+                (Get-BcEasyOwnerForm),
                 "Join our Fluxer community with bug reports or to discuss new features:`r`n`r`n$fluxUrl",
                 "Join ButterCream on Fluxer",
                 [System.Windows.Forms.MessageBoxButtons]::OK,

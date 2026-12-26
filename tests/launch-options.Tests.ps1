@@ -3597,7 +3597,7 @@ size = 14702080
     $ln58 = Get-Content -LiteralPath (Join-Path $launcherBinDir "launcher.ps1") -Raw
     Assert-Match $em58 'function Test-BcHasPipelineCatalog' "easy-mode.ps1 exposes Test-BcHasPipelineCatalog"
     Assert-Match $em58 'function Invoke-BcEasyPostUpdateJumpAndPrecompile' "easy-mode.ps1 exposes Invoke-BcEasyPostUpdateJumpAndPrecompile"
-    Assert-Match $em58 'Invoke-BcEasyPostUpdateJumpAndPrecompile\s+-OwnerForm\s+\$Parent' "Easy Mode direct update button jumps to Play & auto-precompiles when catalog exists"
+    Assert-Match $em58 'Invoke-BcEasyPostUpdateJumpAndPrecompile\s+-OwnerForm\s+\(Get-BcEasyOwnerForm\)' "Easy Mode direct update button jumps to Play & auto-precompiles when catalog exists"
     Assert-Match $ln58 'if \(\$script:easyState -and \$hasCatPost\)\s*\{\s*Set-BcEasyStep "ready"' "Show-BuildsDialog jumps Easy Mode straight to Step 6 Play & Precompile when catalog exists"
     Assert-Match $em58 'precompileScope\s+-eq\s+"all"' "Post-update Easy Mode precompile honors saved quick/full preference"
 
@@ -3779,6 +3779,39 @@ size = 14702080
     Assert-Match $ln64 'SetProcessDpiAwarenessContext\(\(IntPtr\)\(-5\)\)' "launcher.ps1 opts into DPI_AWARENESS_CONTEXT_UNAWARE_GDI_SCALED (-5)"
     Assert-True ($ln64 -notmatch 'SetProcessDPIAware\s*\(') "launcher.ps1 no longer calls legacy SetProcessDPIAware() (which broke 4K DSR/HiDPI layout)"
     Assert-Match $sp64 'SetProcessDpiAwarenessContext\(\[IntPtr\]\(-5\)\)' "splash.ps1 opts into DPI_AWARENESS_CONTEXT_UNAWARE_GDI_SCALED (-5)"
+
+    # [65] Easy Mode built-in BuildView precompiler owner scoping (no terminal fallback)
+    Write-Host "`n[65] Easy Mode Built-In Precompiler Owner Scoping" -ForegroundColor Cyan
+    $em65 = Get-Content -LiteralPath (Join-Path $launcherBinDir "easy-mode.ps1") -Raw
+    Assert-Match $em65 'function Get-BcEasyOwnerForm' "easy-mode.ps1 defines Get-BcEasyOwnerForm"
+    Assert-True ($em65 -notmatch 'Invoke-BcEasyPostUpdateJumpAndPrecompile\s+-OwnerForm\s+\$Parent\b') "Easy Mode post-update click no longer passes out-of-scope \$Parent"
+    Assert-True ($em65 -notmatch 'Invoke-PrecompileShaders[^\r\n]*-OwnerForm\s+\$Parent\b') "Easy Mode precompile button no longer passes out-of-scope \$Parent"
+    Assert-True ($em65 -notmatch 'ShowDialog\(\$Parent\)') "Easy Mode file/folder dialogs no longer pass out-of-scope \$Parent"
+    Assert-True ($em65 -notmatch 'MessageBox\]::Show\(\s*\$Parent\b') "Easy Mode MessageBox calls no longer pass out-of-scope \$Parent"
+    Assert-True ($em65 -notmatch 'Show-RestorePcDefaultsDialog\s+-OwnerForm\s+\$Parent\b') "Easy Mode Restore Defaults dialog no longer passes out-of-scope \$Parent"
+    Assert-True ($em65 -notmatch 'Show-ViperPrivacyWarningDialog\s+-OwnerForm\s+\$Parent\b') "Easy Mode VIper Privacy dialog no longer passes out-of-scope \$Parent"
+    $ln65 = Get-Content -LiteralPath $launcherPath -Raw
+    Assert-Match $ln65 '\$script:precompileOwnerForm\s*=\s*\$OwnerForm' "Invoke-PrecompileShaders persists OwnerForm for BuildView callbacks"
+    Assert-Match $ln65 '\$script:precompileToolExe\s*=\s*\$toolExe' "Invoke-PrecompileShaders persists toolExe for shader ABI marker write on complete"
+    # Functional proof: Invoke-BcEasyPostUpdateJumpAndPrecompile with -OwnerForm $null resolves $script:easyState.Parent
+    $mockParent = New-Object System.Object
+    $script:easyState = @{ Parent = $mockParent; Step = "essentials" }
+    $script:gameFolderState = [PSCustomObject]@{ Valid = $true; Path = $tmpRoot }
+    $script:buildState = [PSCustomObject]@{ HasNormal = $true }
+    $script:capturedPrecompileOwner = $null
+    function Test-LarpProcessRunning { return $false }
+    function Set-BcEasyStep([string]$Step) { $script:easyState.Step = $Step }
+    function Invoke-PrecompileShaders {
+        param([string]$SelectedGameDir, [switch]$AllPipelines, $OwnerForm = $null, [scriptblock]$AfterComplete = $null)
+        $script:capturedPrecompileOwner = $OwnerForm
+        return $true
+    }
+    $jumped = Invoke-BcEasyPostUpdateJumpAndPrecompile -OwnerForm $null -ForceCatalogForTest
+    Assert-True $jumped "Invoke-BcEasyPostUpdateJumpAndPrecompile returns true when catalog + build + folder are ready"
+    Assert-True ([object]::ReferenceEquals($script:capturedPrecompileOwner, $mockParent)) "Invoke-BcEasyPostUpdateJumpAndPrecompile falls back to easyState.Parent so BuildView always opens"
+    Assert-Equal $script:easyState.Step "ready" "Post-update precompile switches Easy Mode to ready/Play step"
+    $script:easyState = $null
+    Remove-Item Function:\Test-LarpProcessRunning, Function:\Set-BcEasyStep, Function:\Invoke-PrecompileShaders -ErrorAction SilentlyContinue
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {

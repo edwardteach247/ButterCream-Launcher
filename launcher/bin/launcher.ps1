@@ -6503,6 +6503,10 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
             }
             $script:precompileProc = $proc
             $script:precompileProgFile = $progFile
+            $script:precompileOwnerForm = $OwnerForm
+            $script:precompileToolExe = $toolExe
+            $script:precompileSrDir = $srDir
+            $script:precompileCacheDir = $cacheDir
             $script:precompileAfterComplete = $AfterComplete
             $script:precompileActiveScope = if ($AllPipelines) { "all" } else { "used" }
             Show-BuildView -Parent $OwnerForm -ProgressFile $progFile -LogFile $outLog -LogHeader $logHeaderLines -LinePump $pump -RootDir $rootDir -Scope $script:precompileActiveScope `
@@ -6517,13 +6521,18 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                     if ($script:precompileProgFile -and (Test-Path -LiteralPath $script:precompileProgFile -PathType Leaf)) {
                         Remove-Item -LiteralPath $script:precompileProgFile -Force -ErrorAction SilentlyContinue
                     }
+                    $pcOwner = $script:precompileOwnerForm
+                    $pcExe = $script:precompileToolExe
+                    $pcSr = $script:precompileSrDir
+                    $pcCache = $script:precompileCacheDir
                     $script:precompileProc = $null
+                    $script:precompileOwnerForm = $null
                     $afterCb = $script:precompileAfterComplete
                     $script:precompileAfterComplete = $null
                     if ($rc -ne 0) {
                         $errDet = if ($bvRes -and $bvRes.LastError) { "`r`n`r`nDetails: $($bvRes.LastError)" } else { "" }
                         $msg = "Precompilation exited with code $rc.$errDet`r`n`r`nLog: logs\precompile-last.log"
-                        [System.Windows.Forms.MessageBox]::Show($OwnerForm, $msg, "Shader Precompilation", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                        [System.Windows.Forms.MessageBox]::Show($pcOwner, $msg, "Shader Precompilation", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
                         return
                     }
                     $bk = Get-InstalledNormalBuildKey
@@ -6536,8 +6545,10 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                         if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
                     }
                     try {
-                        $abiNow = Invoke-LarpShaderAbi -LarpExePath $toolExe -ShaderReplaceDir $srDir -TimeoutMs 2500 -ApplyEngineSwitches
-                        if ($abiNow.Ok) { [void](Write-ShaderAbiMarker -CacheDir $cacheDir -AbiResult $abiNow) }
+                        if ($pcExe -and $pcCache) {
+                            $abiNow = Invoke-LarpShaderAbi -LarpExePath $pcExe -ShaderReplaceDir $pcSr -TimeoutMs 2500 -ApplyEngineSwitches
+                            if ($abiNow.Ok) { [void](Write-ShaderAbiMarker -CacheDir $pcCache -AbiResult $abiNow) }
+                        }
                     } catch {}
                     $script:precompileCancelled = $false
                     $script:precompileJustCompleted = $true
@@ -6549,6 +6560,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                 } `
                 -OnCancel {
                     $script:precompileAfterComplete = $null
+                    $script:precompileOwnerForm = $null
                     $script:precompileJustCompleted = $false
                     $script:precompileCancelled = $true
                     Stop-PrecompileProcessTree $script:precompileProc
@@ -6566,7 +6578,12 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                     if ($script:precompileProgFile -and (Test-Path -LiteralPath $script:precompileProgFile -PathType Leaf)) {
                         Remove-Item -LiteralPath $script:precompileProgFile -Force -ErrorAction SilentlyContinue
                     }
+                    $pcOwner = $script:precompileOwnerForm
+                    $pcExe = $script:precompileToolExe
+                    $pcSr = $script:precompileSrDir
+                    $pcCache = $script:precompileCacheDir
                     $script:precompileProc = $null
+                    $script:precompileOwnerForm = $null
                     $afterCb = $script:precompileAfterComplete
                     $script:precompileAfterComplete = $null
                     if ($rc -eq 0) {
@@ -6580,8 +6597,10 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                             if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
                         }
                         try {
-                            $abiNow = Invoke-LarpShaderAbi -LarpExePath $toolExe -ShaderReplaceDir $srDir -TimeoutMs 2500 -ApplyEngineSwitches
-                            if ($abiNow.Ok) { [void](Write-ShaderAbiMarker -CacheDir $cacheDir -AbiResult $abiNow) }
+                            if ($pcExe -and $pcCache) {
+                                $abiNow = Invoke-LarpShaderAbi -LarpExePath $pcExe -ShaderReplaceDir $pcSr -TimeoutMs 2500 -ApplyEngineSwitches
+                                if ($abiNow.Ok) { [void](Write-ShaderAbiMarker -CacheDir $pcCache -AbiResult $abiNow) }
+                            }
                         } catch {}
                         $script:precompileCancelled = $false
                         $script:precompileJustCompleted = $true
@@ -6593,7 +6612,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                     } else {
                         $errDet = if ($bvRes -and $bvRes.LastError) { "`r`n`r`nDetails: $($bvRes.LastError)" } else { "" }
                         $msg = "Precompilation exited with code $rc.$errDet`r`n`r`nTip: Launch the game once first so ButterCream records its pipeline catalog - then offline precompile works anytime.`r`nLog: logs\precompile-last.log"
-                        [System.Windows.Forms.MessageBox]::Show($OwnerForm, $msg, "Shader Precompilation", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                        [System.Windows.Forms.MessageBox]::Show($pcOwner, $msg, "Shader Precompilation", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
                     }
                 }
             return $true
