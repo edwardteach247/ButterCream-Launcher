@@ -3489,7 +3489,7 @@ size = 14702080
         ShaderCacheNote = ""; FirstLaunchGuess = ""; TotalMin = 5.0; GameplayMin = 4.0
         Crashed = $false; CtrlC = $false; ExitHex = ""; ExitCode = 0; CrashTitle = ""
         FpsSource = "csv"; SampleCount = 100; AvgFps = 60.0; MedFps = 60.0; Low1Fps = 48.0
-        MedMs = 16.6; P95Ms = 19.0; P99Ms = 21.0; WorstMs = 30.0; Hitches50 = 0; Hitches100 = 0
+        MedMs = 16.6; P95Ms = 19.0; P99Ms = 21.0; WorstMs = 30.0; Hitches33 = 0; Hitches100 = 0
         VramAvgMb = 5000; VramPeakMb = 5500; VramBudgetMb = 11000; SharedPeakMb = 0; PrivatePeakMb = 10000; WorkingPeakMb = 8000
         ErrorLines = 0; MipsTrimWarns = 0; ShaderHeapWarn = $false; DevModeOffWarn = $false; DroppedNoPso = 0
         CrashSummaryLine = "0 crashes"; CrashCount = 0; EvaluatedCount = 1

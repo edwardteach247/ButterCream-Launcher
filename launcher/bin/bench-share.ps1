@@ -289,7 +289,8 @@ function Get-BenchShareMetrics {
         p95_ms             = 0.0
         p99_ms             = 0.0
         worst_ms           = 0.0
-        hitches_50ms       = 0
+        hitches_33ms       = 0
+        hitch_threshold_ms = 33
         hitches_100ms      = 0
         dropped_pso_count  = 0
         d3d12_error_count  = 0
@@ -344,10 +345,10 @@ function Get-BenchShareMetrics {
                             $arr = $vals.ToArray()
                             [Array]::Sort($arr)
                             $n = $arr.Length
-                            $sumMs = 0.0; $o50 = 0; $o100 = 0
+                            $sumMs = 0.0; $o33 = 0; $o100 = 0
                             foreach ($x in $arr) {
                                 $sumMs += $x
-                                if ($x -ge 50.0) { $o50++ }
+                                if ($x -ge 33.0) { $o33++ }
                                 if ($x -ge 100.0) { $o100++ }
                             }
                             $m.source = "frametimes_csv"
@@ -366,7 +367,8 @@ function Get-BenchShareMetrics {
                             $cnt01 = [Math]::Max(1, [int][Math]::Ceiling($n * 0.001))
                             $sum01 = 0.0; for ($i = $n - $cnt01; $i -lt $n; $i++) { $sum01 += $arr[$i] }
                             $m.low01_fps = if ($sum01 -gt 0) { [Math]::Round((1000.0 * $cnt01) / $sum01, 1) } else { 0.0 }
-                            $m.hitches_50ms = $o50
+                            $m.hitches_33ms = $o33
+                            $m.hitch_threshold_ms = 33
                             $m.hitches_100ms = $o100
                         }
                     }
@@ -389,7 +391,8 @@ function Get-BenchShareMetrics {
             $logP99s = New-Object System.Collections.Generic.List[double]
             $logLow1s = New-Object System.Collections.Generic.List[double]
             $logWorst = 0.0
-            $logO50 = 0; $logO100 = 0
+            $logO33 = 0; $logO50 = 0; $logO100 = 0
+            $logSaw33 = $false; $logSaw50 = $false
             try {
                 while (-not $sr.EndOfStream) {
                     $ln = $sr.ReadLine()
@@ -410,7 +413,7 @@ function Get-BenchShareMetrics {
                         if ($codeVal -ne 0 -and $codeVal -ne -1073741510) { $m.crashed = $true }
                     }
                     if ($ln -match 'thread\s+.*\s+panicked|FATAL\s+') { $m.crashed = $true }
-                    if ($m.source -eq "none" -and $ln -match 'frames=(\d+)\s+avg_fps=([0-9.]+)\s+med_ms=([0-9.]+)\s+p95_ms=([0-9.]+)\s+p99_ms=([0-9.]+)\s+low1_fps=([0-9.]+).*?worst_ms=([0-9.]+)\s+over50=(\d+)\s+over100=(\d+)') {
+                    if ($m.source -eq "none" -and $ln -match 'frames=(\d+)\s+avg_fps=([0-9.]+)\s+med_ms=([0-9.]+)\s+p95_ms=([0-9.]+)\s+p99_ms=([0-9.]+)\s+low1_fps=([0-9.]+).*?worst_ms=([0-9.]+)\s+over(33|50)=(\d+)\s+over100=(\d+)') {
                         $inv = [System.Globalization.CultureInfo]::InvariantCulture
                         $fCnt = [int]$Matches[1]
                         $aFps = [double]::Parse($Matches[2], $inv)
@@ -423,8 +426,14 @@ function Get-BenchShareMetrics {
                             $logLow1s.Add([double]::Parse($Matches[6], $inv))
                             $wMs = [double]::Parse($Matches[7], $inv)
                             if ($wMs -gt $logWorst) { $logWorst = $wMs }
-                            $logO50 += [int]$Matches[8]
-                            $logO100 += [int]$Matches[9]
+                            if ($Matches[8] -eq "33") {
+                                $logSaw33 = $true
+                                $logO33 += [int]$Matches[9]
+                            } else {
+                                $logSaw50 = $true
+                                $logO50 += [int]$Matches[9]
+                            }
+                            $logO100 += [int]$Matches[10]
                         }
                     }
                 }
@@ -447,7 +456,14 @@ function Get-BenchShareMetrics {
                 $m.p99_ms = [Math]::Round($sortedP99[[int][Math]::Floor($sortedP99.Length * 0.5)], 2)
                 $m.low1_fps = [Math]::Round($sortedLow[[int][Math]::Floor($sortedLow.Length * 0.5)], 1)
                 $m.worst_ms = [Math]::Round($logWorst, 2)
-                $m.hitches_50ms = $logO50
+                if ($logSaw33 -or -not $logSaw50) {
+                    $m.hitch_threshold_ms = 33
+                    $m.hitches_33ms = $logO33
+                } else {
+                    $m.hitch_threshold_ms = 50
+                    $m.hitches_33ms = $null
+                    $m | Add-Member -NotePropertyName hitches_50ms -NotePropertyValue $logO50 -Force
+                }
                 $m.hitches_100ms = $logO100
             }
         } catch {}
@@ -520,7 +536,9 @@ function Format-BenchShareScorecardMarkdown($SysInfo, $Metrics, [string[]]$Tips,
     [void]$sb.AppendLine("| Avg FPS / Median FPS | $(Format-BenchShareNumber $Metrics.avg_fps 1) / $(Format-BenchShareNumber $Metrics.med_fps 1) |")
     [void]$sb.AppendLine("| 1% Low / 0.1% Low | $(Format-BenchShareNumber $Metrics.low1_fps 1) / $(Format-BenchShareNumber $Metrics.low01_fps 1) |")
     [void]$sb.AppendLine("| Frame Time (med / p95 / p99 / worst) | $(Format-BenchShareNumber $Metrics.med_ms 2) / $(Format-BenchShareNumber $Metrics.p95_ms 2) / $(Format-BenchShareNumber $Metrics.p99_ms 2) / $(Format-BenchShareNumber $Metrics.worst_ms 2) ms |")
-    [void]$sb.AppendLine("| Hitches (>=50 ms / >=100 ms) | $($Metrics.hitches_50ms) / $($Metrics.hitches_100ms) |")
+    $hThresh = if ($Metrics.PSObject.Properties['hitch_threshold_ms'] -and $Metrics.hitch_threshold_ms) { [int]$Metrics.hitch_threshold_ms } else { 33 }
+    $hCount = if ($hThresh -eq 50 -and $Metrics.PSObject.Properties['hitches_50ms']) { $Metrics.hitches_50ms } else { $Metrics.hitches_33ms }
+    [void]$sb.AppendLine("| Hitches (>=$hThresh ms / >=100 ms) | $hCount / $($Metrics.hitches_100ms) |")
     [void]$sb.AppendLine("| Dropped PSOs / D3D12 Err / OOM | $($Metrics.dropped_pso_count) / $($Metrics.d3d12_error_count) / $($Metrics.oom_pso_count) |")
     [void]$sb.AppendLine("| Crashed / Exit Code | $($Metrics.crashed) / ``$($Metrics.exit_code)`` |")
     [void]$sb.AppendLine("")

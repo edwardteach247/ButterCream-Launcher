@@ -398,7 +398,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion       = "2.62.1"
+        launcherVersion       = "2.62.2"
         gameRepo              = "edwardteach247/ButterCream"
         launcherRepo          = "edwardteach247/ButterCream-Launcher"
         fallbackGameRepos     = @("https://git.gtahub.st/edwearteach247/ButterCream")
@@ -29668,7 +29668,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
                 P95Ms            = 31.8
                 P99Ms            = 39.1
                 WorstMs          = 62.4
-                Hitches50        = 12
+                Hitches33        = 12
                 Hitches100       = 0
                 VramAvgMb        = 5809
                 VramPeakMb       = 6518

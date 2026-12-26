@@ -488,7 +488,8 @@ function Get-PlayReportMetrics {
         P95Ms            = 0.0
         P99Ms            = 0.0
         WorstMs          = 0.0
-        Hitches50        = 0
+        Hitches33        = 0
+        HitchThresholdMs = 33
         Hitches100       = 0
         VramAvgMb        = 0
         VramPeakMb       = 0
@@ -629,7 +630,7 @@ function Get-PlayReportMetrics {
                         if ($ws -gt $wsMax) { $wsMax = $ws }
                     }
                 } elseif ($ln.Contains("larp_gpu::frame_times:")) {
-                    if ($ln -match 'frames=(\d+)\s+avg_fps=([0-9.]+)\s+med_ms=([0-9.]+)\s+p95_ms=([0-9.]+)\s+p99_ms=([0-9.]+)\s+low1_fps=([0-9.]+).*?worst_ms=([0-9.]+)\s+over50=(\d+)\s+over100=(\d+)') {
+                    if ($ln -match 'frames=(\d+)\s+avg_fps=([0-9.]+)\s+med_ms=([0-9.]+)\s+p95_ms=([0-9.]+)\s+p99_ms=([0-9.]+)\s+low1_fps=([0-9.]+).*?worst_ms=([0-9.]+)\s+over(33|50)=(\d+)\s+over100=(\d+)') {
                         $logFtSamples.Add([PSCustomObject]@{
                             Frames  = [int]$Matches[1]
                             AvgFps  = [double]::Parse($Matches[2], [System.Globalization.CultureInfo]::InvariantCulture)
@@ -638,8 +639,9 @@ function Get-PlayReportMetrics {
                             P99Ms   = [double]::Parse($Matches[5], [System.Globalization.CultureInfo]::InvariantCulture)
                             Low1Fps = [double]::Parse($Matches[6], [System.Globalization.CultureInfo]::InvariantCulture)
                             WorstMs = [double]::Parse($Matches[7], [System.Globalization.CultureInfo]::InvariantCulture)
-                            Over50  = [int]$Matches[8]
-                            Over100 = [int]$Matches[9]
+                            HitchMs = [int]$Matches[8]
+                            OverH   = [int]$Matches[9]
+                            Over100 = [int]$Matches[10]
                         })
                     }
                 } elseif ($ln.Contains("fps,") -and $ln.Contains("draws/frame")) {
@@ -739,10 +741,10 @@ function Get-PlayReportMetrics {
             if ($fsCsv) { try { $fsCsv.Dispose() } catch {} }
         }
         if ($dtList.Count -ge 10) {
-            $sumMs = 0.0; $h50 = 0; $h100 = 0
+            $sumMs = 0.0; $h33 = 0; $h100 = 0
             foreach ($d in $dtList) {
                 $sumMs += $d
-                if ($d -ge 50.0) { $h50++ }
+                if ($d -ge 33.0) { $h33++ }
                 if ($d -ge 100.0) { $h100++ }
             }
             $arr = $dtList.ToArray()
@@ -762,7 +764,8 @@ function Get-PlayReportMetrics {
             $slowSum = 0.0; $slowCnt = 0
             for ($si = $slowStart; $si -lt $n; $si++) { $slowSum += $arr[$si]; $slowCnt++ }
             $m.Low1Fps = if ($slowCnt -gt 0 -and $slowSum -gt 0) { (1000.0 * $slowCnt) / $slowSum } else { 0.0 }
-            $m.Hitches50 = $h50
+            $m.Hitches33 = $h33
+            $m.HitchThresholdMs = 33
             $m.Hitches100 = $h100
         }
     }
@@ -787,7 +790,15 @@ function Get-PlayReportMetrics {
             $lowVals = @($logFtSamples | ForEach-Object { $_.Low1Fps })
             [Array]::Sort($lowVals)
             $m.Low1Fps = $lowVals[[int][Math]::Floor($lowVals.Length * 0.5)]
-            $m.Hitches50 = [int](($logFtSamples | Measure-Object -Property Over50 -Sum).Sum)
+            $over33Samples = @($logFtSamples | Where-Object { $_.HitchMs -eq 33 })
+            if ($over33Samples.Count -gt 0) {
+                $m.HitchThresholdMs = 33
+                $m.Hitches33 = [int](($over33Samples | Measure-Object -Property OverH -Sum).Sum)
+            } else {
+                $m.HitchThresholdMs = 50
+                $m.Hitches33 = $null
+                $m | Add-Member -NotePropertyName Hitches50 -NotePropertyValue ([int](($logFtSamples | Measure-Object -Property OverH -Sum).Sum)) -Force
+            }
             $m.Hitches100 = [int](($logFtSamples | Measure-Object -Property Over100 -Sum).Sum)
         }
     }
@@ -842,7 +853,9 @@ function Format-PlayReportMarkdown {
     if ($m.FpsSource -eq "csv") {
         $fpsLine = (Format-PlayReportNumber $m.AvgFps 1) + " fps avg / " + (Format-PlayReportNumber $m.MedFps 1) + " fps median"
         if ($m.Low1Fps -gt 0) { $fpsLine += ", " + (Format-PlayReportNumber $m.Low1Fps 1) + " fps 1% low" }
-        $fpsLine += " (med " + (Format-PlayReportNumber $m.MedMs 1) + " ms, p95 " + (Format-PlayReportNumber $m.P95Ms 1) + " ms, p99 " + (Format-PlayReportNumber $m.P99Ms 1) + " ms, >=50ms: $($m.Hitches50), >=100ms: $($m.Hitches100); draws >= 100)"
+        $hThresh = if ($m.PSObject.Properties['HitchThresholdMs'] -and $m.HitchThresholdMs) { [int]$m.HitchThresholdMs } else { 33 }
+        $hCount = if ($hThresh -eq 50 -and $m.PSObject.Properties['Hitches50']) { $m.Hitches50 } else { $m.Hitches33 }
+        $fpsLine += " (med " + (Format-PlayReportNumber $m.MedMs 1) + " ms, p95 " + (Format-PlayReportNumber $m.P95Ms 1) + " ms, p99 " + (Format-PlayReportNumber $m.P99Ms 1) + " ms, >=${hThresh}ms: $hCount, >=100ms: $($m.Hitches100); draws >= 100)"
         if ($m.FrameGen -and $m.FrameGen -ne "off") { $fpsLine += " [base frame times with FG active]" }
     } elseif ($m.FpsSource -eq "log-interval") {
         $fpsLine = "~" + (Format-PlayReportNumber $m.AvgFps 1) + " fps avg / " + (Format-PlayReportNumber $m.MedFps 1) + " fps median across $($m.SampleCount) log intervals (med " + (Format-PlayReportNumber $m.MedMs 1) + " ms, p95 " + (Format-PlayReportNumber $m.P95Ms 1) + " ms, p99 " + (Format-PlayReportNumber $m.P99Ms 1) + " ms; draws >= 100)"
@@ -1565,7 +1578,9 @@ function Show-PlayReportDialog {
         if ($mObj -and $mObj.FpsSource -ne "none") {
             $statValLabels["FRAME TIMES (P95 / P99)"].Text = (Format-PlayReportNumber $mObj.P95Ms 1) + " / " + (Format-PlayReportNumber $mObj.P99Ms 1) + " ms"
             $statValLabels["FRAME TIMES (P95 / P99)"].ForeColor = if ($mObj.P99Ms -le 35) { $cOkFg } elseif ($mObj.P99Ms -le 50) { $cAccent } else { $cWarnFg }
-            $statSubLabels["FRAME TIMES (P95 / P99)"].Text = "med " + (Format-PlayReportNumber $mObj.MedMs 1) + " ms | >=50ms: $($mObj.Hitches50)"
+            $hThresh = if ($mObj.PSObject.Properties['HitchThresholdMs'] -and $mObj.HitchThresholdMs) { [int]$mObj.HitchThresholdMs } else { 33 }
+            $hCount = if ($hThresh -eq 50 -and $mObj.PSObject.Properties['Hitches50']) { $mObj.Hitches50 } else { $mObj.Hitches33 }
+            $statSubLabels["FRAME TIMES (P95 / P99)"].Text = "med " + (Format-PlayReportNumber $mObj.MedMs 1) + " ms | >=${hThresh}ms: $hCount"
         } else {
             $statValLabels["FRAME TIMES (P95 / P99)"].Text = "-- / --"
             $statValLabels["FRAME TIMES (P95 / P99)"].ForeColor = $cMuted
