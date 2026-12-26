@@ -98,6 +98,22 @@ if ([string]::IsNullOrWhiteSpace($CaptureTo)) {
     } catch {}
 }
 
+try {
+    if (-not ("BcSplashDpi" -as [type])) {
+        Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class BcSplashDpi {
+    [DllImport("user32.dll")]
+    public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+}
+"@ -ErrorAction SilentlyContinue
+    }
+    if ("BcSplashDpi" -as [type]) {
+        [void][BcSplashDpi]::SetProcessDpiAwarenessContext([IntPtr](-5))
+    }
+} catch {}
+
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()

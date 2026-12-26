@@ -3771,6 +3771,15 @@ size = 14702080
     $vStdOn  = Get-PresetVramEstimate -PresetId "seriesx" -GpuVramGb 16 -OverridesObj $ovOnD5 -InGameMap @{} -SkipRecLookup
     Assert-Equal ($vStdOn.GameMb - $vStdOff.GameMb) 650 "Get-PresetVramEstimate adds +650 MiB when custom override dlssNr=on vs off"
 
+    # [64] HiDPI / 4K DSR GDI-Scaled DPI awareness regression guard
+    Write-Host "`n[64] HiDPI / 4K DSR GDI-Scaled DPI Awareness" -ForegroundColor Cyan
+    $ln64 = Get-Content -LiteralPath $launcherPath -Raw
+    $sp64 = Get-Content -LiteralPath (Join-Path $launcherBinDir "splash.ps1") -Raw
+    Assert-Match $ln64 'EnableGdiScaledDpiAwareness' "launcher.ps1 defines and invokes EnableGdiScaledDpiAwareness"
+    Assert-Match $ln64 'SetProcessDpiAwarenessContext\(\(IntPtr\)\(-5\)\)' "launcher.ps1 opts into DPI_AWARENESS_CONTEXT_UNAWARE_GDI_SCALED (-5)"
+    Assert-True ($ln64 -notmatch 'SetProcessDPIAware\s*\(') "launcher.ps1 no longer calls legacy SetProcessDPIAware() (which broke 4K DSR/HiDPI layout)"
+    Assert-Match $sp64 'SetProcessDpiAwarenessContext\(\[IntPtr\]\(-5\)\)' "splash.ps1 opts into DPI_AWARENESS_CONTEXT_UNAWARE_GDI_SCALED (-5)"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

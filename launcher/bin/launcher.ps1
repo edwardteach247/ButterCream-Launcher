@@ -1745,7 +1745,19 @@ using System.Runtime.InteropServices;
 
 public static class BcNativeProbe {
     [DllImport("user32.dll")]
-    public static extern bool SetProcessDPIAware();
+    public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+
+    public static bool EnableGdiScaledDpiAwareness() {
+        try {
+            // DPI_AWARENESS_CONTEXT_UNAWARE_GDI_SCALED (-5, Win10 1809+):
+            // Keeps all WinForms pixel coordinates, dynamic builders, and multi-monitor
+            // layouts strictly 1:1 at 96 DPI while Windows renders GDI text, borders,
+            // and native chrome sharply at physical display DPI (fixes 4K/HiDPI packing).
+            return SetProcessDpiAwarenessContext((IntPtr)(-5));
+        } catch {
+            return false;
+        }
+    }
 
     [DllImport("user32.dll")]
     public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
@@ -9853,7 +9865,7 @@ Set-BootSplashStatus "Loading native probes..."
 Ensure-NativeProbe
 try {
     if ("BcNativeProbe" -as [type]) {
-        [void][BcNativeProbe]::SetProcessDPIAware()
+        [void][BcNativeProbe]::EnableGdiScaledDpiAwareness()
         [void][BcNativeProbe]::SetCurrentProcessExplicitAppUserModelID("ButterCream.Launcher")
     }
 } catch {}
