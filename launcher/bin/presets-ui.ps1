@@ -2090,6 +2090,20 @@ function Render-WbAll {
     if ($lblFooterStatus -and $fl) { $lblFooterStatus.Text = $fl }
 }
 
+function Clear-LegacyV1GlobalOverrides {
+    param([object]$PrefsObj)
+    if (-not $PrefsObj) { return $false }
+    $changed = $false
+    if ($PrefsObj.PSObject.Properties['resolution'] -and [string]$PrefsObj.resolution -ne "default") { $PrefsObj.resolution = "default"; $changed = $true }
+    if ($PrefsObj.PSObject.Properties['keptMipsMb'] -and [string]$PrefsObj.keptMipsMb -ne "auto") { $PrefsObj.keptMipsMb = "auto"; $changed = $true }
+    if ($PrefsObj.PSObject.Properties['drawScale'] -and [int]$PrefsObj.drawScale -ne 100) { $PrefsObj.drawScale = 100; $changed = $true }
+    if ($PrefsObj.PSObject.Properties['crowdDensity'] -and [int]$PrefsObj.crowdDensity -ne 100) { $PrefsObj.crowdDensity = 100; $changed = $true }
+    if ($PrefsObj.PSObject.Properties['trafficDensity'] -and [int]$PrefsObj.trafficDensity -ne 100) { $PrefsObj.trafficDensity = 100; $changed = $true }
+    if ($PrefsObj.PSObject.Properties['fov'] -and [int]$PrefsObj.fov -ne 0) { $PrefsObj.fov = 0; $changed = $true }
+    if ($PrefsObj.PSObject.Properties['streamBudgetMb'] -and [int]$PrefsObj.streamBudgetMb -ne 0) { $PrefsObj.streamBudgetMb = 0; $changed = $true }
+    return $changed
+}
+
 function Initialize-PresetWorkbenchV2 {
     if ($script:wbState.Initialized) { return }
     if ($null -eq $script:colWbSubtle) {
@@ -2612,6 +2626,9 @@ function Initialize-PresetWorkbenchV2 {
     if ($lblFooterProfile) { $lblFooterProfile.Text = "PLAYER (SAVES & KEYS)" }
     if ($pnlInGame) { $pnlInGame.Visible = $false }
     if ($pnlAdvOv)  { $pnlAdvOv.Visible = $false }
+    if ((Clear-LegacyV1GlobalOverrides -PrefsObj $script:prefs) -and (Get-Command Save-Prefs -ErrorAction SilentlyContinue)) {
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    }
     if ($pnlAdvBeh) {
         $pnlAdvBeh.Location = New-Object System.Drawing.Point(0, 12)
         $pnlAdvBeh.Size = New-Object System.Drawing.Size(584, 340)

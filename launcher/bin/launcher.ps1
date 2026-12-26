@@ -7855,12 +7855,13 @@ function Get-LiveInGameSelectionMap {
 
 function Get-LivePresetOverridesObj {
     $p = $script:prefs
-    $res = if ($cmbAdvRes -and $null -ne $cmbAdvRes.SelectedItem) { [string]$cmbAdvRes.SelectedItem } elseif ($p) { [string]$p.resolution } else { "default" }
-    $mips = if ($cmbAdvMips -and $null -ne $cmbAdvMips.SelectedItem) { [string]$cmbAdvMips.SelectedItem } elseif ($p) { [string]$p.keptMipsMb } else { "auto" }
-    $draw = if ($numAdvDraw) { [int]$numAdvDraw.Value } elseif ($p) { [int]$p.drawScale } else { 100 }
-    $crowd = if ($numAdvCrowd) { [int]$numAdvCrowd.Value } elseif ($p) { [int]$p.crowdDensity } else { 100 }
-    $traffic = if ($numAdvTraffic) { [int]$numAdvTraffic.Value } elseif ($p) { [int]$p.trafficDensity } else { 100 }
-    $stream = if ($numAdvStream) { [int]$numAdvStream.Value } elseif ($p) { [int]$p.streamBudgetMb } else { 0 }
+    $wbActive = [bool]($script:wbState -and $script:wbState.Initialized)
+    $res = if ($wbActive) { "default" } elseif ($cmbAdvRes -and $null -ne $cmbAdvRes.SelectedItem) { [string]$cmbAdvRes.SelectedItem } elseif ($p) { [string]$p.resolution } else { "default" }
+    $mips = if ($wbActive) { "auto" } elseif ($cmbAdvMips -and $null -ne $cmbAdvMips.SelectedItem) { [string]$cmbAdvMips.SelectedItem } elseif ($p) { [string]$p.keptMipsMb } else { "auto" }
+    $draw = if ($wbActive) { 100 } elseif ($numAdvDraw) { [int]$numAdvDraw.Value } elseif ($p) { [int]$p.drawScale } else { 100 }
+    $crowd = if ($wbActive) { 100 } elseif ($numAdvCrowd) { [int]$numAdvCrowd.Value } elseif ($p) { [int]$p.crowdDensity } else { 100 }
+    $traffic = if ($wbActive) { 100 } elseif ($numAdvTraffic) { [int]$numAdvTraffic.Value } elseif ($p) { [int]$p.trafficDensity } else { 100 }
+    $stream = if ($wbActive) { 0 } elseif ($numAdvStream) { [int]$numAdvStream.Value } elseif ($p) { [int]$p.streamBudgetMb } else { 0 }
     $mfg = if ($chkAdvMfg) { [bool]$chkAdvMfg.Checked } elseif ($p) { [bool]$p.enableMfgUnlocker } else { $false }
     $c8 = if ($p -and $p.PSObject.Properties['compact8GbAmd']) { [bool]$p.compact8GbAmd } else { $false }
     $c6 = if ($p -and $p.PSObject.Properties['compact6Gb']) { [bool]$p.compact6Gb } else { $false }
@@ -9505,13 +9506,16 @@ function Start-SelectedGame(
     if ($SelectedPreset -eq "ingame") {
         $argList += "-NoLauncherSync"
     } else {
-        if ($p.resolution -and $p.resolution -ne "default") { $argList += @("-Resolution", "`"$($p.resolution)`"") }
-        if ($p.keptMipsMb -and $p.keptMipsMb -ne "auto") { $argList += @("-KeptMipsMb", "`"$($p.keptMipsMb)`"") }
-        if ($p.drawScale -ne 100) { $argList += @("-DrawScale", "$($p.drawScale)") }
-        if ($p.crowdDensity -ne 100) { $argList += @("-CrowdDensity", "$($p.crowdDensity)") }
-        if ($p.trafficDensity -ne 100) { $argList += @("-TrafficDensity", "$($p.trafficDensity)") }
-        if ($p.fov -ge 45 -and $p.fov -le 120) { $argList += @("-Fov", "$($p.fov)") }
-        if ($p.streamBudgetMb -gt 0) { $argList += @("-StreamBudgetMb", "$($p.streamBudgetMb)") }
+        $wbActive = [bool]($script:wbState -and $script:wbState.Initialized)
+        if (-not $wbActive) {
+            if ($p.resolution -and $p.resolution -ne "default") { $argList += @("-Resolution", "`"$($p.resolution)`"") }
+            if ($p.keptMipsMb -and $p.keptMipsMb -ne "auto") { $argList += @("-KeptMipsMb", "`"$($p.keptMipsMb)`"") }
+            if ($p.drawScale -ne 100) { $argList += @("-DrawScale", "$($p.drawScale)") }
+            if ($p.crowdDensity -ne 100) { $argList += @("-CrowdDensity", "$($p.crowdDensity)") }
+            if ($p.trafficDensity -ne 100) { $argList += @("-TrafficDensity", "$($p.trafficDensity)") }
+            if ($p.fov -ge 45 -and $p.fov -le 120) { $argList += @("-Fov", "$($p.fov)") }
+            if ($p.streamBudgetMb -gt 0) { $argList += @("-StreamBudgetMb", "$($p.streamBudgetMb)") }
+        }
         if ($p.compact8GbAmd) { $argList += "-Compact8GbAmd" }
         if ($p.PSObject.Properties['compact6Gb'] -and $p.compact6Gb) { $argList += "-Compact6Gb" }
         if (Get-Command Get-WbLaunchOverridesForRunGame -ErrorAction SilentlyContinue) {
@@ -11405,7 +11409,7 @@ $script:basePresetLabels = @(
     "Performance (Series S / 1080p)",
     "Balanced (Series X / 1440p)",
     "Standard Series S (1080p)",
-    "Standard Series X (1440p)",
+    "Standard Series X (Console Default)",
     "PS5 Pro (4K Balanced)",
     "LARP Ultra (1440p -> 4K)",
     "PCMR Max Settings (4K Native)",

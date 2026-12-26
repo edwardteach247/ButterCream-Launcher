@@ -589,7 +589,7 @@ function Get-InGameBasePresetValues {
         }
         "seriesx" {
             $menu.console = "series-x"
-            $pic.resolution = "2560x1440"
+            $pic.resolution = "3840x2160"
             $pic.reflection_resolution = "full"
             $unt.rt_directional_shadows = "medium"
         }

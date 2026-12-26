@@ -3842,6 +3842,42 @@ size = 14702080
     Assert-Match $pr67 'Sync-BcEasyPresetSelection \$baseIdForPrefs' "Select-WbPreset pushes Advanced Mode changes live into Easy Mode"
     Assert-Match $em67 'Invoke-MainLaunchFlow -Mode "normal"' "Easy Mode Launch button shares Invoke-MainLaunchFlow single launch source"
 
+    # [68] Hidden legacy V1 global overrides cannot hijack Workbench V2 / Series X launches
+    Write-Host "`n[68] Legacy V1 Global Override Guard & Series X Resolution Alignment" -ForegroundColor Cyan
+    $pr68Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $launcherBinDir "presets-ui.ps1"), [ref]$null, [ref]$null)
+    $clearFnAst = $pr68Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Clear-LegacyV1GlobalOverrides" }, $true) | Select-Object -First 1
+    Assert-True ($null -ne $clearFnAst) "presets-ui.ps1 defines Clear-LegacyV1GlobalOverrides"
+    if ($clearFnAst) {
+        Invoke-Expression $clearFnAst.Extent.Text
+        $dirtyPrefs = [PSCustomObject]@{
+            resolution = "1280x720"; keptMipsMb = "512"; drawScale = 70
+            crowdDensity = 50; trafficDensity = 50; fov = 90; streamBudgetMb = 2048
+        }
+        $didClear = Clear-LegacyV1GlobalOverrides -PrefsObj $dirtyPrefs
+        Assert-True $didClear "Clear-LegacyV1GlobalOverrides reports true when stale V1 fields are cleared"
+        Assert-Equal $dirtyPrefs.resolution "default" "Stale resolution reset to default"
+        Assert-Equal $dirtyPrefs.keptMipsMb "auto" "Stale keptMipsMb reset to auto"
+        Assert-Equal $dirtyPrefs.drawScale 100 "Stale drawScale reset to 100"
+        Assert-Equal $dirtyPrefs.crowdDensity 100 "Stale crowdDensity reset to 100"
+        Assert-Equal $dirtyPrefs.trafficDensity 100 "Stale trafficDensity reset to 100"
+        Assert-Equal $dirtyPrefs.fov 0 "Stale fov reset to 0"
+        Assert-Equal $dirtyPrefs.streamBudgetMb 0 "Stale streamBudgetMb reset to 0"
+        Assert-True (-not (Clear-LegacyV1GlobalOverrides -PrefsObj $dirtyPrefs)) "Clear-LegacyV1GlobalOverrides is idempotent once clean"
+    }
+    Assert-Match $pr67 'Clear-LegacyV1GlobalOverrides -PrefsObj \$script:prefs' "Initialize-PresetWorkbenchV2 self-heals stale legacy V1 overrides"
+    Assert-Match $ln67 '\$wbActive = \[bool\]\(\$script:wbState -and \$script:wbState\.Initialized\)\s+if \(-not \$wbActive\)' "Start-SelectedGame blocks hidden legacy V1 args when Workbench V2 is active"
+    Assert-Match $ln67 'if \(\$wbActive\) \{ "default" \}' "Get-LivePresetOverridesObj ignores hidden legacy resolution when Workbench V2 is active"
+    Assert-True ($ln67 -notmatch 'Standard Series X \(1440p\)') "launcher.ps1 no longer mislabels Standard Series X as 1440p"
+    $bpSx68 = Get-InGameBasePresetValues -PresetId "seriesx"
+    Assert-Equal $bpSx68.Picture.resolution "3840x2160" "Series X baseline matches Series X 4K console default (allows 1440p override)"
+    $drSxClean = Invoke-RunGameDryRun @("-Preset", "seriesx", "-LowVramGpu")
+    Assert-Equal $drSxClean.ExitCode 0 "run-game.ps1 -NoLaunch exited 0 for clean seriesx"
+    Assert-True ($drSxClean.Text -notmatch 'LARP_RESOLUTION=1280x720') "Clean seriesx launch does not force 1280x720"
+    $ovSx1440 = Join-Path $tmpRoot "sx-1440-ov.json"
+    [System.IO.File]::WriteAllText($ovSx1440, '{"resolution":"2560x1440"}', [System.Text.UTF8Encoding]::new($false))
+    $drSx1440 = Invoke-RunGameDryRun @("-Preset", "seriesx", "-LowVramGpu", "-PresetOverridesFile", $ovSx1440)
+    Assert-Match $drSx1440.Text 'LARP_RESOLUTION=2560x1440' "Series X custom override 2560x1440 passes LARP_RESOLUTION=2560x1440"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
