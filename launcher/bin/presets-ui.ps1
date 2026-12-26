@@ -2208,10 +2208,6 @@ function Initialize-PresetWorkbenchV2 {
     }
     if (-not $foundC) { $script:wbState.ActiveItemId = if ($script:selectedPreset) { $script:selectedPreset } else { "seriesx" } }
 
-    foreach ($oldCtl in @($lblPresetHeader, $lblPresetScrollHint, $btnCopyProfile, $btnImportProfile, $pnlPresets)) {
-        if ($oldCtl) { $oldCtl.Visible = $false }
-    }
-
     # Left Pane: Preset Library (372 x 426)
     $script:wbLeftPane = New-Object System.Windows.Forms.Panel
     $script:wbLeftPane.Location = New-Object System.Drawing.Point(0, 4)
@@ -2624,8 +2620,6 @@ function Initialize-PresetWorkbenchV2 {
 
     if ($btnTabAdv) { $btnTabAdv.Text = "3. Tools & System" }
     if ($lblFooterProfile) { $lblFooterProfile.Text = "PLAYER (SAVES & KEYS)" }
-    if ($pnlInGame) { $pnlInGame.Visible = $false }
-    if ($pnlAdvOv)  { $pnlAdvOv.Visible = $false }
     if ((Clear-LegacyV1GlobalOverrides -PrefsObj $script:prefs) -and (Get-Command Save-Prefs -ErrorAction SilentlyContinue)) {
         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     }

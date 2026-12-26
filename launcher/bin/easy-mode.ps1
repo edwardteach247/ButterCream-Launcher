@@ -1337,16 +1337,6 @@ function Select-BcEasyTheme {
                 [void](Set-BcMenuStyleTheme -MenuStyleIniPath $apTheme.MenuStyleIni -ThemeId $normId)
             }
         }
-        if ($cmbAdvTheme -and $script:advThemeKeys) {
-            $prevSup = $script:suppressVramEvents
-            $script:suppressVramEvents = $true
-            try {
-                $ti = [Array]::IndexOf($script:advThemeKeys, $normId)
-                if ($ti -ge 0) { $cmbAdvTheme.SelectedIndex = $ti }
-            } finally {
-                $script:suppressVramEvents = $prevSup
-            }
-        }
     }
 }
 

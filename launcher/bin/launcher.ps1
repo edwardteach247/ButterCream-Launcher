@@ -7838,10 +7838,9 @@ function Get-FriendlyPresetName([string]$PresetId) {
 
 function Get-LiveInGameSelectionMap {
     $map = @{}
-    if ($script:inGameControls -and $script:inGameControls.Count -gt 0) {
-        foreach ($ctl in $script:inGameControls) {
-            $v = if ($ctl.Combo -and $null -ne $ctl.Combo.SelectedItem) { [string]$ctl.Combo.SelectedItem } else { [string]$ctl.Default }
-            $map[$ctl.Key] = $v.Trim().ToLowerInvariant()
+    if ($script:inGameState -and $script:inGameState.Count -gt 0) {
+        foreach ($k in $script:inGameState.Keys) {
+            $map[$k] = ([string]$script:inGameState[$k]).Trim().ToLowerInvariant()
         }
         return $map
     }
@@ -7856,12 +7855,12 @@ function Get-LiveInGameSelectionMap {
 function Get-LivePresetOverridesObj {
     $p = $script:prefs
     $wbActive = [bool]($script:wbState -and $script:wbState.Initialized)
-    $res = if ($wbActive) { "default" } elseif ($cmbAdvRes -and $null -ne $cmbAdvRes.SelectedItem) { [string]$cmbAdvRes.SelectedItem } elseif ($p) { [string]$p.resolution } else { "default" }
-    $mips = if ($wbActive) { "auto" } elseif ($cmbAdvMips -and $null -ne $cmbAdvMips.SelectedItem) { [string]$cmbAdvMips.SelectedItem } elseif ($p) { [string]$p.keptMipsMb } else { "auto" }
-    $draw = if ($wbActive) { 100 } elseif ($numAdvDraw) { [int]$numAdvDraw.Value } elseif ($p) { [int]$p.drawScale } else { 100 }
-    $crowd = if ($wbActive) { 100 } elseif ($numAdvCrowd) { [int]$numAdvCrowd.Value } elseif ($p) { [int]$p.crowdDensity } else { 100 }
-    $traffic = if ($wbActive) { 100 } elseif ($numAdvTraffic) { [int]$numAdvTraffic.Value } elseif ($p) { [int]$p.trafficDensity } else { 100 }
-    $stream = if ($wbActive) { 0 } elseif ($numAdvStream) { [int]$numAdvStream.Value } elseif ($p) { [int]$p.streamBudgetMb } else { 0 }
+    $res = if ($wbActive) { "default" } elseif ($p) { [string]$p.resolution } else { "default" }
+    $mips = if ($wbActive) { "auto" } elseif ($p) { [string]$p.keptMipsMb } else { "auto" }
+    $draw = if ($wbActive) { 100 } elseif ($p) { [int]$p.drawScale } else { 100 }
+    $crowd = if ($wbActive) { 100 } elseif ($p) { [int]$p.crowdDensity } else { 100 }
+    $traffic = if ($wbActive) { 100 } elseif ($p) { [int]$p.trafficDensity } else { 100 }
+    $stream = if ($wbActive) { 0 } elseif ($p) { [int]$p.streamBudgetMb } else { 0 }
     $mfg = if ($chkAdvMfg) { [bool]$chkAdvMfg.Checked } elseif ($p) { [bool]$p.enableMfgUnlocker } else { $false }
     $c8 = if ($p -and $p.PSObject.Properties['compact8GbAmd']) { [bool]$p.compact8GbAmd } else { $false }
     $c6 = if ($p -and $p.PSObject.Properties['compact6Gb']) { [bool]$p.compact6Gb } else { $false }
@@ -10883,53 +10882,8 @@ $btnGoPlay.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlSetupFoot.Controls.Add($btnGoPlay)
 
 # ==============================================================================
-# TAB 2: PLAY & SETTINGS (Single-File Scrollable Preset List + Shaders + Options)
+# TAB 2: PLAY & SETTINGS (Preset Workbench V2 + Shaders + Options)
 # ==============================================================================
-$lblPresetHeader = New-Object System.Windows.Forms.Label
-$lblPresetHeader.UseMnemonic = $false
-$lblPresetHeader.Text = "GRAPHICS & PERFORMANCE PRESET"
-$lblPresetHeader.Font = $fontSecTitle
-$lblPresetHeader.ForeColor = $colAccent
-$lblPresetHeader.Location = New-Object System.Drawing.Point(0, 6)
-$lblPresetHeader.AutoSize = $true
-$tabPlay.Controls.Add($lblPresetHeader)
-
-$lblPresetScrollHint = New-Object System.Windows.Forms.Label
-$lblPresetScrollHint.UseMnemonic = $false
-$lblPresetScrollHint.Text = "Scroll: User-Defined first, lowest -> highest VRAM (10 presets)"
-$lblPresetScrollHint.Font = $fontSmall
-$lblPresetScrollHint.ForeColor = $colMuted
-$lblPresetScrollHint.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-$lblPresetScrollHint.Location = New-Object System.Drawing.Point(270, 7)
-$lblPresetScrollHint.Size = New-Object System.Drawing.Size(646, 16)
-$tabPlay.Controls.Add($lblPresetScrollHint)
-
-$btnCopyProfile = New-Object System.Windows.Forms.Button
-$btnCopyProfile.UseMnemonic = $false
-$btnCopyProfile.Text = "Copy Profile"
-$btnCopyProfile.Font = $fontCardTag
-$btnCopyProfile.Location = New-Object System.Drawing.Point(928, 2)
-$btnCopyProfile.Size = New-Object System.Drawing.Size(122, 24)
-$btnCopyProfile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnCopyProfile.FlatAppearance.BorderColor = $colBorder
-$btnCopyProfile.BackColor = $colBtnSec
-$btnCopyProfile.ForeColor = $colText
-$btnCopyProfile.Cursor = [System.Windows.Forms.Cursors]::Hand
-$tabPlay.Controls.Add($btnCopyProfile)
-
-$btnImportProfile = New-Object System.Windows.Forms.Button
-$btnImportProfile.UseMnemonic = $false
-$btnImportProfile.Text = "Import Profile"
-$btnImportProfile.Font = $fontCardTag
-$btnImportProfile.Location = New-Object System.Drawing.Point(1060, 2)
-$btnImportProfile.Size = New-Object System.Drawing.Size(132, 24)
-$btnImportProfile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnImportProfile.FlatAppearance.BorderColor = $colAccent
-$btnImportProfile.BackColor = $colBtnBlue
-$btnImportProfile.ForeColor = $colAccent
-$btnImportProfile.Cursor = [System.Windows.Forms.Cursors]::Hand
-$tabPlay.Controls.Add($btnImportProfile)
-
 $savedSettingsIniPath = Join-Path $rootDir "data\7952987A\settings.ini"
 $ingameDesc = if (Test-Path -LiteralPath $savedSettingsIniPath -PathType Leaf) {
     "Uses your saved F10 settings & console profile (settings.ini found). Edit before boot in Tab 3 or live in F10."
@@ -11013,119 +10967,9 @@ $presetDefs = @(
     }
 )
 
-$pnlPresets = New-Object System.Windows.Forms.Panel
-$pnlPresets.Location = New-Object System.Drawing.Point(0, 32)
-$pnlPresets.Size = New-Object System.Drawing.Size(1192, 314)
-$pnlPresets.BackColor = $colBg
-$pnlPresets.BorderStyle = [System.Windows.Forms.BorderStyle]::None
-$pnlPresets.AutoScroll = $true
-$pnlPresets.HorizontalScroll.Maximum = 0
-$pnlPresets.HorizontalScroll.Enabled = $false
-$pnlPresets.HorizontalScroll.Visible = $false
-$pnlPresets.AutoScrollMargin = New-Object System.Drawing.Size(0, 0)
-Set-DoubleBuffered $pnlPresets
-$tabPlay.Controls.Add($pnlPresets)
-
-$onPresetsWheel = {
-    param($s, $e)
-    try {
-        if ($e -is [System.Windows.Forms.HandledMouseEventArgs]) { $e.Handled = $true }
-        $step = -([int]($e.Delta / 120) * 74)
-        $maxV = [Math]::Max(0, $pnlPresets.VerticalScroll.Maximum - $pnlPresets.VerticalScroll.LargeChange + 1)
-        $nextV = [Math]::Max(0, [Math]::Min($maxV, $pnlPresets.VerticalScroll.Value + $step))
-        $pnlPresets.AutoScrollPosition = New-Object System.Drawing.Point(0, $nextV)
-    } catch {}
-}
-$pnlPresets.Add_MouseWheel($onPresetsWheel)
-
 $script:selectedPreset = $prefs.preset
 $script:selectedPipelineMode = if (-not [string]::IsNullOrWhiteSpace($PipelineMode)) { $PipelineMode } else { $prefs.pipelineMode }
-$script:cardMap = @{}
-
-$sbW = [System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth
-$presetCardW = [Math]::Max(600, (1192 - $sbW - 9))
-$presetCardH = 68
-$presetRowPitch = 74
-
-for ($pi = 0; $pi -lt $presetDefs.Count; $pi++) {
-    $pDef = $presetDefs[$pi]
-    $cy = $pi * $presetRowPitch
-
-    $card = New-Object System.Windows.Forms.Panel
-    $card.Location = New-Object System.Drawing.Point(0, $cy)
-    $card.Size = New-Object System.Drawing.Size($presetCardW, $presetCardH)
-    $card.BackColor = $colCard
-    $card.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-    $card.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $card.Tag = $pDef.Id
-    Set-DoubleBuffered $card
-    $card.Add_MouseWheel($onPresetsWheel)
-
-    $rb = New-Object System.Windows.Forms.RadioButton
-    $rb.Location = New-Object System.Drawing.Point(16, 24)
-    $rb.Size = New-Object System.Drawing.Size(20, 20)
-    $rb.Text = ""
-    $rb.TabStop = $true
-    $rb.Tag = $pDef.Id
-    $rb.Add_MouseWheel($onPresetsWheel)
-    $card.Controls.Add($rb)
-
-    $vramW = 164
-    $tLbl = New-Object System.Windows.Forms.Label
-    $tLbl.UseMnemonic = $false
-    $tLbl.AutoEllipsis = $true
-    $tLbl.Text = $pDef.Title
-    $tLbl.Font = $fontCardTit
-    $tLbl.ForeColor = $colText
-    $tLbl.Location = New-Object System.Drawing.Point(44, 7)
-    $tLbl.Size = New-Object System.Drawing.Size(($presetCardW - 44 - $vramW - 22), 20)
-    $tLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $tLbl.Tag = $pDef.Id
-    $tLbl.Add_MouseWheel($onPresetsWheel)
-    $card.Controls.Add($tLbl)
-
-    $vramLbl = New-Object System.Windows.Forms.Label
-    $vramLbl.UseMnemonic = $false
-    $vramLbl.Text = ""
-    $vramLbl.Font = $fontCardTag
-    $vramLbl.ForeColor = $colMuted
-    $vramLbl.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-    $vramLbl.Location = New-Object System.Drawing.Point(($presetCardW - $vramW - 16), 9)
-    $vramLbl.Size = New-Object System.Drawing.Size($vramW, 18)
-    $vramLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $vramLbl.Tag = $pDef.Id
-    $vramLbl.Add_MouseWheel($onPresetsWheel)
-    $card.Controls.Add($vramLbl)
-
-    $tagLbl = New-Object System.Windows.Forms.Label
-    $tagLbl.UseMnemonic = $false
-    $tagLbl.AutoEllipsis = $true
-    $tagLbl.Text = $pDef.Tag
-    $tagLbl.Font = $fontCardTag
-    $tagLbl.ForeColor = $colAccent
-    $tagLbl.Location = New-Object System.Drawing.Point(44, 28)
-    $tagLbl.Size = New-Object System.Drawing.Size(($presetCardW - 60), 16)
-    $tagLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $tagLbl.Tag = $pDef.Id
-    $tagLbl.Add_MouseWheel($onPresetsWheel)
-    $card.Controls.Add($tagLbl)
-
-    $dLbl = New-Object System.Windows.Forms.Label
-    $dLbl.UseMnemonic = $false
-    $dLbl.AutoEllipsis = $true
-    $dLbl.Text = $pDef.Desc
-    $dLbl.Font = $fontSmall
-    $dLbl.ForeColor = $colMuted
-    $dLbl.Location = New-Object System.Drawing.Point(44, 46)
-    $dLbl.Size = New-Object System.Drawing.Size(($presetCardW - 60), 16)
-    $dLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $dLbl.Tag = $pDef.Id
-    $dLbl.Add_MouseWheel($onPresetsWheel)
-    $card.Controls.Add($dLbl)
-
-    $pnlPresets.Controls.Add($card)
-    $script:cardMap[$pDef.Id] = [PSCustomObject]@{ Panel = $card; Radio = $rb; Title = $tLbl; Tag = $tagLbl; Vram = $vramLbl }
-}
+$script:validPresetIds = @($presetDefs | ForEach-Object { [string]$_.Id })
 
 # SHADER PIPELINE COMPILATION CARD
 $pnlPipe = New-Object System.Windows.Forms.Panel
@@ -11353,143 +11197,8 @@ $btnOpenRoot.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlOpts.Controls.Add($btnOpenRoot)
 
 # ==============================================================================
-# TAB 3: ADVANCED & PRE-BOOT IN-GAME MENU SETTINGS (settings.ini + Overrides)
+# TAB 3: TOOLS & SYSTEM (Shared Tooltips, Resolution Helpers & In-Game Store)
 # ==============================================================================
-$pnlInGame = New-Object System.Windows.Forms.Panel
-$pnlInGame.Location = New-Object System.Drawing.Point(0, 8)
-$pnlInGame.Size = New-Object System.Drawing.Size(624, 546)
-$pnlInGame.BackColor = $colCard
-$pnlInGame.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-Set-DoubleBuffered $pnlInGame
-$tabAdv.Controls.Add($pnlInGame)
-
-$lblInGameHdr = New-Object System.Windows.Forms.Label
-$lblInGameHdr.UseMnemonic = $false
-$lblInGameHdr.Text = "IN-GAME MENU SETTINGS (PRE-BOOT F10 / settings.ini)"
-$lblInGameHdr.Font = $fontSecTitle
-$lblInGameHdr.ForeColor = $colAccent
-$lblInGameHdr.Location = New-Object System.Drawing.Point(16, 10)
-$lblInGameHdr.AutoSize = $true
-$pnlInGame.Controls.Add($lblInGameHdr)
-
-$lblIniStatus = New-Object System.Windows.Forms.Label
-$lblIniStatus.UseMnemonic = $false
-$lblIniStatus.AutoEllipsis = $true
-$lblIniStatus.Location = New-Object System.Drawing.Point(16, 30)
-$lblIniStatus.Size = New-Object System.Drawing.Size(492, 16)
-$lblIniStatus.Font = $fontSmall
-$lblIniStatus.ForeColor = $colMuted
-$pnlInGame.Controls.Add($lblIniStatus)
-
-$btnIniReload = New-Object System.Windows.Forms.Button
-$btnIniReload.Text = "Reload"
-$btnIniReload.Font = $fontSmall
-$btnIniReload.Location = New-Object System.Drawing.Point(514, 10)
-$btnIniReload.Size = New-Object System.Drawing.Size(94, 28)
-$btnIniReload.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnIniReload.FlatAppearance.BorderColor = $colBorder
-$btnIniReload.BackColor = $colBtnSec
-$btnIniReload.ForeColor = $colText
-$btnIniReload.Cursor = [System.Windows.Forms.Cursors]::Hand
-$pnlInGame.Controls.Add($btnIniReload)
-
-# Base Preset quick-load + Portable Settings Export/Import bar
-$lblBasePreset = New-Object System.Windows.Forms.Label
-$lblBasePreset.UseMnemonic = $false
-$lblBasePreset.Text = "Base Preset:"
-$lblBasePreset.Font = $fontSmall
-$lblBasePreset.ForeColor = $colAccent
-$lblBasePreset.Location = New-Object System.Drawing.Point(14, 57)
-$lblBasePreset.Size = New-Object System.Drawing.Size(76, 20)
-$pnlInGame.Controls.Add($lblBasePreset)
-
-$script:basePresetIds = @("maxfps", "performance", "balanced", "seriess", "seriesx", "ps5pro", "ultra", "maxsettings", "uma", "gtx1080")
-$script:basePresetLabels = @(
-    "Max FPS (Benchmark / 720p)",
-    "Performance (Series S / 1080p)",
-    "Balanced (Series X / 1440p)",
-    "Standard Series S (1080p)",
-    "Standard Series X (Console Default)",
-    "PS5 Pro (4K Balanced)",
-    "LARP Ultra (1440p -> 4K)",
-    "PCMR Max Settings (4K Native)",
-    "UMA Auto (APU / iGPU)",
-    "GTX 1080 / Legacy 1080p (30 FPS)"
-)
-$cmbBasePreset = New-Object System.Windows.Forms.ComboBox
-$cmbBasePreset.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-$cmbBasePreset.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$cmbBasePreset.Location = New-Object System.Drawing.Point(92, 54)
-$cmbBasePreset.Size = New-Object System.Drawing.Size(218, 22)
-$cmbBasePreset.Font = $fontSmall
-$cmbBasePreset.BackColor = $colInputBg
-$cmbBasePreset.ForeColor = $colText
-foreach ($bpl in $script:basePresetLabels) { [void]$cmbBasePreset.Items.Add($bpl) }
-$cmbBasePreset.SelectedIndex = 3
-$pnlInGame.Controls.Add($cmbBasePreset)
-
-$btnApplyBasePreset = New-Object System.Windows.Forms.Button
-$btnApplyBasePreset.UseMnemonic = $false
-$btnApplyBasePreset.Text = "Apply Base"
-$btnApplyBasePreset.Font = $fontSmall
-$btnApplyBasePreset.Location = New-Object System.Drawing.Point(318, 52)
-$btnApplyBasePreset.Size = New-Object System.Drawing.Size(96, 26)
-$btnApplyBasePreset.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnApplyBasePreset.FlatAppearance.BorderColor = $colAccent
-$btnApplyBasePreset.BackColor = $colBtnBlue
-$btnApplyBasePreset.ForeColor = $colText
-$btnApplyBasePreset.Cursor = [System.Windows.Forms.Cursors]::Hand
-$pnlInGame.Controls.Add($btnApplyBasePreset)
-
-$btnExportUserSettings = New-Object System.Windows.Forms.Button
-$btnExportUserSettings.UseMnemonic = $false
-$btnExportUserSettings.Text = "Export..."
-$btnExportUserSettings.Font = $fontSmall
-$btnExportUserSettings.Location = New-Object System.Drawing.Point(424, 52)
-$btnExportUserSettings.Size = New-Object System.Drawing.Size(88, 26)
-$btnExportUserSettings.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnExportUserSettings.FlatAppearance.BorderColor = $colBorder
-$btnExportUserSettings.BackColor = $colBtnSec
-$btnExportUserSettings.ForeColor = $colText
-$btnExportUserSettings.Cursor = [System.Windows.Forms.Cursors]::Hand
-$pnlInGame.Controls.Add($btnExportUserSettings)
-
-$btnImportUserSettings = New-Object System.Windows.Forms.Button
-$btnImportUserSettings.UseMnemonic = $false
-$btnImportUserSettings.Text = "Import..."
-$btnImportUserSettings.Font = $fontSmall
-$btnImportUserSettings.Location = New-Object System.Drawing.Point(520, 52)
-$btnImportUserSettings.Size = New-Object System.Drawing.Size(88, 26)
-$btnImportUserSettings.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnImportUserSettings.FlatAppearance.BorderColor = $colAccent2
-$btnImportUserSettings.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40)
-$btnImportUserSettings.ForeColor = $colText
-$btnImportUserSettings.Cursor = [System.Windows.Forms.Cursors]::Hand
-$pnlInGame.Controls.Add($btnImportUserSettings)
-
-$pnlInGameScroll = New-Object System.Windows.Forms.Panel
-$pnlInGameScroll.Location = New-Object System.Drawing.Point(12, 86)
-$pnlInGameScroll.Size = New-Object System.Drawing.Size(600, 400)
-$pnlInGameScroll.BackColor = $colBg
-$pnlInGameScroll.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-$pnlInGameScroll.AutoScroll = $true
-$pnlInGameScroll.HorizontalScroll.Enabled = $false
-$pnlInGameScroll.HorizontalScroll.Visible = $false
-Set-DoubleBuffered $pnlInGameScroll
-$pnlInGame.Controls.Add($pnlInGameScroll)
-
-$onInGameWheel = {
-    param($s, $e)
-    try {
-        if ($s -is [System.Windows.Forms.ComboBox] -and $s.DroppedDown) { return }
-        $step = -([int]($e.Delta / 120) * 44)
-        $maxV = [Math]::Max(0, $pnlInGameScroll.VerticalScroll.Maximum - $pnlInGameScroll.VerticalScroll.LargeChange + 1)
-        $nextV = [Math]::Max(0, [Math]::Min($maxV, $pnlInGameScroll.VerticalScroll.Value + $step))
-        $pnlInGameScroll.AutoScrollPosition = New-Object System.Drawing.Point(0, $nextV)
-    } catch {}
-}
-$pnlInGameScroll.Add_MouseWheel($onInGameWheel)
-
 $script:advToolTip = New-Object System.Windows.Forms.ToolTip
 $script:advToolTip.AutoPopDelay = 16000
 $script:advToolTip.InitialDelay = 180
@@ -11627,324 +11336,19 @@ $inGameSections = @(
     }
 )
 
-$script:inGameControls = New-Object System.Collections.Generic.List[object]
-$igY = 8
+# Pure-data backing store for Unlocked In-Game F10 settings.ini + menu_style.ini
+$script:inGameSettingItems = New-Object System.Collections.Generic.List[object]
+$script:inGameState = @{}
 foreach ($sec in $inGameSections) {
-    $sh = New-Object System.Windows.Forms.Label
-    $sh.UseMnemonic = $false
-    $sh.Text = $sec.Title
-    $sh.Font = $fontCardTag
-    $sh.ForeColor = $colAccent2
-    $sh.Location = New-Object System.Drawing.Point(10, $igY)
-    $sh.AutoSize = $true
-    $sh.Add_MouseWheel($onInGameWheel)
-    $pnlInGameScroll.Controls.Add($sh)
-    $igY += 20
-
-    for ($ii = 0; $ii -lt $sec.Items.Count; $ii++) {
-        $it = $sec.Items[$ii]
-        $cIdx = $ii % 2
-        $rx = if ($cIdx -eq 0) { 14 } else { 300 }
-
-        $lb = New-Object System.Windows.Forms.Label
-        $lb.UseMnemonic = $false
-        $lb.AutoEllipsis = $true
-        $lb.Text = $it.Label + ":"
-        $lb.Font = $fontSmall
-        $lb.ForeColor = $colText
-        $lb.Location = New-Object System.Drawing.Point($rx, ($igY + 3))
-        $lb.Size = New-Object System.Drawing.Size(120, 18)
-        $lb.Add_MouseWheel($onInGameWheel)
-        $pnlInGameScroll.Controls.Add($lb)
-
-        $cb = New-Object System.Windows.Forms.ComboBox
-        $cb.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-        $cb.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-        $cb.Location = New-Object System.Drawing.Point(($rx + 122), $igY)
-        $cb.Size = New-Object System.Drawing.Size(148, 22)
-        $cb.Font = $fontSmall
-        $cb.BackColor = $colInputBg
-        $cb.ForeColor = $colText
-        foreach ($o in $it.Opts) { [void]$cb.Items.Add($o) }
-        $cb.SelectedIndex = 0
-        if ($it.ContainsKey('Tooltip') -and $it.Tooltip -and $script:advToolTip) {
-            $script:advToolTip.SetToolTip($lb, [string]$it.Tooltip)
-            $script:advToolTip.SetToolTip($cb, [string]$it.Tooltip)
-        }
-        if ($it.Key -in @("upscaler", "frame_generator", "reflex", "anti_lag2")) {
-            $cb.Tag = $it.Key
-            $cb.Add_SelectedIndexChanged({
-                if ($script:suppressVramEvents) { return }
-                $kCheck = [string]$this.Tag
-                $picked = [string]$this.SelectedItem
-                $isNv = [bool]$script:gpuInfo.IsNvidia
-                $d = $script:dllState
-                $warn = $null
-                if ($picked -in @("dlss", "dlss-rr", "skodar") -or ($kCheck -eq "reflex" -and $picked -in @("on", "boost"))) {
-                    if (-not $isNv) {
-                        $warn = "GPU LOCK: '$picked' requires an NVIDIA RTX GPU (your GPU: $($script:gpuInfo.Name))."
-                    } elseif ($d -and (($picked -in @("dlss", "dlss-rr") -and -not $d.HasDlss) -or ($picked -eq "skodar" -and -not $d.HasSkodar))) {
-                        $warn = "Missing DLLs for '$picked' (NVIDIA RTX GPU only). Use Setup -> Download DLLs... first."
-                    }
-                } elseif ($kCheck -eq "anti_lag2" -and $picked -eq "on" -and $isNv) {
-                    $warn = "GPU LOCK: AMD Anti-Lag 2 is for AMD Radeon GPUs (use NVIDIA Reflex on NVIDIA)."
-                } elseif ($d) {
-                    if ($picked -eq "fsr" -and -not $d.HasFsr) {
-                        $warn = "Missing AMD FidelityFX FSR DLLs in bin\fsr\. Click Setup -> Download DLLs... to install."
-                    } elseif ($picked -eq "xess" -and -not $d.HasXess) {
-                        $warn = "Missing Intel XeSS DLLs in bin\xess\. Click Setup -> Download DLLs... to install."
-                    } elseif ($picked -in @("dittosr", "ditto") -and -not $d.HasDitto) {
-                        $warn = "Missing DittoSR DLL in bin\dittosr\. Click Setup -> Download DLLs... to install."
-                    }
-                }
-                if ($warn) {
-                    $lblIniStatus.Text = $warn
-                    $lblIniStatus.ForeColor = $colWarnFg
-                } else {
-                    $lblIniStatus.Text = "Ready (unsaved changes - click Save In-Game Settings to write settings.ini)"
-                    $lblIniStatus.ForeColor = $colMuted
-                }
-            })
-        } elseif ($it.ContainsKey('RestartRequired') -and $it.RestartRequired) {
-            $cb.Tag = $it.Key
-            $cb.Add_SelectedIndexChanged({
-                if ($script:suppressVramEvents) { return }
-                $lblIniStatus.Text = "Restart required: changing $($this.Tag) takes effect only after restarting the game - click Save In-Game Settings."
-                $lblIniStatus.ForeColor = $colWarnFg
-            })
-        }
-        $pnlInGameScroll.Controls.Add($cb)
-
-        $script:inGameControls.Add([PSCustomObject]@{
-            Store   = $it.Store
-            Key     = $it.Key
-            Default = $it.Default
-            Opts    = $it.Opts
-            Combo   = $cb
+    foreach ($it in $sec.Items) {
+        $script:inGameSettingItems.Add([PSCustomObject]@{
+            Store   = [string]$it.Store
+            Key     = [string]$it.Key
+            Default = [string]$it.Default
         })
-
-        if ($cIdx -eq 1 -or $ii -eq ($sec.Items.Count - 1)) {
-            $igY += 31
-        }
+        $script:inGameState[[string]$it.Key] = [string]$it.Default
     }
-    $igY += 10
 }
-
-$btnSaveInGame = New-Object System.Windows.Forms.Button
-$btnSaveInGame.UseMnemonic = $false
-$btnSaveInGame.Text = "Save In-Game Settings"
-$btnSaveInGame.Font = $fontBtn
-$btnSaveInGame.Location = New-Object System.Drawing.Point(12, 498)
-$btnSaveInGame.Size = New-Object System.Drawing.Size(200, 36)
-$btnSaveInGame.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnSaveInGame.FlatAppearance.BorderSize = 0
-$btnSaveInGame.BackColor = $colLaunch
-$btnSaveInGame.ForeColor = $colAccentFg
-$btnSaveInGame.Cursor = [System.Windows.Forms.Cursors]::Hand
-$pnlInGame.Controls.Add($btnSaveInGame)
-
-$btnSaveUseInGame = New-Object System.Windows.Forms.Button
-$btnSaveUseInGame.UseMnemonic = $false
-$btnSaveUseInGame.Text = "Save & Use In-Game Preset"
-$btnSaveUseInGame.Font = $fontBtn
-$btnSaveUseInGame.Location = New-Object System.Drawing.Point(224, 498)
-$btnSaveUseInGame.Size = New-Object System.Drawing.Size(242, 36)
-$btnSaveUseInGame.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnSaveUseInGame.FlatAppearance.BorderColor = $colAccent
-$btnSaveUseInGame.BackColor = $colBtnBlue
-$btnSaveUseInGame.ForeColor = $colText
-$btnSaveUseInGame.Cursor = [System.Windows.Forms.Cursors]::Hand
-$pnlInGame.Controls.Add($btnSaveUseInGame)
-
-$btnResetInGame = New-Object System.Windows.Forms.Button
-$btnResetInGame.Text = "Reset F10"
-$btnResetInGame.Font = $fontSmall
-$btnResetInGame.Location = New-Object System.Drawing.Point(478, 498)
-$btnResetInGame.Size = New-Object System.Drawing.Size(134, 36)
-$btnResetInGame.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnResetInGame.FlatAppearance.BorderColor = $colBorder
-$btnResetInGame.BackColor = $colBtnSec
-$btnResetInGame.ForeColor = $colText
-$btnResetInGame.Cursor = [System.Windows.Forms.Cursors]::Hand
-$pnlInGame.Controls.Add($btnResetInGame)
-
-# Right Column Card A: Launcher Preset Overrides (applies to non-ingame presets)
-$pnlAdvOv = New-Object System.Windows.Forms.Panel
-$pnlAdvOv.Location = New-Object System.Drawing.Point(648, 8)
-$pnlAdvOv.Size = New-Object System.Drawing.Size(544, 198)
-$pnlAdvOv.BackColor = $colCard
-$pnlAdvOv.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-Set-DoubleBuffered $pnlAdvOv
-$tabAdv.Controls.Add($pnlAdvOv)
-
-$lblAdvOvHdr = New-Object System.Windows.Forms.Label
-$lblAdvOvHdr.UseMnemonic = $false
-$lblAdvOvHdr.Text = "QUICK TUNING OVERRIDES (SYNCS TO USER DEFINED)"
-$lblAdvOvHdr.Font = $fontSecTitle
-$lblAdvOvHdr.ForeColor = $colAccent
-$lblAdvOvHdr.Location = New-Object System.Drawing.Point(20, 8)
-$lblAdvOvHdr.AutoSize = $true
-$pnlAdvOv.Controls.Add($lblAdvOvHdr)
-
-$lblAdvRes = New-Object System.Windows.Forms.Label
-$lblAdvRes.Text = "Resolution:"; $lblAdvRes.Font = $fontSmall; $lblAdvRes.ForeColor = $colText
-$lblAdvRes.Location = New-Object System.Drawing.Point(20, 32); $lblAdvRes.Size = New-Object System.Drawing.Size(78, 20)
-$pnlAdvOv.Controls.Add($lblAdvRes)
-
-$cmbAdvAspect = New-Object System.Windows.Forms.ComboBox
-$cmbAdvAspect.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-$cmbAdvAspect.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$cmbAdvAspect.Location = New-Object System.Drawing.Point(100, 29); $cmbAdvAspect.Size = New-Object System.Drawing.Size(82, 22)
-$cmbAdvAspect.Font = $fontSmall; $cmbAdvAspect.BackColor = $colInputBg; $cmbAdvAspect.ForeColor = $colText
-foreach ($asp in @("All (26)", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2")) { [void]$cmbAdvAspect.Items.Add($asp) }
-$cmbAdvAspect.SelectedIndex = 0
-$pnlAdvOv.Controls.Add($cmbAdvAspect)
-
-$cmbAdvRes = New-Object System.Windows.Forms.ComboBox
-$cmbAdvRes.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-$cmbAdvRes.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$cmbAdvRes.Location = New-Object System.Drawing.Point(188, 29); $cmbAdvRes.Size = New-Object System.Drawing.Size(336, 22)
-$cmbAdvRes.Font = $fontSmall; $cmbAdvRes.BackColor = $colInputBg; $cmbAdvRes.ForeColor = $colText
-$script:advResItems = Get-FilteredResolutions "all"
-foreach ($ri in $script:advResItems) { [void]$cmbAdvRes.Items.Add($ri) }
-$pnlAdvOv.Controls.Add($cmbAdvRes)
-
-$cmbAdvAspect.Add_SelectedIndexChanged({
-    if ($script:suppressVramEvents) { return }
-    $aspKey = if ($cmbAdvAspect.SelectedIndex -gt 0 -and $cmbAdvAspect.SelectedIndex -lt $script:resAspectGroups.Count) { $script:resAspectGroups[$cmbAdvAspect.SelectedIndex] } else { "all" }
-    $curRes = if ($cmbAdvRes.SelectedItem) { [string]$cmbAdvRes.SelectedItem } else { [string]$script:prefs.resolution }
-    $script:advResItems = Get-FilteredResolutions $aspKey
-    $cmbAdvRes.Items.Clear()
-    foreach ($ri in $script:advResItems) { [void]$cmbAdvRes.Items.Add($ri) }
-    $idx = [Array]::IndexOf($script:advResItems, $curRes)
-    $cmbAdvRes.SelectedIndex = if ($idx -ge 0) { $idx } else { 0 }
-})
-
-$lblAdvMips = New-Object System.Windows.Forms.Label
-$lblAdvMips.Text = "Kept Mips (MB):"; $lblAdvMips.Font = $fontSmall; $lblAdvMips.ForeColor = $colText
-$lblAdvMips.Location = New-Object System.Drawing.Point(20, 58); $lblAdvMips.Size = New-Object System.Drawing.Size(108, 20)
-$pnlAdvOv.Controls.Add($lblAdvMips)
-
-$cmbAdvMips = New-Object System.Windows.Forms.ComboBox
-$cmbAdvMips.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-$cmbAdvMips.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$cmbAdvMips.Location = New-Object System.Drawing.Point(130, 55); $cmbAdvMips.Size = New-Object System.Drawing.Size(112, 22)
-$cmbAdvMips.Font = $fontSmall; $cmbAdvMips.BackColor = $colInputBg; $cmbAdvMips.ForeColor = $colText
-$script:advMipsItems = @("auto", "64", "256", "512", "1024", "2048", "4096", "-1")
-foreach ($mi in $script:advMipsItems) { [void]$cmbAdvMips.Items.Add($mi) }
-$pnlAdvOv.Controls.Add($cmbAdvMips)
-
-$lblAdvStream = New-Object System.Windows.Forms.Label
-$lblAdvStream.Text = "Stream MB (0=Auto):"; $lblAdvStream.Font = $fontSmall; $lblAdvStream.ForeColor = $colText
-$lblAdvStream.Location = New-Object System.Drawing.Point(262, 58); $lblAdvStream.Size = New-Object System.Drawing.Size(134, 20)
-$pnlAdvOv.Controls.Add($lblAdvStream)
-
-$numAdvStream = New-Object System.Windows.Forms.NumericUpDown
-$numAdvStream.Location = New-Object System.Drawing.Point(398, 55); $numAdvStream.Size = New-Object System.Drawing.Size(126, 22)
-$numAdvStream.Minimum = 0; $numAdvStream.Maximum = 16384; $numAdvStream.Increment = 256
-$numAdvStream.BackColor = $colInputBg; $numAdvStream.ForeColor = $colText
-$pnlAdvOv.Controls.Add($numAdvStream)
-
-$lblAdvTheme = New-Object System.Windows.Forms.Label
-$lblAdvTheme.Text = "Overlay Theme:"; $lblAdvTheme.Font = $fontSmall; $lblAdvTheme.ForeColor = $colText
-$lblAdvTheme.Location = New-Object System.Drawing.Point(20, 84); $lblAdvTheme.Size = New-Object System.Drawing.Size(108, 20)
-$pnlAdvOv.Controls.Add($lblAdvTheme)
-
-$cmbAdvTheme = New-Object System.Windows.Forms.ComboBox
-$cmbAdvTheme.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-$cmbAdvTheme.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$cmbAdvTheme.Location = New-Object System.Drawing.Point(130, 81); $cmbAdvTheme.Size = New-Object System.Drawing.Size(394, 22)
-$cmbAdvTheme.Font = $fontSmall; $cmbAdvTheme.BackColor = $colInputBg; $cmbAdvTheme.ForeColor = $colText
-$script:advThemeKeys = if (Get-Command Get-BcThemeKeysForDropdown -ErrorAction SilentlyContinue) {
-    Get-BcThemeKeysForDropdown -IncludeInGame
-} else {
-    @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame")
-}
-$script:advThemeLabels = if (Get-Command Get-BcThemeLabelsForDropdown -ErrorAction SilentlyContinue) {
-    Get-BcThemeLabelsForDropdown -IncludeInGame
-} else {
-    @(
-        "ButterCream (Espresso + Gold + Berry - Default)",
-        "Bright ButterCream (Warm Cream + Caramel + Berry)",
-        "Dark ButterCream (Deep Cocoa + Amber Gold)",
-        "Tokyo High Contrast (Indigo + Cyan + Sakura)",
-        "Vice City (Miami Blue + Synthwave Purple)",
-        "Matrix Green (CRT Black + Phosphor Green)",
-        "Red Velvet (Dark Cocoa + Berry + Gold)",
-        "Vice Night (Deep Night + Gold + Berry)",
-        "Obsidian (Minimal Charcoal + White)",
-        "Light Frosting (Warm Cream + Caramel)",
-        "In-Game F10 (Unlocked - use menu_style.ini)"
-    )
-}
-foreach ($tl in $script:advThemeLabels) { [void]$cmbAdvTheme.Items.Add($tl) }
-$pnlAdvOv.Controls.Add($cmbAdvTheme)
-
-$lblAdvDraw = New-Object System.Windows.Forms.Label
-$lblAdvDraw.Text = "Draw %:"; $lblAdvDraw.Font = $fontSmall; $lblAdvDraw.ForeColor = $colText
-$lblAdvDraw.Location = New-Object System.Drawing.Point(20, 110); $lblAdvDraw.Size = New-Object System.Drawing.Size(58, 20)
-$pnlAdvOv.Controls.Add($lblAdvDraw)
-
-$numAdvDraw = New-Object System.Windows.Forms.NumericUpDown
-$numAdvDraw.Location = New-Object System.Drawing.Point(80, 107); $numAdvDraw.Size = New-Object System.Drawing.Size(80, 22)
-$numAdvDraw.Minimum = 20; $numAdvDraw.Maximum = 200; $numAdvDraw.Increment = 5
-$numAdvDraw.BackColor = $colInputBg; $numAdvDraw.ForeColor = $colText
-$pnlAdvOv.Controls.Add($numAdvDraw)
-
-$lblAdvCrowd = New-Object System.Windows.Forms.Label
-$lblAdvCrowd.Text = "Crowd %:"; $lblAdvCrowd.Font = $fontSmall; $lblAdvCrowd.ForeColor = $colText
-$lblAdvCrowd.Location = New-Object System.Drawing.Point(188, 110); $lblAdvCrowd.Size = New-Object System.Drawing.Size(64, 20)
-$pnlAdvOv.Controls.Add($lblAdvCrowd)
-
-$numAdvCrowd = New-Object System.Windows.Forms.NumericUpDown
-$numAdvCrowd.Location = New-Object System.Drawing.Point(254, 107); $numAdvCrowd.Size = New-Object System.Drawing.Size(80, 22)
-$numAdvCrowd.Minimum = 0; $numAdvCrowd.Maximum = 150; $numAdvCrowd.Increment = 10
-$numAdvCrowd.BackColor = $colInputBg; $numAdvCrowd.ForeColor = $colText
-$pnlAdvOv.Controls.Add($numAdvCrowd)
-
-$lblAdvTraffic = New-Object System.Windows.Forms.Label
-$lblAdvTraffic.Text = "Traffic %:"; $lblAdvTraffic.Font = $fontSmall; $lblAdvTraffic.ForeColor = $colText
-$lblAdvTraffic.Location = New-Object System.Drawing.Point(362, 110); $lblAdvTraffic.Size = New-Object System.Drawing.Size(64, 20)
-$pnlAdvOv.Controls.Add($lblAdvTraffic)
-
-$numAdvTraffic = New-Object System.Windows.Forms.NumericUpDown
-$numAdvTraffic.Location = New-Object System.Drawing.Point(428, 107); $numAdvTraffic.Size = New-Object System.Drawing.Size(80, 22)
-$numAdvTraffic.Minimum = 0; $numAdvTraffic.Maximum = 150; $numAdvTraffic.Increment = 10
-$numAdvTraffic.BackColor = $colInputBg; $numAdvTraffic.ForeColor = $colText
-$pnlAdvOv.Controls.Add($numAdvTraffic)
-
-$lblAdvOvTip = New-Object System.Windows.Forms.Label
-$lblAdvOvTip.UseMnemonic = $false
-$lblAdvOvTip.Text = "Tweaking any control switches to User Defined, auto-saves & updates VRAM."
-$lblAdvOvTip.Font = $fontSmall; $lblAdvOvTip.ForeColor = $colMuted
-$lblAdvOvTip.Location = New-Object System.Drawing.Point(20, 134); $lblAdvOvTip.Size = New-Object System.Drawing.Size(504, 18)
-$pnlAdvOv.Controls.Add($lblAdvOvTip)
-
-$btnApplyAdvOv = New-Object System.Windows.Forms.Button
-$btnApplyAdvOv.Text = "Save Overrides"
-$btnApplyAdvOv.Font = $fontBtn
-$btnApplyAdvOv.Location = New-Object System.Drawing.Point(20, 157); $btnApplyAdvOv.Size = New-Object System.Drawing.Size(164, 30)
-$btnApplyAdvOv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnApplyAdvOv.FlatAppearance.BorderSize = 0
-$btnApplyAdvOv.BackColor = $colLaunch; $btnApplyAdvOv.ForeColor = $colAccentFg
-$btnApplyAdvOv.Cursor = [System.Windows.Forms.Cursors]::Hand
-$pnlAdvOv.Controls.Add($btnApplyAdvOv)
-
-$btnResetAdvOv = New-Object System.Windows.Forms.Button
-$btnResetAdvOv.Text = "Reset"
-$btnResetAdvOv.Font = $fontSmall
-$btnResetAdvOv.Location = New-Object System.Drawing.Point(196, 157); $btnResetAdvOv.Size = New-Object System.Drawing.Size(92, 30)
-$btnResetAdvOv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnResetAdvOv.FlatAppearance.BorderColor = $colBorder
-$btnResetAdvOv.BackColor = $colBtnSec; $btnResetAdvOv.ForeColor = $colText
-$btnResetAdvOv.Cursor = [System.Windows.Forms.Cursors]::Hand
-$pnlAdvOv.Controls.Add($btnResetAdvOv)
-
-$lblAdvSaved = New-Object System.Windows.Forms.Label
-$lblAdvSaved.UseMnemonic = $false
-$lblAdvSaved.Location = New-Object System.Drawing.Point(300, 163); $lblAdvSaved.Size = New-Object System.Drawing.Size(224, 18)
-$lblAdvSaved.Font = $fontSmall; $lblAdvSaved.ForeColor = $colOkFg
-$pnlAdvOv.Controls.Add($lblAdvSaved)
 
 # Right Column Card B: Entitlements & Behavior
 $pnlAdvBeh = New-Object System.Windows.Forms.Panel
@@ -13216,29 +12620,6 @@ function Update-VramBudgetUi {
     $ig = Get-LiveInGameSelectionMap
     $wbActive = ($script:wbState -and $script:wbState.Initialized)
 
-    # Update legacy preset card VRAM pills only when the legacy card pane is active (hidden under Workbench V2)
-    if (-not $wbActive -and $script:cardMap) {
-        foreach ($pidKey in $script:cardMap.Keys) {
-            $cEntry = $script:cardMap[$pidKey]
-            if (-not $cEntry.PSObject.Properties['Vram'] -or -not $cEntry.Vram) { continue }
-            $ce = Get-PresetVramEstimate -PresetId $pidKey -GpuVramGb $gpuGb -OverridesObj $ov -InGameMap $ig -SkipRecLookup
-            $badgeTxt = switch ($ce.Severity) {
-                "ok"      { "~$($ce.TotalGb) GB [OK]" }
-                "warn"    { "~$($ce.TotalGb) GB [TIGHT]" }
-                "over"    { "~$($ce.TotalGb) GB [OVER]" }
-                default   { "~$($ce.TotalGb) GB est" }
-            }
-            $badgeCol = switch ($ce.Severity) {
-                "ok"      { $colOkFg }
-                "warn"    { $colWarnFg }
-                "over"    { $colErrFg }
-                default   { $colMuted }
-            }
-            $cEntry.Vram.Text = $badgeTxt
-            $cEntry.Vram.ForeColor = $badgeCol
-        }
-    }
-
     $est = if ($wbActive -and (Get-Command Get-WbVramEstimateForMeta -ErrorAction SilentlyContinue)) {
         Get-WbVramEstimateForMeta -Meta (Get-WbActiveMeta) -GpuVramGb $gpuGb
     } else {
@@ -13603,25 +12984,6 @@ function Update-SetupReadinessState {
 function Sync-AdvOverridesFromPrefs {
     $script:suppressVramEvents = $true
     try {
-        $aspKey = if ($script:prefs.PSObject.Properties['resAspect'] -and $script:prefs.resAspect -in $script:resAspectGroups) { [string]$script:prefs.resAspect } else { "all" }
-        $ai = [Array]::IndexOf($script:resAspectGroups, $aspKey)
-        if ($cmbAdvAspect) { $cmbAdvAspect.SelectedIndex = if ($ai -ge 0) { $ai } else { 0 } }
-        $script:advResItems = Get-FilteredResolutions $aspKey
-        if ($cmbAdvRes) {
-            $cmbAdvRes.Items.Clear()
-            foreach ($rItem in $script:advResItems) { [void]$cmbAdvRes.Items.Add($rItem) }
-        }
-        $ri = [Array]::IndexOf($script:advResItems, [string]$script:prefs.resolution)
-        $cmbAdvRes.SelectedIndex = if ($ri -ge 0) { $ri } else { 0 }
-        $mi = [Array]::IndexOf($script:advMipsItems, [string]$script:prefs.keptMipsMb)
-        $cmbAdvMips.SelectedIndex = if ($mi -ge 0) { $mi } else { 0 }
-        $curTk = if ($script:prefs.PSObject.Properties['overlayTheme'] -and $script:prefs.overlayTheme) { [string]$script:prefs.overlayTheme } else { "buttercream" }
-        $ti = [Array]::IndexOf($script:advThemeKeys, $curTk)
-        $cmbAdvTheme.SelectedIndex = if ($ti -ge 0) { $ti } else { 0 }
-        $numAdvDraw.Value = [Math]::Max(20, [Math]::Min(200, [int]$script:prefs.drawScale))
-        $numAdvCrowd.Value = [Math]::Max(0, [Math]::Min(150, [int]$script:prefs.crowdDensity))
-        $numAdvTraffic.Value = [Math]::Max(0, [Math]::Min(150, [int]$script:prefs.trafficDensity))
-        $numAdvStream.Value = [Math]::Max(0, [Math]::Min(16384, [int]$script:prefs.streamBudgetMb))
         $chkAdvUltimate.Checked = [bool]$script:prefs.ultimateEdition
         $chkAdvViceCity.Checked = [bool]$script:prefs.viceCityPack
         $chkAdvWideHud.Checked = [bool]$script:prefs.ultrawideEdgeHud
@@ -13637,65 +12999,36 @@ function Sync-AdvOverridesFromPrefs {
 }
 
 function Reload-InGameSettingsControls {
-    $script:suppressVramEvents = $true
-    try {
-        $sMap = Get-SettingsIniMap
-        $mMap = Get-MenuStyleIniMap
-        if (-not [string]::IsNullOrWhiteSpace($sMap.ReadError)) {
-            $lblIniStatus.Text = "ERROR: $($sMap.ReadError)"
-            $lblIniStatus.ForeColor = $colErrFg
+    $sMap = Get-SettingsIniMap
+    $mMap = Get-MenuStyleIniMap
+    if (-not $script:inGameState) { $script:inGameState = @{} }
+    foreach ($item in $script:inGameSettingItems) {
+        $rawVal = $null
+        if ($item.Store -eq "menu") {
+            if ($mMap.Values.ContainsKey($item.Key)) { $rawVal = $mMap.Values[$item.Key] }
+        } elseif ($item.Store -eq "untested") {
+            if ($sMap.Untested.ContainsKey($item.Key)) { $rawVal = $sMap.Untested[$item.Key] }
         } else {
-            $lblIniStatus.Text = if ($sMap.Exists) {
-                "Loaded settings.ini" + $(if ($mMap.Exists) { " & menu_style.ini" } else { "" }) + " (changes apply before boot)"
-            } else {
-                "No settings.ini yet - defaults shown; click 'Save In-Game Settings' to create it."
-            }
-            $lblIniStatus.ForeColor = $colMuted
+            if ($sMap.Picture.ContainsKey($item.Key)) { $rawVal = $sMap.Picture[$item.Key] }
         }
-        foreach ($ctl in $script:inGameControls) {
-            $rawVal = $null
-            if ($ctl.Store -eq "menu") {
-                if ($mMap.Values.ContainsKey($ctl.Key)) { $rawVal = $mMap.Values[$ctl.Key] }
-            } elseif ($ctl.Store -eq "untested") {
-                if ($sMap.Untested.ContainsKey($ctl.Key)) { $rawVal = $sMap.Untested[$ctl.Key] }
-            } else {
-                if ($sMap.Picture.ContainsKey($ctl.Key)) { $rawVal = $sMap.Picture[$ctl.Key] }
-            }
-            $want = if (-not [string]::IsNullOrWhiteSpace($rawVal)) { $rawVal.Trim() } else { $ctl.Default }
-            $pickIdx = -1
-            for ($i = 0; $i -lt $ctl.Combo.Items.Count; $i++) {
-                if (([string]$ctl.Combo.Items[$i]).Equals($want, [System.StringComparison]::OrdinalIgnoreCase)) {
-                    $pickIdx = $i; break
-                }
-            }
-            if ($pickIdx -lt 0 -and -not [string]::IsNullOrWhiteSpace($rawVal)) {
-                [void]$ctl.Combo.Items.Add($want)
-                $pickIdx = $ctl.Combo.Items.Count - 1
-            }
-            $ctl.Combo.SelectedIndex = if ($pickIdx -ge 0) { $pickIdx } else { 0 }
-        }
-    } finally {
-        $script:suppressVramEvents = $false
+        $script:inGameState[$item.Key] = if (-not [string]::IsNullOrWhiteSpace($rawVal)) { $rawVal.Trim() } else { $item.Default }
     }
 }
 
 function Save-InGameSettingsFromControls([switch]$SwitchToInGamePreset, [switch]$SilentError) {
-    $ap = Get-ActiveProfilePaths
     $picUpd = @{}
     $untUpd = @{}
     $menuUpd = @{}
-    foreach ($ctl in $script:inGameControls) {
-        $val = [string]$ctl.Combo.SelectedItem
-        if ($ctl.Store -eq "menu") { $menuUpd[$ctl.Key] = $val }
-        elseif ($ctl.Store -eq "untested") { $untUpd[$ctl.Key] = $val }
-        else { $picUpd[$ctl.Key] = $val }
+    foreach ($item in $script:inGameSettingItems) {
+        $val = if ($script:inGameState -and $script:inGameState.ContainsKey($item.Key)) { [string]$script:inGameState[$item.Key] } else { [string]$item.Default }
+        if ($item.Store -eq "menu") { $menuUpd[$item.Key] = $val }
+        elseif ($item.Store -eq "untested") { $untUpd[$item.Key] = $val }
+        else { $picUpd[$item.Key] = $val }
     }
     try {
         Save-SettingsIniSections -PictureUpdates $picUpd -UntestedUpdates $untUpd
         Save-MenuStyleIniValues -Updates $menuUpd
     } catch {
-        $lblIniStatus.Text = "Save blocked: $($_.Exception.Message)"
-        $lblIniStatus.ForeColor = $colErrFg
         if (-not $SilentError) {
             [System.Windows.Forms.MessageBox]::Show($form, $_.Exception.Message, "settings.ini Safety Protection", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
         }
@@ -13705,11 +13038,6 @@ function Save-InGameSettingsFromControls([switch]$SwitchToInGamePreset, [switch]
         if ($script:selectedPreset -ne "ingame") { Update-PresetCards "ingame" }
         Save-Prefs "ingame" $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     }
-    $igGpuNow = if ($script:gpuInfo) { [double]$script:gpuInfo.VramGb } else { 0.0 }
-    $igEstNow = Get-PresetVramEstimate -PresetId "ingame" -GpuVramGb $igGpuNow -SkipRecLookup
-    $vNote = " (est ~$($igEstNow.TotalGb)" + $(if ($igGpuNow -gt 0) { " / $igGpuNow GB)" } else { " GB)" })
-    $lblIniStatus.Text = "Saved to $($ap.Name) [User Defined]$vNote"
-    $lblIniStatus.ForeColor = if ($igEstNow.Severity -eq "over") { $colErrFg } elseif ($igEstNow.Severity -eq "warn") { $colWarnFg } else { $colOkFg }
     return $true
 }
 
@@ -13757,30 +13085,13 @@ function Update-InlineSystemList {
 # UI State Helpers & Missing DLL Modal Dialog
 # ==============================================================================
 function Update-PresetCards([string]$ChosenId, [switch]$KeepCustomPreset) {
-    if (-not $script:cardMap.ContainsKey($ChosenId) -and $ChosenId -ne "vram4gb") { $ChosenId = "seriesx" }
+    if ($script:validPresetIds -notcontains $ChosenId -and $ChosenId -ne "vram4gb") { $ChosenId = "seriesx" }
     $script:selectedPreset = $ChosenId
     if (-not $KeepCustomPreset -and $script:prefs -and $script:prefs.PSObject.Properties['activeCustomPresetId']) {
         $script:prefs.activeCustomPresetId = ""
     }
     if (-not $KeepCustomPreset -and $script:wbState -and $script:wbState.Initialized -and $script:wbState.ActiveItemId -ne $ChosenId) {
         $script:wbState.ActiveItemId = $ChosenId
-    }
-    Invoke-LockedRedraw $pnlPresets {
-        foreach ($k in $script:cardMap.Keys) {
-            $entry = $script:cardMap[$k]
-            $isSel = ($k -eq $ChosenId)
-            $bg = if ($isSel) { $colCardSel } else { $colCard }
-            $entry.Radio.Checked = $isSel
-            $entry.Panel.BackColor = $bg
-            $entry.Title.ForeColor = if ($isSel) { $colAccent } else { $colText }
-            $entry.Tag.ForeColor = if ($isSel) { $colAccent2 } else { $colAccent }
-            foreach ($ctrl in $entry.Panel.Controls) {
-                $ctrl.BackColor = $bg
-            }
-        }
-    }
-    if ($pnlPresets.IsHandleCreated -and $script:cardMap.ContainsKey($ChosenId)) {
-        try { $pnlPresets.ScrollControlIntoView($script:cardMap[$ChosenId].Panel) } catch {}
     }
     if (Get-Command Update-Rx9000StatusHint -ErrorAction SilentlyContinue) { Update-Rx9000StatusHint }
     if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
@@ -19357,429 +18668,6 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
     $cdlg.Dispose()
 }
 
-function Show-AdvancedTuningDialog([string]$CaptureTo = "") {
-    $adlg = New-Object System.Windows.Forms.Form
-    $adlg.Text = "ButterCream Advanced Tuning & Tools"
-    $adlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
-    $adlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $adlg.ClientSize = New-Object System.Drawing.Size(620, 558)
-    $adlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
-    $adlg.MaximizeBox = $false
-    $adlg.MinimizeBox = $false
-    $adlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
-    $adlg.BackColor = $colBg
-    $adlg.ForeColor = $colText
-    if ($form.Icon) { $adlg.Icon = $form.Icon }
-    Enable-DarkTitleBar $adlg
-
-    $aTitle = New-Object System.Windows.Forms.Label
-    $aTitle.UseMnemonic = $false
-    $aTitle.Text = "Advanced Display, Theme, Population, Memory & Launcher Tools"
-    $aTitle.Font = $fontCardTit
-    $aTitle.ForeColor = $colAccent
-    $aTitle.Location = New-Object System.Drawing.Point(20, 12)
-    $aTitle.AutoSize = $true
-    $adlg.Controls.Add($aTitle)
-
-    $pDisp = New-Object System.Windows.Forms.Panel
-    $pDisp.Location = New-Object System.Drawing.Point(20, 44)
-    $pDisp.Size = New-Object System.Drawing.Size(580, 152)
-    $pDisp.BackColor = $colCard
-    $pDisp.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-    $adlg.Controls.Add($pDisp)
-
-    $lDispHdr = New-Object System.Windows.Forms.Label
-    $lDispHdr.UseMnemonic = $false
-    $lDispHdr.Text = "DISPLAY, THEME & TEXTURE MEMORY OVERRIDES"
-    $lDispHdr.Font = $fontCardTag
-    $lDispHdr.ForeColor = $colAccent
-    $lDispHdr.Location = New-Object System.Drawing.Point(12, 8)
-    $lDispHdr.AutoSize = $true
-    $pDisp.Controls.Add($lDispHdr)
-
-    $lRes = New-Object System.Windows.Forms.Label
-    $lRes.UseMnemonic = $false
-    $lRes.Text = "Resolution / Aspect:"
-    $lRes.Font = $fontBody
-    $lRes.ForeColor = $colText
-    $lRes.Location = New-Object System.Drawing.Point(12, 34)
-    $lRes.Size = New-Object System.Drawing.Size(148, 22)
-    $pDisp.Controls.Add($lRes)
-
-    $cmbDlgAspect = New-Object System.Windows.Forms.ComboBox
-    $cmbDlgAspect.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-    $cmbDlgAspect.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $cmbDlgAspect.Location = New-Object System.Drawing.Point(162, 31)
-    $cmbDlgAspect.Size = New-Object System.Drawing.Size(80, 24)
-    $cmbDlgAspect.Font = $fontSmall
-    $cmbDlgAspect.BackColor = $colInputBg
-    $cmbDlgAspect.ForeColor = $colText
-    foreach ($asp in @("All (26)", "16:9", "16:10", "21:9", "32:9", "4:3", "3:2")) { [void]$cmbDlgAspect.Items.Add($asp) }
-    $curAspD = if ($script:prefs.PSObject.Properties['resAspect'] -and $script:prefs.resAspect -in $script:resAspectGroups) { [string]$script:prefs.resAspect } else { "all" }
-    $cmbDlgAspect.SelectedIndex = [Math]::Max(0, [Array]::IndexOf($script:resAspectGroups, $curAspD))
-    $pDisp.Controls.Add($cmbDlgAspect)
-
-    $cmbRes = New-Object System.Windows.Forms.ComboBox
-    $cmbRes.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-    $cmbRes.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $cmbRes.Location = New-Object System.Drawing.Point(248, 31)
-    $cmbRes.Size = New-Object System.Drawing.Size(316, 24)
-    $cmbRes.Font = $fontSmall
-    $cmbRes.BackColor = $colInputBg
-    $cmbRes.ForeColor = $colText
-    $resItems = Get-FilteredResolutions $curAspD
-    foreach ($r in $resItems) { [void]$cmbRes.Items.Add($r) }
-    $resIdx = [Array]::IndexOf($resItems, [string]$script:prefs.resolution)
-    $cmbRes.SelectedIndex = if ($resIdx -ge 0) { $resIdx } else { 0 }
-    $pDisp.Controls.Add($cmbRes)
-
-    $cmbDlgAspect.Add_SelectedIndexChanged({
-        $ak = if ($cmbDlgAspect.SelectedIndex -gt 0 -and $cmbDlgAspect.SelectedIndex -lt $script:resAspectGroups.Count) { $script:resAspectGroups[$cmbDlgAspect.SelectedIndex] } else { "all" }
-        $prevR = if ($cmbRes.SelectedItem) { [string]$cmbRes.SelectedItem } else { "default" }
-        $listR = Get-FilteredResolutions $ak
-        $cmbRes.Items.Clear()
-        foreach ($rv in $listR) { [void]$cmbRes.Items.Add($rv) }
-        $ri2 = [Array]::IndexOf($listR, $prevR)
-        $cmbRes.SelectedIndex = if ($ri2 -ge 0) { $ri2 } else { 0 }
-    })
-
-    $lMips = New-Object System.Windows.Forms.Label
-    $lMips.UseMnemonic = $false
-    $lMips.Text = "Kept Texture Mips Cap (MB):"
-    $lMips.Font = $fontBody
-    $lMips.ForeColor = $colText
-    $lMips.Location = New-Object System.Drawing.Point(12, 68)
-    $lMips.Size = New-Object System.Drawing.Size(210, 22)
-    $pDisp.Controls.Add($lMips)
-
-    $cmbMips = New-Object System.Windows.Forms.ComboBox
-    $cmbMips.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-    $cmbMips.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $cmbMips.Location = New-Object System.Drawing.Point(226, 65)
-    $cmbMips.Size = New-Object System.Drawing.Size(170, 24)
-    $cmbMips.Font = $fontSmall
-    $cmbMips.BackColor = $colInputBg
-    $cmbMips.ForeColor = $colText
-    $mipsItems = @("auto", "256", "512", "1024", "2048", "4096", "-1")
-    foreach ($m in $mipsItems) { [void]$cmbMips.Items.Add($m) }
-    $mIdx = [Array]::IndexOf($mipsItems, [string]$script:prefs.keptMipsMb)
-    $cmbMips.SelectedIndex = if ($mIdx -ge 0) { $mIdx } else { 0 }
-    $pDisp.Controls.Add($cmbMips)
-
-    $lFov = New-Object System.Windows.Forms.Label
-    $lFov.UseMnemonic = $false
-    $lFov.Text = "FOV (0=Auto):"
-    $lFov.Font = $fontBody
-    $lFov.ForeColor = $colText
-    $lFov.Location = New-Object System.Drawing.Point(406, 68)
-    $lFov.Size = New-Object System.Drawing.Size(92, 22)
-    $pDisp.Controls.Add($lFov)
-
-    $numFov = New-Object System.Windows.Forms.NumericUpDown
-    $numFov.Location = New-Object System.Drawing.Point(500, 65)
-    $numFov.Size = New-Object System.Drawing.Size(64, 24)
-    $numFov.Minimum = 0
-    $numFov.Maximum = 120
-    $numFov.Value = [Math]::Max(0, [Math]::Min(120, [int]$script:prefs.fov))
-    $numFov.BackColor = $colInputBg
-    $numFov.ForeColor = $colText
-    $pDisp.Controls.Add($numFov)
-
-    $lTheme = New-Object System.Windows.Forms.Label
-    $lTheme.UseMnemonic = $false
-    $lTheme.Text = "In-Game Menu & Overlay Theme:"
-    $lTheme.Font = $fontBody
-    $lTheme.ForeColor = $colText
-    $lTheme.Location = New-Object System.Drawing.Point(12, 102)
-    $lTheme.Size = New-Object System.Drawing.Size(210, 22)
-    $pDisp.Controls.Add($lTheme)
-
-    $cmbTheme = New-Object System.Windows.Forms.ComboBox
-    $cmbTheme.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-    $cmbTheme.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $cmbTheme.Location = New-Object System.Drawing.Point(226, 99)
-    $cmbTheme.Size = New-Object System.Drawing.Size(338, 24)
-    $cmbTheme.Font = $fontSmall
-    $cmbTheme.BackColor = $colInputBg
-    $cmbTheme.ForeColor = $colText
-    $themeKeys = if (Get-Command Get-BcThemeKeysForDropdown -ErrorAction SilentlyContinue) {
-        Get-BcThemeKeysForDropdown -IncludeInGame
-    } else {
-        @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame")
-    }
-    $themeLabels = if (Get-Command Get-BcThemeLabelsForDropdown -ErrorAction SilentlyContinue) {
-        Get-BcThemeLabelsForDropdown -IncludeInGame
-    } else {
-        @(
-            "ButterCream (Espresso + Gold + Berry - Default)",
-            "Bright ButterCream (Warm Cream + Caramel + Berry)",
-            "Dark ButterCream (Deep Cocoa + Amber Gold)",
-            "Tokyo High Contrast (Indigo + Cyan + Sakura)",
-            "Vice City (Miami Blue + Synthwave Purple)",
-            "Matrix Green (CRT Black + Phosphor Green)",
-            "Red Velvet (Dark Cocoa + Berry + Gold)",
-            "Vice Night (Deep Night + Gold + Neon Berry)",
-            "Obsidian (Minimal Charcoal + White)",
-            "Light Frosting (Warm Cream + Caramel)",
-            "In-Game F10 (Unlocked - use F10 Menu choice)"
-        )
-    }
-    foreach ($tl in $themeLabels) { [void]$cmbTheme.Items.Add($tl) }
-    $curThemeKey = if ($script:prefs.PSObject.Properties['overlayTheme'] -and $script:prefs.overlayTheme) { [string]$script:prefs.overlayTheme } else { "buttercream" }
-    $tIdx = [Array]::IndexOf($themeKeys, $curThemeKey)
-    $cmbTheme.SelectedIndex = if ($tIdx -ge 0) { $tIdx } else { 0 }
-    $pDisp.Controls.Add($cmbTheme)
-
-    $lThemeHint = New-Object System.Windows.Forms.Label
-    $lThemeHint.UseMnemonic = $false
-    $lThemeHint.Text = "Applies to Painted F10, Classic F10, F9 overlays & compile banner (0% shader cache impact)."
-    $lThemeHint.Font = $fontSmall
-    $lThemeHint.ForeColor = $colMuted
-    $lThemeHint.Location = New-Object System.Drawing.Point(12, 128)
-    $lThemeHint.Size = New-Object System.Drawing.Size(556, 18)
-    $pDisp.Controls.Add($lThemeHint)
-
-    # Population & Draw Distance Card
-    $pPop = New-Object System.Windows.Forms.Panel
-    $pPop.Location = New-Object System.Drawing.Point(20, 204)
-    $pPop.Size = New-Object System.Drawing.Size(580, 128)
-    $pPop.BackColor = $colCard
-    $pPop.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-    $adlg.Controls.Add($pPop)
-
-    $lPopHdr = New-Object System.Windows.Forms.Label
-    $lPopHdr.UseMnemonic = $false
-    $lPopHdr.Text = "LIVE DRAW DISTANCE & POPULATION DENSITY (100% = STOCK)"
-    $lPopHdr.Font = $fontCardTag
-    $lPopHdr.ForeColor = $colAccent
-    $lPopHdr.Location = New-Object System.Drawing.Point(12, 8)
-    $lPopHdr.AutoSize = $true
-    $pPop.Controls.Add($lPopHdr)
-
-    $lDraw = New-Object System.Windows.Forms.Label
-    $lDraw.Text = "Draw Distance Scale (%):"; $lDraw.Font = $fontBody; $lDraw.ForeColor = $colText; $lDraw.Location = New-Object System.Drawing.Point(12, 34); $lDraw.Size = New-Object System.Drawing.Size(190, 22)
-    $pPop.Controls.Add($lDraw)
-    $numDraw = New-Object System.Windows.Forms.NumericUpDown
-    $numDraw.Location = New-Object System.Drawing.Point(210, 31); $numDraw.Size = New-Object System.Drawing.Size(76, 24); $numDraw.Minimum = 20; $numDraw.Maximum = 200; $numDraw.Increment = 5; $numDraw.Value = [Math]::Max(20, [Math]::Min(200, [int]$script:prefs.drawScale)); $numDraw.BackColor = $colInputBg; $numDraw.ForeColor = $colText
-    $pPop.Controls.Add($numDraw)
-
-    $lCrowd = New-Object System.Windows.Forms.Label
-    $lCrowd.Text = "Crowd Density (%):"; $lCrowd.Font = $fontBody; $lCrowd.ForeColor = $colText; $lCrowd.Location = New-Object System.Drawing.Point(12, 66); $lCrowd.Size = New-Object System.Drawing.Size(190, 22)
-    $pPop.Controls.Add($lCrowd)
-    $numCrowd = New-Object System.Windows.Forms.NumericUpDown
-    $numCrowd.Location = New-Object System.Drawing.Point(210, 63); $numCrowd.Size = New-Object System.Drawing.Size(76, 24); $numCrowd.Minimum = 0; $numCrowd.Maximum = 150; $numCrowd.Increment = 10; $numCrowd.Value = [int]$script:prefs.crowdDensity; $numCrowd.BackColor = $colInputBg; $numCrowd.ForeColor = $colText
-    $pPop.Controls.Add($numCrowd)
-
-    $lTraffic = New-Object System.Windows.Forms.Label
-    $lTraffic.Text = "Traffic Density (%):"; $lTraffic.Font = $fontBody; $lTraffic.ForeColor = $colText; $lTraffic.Location = New-Object System.Drawing.Point(12, 98); $lTraffic.Size = New-Object System.Drawing.Size(190, 22)
-    $pPop.Controls.Add($lTraffic)
-    $numTraffic = New-Object System.Windows.Forms.NumericUpDown
-    $numTraffic.Location = New-Object System.Drawing.Point(210, 95); $numTraffic.Size = New-Object System.Drawing.Size(76, 24); $numTraffic.Minimum = 0; $numTraffic.Maximum = 150; $numTraffic.Increment = 10; $numTraffic.Value = [int]$script:prefs.trafficDensity; $numTraffic.BackColor = $colInputBg; $numTraffic.ForeColor = $colText
-    $pPop.Controls.Add($numTraffic)
-
-    $lPopTip = New-Object System.Windows.Forms.Label
-    $lPopTip.UseMnemonic = $false
-    $lPopTip.Text = "Also adjustable live in-game via F10 menu.`r`nLower crowd/traffic on CPU-limited rigs for higher 1% / 0.1% lows."
-    $lPopTip.Font = $fontSmall
-    $lPopTip.ForeColor = $colMuted
-    $lPopTip.Location = New-Object System.Drawing.Point(306, 42)
-    $lPopTip.Size = New-Object System.Drawing.Size(260, 60)
-    $pPop.Controls.Add($lPopTip)
-
-    # Feature Toggles Card
-    $pTog = New-Object System.Windows.Forms.Panel
-    $pTog.Location = New-Object System.Drawing.Point(20, 340)
-    $pTog.Size = New-Object System.Drawing.Size(580, 98)
-    $pTog.BackColor = $colCard
-    $pTog.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-    $adlg.Controls.Add($pTog)
-
-    $chkUltimate = New-Object System.Windows.Forms.CheckBox
-    $chkUltimate.UseMnemonic = $false
-    $chkUltimate.Text = "Ultimate Edition (9PN4LLBR8RCH)"
-    $chkUltimate.Font = $fontBody
-    $chkUltimate.ForeColor = $colText
-    $chkUltimate.Location = New-Object System.Drawing.Point(12, 10)
-    $chkUltimate.AutoSize = $true
-    $chkUltimate.Checked = [bool]$script:prefs.ultimateEdition
-    $pTog.Controls.Add($chkUltimate)
-
-    $chkViceCity = New-Object System.Windows.Forms.CheckBox
-    $chkViceCity.UseMnemonic = $false
-    $chkViceCity.Text = "Vice City Pack (9PLVSSH8849X)"
-    $chkViceCity.Font = $fontBody
-    $chkViceCity.ForeColor = $colText
-    $chkViceCity.Location = New-Object System.Drawing.Point(290, 10)
-    $chkViceCity.AutoSize = $true
-    $chkViceCity.Checked = ($script:prefs.PSObject.Properties['viceCityPack'] -and [bool]$script:prefs.viceCityPack)
-    $pTog.Controls.Add($chkViceCity)
-
-    $chkAutoMin = New-Object System.Windows.Forms.CheckBox
-    $chkAutoMin.UseMnemonic = $false
-    $chkAutoMin.Text = "Auto-minimize launcher while game runs (restore automatically on exit)"
-    $chkAutoMin.Font = $fontBody
-    $chkAutoMin.ForeColor = $colText
-    $chkAutoMin.Location = New-Object System.Drawing.Point(12, 38)
-    $chkAutoMin.AutoSize = $true
-    $chkAutoMin.Checked = [bool]$script:prefs.autoMinimize
-    $pTog.Controls.Add($chkAutoMin)
-
-    $chkMfgOn = New-Object System.Windows.Forms.CheckBox
-    $chkMfgOn.UseMnemonic = $false
-    $chkMfgOn.Text = "Enable opt-in MFG-Unlocker (requires bin\mfg\MFGUnlocker.dll via Download DLLs)"
-    $chkMfgOn.Font = $fontSmall
-    $chkMfgOn.ForeColor = $colMuted
-    $chkMfgOn.Location = New-Object System.Drawing.Point(12, 66)
-    $chkMfgOn.AutoSize = $true
-    $chkMfgOn.Checked = [bool]$script:prefs.enableMfgUnlocker
-    $pTog.Controls.Add($chkMfgOn)
-
-    # Utility Tools Row
-    $btnCarryOver = New-Object System.Windows.Forms.Button
-    $btnCarryOver.Text = "Carry Over Prior Install..."
-    $btnCarryOver.Font = $fontSmall
-    $btnCarryOver.Location = New-Object System.Drawing.Point(20, 450)
-    $btnCarryOver.Size = New-Object System.Drawing.Size(172, 32)
-    $btnCarryOver.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnCarryOver.FlatAppearance.BorderColor = $colAccent
-    $btnCarryOver.BackColor = $colBtnBlue
-    $btnCarryOver.ForeColor = $colText
-    $btnCarryOver.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $adlg.Controls.Add($btnCarryOver)
-
-    $btnEditEnv = New-Object System.Windows.Forms.Button
-    $btnEditEnv.Text = "Edit user.env"
-    $btnEditEnv.Font = $fontSmall
-    $btnEditEnv.Location = New-Object System.Drawing.Point(202, 450)
-    $btnEditEnv.Size = New-Object System.Drawing.Size(112, 32)
-    $btnEditEnv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnEditEnv.FlatAppearance.BorderColor = $colBorder
-    $btnEditEnv.BackColor = $colBtnSec
-    $btnEditEnv.ForeColor = $colText
-    $btnEditEnv.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $adlg.Controls.Add($btnEditEnv)
-
-    $btnNvDxCache = New-Object System.Windows.Forms.Button
-    $btnNvDxCache.Text = "NVIDIA Heap + DXCache"
-    $btnNvDxCache.Font = $fontSmall
-    $btnNvDxCache.Location = New-Object System.Drawing.Point(324, 450)
-    $btnNvDxCache.Size = New-Object System.Drawing.Size(158, 32)
-    $btnNvDxCache.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnNvDxCache.FlatAppearance.BorderColor = $colBorder
-    $btnNvDxCache.BackColor = $colBtnSec
-    $btnNvDxCache.ForeColor = $colText
-    $btnNvDxCache.Enabled = $script:gpuInfo.IsNvidia
-    $btnNvDxCache.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $adlg.Controls.Add($btnNvDxCache)
-
-    $btnResetAdv = New-Object System.Windows.Forms.Button
-    $btnResetAdv.Text = "Reset Defaults"
-    $btnResetAdv.Font = $fontSmall
-    $btnResetAdv.Location = New-Object System.Drawing.Point(492, 450)
-    $btnResetAdv.Size = New-Object System.Drawing.Size(108, 32)
-    $btnResetAdv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnResetAdv.FlatAppearance.BorderColor = $colBorder
-    $btnResetAdv.BackColor = $colBtnSec
-    $btnResetAdv.ForeColor = $colText
-    $btnResetAdv.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $adlg.Controls.Add($btnResetAdv)
-
-    $btnSaveAdv = New-Object System.Windows.Forms.Button
-    $btnSaveAdv.UseMnemonic = $false
-    $btnSaveAdv.Text = "Save & Close"
-    $btnSaveAdv.Font = $fontBtn
-    $btnSaveAdv.Location = New-Object System.Drawing.Point(456, 502)
-    $btnSaveAdv.Size = New-Object System.Drawing.Size(144, 36)
-    $btnSaveAdv.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnSaveAdv.FlatAppearance.BorderSize = 0
-    $btnSaveAdv.BackColor = $colLaunch
-    $btnSaveAdv.ForeColor = $colAccentFg
-    $btnSaveAdv.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $adlg.Controls.Add($btnSaveAdv)
-
-    $btnCarryOver.Add_Click({ Show-CarryOverDialog })
-    $btnEditEnv.Add_Click({
-        $ue = Join-Path $rootDir "user.env"
-        if (-not (Test-Path -LiteralPath $ue -PathType Leaf)) {
-            $tpl = @(
-                "# ButterCream update-safe custom environment overrides",
-                "# Put comments on their own line (# or ;). Empty value unsets a preset var.",
-                "# Examples:",
-                "# LARP_GAME_LANGUAGE=en-US",
-                "# LARP_OVERLAY_THEME=buttercream",
-                "# LARP_MOUSE_THREAD=1",
-                "# LARP_REFLEX="
-            ) -join "`r`n"
-            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-            [System.IO.File]::WriteAllText($ue, $tpl + "`r`n", $utf8NoBom)
-        }
-        Start-Process notepad.exe -ArgumentList "`"$ue`""
-    })
-    $btnNvDxCache.Add_Click({
-        $rec = $script:gpuInfo.RecHeapMb
-        $ans = [System.Windows.Forms.MessageBox]::Show($adlg, "Apply NVIDIA Shader Heap ($rec MiB) AND isolated unlimited DXCache in .\cache\ (Admin UAC)?", "NVIDIA Profile + DXCache", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
-        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
-            if (-not (Invoke-NvidiaHeapFix -TargetMb $rec -IsolateDxCache)) {
-                Show-NvidiaHeapFixFailure $adlg
-            }
-            Update-NvidiaBadge
-            Update-SystemBar -Reprobe
-        }
-    })
-    $btnResetAdv.Add_Click({
-        $cmbRes.SelectedIndex = 0
-        $cmbMips.SelectedIndex = 0
-        $cmbTheme.SelectedIndex = 0
-        $numFov.Value = 0
-        $numDraw.Value = 100
-        $numCrowd.Value = 100
-        $numTraffic.Value = 100
-        $chkUltimate.Checked = $false
-        $chkViceCity.Checked = $false
-        $chkAutoMin.Checked = $true
-        $chkMfgOn.Checked = $false
-    })
-    $btnSaveAdv.Add_Click({
-        $script:prefs.resolution = [string]$cmbRes.SelectedItem
-        $script:prefs.keptMipsMb = [string]$cmbMips.SelectedItem
-        $selThemeIdx = if ($cmbTheme.SelectedIndex -ge 0 -and $cmbTheme.SelectedIndex -lt $themeKeys.Count) { $cmbTheme.SelectedIndex } else { 0 }
-        $newThKey = $themeKeys[$selThemeIdx]
-        $script:prefs.overlayTheme = $newThKey
-        $script:prefs.fov = [int]$numFov.Value
-        $script:prefs.drawScale = [int]$numDraw.Value
-        $script:prefs.crowdDensity = [int]$numCrowd.Value
-        $script:prefs.trafficDensity = [int]$numTraffic.Value
-        $script:prefs.ultimateEdition = $chkUltimate.Checked
-        $script:prefs.viceCityPack = $chkViceCity.Checked
-        $script:prefs.autoMinimize = $chkAutoMin.Checked
-        $script:prefs.enableMfgUnlocker = $chkMfgOn.Checked
-        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-        if ($newThKey -ne "ingame" -and (Get-Command Set-BcMenuStyleTheme -ErrorAction SilentlyContinue)) {
-            $apAdv = Get-ActiveProfilePaths
-            if ($apAdv -and $apAdv.MenuStyleIni) { [void](Set-BcMenuStyleTheme -MenuStyleIniPath $apAdv.MenuStyleIni -ThemeId $newThKey) }
-        }
-        if (Get-Command Invoke-BcLiveThemeSwitch -ErrorAction SilentlyContinue) {
-            [void](Invoke-BcLiveThemeSwitch -ThemeId $newThKey -RootForm $form)
-        }
-        $adlg.Close()
-    })
-
-    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
-        $adlg.Add_Shown({
-            [System.Windows.Forms.Application]::DoEvents()
-            Start-Sleep -Milliseconds 120
-            $ab = New-Object System.Drawing.Bitmap($adlg.Width, $adlg.Height)
-            $adlg.DrawToBitmap($ab, (New-Object System.Drawing.Rectangle(0, 0, $adlg.Width, $adlg.Height)))
-            $ab.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
-            $ab.Dispose()
-            $adlg.Close()
-        })
-    }
-
-    [void]$adlg.ShowDialog($form)
-    $adlg.Dispose()
-}
-
 function Show-SaveManagerDialog([string]$CaptureTo = "") {
     $svdlg = New-Object System.Windows.Forms.Form
     $svdlg.Text = "ButterCream Save Manager, Backups & Import"
@@ -24910,24 +23798,6 @@ function Open-GameFolderBrowser {
     $dlg.Dispose()
 }
 
-# Wire preset card click events
-foreach ($k in $script:cardMap.Keys) {
-    $entry = $script:cardMap[$k]
-    $onPick = {
-        param($sender, $e)
-        if ($sender.Tag) { Update-PresetCards $sender.Tag }
-    }
-    $entry.Panel.Add_Click($onPick)
-    $entry.Radio.Add_Click($onPick)
-    $entry.Title.Add_Click($onPick)
-    $entry.Tag.Add_Click($onPick)
-    foreach ($ctrl in $entry.Panel.Controls) {
-        if ($ctrl -is [System.Windows.Forms.Label] -and $ctrl -ne $entry.Title -and $ctrl -ne $entry.Tag) {
-            $ctrl.Add_Click($onPick)
-        }
-    }
-}
-
 # Wire pipeline mode card click events
 foreach ($k in $script:pipeMap.Keys) {
     $entry = $script:pipeMap[$k]
@@ -27386,106 +26256,23 @@ $chkAdvMfg.Add_Click({
     if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { Refresh-ModsTabUi }
 })
 
-# Helper: sync a value into a Tab 3 In-Game ComboBox by key (adding option if custom)
+# Helper: update a key inside the pure-data Unlocked In-Game settings store
 function Set-InGameControlValue([string]$Key, [string]$Value) {
-    if (-not $script:inGameControls) { return }
-    foreach ($ctl in $script:inGameControls) {
-        if ($ctl.Key -ine $Key) { continue }
-        $want = if ([string]::IsNullOrWhiteSpace($Value)) { $ctl.Default } else { $Value.Trim() }
-        $idx = -1
-        for ($i = 0; $i -lt $ctl.Combo.Items.Count; $i++) {
-            if (([string]$ctl.Combo.Items[$i]).Equals($want, [System.StringComparison]::OrdinalIgnoreCase)) { $idx = $i; break }
-        }
-        if ($idx -lt 0 -and -not [string]::IsNullOrWhiteSpace($want)) {
-            [void]$ctl.Combo.Items.Add($want)
-            $idx = $ctl.Combo.Items.Count - 1
-        }
-        if ($idx -ge 0) { $ctl.Combo.SelectedIndex = $idx }
+    if (-not $script:inGameState) { $script:inGameState = @{} }
+    foreach ($item in $script:inGameSettingItems) {
+        if ($item.Key -ine $Key) { continue }
+        $script:inGameState[$item.Key] = if ([string]::IsNullOrWhiteSpace($Value)) { $item.Default } else { $Value.Trim() }
         break
     }
 }
 
-# Wire live User Defined switch, auto-save & VRAM bar updates when user tweaks any Tab 3 setting
-$onInGameSettingChanged = {
-    if ($script:suppressVramEvents) { return }
-    $savedOk = Save-InGameSettingsFromControls -SwitchToInGamePreset -SilentError
-    Update-VramBudgetUi
-    if (-not $savedOk) { return }
-}
-foreach ($igCtl in $script:inGameControls) {
-    $igCtl.Combo.Add_SelectedIndexChanged($onInGameSettingChanged)
-}
-
-$onAdvOverrideChanged = {
-    if ($script:suppressVramEvents) { return }
-    $resVal = [string]$cmbAdvRes.SelectedItem
-    $mipsVal = [string]$cmbAdvMips.SelectedItem
-    $tIdx = if ($cmbAdvTheme.SelectedIndex -ge 0 -and $cmbAdvTheme.SelectedIndex -lt $script:advThemeKeys.Count) { $cmbAdvTheme.SelectedIndex } else { 0 }
-    $themeVal = $script:advThemeKeys[$tIdx]
-    $drawVal = [int]$numAdvDraw.Value
-    $crowdVal = [int]$numAdvCrowd.Value
-    $trafficVal = [int]$numAdvTraffic.Value
-    $streamVal = [int]$numAdvStream.Value
-
-    $script:prefs.resolution = $resVal
-    $script:prefs.keptMipsMb = $mipsVal
-    $script:prefs.overlayTheme = $themeVal
-    $script:prefs.drawScale = $drawVal
-    $script:prefs.crowdDensity = $crowdVal
-    $script:prefs.trafficDensity = $trafficVal
-    $script:prefs.streamBudgetMb = $streamVal
-
-    # Mirror into matching Tab 3 In-Game controls so User Defined & VRAM meter stay 100% consistent
-    $mipsMapIni = switch ($mipsVal) {
-        "auto" { "default" }
-        "64"   { "64mb" }
-        "256"  { "256mb" }
-        "512"  { "512mb" }
-        "1024" { "1gb" }
-        "2048" { "2gb" }
-        "4096" { "4gb" }
-        "-1"   { "no cap" }
-        default { "default" }
-    }
-    $script:suppressVramEvents = $true
-    try {
-        Set-InGameControlValue -Key "resolution" -Value $resVal
-        Set-InGameControlValue -Key "texture_cache" -Value $mipsMapIni
-        Set-InGameControlValue -Key "draw_scale" -Value ("$drawVal%")
-        Set-InGameControlValue -Key "crowd_density" -Value ("$crowdVal%")
-        Set-InGameControlValue -Key "traffic_density" -Value ("$trafficVal%")
-        if ($themeVal -ne "ingame") { Set-InGameControlValue -Key "overlay_theme" -Value $themeVal }
-    } finally {
-        $script:suppressVramEvents = $false
-    }
-    [void](Save-InGameSettingsFromControls -SwitchToInGamePreset -SilentError)
-    if ($themeVal -ne "ingame" -and (Get-Command Set-BcMenuStyleTheme -ErrorAction SilentlyContinue)) {
-        $apOv = Get-ActiveProfilePaths
-        if ($apOv -and $apOv.MenuStyleIni) { [void](Set-BcMenuStyleTheme -MenuStyleIniPath $apOv.MenuStyleIni -ThemeId $themeVal) }
-    }
-    if (Get-Command Invoke-BcLiveThemeSwitch -ErrorAction SilentlyContinue) {
-        [void](Invoke-BcLiveThemeSwitch -ThemeId $themeVal -RootForm $form)
-    }
-    Update-VramBudgetUi
-    $lblAdvSaved.Text = "Saved (User Defined) " + (Get-Date -Format "HH:mm:ss")
-}
-$cmbAdvRes.Add_SelectedIndexChanged($onAdvOverrideChanged)
-$cmbAdvMips.Add_SelectedIndexChanged($onAdvOverrideChanged)
-$cmbAdvTheme.Add_SelectedIndexChanged($onAdvOverrideChanged)
-$numAdvDraw.Add_ValueChanged($onAdvOverrideChanged)
-$numAdvCrowd.Add_ValueChanged($onAdvOverrideChanged)
-$numAdvTraffic.Add_ValueChanged($onAdvOverrideChanged)
-$numAdvStream.Add_ValueChanged($onAdvOverrideChanged)
-
 function Get-CurrentInGameMapsForExport {
     $picMap = @{}; $untMap = @{}; $menuMap = @{}
-    if ($script:inGameControls) {
-        foreach ($ctl in $script:inGameControls) {
-            $v = if ($ctl.Combo -and $null -ne $ctl.Combo.SelectedItem) { [string]$ctl.Combo.SelectedItem } else { [string]$ctl.Default }
-            if ($ctl.Store -eq "menu") { $menuMap[$ctl.Key] = $v }
-            elseif ($ctl.Store -eq "untested") { $untMap[$ctl.Key] = $v }
-            else { $picMap[$ctl.Key] = $v }
-        }
+    foreach ($item in $script:inGameSettingItems) {
+        $v = if ($script:inGameState -and $script:inGameState.ContainsKey($item.Key)) { [string]$script:inGameState[$item.Key] } else { [string]$item.Default }
+        if ($item.Store -eq "menu") { $menuMap[$item.Key] = $v }
+        elseif ($item.Store -eq "untested") { $untMap[$item.Key] = $v }
+        else { $picMap[$item.Key] = $v }
     }
     return [PSCustomObject]@{ Picture = $picMap; Untested = $untMap; Menu = $menuMap }
 }
@@ -27633,9 +26420,6 @@ function Show-ExportUserSettingsDialog {
     [void]$edlg.ShowDialog($OwnerForm)
     $edlg.Dispose()
 }
-
-$btnCopyProfile.Add_Click({ Show-ExportUserSettingsDialog -OwnerForm $form })
-$btnExportUserSettings.Add_Click({ Show-ExportUserSettingsDialog -OwnerForm $form })
 
 function Show-ImportProfileCodeDialog($OwnerForm = $form) {
     $pdlg = New-Object System.Windows.Forms.Form
@@ -27866,44 +26650,6 @@ function Show-ImportProfileCodeDialog($OwnerForm = $form) {
     [void]$pdlg.ShowDialog($OwnerForm)
     $pdlg.Dispose()
 }
-
-$btnImportProfile.Add_Click({ Show-ImportProfileCodeDialog -OwnerForm $form })
-$btnImportUserSettings.Add_Click({ Show-ImportProfileCodeDialog -OwnerForm $form })
-
-$btnApplyBasePreset.Add_Click({
-    if (-not (Get-Command Get-InGameBasePresetValues -ErrorAction SilentlyContinue)) { return }
-    $idx = if ($cmbBasePreset.SelectedIndex -ge 0 -and $cmbBasePreset.SelectedIndex -lt $script:basePresetIds.Count) { $cmbBasePreset.SelectedIndex } else { 3 }
-    $bpId = $script:basePresetIds[$idx]
-    $bpLabel = $script:basePresetLabels[$idx]
-    $bp = Get-InGameBasePresetValues -PresetId $bpId
-    $script:suppressVramEvents = $true
-    try {
-        foreach ($k in $bp.Picture.Keys)  { Set-InGameControlValue -Key $k -Value ([string]$bp.Picture[$k]) }
-        foreach ($k in $bp.Untested.Keys) { Set-InGameControlValue -Key $k -Value ([string]$bp.Untested[$k]) }
-        foreach ($k in $bp.Menu.Keys)     { Set-InGameControlValue -Key $k -Value ([string]$bp.Menu[$k]) }
-        $script:prefs.resolution = [string]$bp.Overrides.resolution
-        $script:prefs.keptMipsMb = [string]$bp.Overrides.keptMipsMb
-        $script:prefs.drawScale = [int]$bp.Overrides.drawScale
-        $script:prefs.crowdDensity = [int]$bp.Overrides.crowdDensity
-        $script:prefs.trafficDensity = [int]$bp.Overrides.trafficDensity
-        $script:prefs.streamBudgetMb = [int]$bp.Overrides.streamBudgetMb
-        $script:prefs.compact8GbAmd = [bool]$bp.Overrides.compact8GbAmd
-        Sync-AdvOverridesFromPrefs
-    } finally {
-        $script:suppressVramEvents = $false
-    }
-    [void](Save-InGameSettingsFromControls -SwitchToInGamePreset -SilentError)
-    if ($themeVal -ne "ingame" -and (Get-Command Set-BcMenuStyleTheme -ErrorAction SilentlyContinue)) {
-        $apOv = Get-ActiveProfilePaths
-        if ($apOv -and $apOv.MenuStyleIni) { [void](Set-BcMenuStyleTheme -MenuStyleIniPath $apOv.MenuStyleIni -ThemeId $themeVal) }
-    }
-    if (Get-Command Invoke-BcLiveThemeSwitch -ErrorAction SilentlyContinue) {
-        [void](Invoke-BcLiveThemeSwitch -ThemeId $themeVal -RootForm $form)
-    }
-    Update-VramBudgetUi
-    $lblIniStatus.Text = "Loaded '$bpLabel' into User Defined - tweak any setting to taste (auto-saves)."
-    $lblIniStatus.ForeColor = $colOkFg
-})
 
 # ==============================================================================
 # MULTI-USER PLAYER PROFILES (CREATE, SWITCH, RENAME, DELETE)
@@ -28277,81 +27023,6 @@ $btnVramTrim.Add_Click({
 })
 $btnVramAction.Add_Click({
     Show-VramBreakdownDialog
-})
-
-$btnIniReload.Add_Click({
-    $lblIniStatus.ForeColor = $colMuted
-    Reload-InGameSettingsControls
-    Update-VramBudgetUi
-})
-$btnSaveInGame.Add_Click({
-    Save-InGameSettingsFromControls
-    Update-VramBudgetUi
-})
-$btnSaveUseInGame.Add_Click({
-    Save-InGameSettingsFromControls -SwitchToInGamePreset
-    Update-VramBudgetUi
-})
-$btnResetInGame.Add_Click({
-    $script:suppressVramEvents = $true
-    try {
-        foreach ($ctl in $script:inGameControls) {
-            $idx = 0
-            for ($i = 0; $i -lt $ctl.Combo.Items.Count; $i++) {
-                if (([string]$ctl.Combo.Items[$i]).Equals($ctl.Default, [System.StringComparison]::OrdinalIgnoreCase)) { $idx = $i; break }
-            }
-            $ctl.Combo.SelectedIndex = $idx
-        }
-    } finally {
-        $script:suppressVramEvents = $false
-    }
-    Update-VramBudgetUi
-    $lblIniStatus.Text = "Reset fields to defaults (click 'Save In-Game Settings' to write to disk)."
-    $lblIniStatus.ForeColor = $colWarnFg
-})
-
-$btnApplyAdvOv.Add_Click({
-    $aspKeySave = if ($cmbAdvAspect.SelectedIndex -gt 0 -and $cmbAdvAspect.SelectedIndex -lt $script:resAspectGroups.Count) { $script:resAspectGroups[$cmbAdvAspect.SelectedIndex] } else { "all" }
-    $script:prefs.resAspect = $aspKeySave
-    $script:prefs.resolution = [string]$cmbAdvRes.SelectedItem
-    $script:prefs.keptMipsMb = [string]$cmbAdvMips.SelectedItem
-    $tIdx = if ($cmbAdvTheme.SelectedIndex -ge 0 -and $cmbAdvTheme.SelectedIndex -lt $script:advThemeKeys.Count) { $cmbAdvTheme.SelectedIndex } else { 0 }
-    $script:prefs.overlayTheme = $script:advThemeKeys[$tIdx]
-    $script:prefs.drawScale = [int]$numAdvDraw.Value
-    $script:prefs.crowdDensity = [int]$numAdvCrowd.Value
-    $script:prefs.trafficDensity = [int]$numAdvTraffic.Value
-    $script:prefs.streamBudgetMb = [int]$numAdvStream.Value
-    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-    if ($script:prefs.overlayTheme -ne "ingame" -and (Get-Command Set-BcMenuStyleTheme -ErrorAction SilentlyContinue)) {
-        $apSv = Get-ActiveProfilePaths
-        if ($apSv -and $apSv.MenuStyleIni) { [void](Set-BcMenuStyleTheme -MenuStyleIniPath $apSv.MenuStyleIni -ThemeId ([string]$script:prefs.overlayTheme)) }
-    }
-    if (Get-Command Invoke-BcLiveThemeSwitch -ErrorAction SilentlyContinue) {
-        [void](Invoke-BcLiveThemeSwitch -ThemeId ([string]$script:prefs.overlayTheme) -RootForm $form)
-    }
-    Update-VramBudgetUi
-    $lblAdvSaved.Text = "Saved at " + (Get-Date -Format "HH:mm:ss")
-})
-$btnResetAdvOv.Add_Click({
-    $script:prefs.resAspect = "all"
-    $script:prefs.resolution = "default"
-    $script:prefs.keptMipsMb = "auto"
-    $script:prefs.overlayTheme = "buttercream"
-    $script:prefs.drawScale = 100
-    $script:prefs.crowdDensity = 100
-    $script:prefs.trafficDensity = 100
-    $script:prefs.streamBudgetMb = 0
-    Sync-AdvOverridesFromPrefs
-    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-    if (Get-Command Set-BcMenuStyleTheme -ErrorAction SilentlyContinue) {
-        $apRs = Get-ActiveProfilePaths
-        if ($apRs -and $apRs.MenuStyleIni) { [void](Set-BcMenuStyleTheme -MenuStyleIniPath $apRs.MenuStyleIni -ThemeId "buttercream") }
-    }
-    if (Get-Command Invoke-BcLiveThemeSwitch -ErrorAction SilentlyContinue) {
-        [void](Invoke-BcLiveThemeSwitch -ThemeId "buttercream" -RootForm $form)
-    }
-    Update-VramBudgetUi
-    $lblAdvSaved.Text = "Reset to defaults!"
 })
 
 $btnAdvEditEnv.Add_Click({
@@ -29159,7 +27830,7 @@ $form.Add_Activated({
 })
 
 # Apply double-buffering to main container panels for flicker-free repainting
-foreach ($pnl in @($pnlSys, $pnlBuild, $pnlGame, $pnlDlls, $pnlMig, $pnlSetupFoot, $pnlPipe, $pnlOpts, $pnlInGame, $pnlAdvOv, $pnlAdvBeh, $pnlAdvTools, $pnlModsTop, $pnlViperModsCard, $pnlNativeModsCard, $pnlModsStoreView)) {
+foreach ($pnl in @($pnlSys, $pnlBuild, $pnlGame, $pnlDlls, $pnlMig, $pnlSetupFoot, $pnlPipe, $pnlOpts, $pnlAdvBeh, $pnlAdvTools, $pnlModsTop, $pnlViperModsCard, $pnlNativeModsCard, $pnlModsStoreView)) {
     Set-DoubleBuffered $pnl
 }
 
@@ -29342,9 +28013,8 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
         $bmp1.Save((Join-Path $CaptureDir "01-tab-setup.png"), [System.Drawing.Imaging.ImageFormat]::Png)
         $bmp1.Dispose()
 
-        # Capture Tab 2: Play & Settings (top of single-file list + bottom scrolled view)
+        # Capture Tab 2: Play & Settings
         Select-LauncherTab "play"
-        $pnlPresets.AutoScrollPosition = New-Object System.Drawing.Point(0, 0)
         Update-PresetCards "maxfps"
         [System.Windows.Forms.Application]::DoEvents()
         Start-Sleep -Milliseconds 150

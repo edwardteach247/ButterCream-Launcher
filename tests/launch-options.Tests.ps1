@@ -2214,7 +2214,7 @@ size = 14702080
     $lpFull = [System.IO.File]::ReadAllText($launcherPath)
     Assert-True ($lpFull -notmatch '\$btnLaunchDiag\b') "Footer LAUNCH DIAG button fully removed from launcher.ps1"
     Assert-Match $lpFull '\$cmbFooterProfile' "Footer quick profile dropdown added next to LAUNCH GAME"
-    Assert-Match $lpFull '\$btnApplyBasePreset' "Tab 3 Base Preset quick-load wired"
+    Assert-Match $lpFull '\$script:inGameSettingItems' "Pure-data Unlocked In-Game settings store wired (legacy V1 UI removed)"
     Assert-Match (Get-Content -LiteralPath (Join-Path $launcherBinDir "apply-launcher-update.ps1") -Raw) '"bin\\profiles\.ps1"' "Updater includes bin\profiles.ps1"
 
     Write-Host "`n[30] Elevated NVIDIA Heap / DXCache & TDR quoting with spaced paths" -ForegroundColor Cyan
@@ -3877,6 +3877,14 @@ size = 14702080
     [System.IO.File]::WriteAllText($ovSx1440, '{"resolution":"2560x1440"}', [System.Text.UTF8Encoding]::new($false))
     $drSx1440 = Invoke-RunGameDryRun @("-Preset", "seriesx", "-LowVramGpu", "-PresetOverridesFile", $ovSx1440)
     Assert-Match $drSx1440.Text 'LARP_RESOLUTION=2560x1440' "Series X custom override 2560x1440 passes LARP_RESOLUTION=2560x1440"
+
+    # [69] Legacy V1 UI panels/dialogs removed and pure-data in-game store verified
+    Write-Host "`n[69] Legacy V1 UI Removal & Pure-Data In-Game Store" -ForegroundColor Cyan
+    Assert-True ($ln67 -notmatch '\$pnlPresets\b|\$script:cardMap\b|\$pnlInGame\b|\$pnlAdvOv\b|\$script:inGameControls\b|\$btnApplyBasePreset\b|function Show-AdvancedTuningDialog') "Dead legacy V1 UI panels, controls, and Show-AdvancedTuningDialog are removed from launcher.ps1"
+    Assert-True ($pr67 -notmatch '\$pnlPresets|\$pnlInGame|\$pnlAdvOv|\$btnCopyProfile|\$btnImportProfile') "presets-ui.ps1 no longer hides dead V1 controls"
+    Assert-True ($em67 -notmatch '\$cmbAdvTheme|\$script:advThemeKeys') "easy-mode.ps1 no longer touches removed V1 theme dropdown"
+    Assert-Match $ln67 'function Set-InGameControlValue' "Set-InGameControlValue remains for pure-data F10 Unlocked store"
+    Assert-Match $ln67 '\$script:inGameState\[' "In-Game Unlocked settings backed by plain hashtable instead of hidden ComboBoxes"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
