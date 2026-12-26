@@ -9516,7 +9516,11 @@ function Start-SelectedGame(
         if ($p.PSObject.Properties['compact6Gb'] -and $p.compact6Gb) { $argList += "-Compact6Gb" }
         if (Get-Command Get-WbLaunchOverridesForRunGame -ErrorAction SilentlyContinue) {
             $wbOv = Get-WbLaunchOverridesForRunGame
-            if ($wbOv) {
+            $wbMatchesPreset = $wbOv -and (
+                ($wbOv.Kind -ne "custom" -and $wbOv.BaseId -eq $SelectedPreset) -or
+                ($wbOv.Kind -eq "custom" -and $wbOv.BaseId -eq $SelectedPreset -and $p.PSObject.Properties['activeCustomPresetId'] -and [string]$p.activeCustomPresetId -eq [string]$wbOv.CustomPresetId)
+            )
+            if ($wbMatchesPreset) {
                 if ($wbOv.PSObject.Properties['CustomPresetId'] -and -not [string]::IsNullOrWhiteSpace($wbOv.CustomPresetId)) {
                     $argList += @("-CustomPresetId", "`"$($wbOv.CustomPresetId)`"")
                 }
@@ -13748,9 +13752,15 @@ function Update-InlineSystemList {
 # ==============================================================================
 # UI State Helpers & Missing DLL Modal Dialog
 # ==============================================================================
-function Update-PresetCards([string]$ChosenId) {
+function Update-PresetCards([string]$ChosenId, [switch]$KeepCustomPreset) {
     if (-not $script:cardMap.ContainsKey($ChosenId) -and $ChosenId -ne "vram4gb") { $ChosenId = "seriesx" }
     $script:selectedPreset = $ChosenId
+    if (-not $KeepCustomPreset -and $script:prefs -and $script:prefs.PSObject.Properties['activeCustomPresetId']) {
+        $script:prefs.activeCustomPresetId = ""
+    }
+    if (-not $KeepCustomPreset -and $script:wbState -and $script:wbState.Initialized -and $script:wbState.ActiveItemId -ne $ChosenId) {
+        $script:wbState.ActiveItemId = $ChosenId
+    }
     Invoke-LockedRedraw $pnlPresets {
         foreach ($k in $script:cardMap.Keys) {
             $entry = $script:cardMap[$k]
@@ -27950,7 +27960,7 @@ function Switch-ActiveLauncherProfile([string]$ProfileId) {
     if ($chkBypassSetup) { $chkBypassSetup.Checked = [bool]$script:prefs.bypassSetupTab }
     Reload-InGameSettingsControls
     Sync-AdvOverridesFromPrefs
-    Update-PresetCards $script:selectedPreset
+    Update-PresetCards $script:selectedPreset -KeepCustomPreset
     Update-PipelineCards $script:selectedPipelineMode
     Update-VramBudgetUi
     Update-SetupReadinessState
@@ -29153,7 +29163,7 @@ foreach ($pnl in @($pnlSys, $pnlBuild, $pnlGame, $pnlDlls, $pnlMig, $pnlSetupFoo
 Set-BootSplashStatus "Loading presets & settings..."
 Reload-InGameSettingsControls
 Sync-AdvOverridesFromPrefs
-Update-PresetCards $script:selectedPreset
+Update-PresetCards $script:selectedPreset -KeepCustomPreset
 Update-PipelineCards $script:selectedPipelineMode
 Set-BootSplashStatus "Checking shader cache ABI..."
 Update-ShaderFreshnessBadge

@@ -732,8 +732,19 @@ function Refresh-BcEasyPresets {
     $showBench = ($script:prefs -and $script:prefs.PSObject.Properties['showBenchmarkMaxFps'] -and [bool]$script:prefs.showBenchmarkMaxFps)
     $fit = Get-BestFittingPresetForVram -GpuVramGb $gpuGb -GpuInfo $script:gpuInfo -PresetDefs $presetDefs -ShowBenchMaxFps:$showBench
     $ps.Fit = $fit
-    if ([string]::IsNullOrWhiteSpace($ps.SelectedId)) {
-        $ps.SelectedId = $fit.RecommendedId
+    $canonId = ""
+    if ($script:wbState -and $script:wbState.Initialized -and (Get-Command Get-WbActiveMeta -ErrorAction SilentlyContinue)) {
+        $amEasy = Get-WbActiveMeta
+        if ($amEasy -and $amEasy.Kind -ne "unlocked" -and $amEasy.BaseId) { $canonId = [string]$amEasy.BaseId }
+    }
+    if (-not $canonId -and $script:selectedPreset -and $script:selectedPreset -ne "ingame") {
+        $canonId = [string]$script:selectedPreset
+    }
+    $canonExists = ($canonId -and @($fit.Items | Where-Object { $_.Id -eq $canonId }).Count -gt 0)
+    if ($canonExists -and ($script:prefs -and $script:prefs.PSObject.Properties['setupSeen'] -and [bool]$script:prefs.setupSeen)) {
+        $ps.SelectedId = $canonId
+    } elseif ([string]::IsNullOrWhiteSpace($ps.SelectedId)) {
+        $ps.SelectedId = if ($canonExists) { $canonId } else { $fit.RecommendedId }
     }
 
     $pnl = $ps.ListPanel
@@ -807,9 +818,10 @@ function Refresh-BcEasyPresets {
 
         $onPickP = {
             param($sender, $ev)
-            Select-BcEasyPreset ([string]$sender.Tag)
+            Select-BcEasyPreset ([string]$sender.Tag) -Persist
         }
         foreach ($ctl in @($card, $rb, $lName, $lVram, $lDesc)) { $ctl.Add_Click($onPickP) }
+        if ($recPill) { $recPill.Add_Click($onPickP) }
         $pnl.Controls.Add($card)
         $ps.Cards[$pr.Id] = [PSCustomObject]@{ Card = $card; Radio = $rb; Data = $pr }
         $y += 70
@@ -820,12 +832,38 @@ function Refresh-BcEasyPresets {
     }
 }
 
-function Select-BcEasyPreset([string]$PresetId) {
+function Sync-BcEasyPresetSelection([string]$PresetId) {
+    $st = $script:easyState
+    if (-not $st -or -not $st.Presets) { return }
+    if ([string]::IsNullOrWhiteSpace($PresetId) -or $PresetId -eq "ingame") { return }
+    if ($st.Presets.Cards -and $st.Presets.Cards.ContainsKey($PresetId)) {
+        Select-BcEasyPreset $PresetId
+    } else {
+        $st.Presets.SelectedId = $PresetId
+    }
+}
+
+function Commit-BcEasySelectedPreset([string]$PresetId) {
+    if ([string]::IsNullOrWhiteSpace($PresetId)) { return }
+    if ($script:prefs -and $script:prefs.PSObject.Properties['activeCustomPresetId']) {
+        $script:prefs.activeCustomPresetId = ""
+    }
+    if ($script:wbState -and $script:wbState.Initialized -and (Get-Command Select-WbPreset -ErrorAction SilentlyContinue)) {
+        Select-WbPreset -ItemId $PresetId
+    }
+    Update-PresetCards $PresetId
+    if (Get-Command Save-Prefs -ErrorAction SilentlyContinue) {
+        Save-Prefs $PresetId $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    }
+}
+
+function Select-BcEasyPreset([string]$PresetId, [switch]$Persist) {
     $st = $script:easyState
     if (-not $st -or -not $st.Presets) { return }
     $ps = $st.Presets
     $t = $script:BcEasyTheme
     $ps.SelectedId = $PresetId
+    if ($Persist) { Commit-BcEasySelectedPreset $PresetId }
     $selObj = $null
     foreach ($k in $ps.Cards.Keys) {
         $entry = $ps.Cards[$k]
@@ -1143,8 +1181,16 @@ function Refresh-BcEasyReady {
     $rd = $st.Ready
 
     $selPresetId = if ($script:selectedPreset) { [string]$script:selectedPreset } else { "seriess" }
-    $pDef = @($presetDefs | Where-Object { $_.Id -eq $selPresetId } | Select-Object -First 1)
-    $pTitle = if ($pDef) { [string]$pDef.Title } else { $selPresetId }
+    $pTitle = if ($script:wbState -and $script:wbState.Initialized -and (Get-Command Get-WbActiveMeta -ErrorAction SilentlyContinue)) {
+        $wmRdy = Get-WbActiveMeta
+        if ($wmRdy -and $wmRdy.Kind -eq "custom") { "$($wmRdy.Name) (Custom)" }
+        elseif ($wmRdy -and $wmRdy.Kind -eq "unlocked") { "In-Game F10 (Unlocked)" }
+        elseif ($wmRdy -and $wmRdy.Name) { [string]$wmRdy.Name }
+        else { $selPresetId }
+    } else {
+        $pDef = @($presetDefs | Where-Object { $_.Id -eq $selPresetId } | Select-Object -First 1)
+        if ($pDef) { [string]$pDef.Title } else { $selPresetId }
+    }
     $bTag = if ($script:buildState -and $script:buildState.NormalMeta -and $script:buildState.NormalMeta.tag) { [string]$script:buildState.NormalMeta.tag } elseif ($script:buildState -and $script:buildState.HasNormal) { [string]$script:buildState.NormalLabel } else { "Not installed" }
     $gpuGb = if ($script:gpuInfo) { [double]$script:gpuInfo.VramGb } else { 0.0 }
     $vTxt = ""
@@ -2557,8 +2603,7 @@ function Show-BcEasyMode {
     $btnPreNext.Add_Click({
         $ps = $script:easyState.Presets
         if ($ps -and $ps.SelectedId) {
-            Update-PresetCards $ps.SelectedId
-            Save-Prefs $ps.SelectedId $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+            Commit-BcEasySelectedPreset $ps.SelectedId
         }
         Set-BcEasyStep "upgrades"
     })

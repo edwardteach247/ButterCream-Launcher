@@ -3826,6 +3826,22 @@ size = 14702080
     $bv66 = Get-Content -LiteralPath (Join-Path $launcherBinDir "buildview.ps1") -Raw
     Assert-Match $bv66 'cached, \{3:N0\} compiled' "BuildView formats live cached vs compiled counts during rewarm"
 
+    # [67] Preset selection sticks across Easy Mode, Advanced Workbench, and Launch
+    Write-Host "`n[67] Preset Persistence & Stale Custom Preset Guard" -ForegroundColor Cyan
+    $em67 = Get-Content -LiteralPath (Join-Path $launcherBinDir "easy-mode.ps1") -Raw
+    $pr67 = Get-Content -LiteralPath (Join-Path $launcherBinDir "presets-ui.ps1") -Raw
+    $ln67 = Get-Content -LiteralPath $launcherPath -Raw
+    Assert-Match $em67 'function Commit-BcEasySelectedPreset' "easy-mode.ps1 defines Commit-BcEasySelectedPreset"
+    Assert-Match $em67 'activeCustomPresetId\s*=\s*""' "Easy Mode clears stale activeCustomPresetId when picking a standard preset"
+    Assert-Match $em67 'Select-BcEasyPreset \(\[string\]\$sender\.Tag\) -Persist' "Clicking an Easy Mode preset card persists immediately (even if jumping via top pill)"
+    Assert-Match $em67 'Commit-BcEasySelectedPreset \$ps\.SelectedId' "Easy Mode Next button commits selected preset through unified helper"
+    Assert-Match $pr67 '\$curPrefPreset -eq \$cpBase' "Workbench init ignores stale activeCustomPresetId whose basePreset differs from selected preset"
+    Assert-Match $ln67 '\$wbMatchesPreset\s*=' "Start-SelectedGame refuses stale Workbench custom overrides that do not match SelectedPreset"
+    Assert-Match $ln67 'function Update-PresetCards\(\[string\]\$ChosenId, \[switch\]\$KeepCustomPreset\)' "Update-PresetCards clears stale custom preset unless -KeepCustomPreset is specified"
+    Assert-Match $em67 'function Sync-BcEasyPresetSelection' "easy-mode.ps1 exposes Sync-BcEasyPresetSelection for Advanced -> Easy live sync"
+    Assert-Match $pr67 'Sync-BcEasyPresetSelection \$baseIdForPrefs' "Select-WbPreset pushes Advanced Mode changes live into Easy Mode"
+    Assert-Match $em67 'Invoke-MainLaunchFlow -Mode "normal"' "Easy Mode Launch button shares Invoke-MainLaunchFlow single launch source"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

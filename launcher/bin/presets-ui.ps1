@@ -1768,6 +1768,9 @@ function Select-WbPreset([string]$ItemId) {
         }
     }
     Save-Prefs $baseIdForPrefs $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    if (Get-Command Sync-BcEasyPresetSelection -ErrorAction SilentlyContinue) {
+        Sync-BcEasyPresetSelection $baseIdForPrefs
+    }
     $sigNow = Get-WbCardListSignature
     if ($script:wbCardPool -and $script:wbCardListSig -eq $sigNow) {
         $gpuGb = if ($script:gpuInfo) { [double]$script:gpuInfo.VramGb } else { 0.0 }
@@ -2172,7 +2175,21 @@ function Initialize-PresetWorkbenchV2 {
     $foundC = $false
     if ($wantCustom) {
         foreach ($cp in @($script:wbState.CustomList)) {
-            if ($cp.id -eq $wantCustom) { $script:wbState.ActiveItemId = $cp.id; $foundC = $true; break }
+            if ($cp.id -eq $wantCustom) {
+                $curPrefPreset = if ($script:selectedPreset) { [string]$script:selectedPreset } else { "" }
+                $cpBase = if ($cp.PSObject.Properties['basePreset'] -and $cp.basePreset) { [string]$cp.basePreset } else { "" }
+                if (-not $curPrefPreset -or $curPrefPreset -eq $cpBase) {
+                    $script:wbState.ActiveItemId = $cp.id
+                    $foundC = $true
+                } else {
+                    # Stale custom preset from an earlier choice (e.g. Easy Mode switched to ps5pro/seriesx)
+                    $script:prefs.activeCustomPresetId = ""
+                    if (Get-Command Save-Prefs -ErrorAction SilentlyContinue) {
+                        Save-Prefs $curPrefPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+                    }
+                }
+                break
+            }
         }
     }
     if (-not $foundC) { $script:wbState.ActiveItemId = if ($script:selectedPreset) { $script:selectedPreset } else { "seriesx" } }
