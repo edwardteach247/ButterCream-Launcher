@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet("", "vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
+    [ValidateSet("", "vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "portwatch", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
     [string]$Preset = "",
     [ValidateSet("", "precompile", "fast")]
     [string]$PipelineMode = "",
@@ -840,7 +840,7 @@ function Load-Prefs {
     if (Test-Path -LiteralPath $activePrefsPath -PathType Leaf) {
         try {
             $parsed = (Read-TextFileWithRetry -FilePath $activePrefsPath -MaxWaitMs 2000) | ConvertFrom-Json
-            if ($parsed.preset -in @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")) { $defaults.preset = $parsed.preset }
+            if ($parsed.preset -in @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "portwatch", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")) { $defaults.preset = $parsed.preset }
             if ($parsed.pipelineMode -in @("precompile", "fast")) { $defaults.pipelineMode = $parsed.pipelineMode }
             if ($null -ne $parsed.perfOverlay) { $defaults.perfOverlay = [bool]$parsed.perfOverlay }
             if ($null -ne $parsed.setHighPerfGpu) { $defaults.setHighPerfGpu = [bool]$parsed.setHighPerfGpu }
@@ -1123,7 +1123,7 @@ function Export-LauncherProfileCode($PrefsObj) {
         if ($Obj.PSObject.Properties[$Name] -and $null -ne $Obj.$Name) { return $Obj.$Name }
         return $Fallback
     }
-    $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
+    $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "portwatch", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "64", "256", "512", "1024", "2048", "4096", "-1")
@@ -1186,7 +1186,7 @@ function Import-LauncherProfileCode([string]$Code) {
         return (& $fail "Profile payload is empty or contains invalid control characters.")
     }
 
-    $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
+    $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "portwatch", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "64", "256", "512", "1024", "2048", "4096", "-1")
@@ -7826,6 +7826,7 @@ function Get-FriendlyPresetName([string]$PresetId) {
         "balanced"    { return "Balanced (1440p)" }
         "seriess"     { return "Standard Series S" }
         "seriesx"     { return "Standard Series X" }
+        "portwatch"   { return "PortWatch Test" }
         "ultra"       { return "LARP Ultra (1440p->4K)" }
         "maxsettings" { return "PCMR Max Settings (4K Native)" }
         "ps5pro"      { return "PS5 Pro Look (50-Option)" }
@@ -7965,6 +7966,13 @@ function Get-PresetVramEstimate {
             $upscaler = "default"
             $scale = [double]$m.defaultUpscalerScale.'series-x'
             $reflFull = $true
+        }
+        "portwatch" {
+            $console = "series-x"
+            $resStr = "3840x2160"
+            $upscaler = "dlss"
+            $scale = 0.6667
+            $fgMode = "off"
         }
         "ultra" {
             $console = "series-x"
@@ -9704,6 +9712,7 @@ if ($Text) {
         Write-Host "    [9] PCMR Max Settings (4K Nat.) (Series X | 4K Native | BVH ultra+ | 150% dens. | No-cap | Uncapped)"
         Write-Host "    [0] GTX 1080 / Legacy (30 FPS)  (1080p FSR 0.333x Ultra-Perf | Tex -1 / 512mb | Low Geo/Shadows)"
         Write-Host "    [B] Max FPS (Benchmark)         (Series S | 720p 0.333x Ultra-Perf | 144 FPS cap)"
+        Write-Host "    [W] PortWatch Test              (Series X | 4K DLSS 0.667x | Borderless | FG off | No Mods | -skipToIIS)"
         Write-Host ""
         Write-Host "    [S] View Full System Requirements & Performance Boosts Report"
         Write-Host "    [P] Toggle Pipelines (Pre-compile at boot [Recommended] / Fast Mode)"
@@ -9775,6 +9784,7 @@ if ($Text) {
             "9" { "maxsettings" }
             "0" { "gtx1080" }
             "B" { "maxfps" }
+            "W" { "portwatch" }
             default { "" }
         }
         if ($chosenPreset) {
@@ -10946,6 +10956,12 @@ $presetDefs = @(
         Title = "Standard Series X"
         Tag   = "SERIES X  |  STANDARD CONSOLE PROFILE  |  FULL REFL.  |  AUTO DLSS / FSR"
         Desc  = "Standard Xbox Series X visual profile with full-res RT reflections & default resolution with automatic DLSS/FSR upscaling. Recommended 12 GB+ baseline."
+    },
+    [PSCustomObject]@{
+        Id    = "portwatch"
+        Title = "PortWatch Test"
+        Tag   = "SERIES X  |  4K DLSS QUALITY (0.667x)  |  BORDERLESS  |  FG OFF  |  NO MODS"
+        Desc  = "Standardized comparison test preset: --console series-x -- -skipToIIS, 3840x2160 DLSS 0.667x, Borderless, FG off, Perf Overlay on, No Mods (VIper off), Info log."
     },
     [PSCustomObject]@{
         Id    = "ps5pro"
@@ -23727,7 +23743,7 @@ $script:gameWatchTimer.Add_Tick({
 function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePath, [bool]$OverlayFlag, [string]$DiagProfile = "none", [switch]$DiagHeavyD3d12Debug, [switch]$DiagCardTimesAll, [switch]$DisableMods, $OwnerForm = $null) {
     $effOwner = if ($null -ne $OwnerForm -and -not $OwnerForm.IsDisposed) { $OwnerForm } elseif ([System.Windows.Forms.Form]::ActiveForm) { [System.Windows.Forms.Form]::ActiveForm } else { $form }
     if (-not (Show-BatteryWarningIfNeeded -OwnerForm $effOwner)) { return }
-    if (-not $NoLaunch -and -not $DisableMods -and (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue)) {
+    if (-not $NoLaunch -and -not $DisableMods -and $script:selectedPreset -ne "portwatch" -and (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue)) {
         try {
             $vstLaunch = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
             if ($vstLaunch.OrphanViperMods) {

@@ -3172,7 +3172,7 @@ size = 14702080
         # Every key in every standard Launcher preset blueprint must exist in settings.ini schema with a live consumer
         $presetMissing = New-Object System.Collections.Generic.List[string]
         $presetChecked = 0
-        foreach ($pidName in @('vram4gb','uma','gtx1080','seriess','performance','balanced','seriesx','ps5pro','maxsettings','maxfps')) {
+        foreach ($pidName in @('vram4gb','uma','gtx1080','seriess','performance','balanced','seriesx','portwatch','ps5pro','maxsettings','maxfps')) {
             $bpItem = Get-InGameBasePresetValues -PresetId $pidName
             foreach ($secName in @('Picture','Untested')) {
                 if ($bpItem.$secName) {
@@ -3885,6 +3885,43 @@ size = 14702080
     Assert-True ($em67 -notmatch '\$cmbAdvTheme|\$script:advThemeKeys') "easy-mode.ps1 no longer touches removed V1 theme dropdown"
     Assert-Match $ln67 'function Set-InGameControlValue' "Set-InGameControlValue remains for pure-data F10 Unlocked store"
     Assert-Match $ln67 '\$script:inGameState\[' "In-Game Unlocked settings backed by plain hashtable instead of hidden ComboBoxes"
+
+    # [70] PortWatch Test Preset (Advanced Workbench V2, hidden from Easy Mode)
+    Write-Host "`n[70] PortWatch Test Preset" -ForegroundColor Cyan
+    $drPw = Invoke-RunGameDryRun @("-Preset", "portwatch")
+    Assert-Equal $drPw.ExitCode 0 "run-game.ps1 -Preset portwatch -NoLaunch exits 0"
+    Assert-Match $drPw.Text 'DRYRUN_ARGS=run .* --execute --console series-x -- -skipToIIS' "PortWatch launches Series X with trailing -- -skipToIIS"
+    Assert-Match $drPw.Text 'LARP_RESOLUTION=3840x2160' "PortWatch sets LARP_RESOLUTION=3840x2160"
+    Assert-Match $drPw.Text 'LARP_UPSCALER=dlss' "PortWatch sets LARP_UPSCALER=dlss"
+    Assert-Match $drPw.Text 'LARP_UPSCALER_SCALE=0\.6667' "PortWatch sets LARP_UPSCALER_SCALE=0.6667"
+    Assert-Match $drPw.Text 'LARP_DISPLAY_MODE=borderless' "PortWatch sets LARP_DISPLAY_MODE=borderless"
+    Assert-Match $drPw.Text 'LARP_FRAME_GENERATION=off' "PortWatch sets LARP_FRAME_GENERATION=off"
+    Assert-Match $drPw.Text 'LARP_PERF_OVERLAY=1' "PortWatch sets LARP_PERF_OVERLAY=1"
+    Assert-Match $drPw.Text 'LARP_NO_MODS=1' "PortWatch sets LARP_NO_MODS=1"
+    Assert-Match $drPw.Text 'VIPER_OFF=1' "PortWatch sets VIPER_OFF=1"
+    Assert-Match $drPw.Text 'LARP_LOG=info' "PortWatch sets LARP_LOG=info"
+    Assert-Match $drPw.Text 'picture\.upscaler=dlss' "PortWatch settings.ini writes upscaler=dlss"
+    Assert-Match $drPw.Text 'picture\.upscaler_mode=quality' "PortWatch settings.ini writes upscaler_mode=quality"
+    Assert-Match $drPw.Text 'picture\.frame_generation=off' "PortWatch settings.ini writes frame_generation=off"
+    $env:LARP_DISPLAY_MODE = "borderless"; $env:LARP_FRAME_GENERATION = "off"
+    try {
+        $drAfterPw = Invoke-RunGameDryRun @("-Preset", "seriesx")
+        Assert-True ($drAfterPw.Text -notmatch 'LARP_DISPLAY_MODE=') "Switching away from portwatch clears inherited LARP_DISPLAY_MODE"
+        Assert-True ($drAfterPw.Text -notmatch 'LARP_FRAME_GENERATION=') "Switching away from portwatch clears inherited LARP_FRAME_GENERATION"
+    } finally {
+        Remove-Item Env:LARP_DISPLAY_MODE -ErrorAction SilentlyContinue
+        Remove-Item Env:LARP_FRAME_GENERATION -ErrorAction SilentlyContinue
+    }
+    $bpPw = Get-InGameBasePresetValues -PresetId "portwatch"
+    Assert-Equal $bpPw.Menu.console "series-x" "PortWatch baseline console is series-x"
+    Assert-Equal $bpPw.Menu.display_mode "borderless" "PortWatch baseline display_mode is borderless"
+    Assert-Equal $bpPw.Picture.resolution "3840x2160" "PortWatch baseline resolution is 3840x2160"
+    Assert-Equal $bpPw.Picture.upscaler "dlss" "PortWatch baseline upscaler is dlss"
+    Assert-Equal $bpPw.Picture.upscaler_mode "quality" "PortWatch baseline upscaler_mode is quality"
+    Assert-Equal $bpPw.Picture.frame_generation "off" "PortWatch baseline frame_generation is off"
+    Assert-Match $pr67 'Id = "portwatch"' "PortWatch Test is registered in Preset Workbench V2 standard presets"
+    Assert-True ($em67 -notmatch '"portwatch"') "PortWatch Test stays hidden from Easy Mode"
+    Assert-Match $ln67 '\$script:selectedPreset -ne "portwatch"' "PortWatch Test skips orphan-mod prompt on launch"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {

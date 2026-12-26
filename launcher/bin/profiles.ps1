@@ -395,7 +395,7 @@ function Remove-LauncherProfile {
 function Get-InGameBasePresetValues {
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ps5pro", "ultra", "maxsettings", "uma", "gtx1080")]
+        [ValidateSet("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "portwatch", "ps5pro", "ultra", "maxsettings", "uma", "gtx1080")]
         [string]$PresetId
     )
     $pic = @{
@@ -592,6 +592,15 @@ function Get-InGameBasePresetValues {
             $pic.resolution = "3840x2160"
             $pic.reflection_resolution = "full"
             $unt.rt_directional_shadows = "medium"
+        }
+        "portwatch" {
+            $menu.console = "series-x"
+            $menu.display_mode = "borderless"
+            $pic.resolution = "3840x2160"
+            $pic.upscaler = "dlss"
+            $pic.upscaler_mode = "quality"
+            $pic.frame_generation = "off"
+            $ov.resolution = "3840x2160"
         }
         "ps5pro" {
             $menu.console = "series-x"
@@ -979,7 +988,7 @@ function Import-UserSettingsBundle([string]$JsonText) {
     if (-not $obj -or [string]$obj.format -ne "buttercream-user-settings") {
         return (& $fail "Not a ButterCream user settings file (expected format='buttercream-user-settings').")
     }
-    $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
+    $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "portwatch", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
     $validThemes  = @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame")
     $validMips    = @("auto", "default", "64", "256", "512", "1024", "2048", "4096", "-1")
@@ -1077,7 +1086,7 @@ function Import-UserSettingsBundle([string]$JsonText) {
 # Standard presets are immutable; user tweaks are stored sparsely against a base.
 # ==============================================================================
 $script:BcMaxCustomPresets = 32
-$script:BcStandardPresetIds = @("vram4gb", "uma", "gtx1080", "maxfps", "performance", "seriess", "balanced", "seriesx", "ps5pro", "ultra", "maxsettings")
+$script:BcStandardPresetIds = @("vram4gb", "uma", "gtx1080", "maxfps", "performance", "seriess", "balanced", "seriesx", "portwatch", "ps5pro", "ultra", "maxsettings")
 $script:BcAllowedExtraPresetKeys = @(
     "rt_minimize_memory", "low_vram_mode", "uma_mode", "slim_vram_reserve", "vram_trim",
     "stream_budget_mb", "ram_budget_mb",
@@ -1801,6 +1810,7 @@ function Get-StandardPresetDisplayName([string]$PresetId) {
         "seriess"     { return "Standard Series S" }
         "balanced"    { return "Balanced (1440p)" }
         "seriesx"     { return "Standard Series X" }
+        "portwatch"   { return "PortWatch Test" }
         "ps5pro"      { return "PS5 Pro Look" }
         "ultra"       { return "LARP Ultra" }
         "maxsettings" { return "PCMR Max Settings" }

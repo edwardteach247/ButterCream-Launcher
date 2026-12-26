@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
+    [ValidateSet("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "portwatch", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")]
     [string]$Preset,
 
     [Parameter(Mandatory = $true)]
@@ -652,7 +652,9 @@ foreach ($varName in @(
     "LARP_CACHE_DIR",
     "LARP_SHADER_REPLACE",
     "LARP_RESOLUTION",
+    "LARP_DISPLAY_MODE",
     "LARP_FRAME_RATE",
+    "LARP_FRAME_GENERATION",
     "LARP_UPSCALER",
     "LARP_UPSCALER_SCALE",
     "LARP_RAY_TRACING",
@@ -1029,6 +1031,23 @@ switch ($Preset) {
         $presetUntestedIni["rt_directional_shadows"] = "medium"
         $presetTitle = "Standard Series X"
         $presetSummary = "--console series-x | Standard Series X console defaults | full-res refl | Auto DLSS / FSR"
+    }
+    "portwatch" {
+        $consoleArg = "series-x"
+        $env:LARP_RESOLUTION = "3840x2160"
+        $env:LARP_UPSCALER = "dlss"
+        $env:LARP_UPSCALER_SCALE = "0.6667"
+        $env:LARP_DISPLAY_MODE = "borderless"
+        $env:LARP_FRAME_GENERATION = "off"
+        $env:LARP_PERF_OVERLAY = "1"
+        $env:LARP_LOG = "info"
+        $DisableMods = $true
+        $presetPictureIni["upscaler"] = "dlss"
+        $presetPictureIni["upscaler_mode"] = "quality"
+        $presetPictureIni["frame_generation"] = "off"
+        $ExtraArgs = if ($ExtraArgs) { @($ExtraArgs) + @("--", "-skipToIIS") } else { @("--", "-skipToIIS") }
+        $presetTitle = "PortWatch Test (4K DLSS Qual / Borderless / No Mods)"
+        $presetSummary = "--console series-x -- -skipToIIS | 3840x2160 DLSS 0.667x (Quality) | Borderless | FG=off | Overlay=1 | No Mods | Log=info"
     }
     "ultra" {
         $consoleArg = "series-x"
@@ -1592,6 +1611,9 @@ if ($Preset -ne "ingame") {
                         $env:LARP_MFG_UNLOCKER_DLL = $mfgDllOv
                         $ovApplied++
                     }
+                }
+                elseif ($k -eq "display_mode" -and $vl -in @("borderless", "windowed")) {
+                    $env:LARP_DISPLAY_MODE = $vl; $ovApplied++
                 }
                 elseif ($k -eq "overlay_theme" -and $vl -in @("buttercream","buttercream_bright","buttercream_dark","tokyo_hc","vice_city","matrix","velvet","midnight","obsidian","frosting")) {
                     $env:LARP_OVERLAY_THEME = $vl; $ovApplied++

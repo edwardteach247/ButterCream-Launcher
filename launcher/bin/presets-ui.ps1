@@ -428,6 +428,7 @@ $script:BcStandardPresetMeta = @(
     [PSCustomObject]@{ Id = "seriess";     Title = "Standard Series S";   Sub = "Series S - 1080p Console";      Exp = $false; Desc = "Clean Xbox Series S baseline with lighter RT/GI/shadow budgets. Great for 6-10 GB GPUs." },
     [PSCustomObject]@{ Id = "balanced";    Title = "Balanced (1440p)";    Sub = "1440p Qual - 80/75% World";     Exp = $false; Desc = "Vodka-aligned Balanced tier: Series X 1440p Quality (0.667x), 80% draw, 75% crowd/traffic, full-res refl, 60 FPS cap." },
     [PSCustomObject]@{ Id = "seriesx";     Title = "Standard Series X";   Sub = "Series X - Console Default";    Exp = $false; Desc = "Standard Xbox Series X visual baseline. Recommended 12 GB+ starting point." },
+    [PSCustomObject]@{ Id = "portwatch";   Title = "PortWatch Test";      Sub = "4K Qual - Borderless - No Mods"; Exp = $false; Desc = "Comparison test preset: Series X, 3840x2160 DLSS Quality (0.667x), Borderless, FG off, Perf Overlay on, No Mods, Info log, -skipToIIS." },
     [PSCustomObject]@{ Id = "ps5pro";      Title = "PS5 Pro Look";        Sub = "Series X - 4K Qual - 60 FPS";   Exp = $false; Desc = "Curated 50-option quality profile (4K Quality on 10+ GB, 1440p + Tex -1 on 8 GB)." },
     [PSCustomObject]@{ Id = "ultra";       Title = "LARP Ultra";          Sub = "1440p->4K - Full RT + Ultra";   Exp = $false; Desc = "Simpler built-in LARP_GRAPHICS=ultra mode: 4K Quality (0.667x), Full RT & refl, keeps BVH ultra and densities/cache flexible." },
     [PSCustomObject]@{ Id = "maxsettings"; Title = "PCMR Max Settings";   Sub = "4K Native - Everything Maxed";  Exp = $false; Desc = "Native 4K, BVH ultra+, 150% densities, uncapped FPS, no-cap texture cache & every quality tier maxed. For 24 GB+ GPUs." }
@@ -1080,6 +1081,9 @@ function Update-WbQuickBanner($BannerObj, $Meta) {
     } elseif ($Meta.Id -eq "gtx1080") {
         $noticeTxt = "GTX 1080 / Legacy 1080p (30 FPS): 1920x1080 FSR 0.333x, Tex -1, 512mb, 20% draw, low geo/shdw/grass (8 GB: 30.2 Avg FPS explosion)."
         $noticeBg = $colCard; $noticeFg = $colMuted
+    } elseif ($Meta.Id -eq "portwatch") {
+        $noticeTxt = "PortWatch Test preset: Series X, 3840x2160 DLSS Quality (0.667x), Borderless, FG off, Perf Overlay on, No Mods (VIper off), Info log, -skipToIIS."
+        $noticeBg = $colCard; $noticeFg = $colAccent
     } elseif ($Meta.Kind -eq "custom") {
         $noticeTxt = "Editing custom preset '$($Meta.Name)' (based on $($Meta.BaseName)). Changes auto-save here without touching standard presets."
         $noticeBg = $script:colWbCustomBannerBg; $noticeFg = $script:colWbCustomBannerFg
