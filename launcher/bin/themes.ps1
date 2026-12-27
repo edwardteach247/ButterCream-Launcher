@@ -41,10 +41,6 @@ $script:BcOverlayOnlyKeys = @(
     "frosting"
 )
 
-function New-BcColor([int]$R, [int]$G, [int]$B) {
-    return [System.Drawing.Color]::FromArgb($R, $G, $B)
-}
-
 function ConvertFrom-BcHex([string]$Hex) {
     $h = $Hex.Trim().TrimStart('#')
     if ($h.Length -ne 6) { return [System.Drawing.Color]::FromArgb(18, 14, 12) }
@@ -253,24 +249,6 @@ function Get-BcLauncherThemeChoices {
         $out.Add($script:BcThemeRegistry[$id])
     }
     return $out.ToArray()
-}
-
-function Get-BcThemeKeysForDropdown([switch]$IncludeInGame) {
-    $keys = New-Object System.Collections.Generic.List[string]
-    foreach ($k in $script:BcOverlayOnlyKeys) { $keys.Add($k) }
-    if ($IncludeInGame) { $keys.Add("ingame") }
-    return [string[]]$keys.ToArray()
-}
-
-function Get-BcThemeLabelsForDropdown([switch]$IncludeInGame) {
-    $labels = New-Object System.Collections.Generic.List[string]
-    foreach ($k in $script:BcOverlayOnlyKeys) {
-        $labels.Add([string]$script:BcThemeRegistry[$k].Label)
-    }
-    if ($IncludeInGame) {
-        $labels.Add("In-Game F10 (Unlocked - use menu_style.ini)")
-    }
-    return [string[]]$labels.ToArray()
 }
 
 function Get-BcThemeArgbMap($Spec) {

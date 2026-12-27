@@ -4,25 +4,15 @@
 
 $script:BcMaxProfiles = 24
 $script:BcGlobalPrefKeys = @(
-    "localReleaseSource",
-    "showPrereleases",
-    "bypassSetupTab",
-    "setupSeen",
-    "desktopShortcutAsked",
-    "rebarWarningShown",
-    "win10DevModeRebarWarningShown",
-    "precompileHandledBuild",
-    "firstLaunchPrecompileInfoShown",
-    "skipNewBuildPrecompilePrompt",
-    "ignoredDiagMismatchPair",
-    "autoLiteDiagAfterCrash",
-    "pendingLiteDiagProfile",
-    "lastLiteDiagProfile",
-    "liteDiagStutter",
-    "liteDiagGpuCrash",
-    "liteDiagHang",
-    "autoOpenBugReportAfterDiag",
-    "carryOverAsk",
+    "localReleaseSource", "showPrereleases", "bypassSetupTab", "welcomeChosen", "uiMode", "easyLastStep", "easyMaxUnlockedIdx", "setupSeen",
+    "desktopShortcutAsked", "rebarWarningShown", "win10DevModeRebarWarningShown", "precompileHandledBuild",
+    "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
+    "ignoredDiagMismatchPair", "ignoredLauncherUpdateVersion", "ignoredViperUpdateKeys", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
+    "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
+    "liteDiagCardTimesAll", "liteDiagHeavyD3d12", "diagTraceAdminEtw",
+    "autoOpenBugReportAfterDiag", "carryOverAsk",
+    "prewarmAfterUpdate", "bootAfterUpdatePrecompile",
+    "precompileScope", "precompileScopeChosen", "precompileHandledScope",
     "showBenchmarkMaxFps"
 )
 
@@ -1000,7 +990,7 @@ function Import-UserSettingsBundle([string]$JsonText) {
     }
     $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "portwatch", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
-    $validThemes  = @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame")
+    $validThemes  = if ($script:BcAllThemeKeys) { $script:BcAllThemeKeys } else { @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame") }
     $validMips    = @("auto", "default", "64", "256", "512", "1024", "2048", "4096", "-1")
 
     $prefsOut = @{}

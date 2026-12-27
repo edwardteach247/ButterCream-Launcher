@@ -7,9 +7,10 @@
 # larp.exe does not abort launch with NativeCommandError / exit 1 (GH #16).
 
 try { Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue } catch {}
-try { Add-Type -AssemblyName System.Numerics -ErrorAction SilentlyContinue } catch {}
 
-if (-not ("BcModTools" -as [type])) {
+function Ensure-BcModTools {
+    if ("BcModTools" -as [type]) { return }
+    try { Add-Type -AssemblyName System.Numerics -ErrorAction SilentlyContinue } catch {}
     $bcModToolsSrc = @"
 using System;
 using System.Collections.Generic;
@@ -1160,6 +1161,7 @@ function Test-ViperSignedDoc {
     if ([string]::IsNullOrWhiteSpace($SigText)) {
         return [PSCustomObject]@{ Valid = $false; Error = "Signature file is empty." }
     }
+    Ensure-BcModTools
     $ok = [BcModTools]::VerifySignedText($DocBytes, $SigText, $PublicKeys)
     return [PSCustomObject]@{
         Valid = [bool]$ok
@@ -2222,6 +2224,7 @@ function Inspect-LocalModSource([string]$SourcePath, [string]$RootDir) {
 
                 if ($f.Ext -in @(".dll", ".asi", ".exe")) {
                     $bytes = [System.IO.File]::ReadAllBytes($f.FullPath)
+                    Ensure-BcModTools
                     $pe = [BcModTools]::InspectPe($bytes)
                     $lname = $f.Leaf.ToLowerInvariant()
 
@@ -3040,6 +3043,7 @@ function Install-ViperStoreMod {
 
             if ($OnProgress) { & $OnProgress ("Verifying PE invariants for $($ModEntry.file)...") 80 }
             $bytes = [System.IO.File]::ReadAllBytes($tmpDst)
+            Ensure-BcModTools
             $pe = [BcModTools]::InspectPe($bytes)
             if (-not $pe.IsValidPe -or -not $pe.IsX64 -or $pe.EntryPointRva -ne 0 -or $pe.HasImports -or $pe.HasTls -or -not $pe.HasViperLink) {
                 throw "Downloaded mod '$($ModEntry.file)' failed strict VIper PE checks (x64=$($pe.IsX64), ep=$($pe.EntryPointRva), imports=$($pe.HasImports), tls=$($pe.HasTls), VIPER_LINK=$($pe.HasViperLink))."

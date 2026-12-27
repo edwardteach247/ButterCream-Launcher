@@ -879,7 +879,7 @@ function Load-Prefs {
             if ($parsed.PSObject.Properties['presetDrafts'] -and $null -ne $parsed.presetDrafts) { $defaults.presetDrafts = $parsed.presetDrafts }
             if ($parsed.PSObject.Properties['f10SyncMode'] -and ($parsed.f10SyncMode -in @("prompt", "auto"))) { $defaults.f10SyncMode = [string]$parsed.f10SyncMode }
             if ($null -ne $parsed.showPrereleases) { $defaults.showPrereleases = [bool]$parsed.showPrereleases }
-            if ($parsed.overlayTheme -in @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame")) { $defaults.overlayTheme = [string]$parsed.overlayTheme }
+            if ($parsed.overlayTheme -in $(if ($script:BcAllThemeKeys) { $script:BcAllThemeKeys } else { @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame") })) { $defaults.overlayTheme = [string]$parsed.overlayTheme }
             if ($null -ne $parsed.bypassSetupTab) { $defaults.bypassSetupTab = [bool]$parsed.bypassSetupTab }
             if ($parsed.PSObject.Properties['welcomeChosen'] -and $null -ne $parsed.welcomeChosen) {
                 $defaults.welcomeChosen = [bool]$parsed.welcomeChosen
@@ -945,18 +945,7 @@ function Load-Prefs {
     if (-not $activeProf.IsDefault -and (Test-Path -LiteralPath $prefsFile -PathType Leaf)) {
         try {
             $gp = (Read-TextFileWithRetry -FilePath $prefsFile -MaxWaitMs 2000) | ConvertFrom-Json
-            foreach ($gk in @(
-                "localReleaseSource", "showPrereleases", "bypassSetupTab", "welcomeChosen", "uiMode", "easyLastStep", "easyMaxUnlockedIdx", "setupSeen",
-                "desktopShortcutAsked", "rebarWarningShown", "win10DevModeRebarWarningShown", "precompileHandledBuild",
-                "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
-                "ignoredDiagMismatchPair", "ignoredLauncherUpdateVersion", "ignoredViperUpdateKeys", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
-                "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
-                "liteDiagCardTimesAll", "liteDiagHeavyD3d12", "diagTraceAdminEtw",
-                "autoOpenBugReportAfterDiag", "carryOverAsk",
-                "prewarmAfterUpdate", "bootAfterUpdatePrecompile",
-                "precompileScope", "precompileScopeChosen", "precompileHandledScope",
-                "showBenchmarkMaxFps"
-            )) {
+            foreach ($gk in $script:BcGlobalPrefKeys) {
                 if ($gp.PSObject.Properties[$gk] -and $null -ne $gp.$gk) {
                     $defaults.$gk = $gp.$gk
                 }
@@ -1105,18 +1094,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
                 } else {
                     [PSCustomObject]@{}
                 }
-                foreach ($gk in @(
-                    "localReleaseSource", "showPrereleases", "bypassSetupTab", "welcomeChosen", "uiMode", "easyLastStep", "easyMaxUnlockedIdx", "setupSeen",
-                    "desktopShortcutAsked", "rebarWarningShown", "win10DevModeRebarWarningShown", "precompileHandledBuild",
-                    "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
-                    "ignoredDiagMismatchPair", "ignoredLauncherUpdateVersion", "ignoredViperUpdateKeys", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
-                    "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
-                    "liteDiagCardTimesAll", "liteDiagHeavyD3d12", "diagTraceAdminEtw",
-                    "autoOpenBugReportAfterDiag", "carryOverAsk",
-                    "prewarmAfterUpdate", "bootAfterUpdatePrecompile",
-                    "precompileScope", "precompileScopeChosen", "precompileHandledScope",
-                    "showBenchmarkMaxFps"
-                )) {
+                foreach ($gk in $script:BcGlobalPrefKeys) {
                     if ($obj.PSObject.Properties[$gk]) {
                         $gObj | Add-Member -NotePropertyName $gk -NotePropertyValue $obj.$gk -Force
                     }
@@ -1145,7 +1123,7 @@ function Export-LauncherProfileCode($PrefsObj) {
     }
     $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "portwatch", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
-    $validThemes  = @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame")
+    $validThemes  = if ($script:BcAllThemeKeys) { $script:BcAllThemeKeys } else { @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame") }
     $validMips    = @("auto", "default", "64", "256", "512", "1024", "2048", "4096", "-1")
 
     $p   = ([string](& $getProp $PrefsObj "preset" "seriesx")).Trim().ToLowerInvariant()
@@ -1208,7 +1186,7 @@ function Import-LauncherProfileCode([string]$Code) {
 
     $validPresets = @("vram4gb", "maxfps", "performance", "balanced", "seriess", "seriesx", "portwatch", "ultra", "maxsettings", "ps5pro", "uma", "gtx1080", "ingame")
     $validPipes   = @("precompile", "fast")
-    $validThemes  = @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame")
+    $validThemes  = if ($script:BcAllThemeKeys) { $script:BcAllThemeKeys } else { @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting", "ingame") }
     $validMips    = @("auto", "default", "64", "256", "512", "1024", "2048", "4096", "-1")
     $keyMap = @{
         p = "preset"; pm = "pipelineMode"; ov = "perfOverlay"; res = "resolution"; km = "keptMipsMb";
@@ -1339,31 +1317,6 @@ function Backup-SettingsIniOnce {
     if ((Test-Path -LiteralPath $iniPath -PathType Leaf) -and -not (Test-Path -LiteralPath $bakPath -PathType Leaf)) {
         try { Copy-Item -LiteralPath $iniPath -Destination $bakPath -Force } catch {}
     }
-}
-
-function Set-IniKeyAtomic([string]$Key, [string]$Value, [string]$IniPathOverride = "") {
-    $iniPath = if ($IniPathOverride) { $IniPathOverride } else { (Get-ActiveProfilePaths).SettingsIni }
-    $iniDir = Split-Path -Parent $iniPath
-    if (-not (Test-Path -LiteralPath $iniDir -PathType Container)) {
-        New-Item -ItemType Directory -Path $iniDir -Force | Out-Null
-    }
-    $rawText = Assert-SettingsIniReadableAndValid $iniPath
-    if (-not $IniPathOverride) { Backup-SettingsIniOnce }
-    $lines = New-Object System.Collections.Generic.List[string]
-    if (-not [string]::IsNullOrEmpty($rawText)) {
-        foreach ($ln in ($rawText -split "`r?`n")) { $lines.Add($ln) }
-        while ($lines.Count -gt 0 -and $lines[$lines.Count - 1] -eq "") { $lines.RemoveAt($lines.Count - 1) }
-    }
-    $found = $false
-    for ($i = 0; $i -lt $lines.Count; $i++) {
-        if ($lines[$i] -match ('^\s*' + [regex]::Escape($Key) + '\s*=')) {
-            $lines[$i] = "$Key = $Value"
-            $found = $true
-            break
-        }
-    }
-    if (-not $found) { $lines.Add("$Key = $Value") }
-    [void](Write-TextFileAtomicWithRetry -FilePath $iniPath -Content (($lines -join "`r`n") + "`r`n") -MaxWaitMs 500)
 }
 
 function Get-SettingsIniMap([string]$IniPathOverride = "") {
@@ -6043,6 +5996,7 @@ function Test-PipelineRebuildNeeded([string]$SelectedGameDir, [string]$BuildLabe
         $proc = New-Object System.Diagnostics.Process
         $proc.StartInfo = $psi
         $started = $false
+        Ensure-BcProcessLinePump
         if ("BcProcessLinePump" -as [type]) {
             $pump = New-Object BcProcessLinePump
             $started = $pump.Start($proc)
@@ -6515,6 +6469,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
             $proc = New-Object System.Diagnostics.Process
             $proc.StartInfo = $psi
             $pump = $null
+            Ensure-BcProcessLinePump
             if ("BcProcessLinePump" -as [type]) {
                 $pump = New-Object BcProcessLinePump
                 [void]$pump.Start($proc)
@@ -10405,7 +10360,7 @@ function Enable-DarkTitleBar($WinForm) {
     $apply = {
         param($s, $e)
         try {
-            $isLightBar = ((Get-Command Get-BcThemeSpec -ErrorAction SilentlyContinue) -and [bool](Get-BcThemeSpec).IsLight)
+            $isLightBar = ($null -ne $script:BcThemeRegistry -and [bool](Get-BcThemeSpec).IsLight)
             $val = if ($isLightBar) { 0 } else { 1 }
             $hr = [BcNativeProbe]::DwmSetWindowAttribute($s.Handle, 20, [ref]$val, 4)
             if ($hr -ne 0) {
@@ -11775,7 +11730,7 @@ $inGameSections = @(
             @{ Store = "picture"; Key = "traffic_density";   Label = "Traffic Density"; Default = "default";     Opts = @("default", "0%", "10%", "25%", "40%", "50%", "65%", "75%", "85%", "100%", "125%", "150%") },
             @{ Store = "picture"; Key = "hud_placement";     Label = "HUD Placement";   Default = "default";     Opts = @("default", "centered", "screen edges") },
             @{ Store = "picture"; Key = "hud_scale";         Label = "HUD Scale";       Default = "default";     Opts = @("default", "50%", "75%", "100%", "125%", "150%") },
-            @{ Store = "menu";    Key = "overlay_theme";     Label = "Overlay Theme";   Default = "buttercream"; Opts = @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting") },
+            @{ Store = "menu";    Key = "overlay_theme";     Label = "Overlay Theme";   Default = "buttercream"; Opts = $(if ($script:BcOverlayOnlyKeys) { $script:BcOverlayOnlyKeys } else { @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting") }) },
             @{ Store = "menu";    Key = "panel_style";       Label = "F9 Panel Style";  Default = "sleek";       Opts = @("sleek", "classic") },
             @{ Store = "menu";    Key = "panel_corner";      Label = "F9 Corner";       Default = "top-left";    Opts = @("top-left", "top-right", "bottom-left", "bottom-right") },
             @{ Store = "menu";    Key = "prompts";           Label = "Button Prompts";  Default = "auto";        Opts = @("auto", "xbox", "playstation", "nintendo", "keys") }
@@ -14468,8 +14423,10 @@ function Update-Rx9000StatusHint {
     }
 }
 
-function Update-NvidiaBadge {
-    $script:gpuInfo = Get-GpuSummary
+function Update-NvidiaBadge([switch]$UseCached) {
+    if (-not $UseCached -or -not $script:gpuInfo) {
+        $script:gpuInfo = Get-GpuSummary
+    }
     $lblNvStatus.Width = 438
     $isLegacyHeapOkGtx = [bool]($script:gpuInfo.PSObject.Properties['LegacyCompat'] -and $script:gpuInfo.LegacyCompat -and $script:gpuInfo.LegacyCompat.Applies -and $script:gpuInfo.LegacyCompat.BaselineOk)
     if ($script:gpuInfo.IsNvidia -and $script:gpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and $script:gpuInfo.IsUnsupportedGtx -and -not $isLegacyHeapOkGtx) {
@@ -20224,10 +20181,7 @@ function Show-InExplorer([string]$TargetPath = "", [switch]$SelectFile, [string[
 }
 
 function Format-CompactBytes([long]$Bytes) {
-    if ($Bytes -ge 1GB) { return ("{0:N2} GB" -f ($Bytes / 1GB)) }
-    if ($Bytes -ge 1MB) { return ("{0:N1} MB" -f ($Bytes / 1MB)) }
-    if ($Bytes -ge 1KB) { return ("{0:N0} KB" -f ($Bytes / 1KB)) }
-    return "$Bytes B"
+    return (Format-ByteSize $Bytes)
 }
 
 function Test-IsSystemOrOwnModule([string]$ModulePathOrName) {
@@ -27170,236 +27124,6 @@ function Show-ExportUserSettingsDialog {
     $edlg.Dispose()
 }
 
-function Show-ImportProfileCodeDialog($OwnerForm = $form) {
-    $pdlg = New-Object System.Windows.Forms.Form
-    $pdlg.Text = "Import Shareable Profile Code"
-    $pdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
-    $pdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $pdlg.ClientSize = New-Object System.Drawing.Size(560, 224)
-    $pdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
-    $pdlg.MaximizeBox = $false
-    $pdlg.MinimizeBox = $false
-    $pdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
-    $pdlg.BackColor = $colBg
-    $pdlg.ForeColor = $colText
-    if ($form.Icon) { $pdlg.Icon = $form.Icon }
-    Enable-DarkTitleBar $pdlg
-
-    $pdlg.Add_Paint({
-        param($s, $ev)
-        $rect = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
-        $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, $colAccent, $colAccent2, 0.0)
-        try { $ev.Graphics.FillRectangle($br, $rect) } finally { $br.Dispose() }
-    })
-
-    $lblPTitle = New-Object System.Windows.Forms.Label
-    $lblPTitle.UseMnemonic = $false
-    $lblPTitle.Text = "Paste a 1-line BC1:... profile code"
-    $lblPTitle.Font = $fontCardTit
-    $lblPTitle.ForeColor = $colAccent
-    $lblPTitle.Location = New-Object System.Drawing.Point(18, 16)
-    $lblPTitle.AutoSize = $true
-    $pdlg.Controls.Add($lblPTitle)
-
-    $lblPHint = New-Object System.Windows.Forms.Label
-    $lblPHint.UseMnemonic = $false
-    $lblPHint.Text = "Strictly validated allowlist of graphics/tuning values only (never runs code or overwrites paths)."
-    $lblPHint.Font = $fontSmall
-    $lblPHint.ForeColor = $colMuted
-    $lblPHint.Location = New-Object System.Drawing.Point(18, 42)
-    $lblPHint.Size = New-Object System.Drawing.Size(524, 18)
-    $pdlg.Controls.Add($lblPHint)
-
-    $txtPCode = New-Object System.Windows.Forms.TextBox
-    $txtPCode.Font = $fontSmall
-    $txtPCode.BackColor = $colInputBg
-    $txtPCode.ForeColor = $colText
-    $txtPCode.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-    $txtPCode.Location = New-Object System.Drawing.Point(18, 68)
-    $txtPCode.Size = New-Object System.Drawing.Size(524, 24)
-    $pdlg.Controls.Add($txtPCode)
-
-    $pnlPPrev = New-Object System.Windows.Forms.Panel
-    $pnlPPrev.Location = New-Object System.Drawing.Point(18, 102)
-    $pnlPPrev.Size = New-Object System.Drawing.Size(524, 64)
-    $pnlPPrev.BackColor = $colCard
-    $pnlPPrev.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-    $pdlg.Controls.Add($pnlPPrev)
-
-    $lblPPrev = New-Object System.Windows.Forms.Label
-    $lblPPrev.UseMnemonic = $false
-    $lblPPrev.Text = "Paste a BC1:... code above to preview validated settings."
-    $lblPPrev.Font = $fontSmall
-    $lblPPrev.ForeColor = $colMuted
-    $lblPPrev.Location = New-Object System.Drawing.Point(10, 8)
-    $lblPPrev.Size = New-Object System.Drawing.Size(504, 48)
-    $pnlPPrev.Controls.Add($lblPPrev)
-
-    $btnPLoadJson = New-Object System.Windows.Forms.Button
-    $btnPLoadJson.UseMnemonic = $false
-    $btnPLoadJson.Text = "Load .json File..."
-    $btnPLoadJson.Font = $fontSmall
-    $btnPLoadJson.Location = New-Object System.Drawing.Point(18, 178)
-    $btnPLoadJson.Size = New-Object System.Drawing.Size(156, 30)
-    $btnPLoadJson.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnPLoadJson.FlatAppearance.BorderColor = $colAccent2
-    $btnPLoadJson.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40)
-    $btnPLoadJson.ForeColor = $colText
-    $btnPLoadJson.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $pdlg.Controls.Add($btnPLoadJson)
-
-    $btnPApply = New-Object System.Windows.Forms.Button
-    $btnPApply.UseMnemonic = $false
-    $btnPApply.Text = "Apply Settings"
-    $btnPApply.Font = $fontBtn
-    $btnPApply.Location = New-Object System.Drawing.Point(300, 178)
-    $btnPApply.Size = New-Object System.Drawing.Size(136, 30)
-    $btnPApply.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnPApply.FlatAppearance.BorderSize = 0
-    $btnPApply.BackColor = $colLaunch
-    $btnPApply.ForeColor = $colAccentFg
-    $btnPApply.Enabled = $false
-    $btnPApply.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $pdlg.Controls.Add($btnPApply)
-
-    $btnPCancel = New-Object System.Windows.Forms.Button
-    $btnPCancel.Text = "Cancel"
-    $btnPCancel.Font = $fontBtn
-    $btnPCancel.Location = New-Object System.Drawing.Point(444, 178)
-    $btnPCancel.Size = New-Object System.Drawing.Size(98, 30)
-    $btnPCancel.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnPCancel.FlatAppearance.BorderColor = $colBorder
-    $btnPCancel.BackColor = $colBtnSec
-    $btnPCancel.ForeColor = $colText
-    $btnPCancel.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $btnPCancel.Add_Click({ $pdlg.Close() })
-    $pdlg.Controls.Add($btnPCancel)
-    $pdlg.CancelButton = $btnPCancel
-
-    $script:pendingImportedProfile = $null
-    $script:pendingImportedBundle = $null
-    $updatePrev = {
-        $raw = $txtPCode.Text
-        if ([string]::IsNullOrWhiteSpace($raw)) {
-            $script:pendingImportedProfile = $null
-            $script:pendingImportedBundle = $null
-            $lblPPrev.ForeColor = $colMuted
-            $lblPPrev.Text = "Paste a BC1:... code above or click Load .json File... to preview settings."
-            $btnPApply.Enabled = $false
-            return
-        }
-        $res = Import-LauncherProfileCode -Code $raw
-        if ($res.Ok) {
-            $script:pendingImportedProfile = $res
-            $script:pendingImportedBundle = $null
-            $lblPPrev.ForeColor = $colOkFg
-            $lblPPrev.Text = "[VALID BC1] " + $res.Summary
-            $btnPApply.Enabled = $true
-        } else {
-            $script:pendingImportedProfile = $null
-            $script:pendingImportedBundle = $null
-            $lblPPrev.ForeColor = $colErrFg
-            $lblPPrev.Text = "[INVALID] " + $res.Error
-            $btnPApply.Enabled = $false
-        }
-    }
-    $txtPCode.Add_TextChanged($updatePrev)
-
-    $btnPLoadJson.Add_Click({
-        $ofd = New-Object System.Windows.Forms.OpenFileDialog
-        $ofd.Title = "Import ButterCream User Settings (.json)"
-        $ofd.Filter = "ButterCream Settings (*.json)|*.json|All Files (*.*)|*.*"
-        if ($ofd.ShowDialog($pdlg) -eq [System.Windows.Forms.DialogResult]::OK) {
-            try {
-                $rawJson = [System.IO.File]::ReadAllText($ofd.FileName)
-                $bRes = Import-UserSettingsBundle -JsonText $rawJson
-                if ($bRes.Ok) {
-                    $script:pendingImportedBundle = $bRes
-                    $script:pendingImportedProfile = $null
-                    $lblPPrev.ForeColor = $colOkFg
-                    $lblPPrev.Text = "[VALID JSON] " + $bRes.Summary
-                    $btnPApply.Enabled = $true
-                } else {
-                    $script:pendingImportedBundle = $null
-                    $lblPPrev.ForeColor = $colErrFg
-                    $lblPPrev.Text = "[INVALID JSON] " + $bRes.Error
-                    $btnPApply.Enabled = $false
-                }
-            } catch {
-                $script:pendingImportedBundle = $null
-                $lblPPrev.ForeColor = $colErrFg
-                $lblPPrev.Text = "[ERROR] " + $_.Exception.Message
-                $btnPApply.Enabled = $false
-            }
-        }
-        $ofd.Dispose()
-    })
-
-    $btnPApply.Add_Click({
-        $bun = $script:pendingImportedBundle
-        $imp = $script:pendingImportedProfile
-        $summaryMsg = ""
-        if ($bun -and $bun.Ok) {
-            foreach ($k in $bun.Prefs.Keys) {
-                $val = $bun.Prefs[$k]
-                if ($script:prefs.PSObject.Properties[$k]) { $script:prefs.$k = $val }
-                else { $script:prefs | Add-Member -NotePropertyName $k -NotePropertyValue $val -Force }
-            }
-            $script:suppressVramEvents = $true
-            try {
-                foreach ($k in $bun.Picture.Keys)  { Set-InGameControlValue -Key $k -Value ([string]$bun.Picture[$k]) }
-                foreach ($k in $bun.Untested.Keys) { Set-InGameControlValue -Key $k -Value ([string]$bun.Untested[$k]) }
-                foreach ($k in $bun.Menu.Keys)     { Set-InGameControlValue -Key $k -Value ([string]$bun.Menu[$k]) }
-            } finally {
-                $script:suppressVramEvents = $false
-            }
-            $newPreset = if ($bun.Prefs.ContainsKey("preset")) { [string]$bun.Prefs["preset"] } else { "ingame" }
-            $newPipe   = if ($bun.Prefs.ContainsKey("pipelineMode")) { [string]$bun.Prefs["pipelineMode"] } else { $script:selectedPipelineMode }
-            $newOv     = if ($bun.Prefs.ContainsKey("perfOverlay")) { [bool]$bun.Prefs["perfOverlay"] } else { $chkOverlay.Checked }
-            $chkOverlay.Checked = $newOv
-            if ($bun.Picture.Count -gt 0 -or $bun.Untested.Count -gt 0 -or $bun.Menu.Count -gt 0) {
-                [void](Save-InGameSettingsFromControls -SilentError)
-            }
-            Update-PresetCards $newPreset
-            Update-PipelineCards $newPipe
-            Sync-AdvOverridesFromPrefs
-            Save-Prefs $newPreset $newPipe $newOv $chkHighPerf.Checked
-            Update-VramBudgetUi
-            $summaryMsg = $bun.Summary
-        } elseif ($imp -and $imp.Ok) {
-            foreach ($k in $imp.Values.Keys) {
-                $val = $imp.Values[$k]
-                if ($script:prefs.PSObject.Properties[$k]) { $script:prefs.$k = $val }
-                else { $script:prefs | Add-Member -NotePropertyName $k -NotePropertyValue $val -Force }
-            }
-            $newPreset = if ($imp.Values.Contains("preset")) { [string]$imp.Values["preset"] } else { $script:selectedPreset }
-            $newPipe   = if ($imp.Values.Contains("pipelineMode")) { [string]$imp.Values["pipelineMode"] } else { $script:selectedPipelineMode }
-            $newOv     = if ($imp.Values.Contains("perfOverlay")) { [bool]$imp.Values["perfOverlay"] } else { $chkOverlay.Checked }
-            $chkOverlay.Checked = $newOv
-            Update-PresetCards $newPreset
-            Update-PipelineCards $newPipe
-            Sync-AdvOverridesFromPrefs
-            Save-Prefs $newPreset $newPipe $newOv $chkHighPerf.Checked
-            Update-VramBudgetUi
-            $summaryMsg = $imp.Summary
-        } else {
-            return
-        }
-        $pdlg.Close()
-        [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Settings applied and saved to profile '$((Get-ActiveProfilePaths).Name)':`r`n`r`n$summaryMsg", "Settings Imported", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
-    })
-
-    try {
-        $clip = [System.Windows.Forms.Clipboard]::GetText()
-        if ($clip -and $clip.Trim().StartsWith("BC1:")) {
-            $txtPCode.Text = $clip.Trim()
-        }
-    } catch {}
-
-    [void]$pdlg.ShowDialog($OwnerForm)
-    $pdlg.Dispose()
-}
-
 # ==============================================================================
 # MULTI-USER PLAYER PROFILES (CREATE, SWITCH, RENAME, DELETE)
 # ==============================================================================
@@ -28586,11 +28310,16 @@ $btnLaunch.Add_Click({ Invoke-MainLaunchFlow -Mode "normal" })
 
 $form.AcceptButton = $btnLaunch
 
-# Two-way F10 sync whenever launcher regains focus
+# Two-way F10 sync whenever launcher regains focus (throttled to avoid alt-tab churn)
+$script:lastActivatedSyncUtc = [DateTime]::MinValue
 $form.Add_Activated({
     if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir)) {
-        [void](Import-F10SyncChanges)
-        Update-SetupReadinessState
+        $nowUtc = [DateTime]::UtcNow
+        if (($nowUtc - $script:lastActivatedSyncUtc).TotalSeconds -ge 2.0) {
+            $script:lastActivatedSyncUtc = $nowUtc
+            [void](Import-F10SyncChanges)
+            Update-SetupReadinessState
+        }
     }
 })
 
@@ -28607,7 +28336,7 @@ Update-PresetCards $script:selectedPreset -KeepCustomPreset
 Update-PipelineCards $script:selectedPipelineMode
 Set-BootSplashStatus "Checking shader cache ABI..."
 Update-ShaderFreshnessBadge
-Update-NvidiaBadge
+Update-NvidiaBadge -UseCached
 $initBuild = Update-BuildStatus
 $initStatus = Update-GameFolderStatus
 $initDlls = Update-DllStatus

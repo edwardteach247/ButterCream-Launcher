@@ -532,6 +532,7 @@ try {
     Assert-True (Test-Path -LiteralPath $modsScriptPath -PathType Leaf) "bin\mods.ps1 exists"
     Assert-True (Test-Path -LiteralPath (Join-Path $launcherBinDir "viper-keys.json") -PathType Leaf) "bin\viper-keys.json exists"
     . $modsScriptPath
+    Ensure-BcModTools
 
     # 11a. RFC 8032 Ed25519 Test Vector 1 (empty message) + 1-bit tamper rejection
     $rfcPub = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
@@ -4244,6 +4245,29 @@ size = 14702080
     Assert-True ($dr81.Text -notmatch 'LARP_MENU_KEY=f11') "run-game.ps1 refuses menu_key=f11"
     Assert-Match $dr81.Text 'LARP_MENU_SCALE=125' "PresetOverridesFile forwards menu_scale=125"
     Assert-Match $dr81.Text 'LARP_HIDE_PIPELINE_BANNER=1' "PresetOverridesFile forwards hide_pipeline_banner=1"
+
+    # [73] Dead-Code Cleanup & Boot Optimizations
+    Write-Host "`n[73] Dead-Code Cleanup & Boot Optimizations" -ForegroundColor Cyan
+    $ln73 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "launcher.ps1"))
+    $bv73 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "buildview.ps1"))
+    $md73 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "mods.ps1"))
+    $sv73 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "saves.ps1"))
+    $th73 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "themes.ps1"))
+    $em73 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "easy-mode.ps1"))
+    Assert-True ($ln73 -notmatch 'function Show-ImportProfileCodeDialog') "Obsolete Show-ImportProfileCodeDialog removed"
+    Assert-True ($ln73 -notmatch 'function Set-IniKeyAtomic') "Unused Set-IniKeyAtomic removed"
+    Assert-True ($sv73 -notmatch 'function Find-LarpSaves') "Unused Find-LarpSaves removed"
+    Assert-True ($sv73 -notmatch 'function Import-LarpSaveSlots') "Unused Import-LarpSaveSlots removed"
+    Assert-True ($th73 -notmatch 'function Get-BcThemeKeysForDropdown') "Unused Get-BcThemeKeysForDropdown removed"
+    Assert-True ($th73 -notmatch 'function New-BcColor') "Unused New-BcColor removed"
+    Assert-Match $bv73 'function Ensure-BcProcessLinePump' "BcProcessLinePump is lazy-compiled on demand"
+    Assert-Match $md73 'function Ensure-BcModTools' "BcModTools is lazy-compiled on demand"
+    Assert-Match $ln73 'foreach \(\$gk in \$script:BcGlobalPrefKeys\)' "Load-Prefs/Save-Prefs share single BcGlobalPrefKeys source"
+    Assert-Match $ln73 'function Update-NvidiaBadge\(\[switch\]\$UseCached\)' "Update-NvidiaBadge supports -UseCached to avoid duplicate boot GPU probes"
+    Assert-Match $ln73 'Update-NvidiaBadge -UseCached' "Boot path reuses probed GPU info for Update-NvidiaBadge"
+    Assert-Match $em73 'function Test-BcEasyCmd' "Easy Mode caches command existence checks"
+    Assert-True ($em73 -notmatch 'Get-Command\s+[A-Za-z]') "Easy Mode has zero uncached Get-Command calls"
+    Assert-Match $ln73 'lastActivatedSyncUtc' "Add_Activated throttles focus sync on rapid alt-tabbing"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {

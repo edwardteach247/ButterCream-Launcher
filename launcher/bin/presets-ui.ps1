@@ -217,7 +217,7 @@ $script:BcWorkbenchSettingsSchema = @(
     # --- HUD & AUDIO ---
     @{ Key = "hud_placement";       Cat = "hud"; Quick = $false; Label = "HUD Placement";    Hint = "Centered or screen edges";   Default = "centered";    Impact = "Zero perf impact. Choose screen edges for ultrawide monitors."; Opts = @("default", "centered", "screen edges") },
     @{ Key = "hud_scale";           Cat = "hud"; Quick = $false; Label = "HUD Scale";        Hint = "UI size multiplier";         Default = "100%";        Impact = "Zero perf impact. Scales HUD/minimap text readability."; Opts = @("default", "50%", "75%", "100%", "125%", "150%") },
-    @{ Key = "overlay_theme";       Cat = "hud"; Quick = $false; Label = "Overlay Theme";    Hint = "In-game F9/F10 palette";     Default = "buttercream"; Impact = "Zero FPS & zero shader-cache impact."; Opts = @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting") },
+    @{ Key = "overlay_theme";       Cat = "hud"; Quick = $false; Label = "Overlay Theme";    Hint = "In-game F9/F10 palette";     Default = "buttercream"; Impact = "Zero FPS & zero shader-cache impact."; Opts = $(if ($script:BcOverlayOnlyKeys) { $script:BcOverlayOnlyKeys } else { @("buttercream", "buttercream_bright", "buttercream_dark", "tokyo_hc", "vice_city", "matrix", "velvet", "midnight", "obsidian", "frosting") }) },
     @{ Key = "perf_overlay";        Cat = "hud"; Quick = $false; Label = "F9 Perf Overlay";  Hint = "0=Off 1=Compact 2=Full";     Default = "0";           DefaultNote = "0 (Off)"; Impact = "Live toggle, zero overhead when Off. Switches between Off (0), Compact pill (1), and Full panel (2)."; Opts = @("default", "0", "1", "2") },
     @{ Key = "panel_style";         Cat = "hud"; Quick = $false; Label = "F9 Panel Style";   Hint = "Sleek pill or classic";      Default = "sleek";       Impact = "Zero FPS impact when hidden."; Opts = @("sleek", "classic") },
     @{ Key = "panel_corner";        Cat = "hud"; Quick = $false; Label = "F9 Corner";        Hint = "Screen corner";              Default = "top-left";    Impact = "Zero FPS impact."; Opts = @("top-left", "top-right", "bottom-left", "bottom-right") },
@@ -2348,7 +2348,6 @@ function Initialize-PresetWorkbenchV2 {
     $script:wbCardListSig = ""
     $script:wbVramCardCache = @{}
     $script:wbActiveTabKey = ""
-    $script:wbLastCtxSig = ""
     $script:wbLastPresetSig = ""
     $script:wbLastSearchQuery = ""
     $script:wbPresetCtxCache = $null

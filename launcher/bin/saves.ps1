@@ -8,7 +8,6 @@
 
 $script:SaveTitle = "7952987A"
 $script:SaveUser  = "0009000000000001"
-$script:SaveScid  = "00000000-0000-0000-0000-00007952987a"
 
 function Get-SaveTitleId([string]$RootDir = "", [string]$GameDir = "") {
     if ($script:SaveTitle -and $script:SaveTitle -ne "00000000") { return $script:SaveTitle }
@@ -275,97 +274,6 @@ function Resolve-SaveRealPath([string]$PathValue) {
     return $cur
 }
 
-function Find-LarpSaves([string]$Root, [string]$GameDir = "") {
-    $tid = Get-SaveTitleId $Root $GameDir
-    $mine = [System.IO.Path]::GetFullPath((Join-Path $Root "data\$tid")).TrimEnd('\')
-    $mineReal = Resolve-SaveRealPath $mine
-    $backupsReal = Resolve-SaveRealPath (Join-Path $mine "save-backups")
-    $found = [ordered]@{}
-    $add = {
-        param([string]$Dir, [string]$BuildLabel, [switch]$AllowBackup)
-        if ([string]::IsNullOrWhiteSpace($Dir)) { return }
-        try { $full = [System.IO.Path]::GetFullPath($Dir).TrimEnd('\') } catch { return }
-        $real = Resolve-SaveRealPath $full
-        $realKey = $real.ToLowerInvariant()
-        if ($real -ieq $mineReal -or $found.Contains($realKey)) { return }
-        if (-not $AllowBackup -and $backupsReal -and ($real -ieq $backupsReal -or $real.StartsWith($backupsReal + '\', [System.StringComparison]::OrdinalIgnoreCase))) { return }
-        $s = Get-SaveSummary (Join-Path $full "saves")
-        if ($s) {
-            $found[$realKey] = [PSCustomObject]@{
-                Path     = $full
-                Build    = $BuildLabel
-                Count    = $s.Count
-                Modified = $s.Modified
-            }
-        }
-    }
-
-    $local = $env:LOCALAPPDATA
-    $customLauncherDir = if ($env:LARP_LAUNCHER_DIR) { $env:LARP_LAUNCHER_DIR } elseif ($local) { Join-Path $local "larp-launcher" } else { "" }
-    if ($customLauncherDir) {
-        try {
-            $ini = [System.IO.Path]::Combine($customLauncherDir, "launcher.ini")
-            if ([System.IO.File]::Exists($ini)) {
-                $dataLine = [System.IO.File]::ReadLines($ini) | Where-Object { $_.StartsWith("data_dir=") } | Select-Object -Last 1
-                if ($dataLine) {
-                    $customData = $dataLine.Substring("data_dir=".Length).Replace("\\", "\")
-                    if ([System.IO.Path]::IsPathRooted($customData) -and $customData -notmatch '^[A-Za-z]:(?:$|[^\\/])') {
-                        & $add ([System.IO.Path]::Combine($customData, $tid)) "Custom launcher data folder"
-                    }
-                }
-            }
-        } catch {}
-    }
-
-    if ($local -and (Test-Path -LiteralPath $local -PathType Container)) {
-        & $add (Join-Path $local "larp\data\$tid") "larp default folder"
-        foreach ($d in @(Get-ChildItem -LiteralPath $local -Directory -ErrorAction SilentlyContinue)) {
-            $tag = "$($d.Name) (%LOCALAPPDATA%)"
-            & $add (Join-Path $d.FullName "data\$tid") $tag
-            & $add (Join-Path $d.FullName $tid) $tag
-        }
-    }
-    if ($env:USERPROFILE) {
-        $localLow = Join-Path $env:USERPROFILE "AppData\LocalLow"
-        if (Test-Path -LiteralPath $localLow -PathType Container) {
-            foreach ($d in @(Get-ChildItem -LiteralPath $localLow -Directory -ErrorAction SilentlyContinue)) {
-                & $add (Join-Path $d.FullName "data\$tid") "$($d.Name) (LocalLow)"
-                & $add (Join-Path $d.FullName $tid) "$($d.Name) (LocalLow)"
-            }
-        }
-    }
-    if ($env:APPDATA -and (Test-Path -LiteralPath $env:APPDATA -PathType Container)) {
-        foreach ($d in @(Get-ChildItem -LiteralPath $env:APPDATA -Directory -ErrorAction SilentlyContinue)) {
-            & $add (Join-Path $d.FullName "data\$tid") "$($d.Name) (%APPDATA%)"
-            & $add (Join-Path $d.FullName $tid) "$($d.Name) (%APPDATA%)"
-        }
-    }
-
-    $near = @((Split-Path -Parent $Root), [Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPath("MyDocuments"))
-    if ($env:USERPROFILE) { $near += (Join-Path $env:USERPROFILE "Downloads") }
-    if ($GameDir) { $near += $GameDir; $near += (Split-Path -Parent $GameDir) }
-    foreach ($top in ($near | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Select-Object -Unique)) {
-        $dirs = @(Get-Item -LiteralPath $top) + @(Get-ChildItem -LiteralPath $top -Directory -Recurse -Depth 3 -ErrorAction SilentlyContinue)
-        foreach ($d in $dirs) {
-            $t = Join-Path $d.FullName "data\$tid"
-            if (Test-Path -LiteralPath (Join-Path $t "saves") -PathType Container) {
-                & $add $t "Portable install: $($d.Name)"
-            } elseif (Test-Path -LiteralPath (Join-Path $d.FullName "saves") -PathType Container) {
-                $what = if ($d.Name -ieq $tid -and $d.Parent) { "Saves folder: $($d.Parent.Name)\$($d.Name)" } else { "Saves folder: $($d.Name)" }
-                & $add $d.FullName $what
-            }
-        }
-    }
-
-    $backups = Join-Path $mine "save-backups"
-    if (Test-Path -LiteralPath $backups -PathType Container) {
-        foreach ($b in @(Get-ChildItem -LiteralPath $backups -Directory -ErrorAction SilentlyContinue)) {
-            & $add $b.FullName "Backup before import ($($b.Name))" -AllowBackup
-        }
-    }
-    return @($found.Values | Sort-Object { if ($_.Modified) { $_.Modified } else { [datetime]::MinValue } } -Descending)
-}
-
 function Remove-SaveDirForce([string]$DirPath) {
     if (-not (Test-Path -LiteralPath $DirPath)) { return }
     try {
@@ -587,75 +495,6 @@ function Import-LarpSaves([string]$Root, [string]$Source, [switch]$ForceKeepLoca
             Remove-SaveDirForce $stage
         }
     }
-}
-
-function Import-LarpSaveSlots([string]$Root, [string]$Source, [string[]]$SlotPaths) {
-    if (Test-GameProcessRunningForSaves) { throw "The game is currently running. Close ButterCream before importing saves." }
-    $tid = Get-SaveTitleId $Root
-    $from = Join-Path $Source "saves"
-    $srcUserDir = Get-SaveUserDir $from
-    $srcUserLeaf = if ($srcUserDir) { Split-Path -Leaf $srcUserDir } else { $script:SaveUser }
-    $mine = Join-Path $Root "data\$tid"
-    $savesDst = Join-Path $mine "saves"
-    if (((Resolve-SaveRealPath $Source) -ieq (Resolve-SaveRealPath $mine)) -or ((Resolve-SaveRealPath $from) -ieq (Resolve-SaveRealPath $savesDst))) {
-        throw "Selected folder is already this install's active saves folder."
-    }
-    $lines = New-Object System.Collections.Generic.List[string]
-
-    if (Test-Path -LiteralPath $savesDst -PathType Container) {
-        $stamp = Get-Date -Format "yyyy-MM-dd_HH-mm-ss"
-        $backup = Join-Path $mine "save-backups\$stamp"
-        New-Item -ItemType Directory -Path $backup -Force | Out-Null
-        Copy-Item -LiteralPath $savesDst -Destination (Join-Path $backup "saves") -Recurse -Force
-        $lines.Add("Backup saved to data\$tid\save-backups\$stamp")
-    }
-
-    $fromFull = [System.IO.Path]::GetFullPath($from).TrimEnd('\')
-    $n = 0
-    foreach ($p in $SlotPaths) {
-        $full = [System.IO.Path]::GetFullPath($p).TrimEnd('\')
-        if (-not $full.StartsWith($fromFull + "\", [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-        $rel = $full.Substring($fromFull.Length + 1)
-        if ($srcUserLeaf -ine $script:SaveUser -and $rel.StartsWith($srcUserLeaf + "\", [System.StringComparison]::OrdinalIgnoreCase)) {
-            $rel = $script:SaveUser + $rel.Substring($srcUserLeaf.Length)
-        }
-        $dest = Join-Path $savesDst $rel
-        $parent = Split-Path -Parent $dest
-        New-Item -ItemType Directory -Path $parent -Force | Out-Null
-        $slot = ([System.IO.Path]::GetFileName($full) -split '~', 2)[0]
-        foreach ($old in @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue | Where-Object { ($_.Name -split '~', 2)[0] -ieq $slot })) {
-            Remove-SaveDirForce $old.FullName
-        }
-        Copy-Item -LiteralPath $full -Destination $dest -Recurse -Force
-        $n++
-    }
-
-    if ($srcUserDir) {
-        $haveSettings = @(Get-ChildItem -LiteralPath $savesDst -Directory -Recurse -ErrorAction SilentlyContinue | Where-Object { Test-SettingsContainer $_.Name }).Count -gt 0
-        $havePlayer = @(Get-ChildItem -LiteralPath $savesDst -Directory -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'Player*' -and (Test-SaveContainerDir $_) }).Count -gt 0
-        foreach ($extra in @(Get-ChildItem -LiteralPath $srcUserDir -Directory -ErrorAction SilentlyContinue |
-                ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Directory -ErrorAction SilentlyContinue })) {
-            $wantSettings = (-not $haveSettings) -and (Test-SettingsContainer $extra.Name)
-            $wantPlayer = (-not $havePlayer) -and ($extra.Name -like 'Player*') -and (Test-SaveContainerDir $extra)
-            if ($wantSettings -or $wantPlayer) {
-                $rel = $extra.FullName.Substring($fromFull.Length + 1)
-                if ($srcUserLeaf -ine $script:SaveUser -and $rel.StartsWith($srcUserLeaf + "\", [System.StringComparison]::OrdinalIgnoreCase)) {
-                    $rel = $script:SaveUser + $rel.Substring($srcUserLeaf.Length)
-                }
-                $dest = Join-Path $savesDst $rel
-                New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
-                Copy-Item -LiteralPath $extra.FullName -Destination $dest -Recurse -Force
-            }
-        }
-    }
-
-    $srcStorage = Join-Path $Source "storage"
-    $dstStorage = Join-Path $mine "storage"
-    if ((Test-Path -LiteralPath $srcStorage -PathType Container) -and -not (Test-Path -LiteralPath $dstStorage)) {
-        Copy-Item -LiteralPath $srcStorage -Destination $dstStorage -Recurse -Force
-    }
-    $lines.Add("Added $n save slot(s) from $Source while keeping your remaining slots.")
-    return $lines.ToArray()
 }
 
 function Test-SaveFolderWritable([string]$DirPath) {

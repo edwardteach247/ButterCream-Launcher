@@ -7,7 +7,8 @@
 Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
 Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
 
-if (-not ("BcProcessLinePump" -as [type])) {
+function Ensure-BcProcessLinePump {
+    if ("BcProcessLinePump" -as [type]) { return }
     try {
         Add-Type -TypeDefinition @"
 using System;

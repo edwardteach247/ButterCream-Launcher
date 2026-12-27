@@ -28,6 +28,17 @@ $script:BcEasyTheme = @{
 }
 
 $script:easyState = $null
+$script:bcEasyCmdOk = @{}
+
+function Test-BcEasyCmd([string]$Name) {
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
+    if ($script:bcEasyCmdOk.ContainsKey($Name)) { return $true }
+    if ($null -ne (Get-Command $Name -CommandType Function,Cmdlet -ErrorAction SilentlyContinue)) {
+        $script:bcEasyCmdOk[$Name] = $true
+        return $true
+    }
+    return $false
+}
 
 function Get-BestFittingPresetForVram {
     <#
@@ -78,7 +89,7 @@ function Get-BestFittingPresetForVram {
         $sev = "ok"
         if ($PresetVramMap -and $PresetVramMap.ContainsKey($presetKey)) {
             $estGb = [double]$PresetVramMap[$presetKey]
-        } elseif (Get-Command Get-PresetVramEstimate -ErrorAction SilentlyContinue) {
+        } elseif (Test-BcEasyCmd "Get-PresetVramEstimate") {
             $ve = Get-PresetVramEstimate -PresetId $presetKey -GpuVramGb $GpuVramGb -OverridesObj $emptyOv -InGameMap @{} -SkipRecLookup
             if ($ve) {
                 $estGb = [double]$ve.TotalGb
@@ -323,7 +334,7 @@ function New-BcEasyCupcakeBitmap([int]$Size, [switch]$WithHalo) {
                 $pen.Dispose(); $ringP.Dispose(); $fillB.Dispose()
             }
         }
-        if (Get-Command Draw-ButterCreamCupcake -ErrorAction SilentlyContinue) {
+        if (Test-BcEasyCmd "Draw-ButterCreamCupcake") {
             Draw-ButterCreamCupcake $g $pad $pad $Size
         }
     } finally {
@@ -418,7 +429,7 @@ function Resolve-BcEasySaveSource($Src) {
     }
     $kind = if ($Src.PSObject.Properties['Kind'] -and $Src.Kind) { [string]$Src.Kind } else { "" }
     $metaLine = if ($Src.PSObject.Properties['MetaSummary'] -and $Src.MetaSummary) { [string]$Src.MetaSummary } else { "" }
-    if (-not $metaLine -and (Get-Command Get-LatestSaveInfo -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $pathVal -PathType Container)) {
+    if (-not $metaLine -and (Test-BcEasyCmd "Get-LatestSaveInfo") -and (Test-Path -LiteralPath $pathVal -PathType Container)) {
         try {
             $li = Get-LatestSaveInfo $pathVal
             if ($li) {
@@ -733,7 +744,7 @@ function Refresh-BcEasyPresets {
     $fit = Get-BestFittingPresetForVram -GpuVramGb $gpuGb -GpuInfo $script:gpuInfo -PresetDefs $presetDefs -ShowBenchMaxFps:$showBench
     $ps.Fit = $fit
     $canonId = ""
-    if ($script:wbState -and $script:wbState.Initialized -and (Get-Command Get-WbActiveMeta -ErrorAction SilentlyContinue)) {
+    if ($script:wbState -and $script:wbState.Initialized -and (Test-BcEasyCmd "Get-WbActiveMeta")) {
         $amEasy = Get-WbActiveMeta
         if ($amEasy -and $amEasy.Kind -ne "unlocked" -and $amEasy.BaseId) { $canonId = [string]$amEasy.BaseId }
     }
@@ -848,11 +859,11 @@ function Commit-BcEasySelectedPreset([string]$PresetId) {
     if ($script:prefs -and $script:prefs.PSObject.Properties['activeCustomPresetId']) {
         $script:prefs.activeCustomPresetId = ""
     }
-    if ($script:wbState -and $script:wbState.Initialized -and (Get-Command Select-WbPreset -ErrorAction SilentlyContinue)) {
+    if ($script:wbState -and $script:wbState.Initialized -and (Test-BcEasyCmd "Select-WbPreset")) {
         Select-WbPreset -ItemId $PresetId
     }
     Update-PresetCards $PresetId
-    if (Get-Command Save-Prefs -ErrorAction SilentlyContinue) {
+    if (Test-BcEasyCmd "Save-Prefs") {
         Save-Prefs $PresetId $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     }
 }
@@ -917,16 +928,16 @@ function Refresh-BcEasyUpgrades {
         $st.Upgrades.Summary.ForeColor = $t.Ok
     }
 
-    if (Get-Command Add-SystemAuditCardsToPanel -ErrorAction SilentlyContinue) {
+    if (Test-BcEasyCmd "Add-SystemAuditCardsToPanel") {
         $onAct = {
             param([string]$ActionId)
             $curSt = $script:easyState
             if (-not $curSt) { return }
-            if (Get-Command Invoke-SystemAuditCardAction -ErrorAction SilentlyContinue) {
+            if (Test-BcEasyCmd "Invoke-SystemAuditCardAction") {
                 $changed = Invoke-SystemAuditCardAction -ActionId $ActionId -OwnerForm $curSt.Parent
                 if ($changed) {
                     $script:gpuInfo = Get-GpuSummary
-                    Update-NvidiaBadge
+                    Update-NvidiaBadge -UseCached
                     Update-SystemBar -Reprobe
                     Refresh-BcEasyUpgrades
                 }
@@ -964,8 +975,8 @@ function Show-BcEasyLauncherUpdatePrompt {
     $ud.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
     $ud.BackColor = $t.Bg
     $ud.ForeColor = $t.Ink
-    if (Get-Command Enable-DarkTitleBar -ErrorAction SilentlyContinue) { Enable-DarkTitleBar $ud }
-    if (Get-Command Set-DoubleBuffered -ErrorAction SilentlyContinue) { Set-DoubleBuffered $ud }
+    if (Test-BcEasyCmd "Enable-DarkTitleBar") { Enable-DarkTitleBar $ud }
+    if (Test-BcEasyCmd "Set-DoubleBuffered") { Set-DoubleBuffered $ud }
 
     # Signature 3px theme top accent bar
     $topBar = New-Object System.Windows.Forms.Panel
@@ -1119,7 +1130,7 @@ function Should-ShowEasyLauncherUpdatePrompt {
 }
 
 function Test-BcHasPipelineCatalog {
-    if (-not (Get-Command Get-ActiveCacheDir -ErrorAction SilentlyContinue)) { return $false }
+    if (-not (Test-BcEasyCmd "Get-ActiveCacheDir")) { return $false }
     try {
         $cDir = Get-ActiveCacheDir
         if ([string]::IsNullOrWhiteSpace($cDir)) { return $false }
@@ -1148,20 +1159,20 @@ function Invoke-BcEasyPostUpdateJumpAndPrecompile {
     if (-not $hasCat) { return $false }
     $gNow = if ($script:gameFolderState -and $script:gameFolderState.Valid) {
         $script:gameFolderState
-    } elseif (Get-Command Update-GameFolderStatus -ErrorAction SilentlyContinue) {
+    } elseif (Test-BcEasyCmd "Update-GameFolderStatus") {
         Update-GameFolderStatus
     } else { $null }
     if (-not $gNow -or -not $gNow.Valid) { return $false }
-    $bNow = if ($script:buildState) { $script:buildState } elseif (Get-Command Update-BuildStatus -ErrorAction SilentlyContinue) { Update-BuildStatus } else { $null }
+    $bNow = if ($script:buildState) { $script:buildState } elseif (Test-BcEasyCmd "Update-BuildStatus") { Update-BuildStatus } else { $null }
     if (-not $bNow -or -not $bNow.HasNormal) { return $false }
-    if (-not $SkipInvokeForTest -and (Get-Command Test-LarpProcessRunning -ErrorAction SilentlyContinue) -and (Test-LarpProcessRunning)) {
+    if (-not $SkipInvokeForTest -and (Test-BcEasyCmd "Test-LarpProcessRunning") -and (Test-LarpProcessRunning)) {
         return $false
     }
 
     Set-BcEasyStep "ready"
     $useAll = [bool]($script:prefs -and $script:prefs.PSObject.Properties['precompileScope'] -and $script:prefs.precompileScope -eq "all")
     if ($SkipInvokeForTest) { return $useAll }
-    if (Get-Command Invoke-PrecompileShaders -ErrorAction SilentlyContinue) {
+    if (Test-BcEasyCmd "Invoke-PrecompileShaders") {
         $effOwner = if ($OwnerForm) { $OwnerForm } else { Get-BcEasyOwnerForm }
         $afterCb = {
             if ($script:easyState -and $script:easyState.Step -eq "ready") {
@@ -1181,7 +1192,7 @@ function Refresh-BcEasyReady {
     $rd = $st.Ready
 
     $selPresetId = if ($script:selectedPreset) { [string]$script:selectedPreset } else { "seriess" }
-    $pTitle = if ($script:wbState -and $script:wbState.Initialized -and (Get-Command Get-WbActiveMeta -ErrorAction SilentlyContinue)) {
+    $pTitle = if ($script:wbState -and $script:wbState.Initialized -and (Test-BcEasyCmd "Get-WbActiveMeta")) {
         $wmRdy = Get-WbActiveMeta
         if ($wmRdy -and $wmRdy.Kind -eq "custom") { "$($wmRdy.Name) (Custom)" }
         elseif ($wmRdy -and $wmRdy.Kind -eq "unlocked") { "In-Game F10 (Unlocked)" }
@@ -1257,7 +1268,7 @@ function Update-BcEasyThemeSwatches([string]$ActiveId) {
     $st = $script:easyState
     if (-not $st -or -not $st.ThemeCards) { return }
     $t = $script:BcEasyTheme
-    $normId = if (Get-Command Resolve-BcThemeId -ErrorAction SilentlyContinue) { Resolve-BcThemeId $ActiveId } else { "buttercream" }
+    $normId = if (Test-BcEasyCmd "Resolve-BcThemeId") { Resolve-BcThemeId $ActiveId } else { "buttercream" }
     foreach ($entry in $st.ThemeCards) {
         $isSel = ($entry.Id -eq $normId)
         $entry.Card.BackColor = if ($isSel) { $t.CardSel } else { $t.Card }
@@ -1287,7 +1298,7 @@ function Refresh-BcEasyTheme([hashtable]$OldRemap = $null) {
     $st.Host.BackgroundImage = if ($st.Step -eq "welcome") { $newSplash } else { $newPage }
     if ($st.HeroPic) { $st.HeroPic.Image = $newHero }
 
-    if ($OldRemap -and (Get-Command Invoke-BcRemapControlColors -ErrorAction SilentlyContinue)) {
+    if ($OldRemap -and (Test-BcEasyCmd "Invoke-BcRemapControlColors")) {
         Invoke-BcRemapControlColors -Ctrl $st.Host -RemapTable $OldRemap
     }
     $activeId = if ($script:BcActiveThemeId) { [string]$script:BcActiveThemeId } else { "buttercream" }
@@ -1318,8 +1329,8 @@ function Select-BcEasyTheme {
     )
     $st = $script:easyState
     $parentWin = if ($st) { $st.Parent } else { $null }
-    $normId = if (Get-Command Resolve-BcThemeId -ErrorAction SilentlyContinue) { Resolve-BcThemeId $ThemeId } else { $ThemeId.Trim().ToLowerInvariant() }
-    if (Get-Command Invoke-BcLiveThemeSwitch -ErrorAction SilentlyContinue) {
+    $normId = if (Test-BcEasyCmd "Resolve-BcThemeId") { Resolve-BcThemeId $ThemeId } else { $ThemeId.Trim().ToLowerInvariant() }
+    if (Test-BcEasyCmd "Invoke-BcLiveThemeSwitch") {
         [void](Invoke-BcLiveThemeSwitch -ThemeId $normId -RootForm $parentWin)
     } elseif ($st) {
         Update-BcEasyThemeSwatches $normId
@@ -1327,11 +1338,11 @@ function Select-BcEasyTheme {
     if (-not $NoPersist) {
         if ($script:prefs) {
             $script:prefs.overlayTheme = $normId
-            if (Get-Command Save-Prefs -ErrorAction SilentlyContinue) {
+            if (Test-BcEasyCmd "Save-Prefs") {
                 Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
             }
         }
-        if ((Get-Command Get-ActiveProfilePaths -ErrorAction SilentlyContinue) -and (Get-Command Set-BcMenuStyleTheme -ErrorAction SilentlyContinue)) {
+        if ((Test-BcEasyCmd "Get-ActiveProfilePaths") -and (Test-BcEasyCmd "Set-BcMenuStyleTheme")) {
             $apTheme = Get-ActiveProfilePaths
             if ($apTheme -and $apTheme.MenuStyleIni) {
                 [void](Set-BcMenuStyleTheme -MenuStyleIniPath $apTheme.MenuStyleIni -ThemeId $normId)
@@ -1357,16 +1368,16 @@ function Refresh-BcEasyMods {
 
     $vSt = if ($md.MockStatus) {
         $md.MockStatus
-    } elseif (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue) {
+    } elseif (Test-BcEasyCmd "Get-ViperFrameworkStatus") {
         try { Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir } catch { $null }
     } else { $null }
 
     $instViper = @()
     $instVise = @()
-    if (Get-Command Get-InstalledViperMods -ErrorAction SilentlyContinue) {
+    if (Test-BcEasyCmd "Get-InstalledViperMods") {
         try { $instViper = @(Get-InstalledViperMods -RootDir $rootDir | Where-Object { -not $_.IsFramework }) } catch {}
     }
-    if (Get-Command Get-InstalledViseMods -ErrorAction SilentlyContinue) {
+    if (Test-BcEasyCmd "Get-InstalledViseMods") {
         try { $instVise = @(Get-InstalledViseMods -RootDir $rootDir) } catch {}
     }
     $totInst = $instViper.Count + $instVise.Count
@@ -1507,12 +1518,12 @@ function Refresh-BcEasyMods {
             $bt.Add_Click({
                 param($s, $e)
                 $r = $s.Tag
-                if ($r.Kind -eq "viper" -and (Get-Command Set-ViperModEnabled -ErrorAction SilentlyContinue)) {
+                if ($r.Kind -eq "viper" -and (Test-BcEasyCmd "Set-ViperModEnabled")) {
                     [void](Set-ViperModEnabled -RootDir $rootDir -FileName $r.Key -Enabled (-not $r.Enabled))
-                } elseif ($r.Kind -eq "vise" -and (Get-Command Set-ViseModEnabled -ErrorAction SilentlyContinue)) {
+                } elseif ($r.Kind -eq "vise" -and (Test-BcEasyCmd "Set-ViseModEnabled")) {
                     [void](Set-ViseModEnabled -RootDir $rootDir -ModId $r.Key -Enabled (-not $r.Enabled))
                 }
-                if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { try { Refresh-ModsTabUi } catch {} }
+                if (Test-BcEasyCmd "Refresh-ModsTabUi") { try { Refresh-ModsTabUi } catch {} }
                 Refresh-BcEasyMods
             })
             $rc.Controls.Add($bt)
@@ -1532,12 +1543,12 @@ function Refresh-BcEasyMods {
             $br.Add_Click({
                 param($s, $e)
                 $r = $s.Tag
-                if ($r.Kind -eq "viper" -and (Get-Command Remove-ViperMod -ErrorAction SilentlyContinue)) {
+                if ($r.Kind -eq "viper" -and (Test-BcEasyCmd "Remove-ViperMod")) {
                     [void](Remove-ViperMod -RootDir $rootDir -FileName $r.Key)
-                } elseif ($r.Kind -eq "vise" -and (Get-Command Remove-ViseMod -ErrorAction SilentlyContinue)) {
+                } elseif ($r.Kind -eq "vise" -and (Test-BcEasyCmd "Remove-ViseMod")) {
                     [void](Remove-ViseMod -RootDir $rootDir -ModId $r.Key)
                 }
-                if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { try { Refresh-ModsTabUi } catch {} }
+                if (Test-BcEasyCmd "Refresh-ModsTabUi") { try { Refresh-ModsTabUi } catch {} }
                 Refresh-BcEasyMods
             })
             $rc.Controls.Add($br)
@@ -1630,7 +1641,7 @@ function Refresh-BcEasyMods {
             $mObj = $s.Tag
             $stNow = $script:easyState
             if (-not $stNow) { return }
-            if (-not (Get-Command Install-ViperStoreMod -ErrorAction SilentlyContinue)) { return }
+            if (-not (Test-BcEasyCmd "Install-ViperStoreMod")) { return }
             if (Test-LarpProcessRunning) {
                 [System.Windows.Forms.MessageBox]::Show($stNow.Parent, "Close the running game before installing mods.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
                 return
@@ -1652,7 +1663,7 @@ function Refresh-BcEasyMods {
                 })
                 $stNow.Mods.Hint.Text = "Installed $($mObj.name)!"
                 $stNow.Mods.Hint.ForeColor = $script:BcEasyTheme.Ok
-                if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { try { Refresh-ModsTabUi } catch {} }
+                if (Test-BcEasyCmd "Refresh-ModsTabUi") { try { Refresh-ModsTabUi } catch {} }
             } catch {
                 $stNow.Mods.Hint.Text = "Install failed: $($_.Exception.Message)"
                 $stNow.Mods.Hint.ForeColor = $script:BcEasyTheme.Danger
@@ -1702,7 +1713,7 @@ function Set-BcEasyStep {
             $script:prefs.easyMaxUnlockedIdx = [int]$st.MaxUnlockedIdx
             $changedEasyPref = $true
         }
-        if ($changedEasyPref -and (Get-Command Save-Prefs -ErrorAction SilentlyContinue)) {
+        if ($changedEasyPref -and (Test-BcEasyCmd "Save-Prefs")) {
             Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
         }
     }
@@ -1714,7 +1725,7 @@ function Set-BcEasyStep {
                 $st.Saves.Scanned = $true
                 if ($script:startupPriorInstalls -and $script:startupPriorInstalls.Count -gt 0) {
                     Populate-BcEasySaveSources $script:startupPriorInstalls
-                } elseif (Get-Command Find-PriorInstalls -ErrorAction SilentlyContinue) {
+                } elseif (Test-BcEasyCmd "Find-PriorInstalls") {
                     $found = @(Find-PriorInstalls)
                     Populate-BcEasySaveSources $found
                 } else {
@@ -1961,13 +1972,13 @@ function Show-BcEasyMode {
     $pgWelcome.Controls.Add($lblThemeHdr)
 
     $themeCards = New-Object System.Collections.Generic.List[object]
-    $themeChoices = if (Get-Command Get-BcLauncherThemeChoices -ErrorAction SilentlyContinue) {
+    $themeChoices = if (Test-BcEasyCmd "Get-BcLauncherThemeChoices") {
         Get-BcLauncherThemeChoices
     } else {
         @()
     }
     $activeThemeNow = if ($script:prefs -and $script:prefs.PSObject.Properties['overlayTheme'] -and $script:prefs.overlayTheme -and $script:prefs.overlayTheme -ne "ingame") {
-        if (Get-Command Resolve-BcThemeId -ErrorAction SilentlyContinue) { Resolve-BcThemeId $script:prefs.overlayTheme } else { [string]$script:prefs.overlayTheme }
+        if (Test-BcEasyCmd "Resolve-BcThemeId") { Resolve-BcThemeId $script:prefs.overlayTheme } else { [string]$script:prefs.overlayTheme }
     } elseif ($script:BcActiveThemeId) {
         [string]$script:BcActiveThemeId
     } else {
@@ -2232,7 +2243,7 @@ function Show-BcEasyMode {
     Set-BcEasyButtonTone $btnEasyDlss5 "espresso"
     $btnEasyDlss5.FlatAppearance.BorderColor = $t.Berry
     $btnEasyDlss5.Add_Click({
-        if (Get-Command Show-Dlss5DllDialog -ErrorAction SilentlyContinue) {
+        if (Test-BcEasyCmd "Show-Dlss5DllDialog") {
             [void](Show-Dlss5DllDialog)
             [void](Update-DllStatus)
             Refresh-BcEasyEssentials
@@ -2352,7 +2363,7 @@ function Show-BcEasyMode {
         if ($fbd.ShowDialog((Get-BcEasyOwnerForm)) -eq [System.Windows.Forms.DialogResult]::OK) {
             $pickedDir = $fbd.SelectedPath
             $found = @()
-            if (Get-Command Find-SaveSourcesInFolder -ErrorAction SilentlyContinue) {
+            if (Test-BcEasyCmd "Find-SaveSourcesInFolder") {
                 $found = @(Find-SaveSourcesInFolder -FolderPath $pickedDir -SourceHint "Selected Folder" -MaxDepth 4 -IncludeEmptyInstalls)
             }
             if ($found.Count -eq 0) {
@@ -2461,16 +2472,16 @@ function Show-BcEasyMode {
         if ([string]$this.Tag -eq "muted") { return }
         $sv = $script:easyState.Saves
         $profName = ([string]$sv.TxtProfile.Text).Trim()
-        if ($profName -and (Get-Command New-LauncherProfile -ErrorAction SilentlyContinue)) {
+        if ($profName -and (Test-BcEasyCmd "New-LauncherProfile")) {
             $pRes = New-LauncherProfile -RootDir $rootDir -Name $profName -CopySettingsFromId ""
-            if ($pRes.Ok -and $pRes.Profile -and (Get-Command Set-ActiveLauncherProfile -ErrorAction SilentlyContinue)) {
+            if ($pRes.Ok -and $pRes.Profile -and (Test-BcEasyCmd "Set-ActiveLauncherProfile")) {
                 [void](Set-ActiveLauncherProfile -RootDir $rootDir -ProfileId $pRes.Profile.id)
                 $script:activeProfile = $null
                 $script:activeProfile = Get-ActiveProfilePaths
-                if (Get-Command Refresh-FooterProfilePicker -ErrorAction SilentlyContinue) { Refresh-FooterProfilePicker }
+                if (Test-BcEasyCmd "Refresh-FooterProfilePicker") { Refresh-FooterProfilePicker }
             }
         }
-        if ($sv.SelectedSource -and (Get-Command Import-LarpSaves -ErrorAction SilentlyContinue)) {
+        if ($sv.SelectedSource -and (Test-BcEasyCmd "Import-LarpSaves")) {
             $srcResolved = Resolve-BcEasySaveSource $sv.SelectedSource
             $srcPath = if ($srcResolved) { $srcResolved.Path } else { "" }
             if ([string]::IsNullOrWhiteSpace($srcPath)) {
@@ -2670,7 +2681,7 @@ function Show-BcEasyMode {
     Set-BcEasyButtonTone $btnUpgCheck "espresso"
     $btnUpgCheck.Add_Click({
         $script:gpuInfo = Get-GpuSummary
-        Update-NvidiaBadge
+        Update-NvidiaBadge -UseCached
         Update-SystemBar -Reprobe
         Refresh-BcEasyUpgrades
     })
@@ -2688,7 +2699,7 @@ function Show-BcEasyMode {
     $btnUpgRestore.Add_Click({
         if (Show-RestorePcDefaultsDialog -OwnerForm (Get-BcEasyOwnerForm)) {
             $script:gpuInfo = Get-GpuSummary
-            Update-NvidiaBadge
+            Update-NvidiaBadge -UseCached
             Update-DevModeButtons
             Update-SystemBar -Reprobe
             Refresh-BcEasyUpgrades
@@ -2794,15 +2805,15 @@ function Show-BcEasyMode {
             [System.Windows.Forms.MessageBox]::Show((Get-BcEasyOwnerForm), "Close the running game before changing VIper Framework.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
             return
         }
-        if (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue) {
+        if (Test-BcEasyCmd "Get-ViperFrameworkStatus") {
             $curSt = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
             if (-not $curSt.Installed) {
-                if (Get-Command Invoke-InstallOrUpdateViperUi -ErrorAction SilentlyContinue) {
+                if (Test-BcEasyCmd "Invoke-InstallOrUpdateViperUi") {
                     [void](Invoke-InstallOrUpdateViperUi)
                 }
-            } elseif (Get-Command Set-ViperFrameworkEnabled -ErrorAction SilentlyContinue) {
+            } elseif (Test-BcEasyCmd "Set-ViperFrameworkEnabled") {
                 [void](Set-ViperFrameworkEnabled -RootDir $rootDir -BinDir $binDir -Enabled (-not $curSt.Enabled))
-                if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { try { Refresh-ModsTabUi } catch {} }
+                if (Test-BcEasyCmd "Refresh-ModsTabUi") { try { Refresh-ModsTabUi } catch {} }
             }
         }
         Refresh-BcEasyMods
@@ -2818,16 +2829,16 @@ function Show-BcEasyMode {
     $btnModPrivacy.Size = New-Object System.Drawing.Size(124, 44)
     $btnModPrivacy.Cursor = [System.Windows.Forms.Cursors]::Hand
     $btnModPrivacy.Add_Click({
-        if (-not (Get-Command Set-ViperTelemetryAllowed -ErrorAction SilentlyContinue)) { return }
+        if (-not (Test-BcEasyCmd "Set-ViperTelemetryAllowed")) { return }
         $stP = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
         if ($stP.AllowTelemetry) {
             [void](Set-ViperTelemetryAllowed -RootDir $rootDir -BinDir $binDir -Allow $false)
-        } elseif (Get-Command Show-ViperPrivacyWarningDialog -ErrorAction SilentlyContinue) {
+        } elseif (Test-BcEasyCmd "Show-ViperPrivacyWarningDialog") {
             if (Show-ViperPrivacyWarningDialog -OwnerForm (Get-BcEasyOwnerForm)) {
                 [void](Set-ViperTelemetryAllowed -RootDir $rootDir -BinDir $binDir -Allow $true)
             }
         }
-        if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { try { Refresh-ModsTabUi } catch {} }
+        if (Test-BcEasyCmd "Refresh-ModsTabUi") { try { Refresh-ModsTabUi } catch {} }
         Refresh-BcEasyMods
     })
     $cardViper.Controls.Add($btnModPrivacy)
@@ -2841,7 +2852,7 @@ function Show-BcEasyMode {
     $btnModAddZip.Size = New-Object System.Drawing.Size(110, 44)
     Set-BcEasyButtonTone $btnModAddZip "espresso"
     $btnModAddZip.Add_Click({
-        if (-not (Get-Command Invoke-AddLocalModUi -ErrorAction SilentlyContinue)) { return }
+        if (-not (Test-BcEasyCmd "Invoke-AddLocalModUi")) { return }
         $ofd = New-Object System.Windows.Forms.OpenFileDialog
         $ofd.Title = "Select a Mod File (.zip, .dll, .asi, .luau)"
         $ofd.Filter = "Mod Files (*.zip;*.dll;*.asi;*.luau;*.exe)|*.zip;*.dll;*.asi;*.luau;*.exe|All Files (*.*)|*.*"
@@ -2915,7 +2926,7 @@ function Show-BcEasyMode {
     $btnModLoadStore.Add_Click({
         $stL = $script:easyState
         if (-not $stL -or -not $stL.Mods) { return }
-        if (-not (Get-Command Get-VerifiedViperStoreIndex -ErrorAction SilentlyContinue)) { return }
+        if (-not (Test-BcEasyCmd "Get-VerifiedViperStoreIndex")) { return }
         $stL.Mods.Hint.Text = "Loading Ed25519-verified mod store from viper-mods.com..."
         $stL.Mods.Hint.ForeColor = $script:BcEasyTheme.Gold
         [System.Windows.Forms.Application]::DoEvents()
@@ -2952,7 +2963,7 @@ function Show-BcEasyMode {
     $btnModSite.FlatAppearance.BorderColor = $t.Gold
     $btnModSite.ForeColor = $t.Gold
     $btnModSite.Add_Click({
-        if (Get-Command Open-ViperCreditsSite -ErrorAction SilentlyContinue) {
+        if (Test-BcEasyCmd "Open-ViperCreditsSite") {
             Open-ViperCreditsSite
         } else {
             try { Start-Process "https://viper-mods.com" | Out-Null } catch {}
@@ -3093,8 +3104,8 @@ function Show-BcEasyMode {
             $script:prefs.precompileScope = "all"
             $script:prefs.precompileScopeChosen = $true
             Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-            if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
-            if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
+            if (Test-BcEasyCmd "Update-PrecompileScopeButtons") { Update-PrecompileScopeButtons }
+            if (Test-BcEasyCmd "Update-ShaderFreshnessBadge") { Update-ShaderFreshnessBadge }
         }
         Refresh-BcEasyReady
     })
@@ -3112,8 +3123,8 @@ function Show-BcEasyMode {
             $script:prefs.precompileScope = "used"
             $script:prefs.precompileScopeChosen = $true
             Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-            if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
-            if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
+            if (Test-BcEasyCmd "Update-PrecompileScopeButtons") { Update-PrecompileScopeButtons }
+            if (Test-BcEasyCmd "Update-ShaderFreshnessBadge") { Update-ShaderFreshnessBadge }
         }
         Refresh-BcEasyReady
     })
