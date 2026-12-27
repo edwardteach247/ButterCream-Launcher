@@ -8,6 +8,7 @@
 <p align="center">
   <a href="https://github.com/edwardteach247/ButterCream-Launcher/releases/latest"><img src="https://img.shields.io/github/v/release/edwardteach247/ButterCream-Launcher?label=Launcher&labelColor=1B1512&color=F4C97A&style=for-the-badge" alt="Latest Launcher" /></a>
   <a href="https://github.com/edwardteach247/ButterCream/releases/latest"><img src="https://img.shields.io/github/v/release/edwardteach247/ButterCream?label=Runtime&labelColor=1B1512&color=F06E9C&style=for-the-badge" alt="Latest Runtime" /></a>
+  <a href="https://edwardteach247.github.io/ButterCream/?repo=launcher"><img src="https://img.shields.io/badge/LOC%20History-Live%20Chart-F06E9C?labelColor=1B1512&style=for-the-badge" alt="Interactive LOC History Chart" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-6EE7A8?labelColor=1B1512&style=for-the-badge" alt="GPL-3.0" /></a>
   <a href="https://fluxer.gg/umf5T7Qd"><img src="https://img.shields.io/badge/Community-Fluxer-F4C97A?labelColor=1B1512&style=for-the-badge" alt="Join ButterCream on Fluxer" /></a>
 </p>
