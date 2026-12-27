@@ -1026,10 +1026,11 @@ switch ($Preset) {
     }
     "seriess" {
         $consoleArg = "series-s"
+        $env:LARP_RESOLUTION = "1920x1080"
         $presetPictureIni["reflection_resolution"] = "full"
         $presetUntestedIni["rt_directional_shadows"] = "medium"
         $presetTitle = "Standard Series S"
-        $presetSummary = "--console series-s | Standard Series S console defaults (lighter RT/GI/shadows) | full-res refl | Auto DLSS / FSR"
+        $presetSummary = "--console series-s | 1920x1080 | Standard Series S console defaults (lighter RT/GI/shadows) | full-res refl | Auto DLSS / FSR"
     }
     "seriesx" {
         $consoleArg = "series-x"

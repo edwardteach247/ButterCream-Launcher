@@ -3123,6 +3123,7 @@ size = 14702080
     # Dry-run verifies LARP_SETTINGS_PATH set for managed presets and empty for ingame mode
     $drIsoS = Invoke-RunGameDryRun @("-Preset", "seriess")
     Assert-Match $drIsoS.Text 'DRYRUN_SETTINGS_PATH=.*runtime\\std-seriess\\settings\.ini' "seriess dry-run isolates DRYRUN_SETTINGS_PATH"
+    Assert-Match $drIsoS.Text 'LARP_RESOLUTION=1920x1080' "seriess preset sets 1920x1080 matching profiles.ps1 (prevents stale 4K swapchain, GH #81)"
     $drIsoCp = Invoke-RunGameDryRun @("-Preset", "seriess", "-CustomPresetId", "cp-demo-123456")
     Assert-Match $drIsoCp.Text 'DRYRUN_SETTINGS_PATH=.*runtime\\cp-demo-123456\\settings\.ini' "custom preset dry-run isolates DRYRUN_SETTINGS_PATH"
     $drIsoIg = Invoke-RunGameDryRun @("-Preset", "ingame")
