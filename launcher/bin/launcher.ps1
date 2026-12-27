@@ -833,6 +833,11 @@ function Load-Prefs {
         gpuCrashAuto                 = $true
         easyLastStep                 = "welcome"
         easyMaxUnlockedIdx           = 0
+        windowX                      = $null
+        windowY                      = $null
+        windowW                      = $null
+        windowH                      = $null
+        lastDisplayName              = ""
     }
     $activeProf = Get-ActiveProfilePaths
     $activePrefsPath = $activeProf.PrefsFile
@@ -882,6 +887,11 @@ function Load-Prefs {
             if ($parsed.PSObject.Properties['uiMode'] -and ($parsed.uiMode -in @("easy", "advanced"))) { $defaults.uiMode = [string]$parsed.uiMode }
             if ($parsed.PSObject.Properties['easyLastStep'] -and ($parsed.easyLastStep -in @("welcome", "essentials", "saves", "presets", "upgrades", "mods", "ready"))) { $defaults.easyLastStep = [string]$parsed.easyLastStep }
             if ($parsed.PSObject.Properties['easyMaxUnlockedIdx'] -and $null -ne $parsed.easyMaxUnlockedIdx) { $defaults.easyMaxUnlockedIdx = [Math]::Max(0, [Math]::Min(6, [int]$parsed.easyMaxUnlockedIdx)) }
+            if ($parsed.PSObject.Properties['windowX'] -and $null -ne $parsed.windowX) { $defaults.windowX = [int]$parsed.windowX }
+            if ($parsed.PSObject.Properties['windowY'] -and $null -ne $parsed.windowY) { $defaults.windowY = [int]$parsed.windowY }
+            if ($parsed.PSObject.Properties['windowW'] -and $null -ne $parsed.windowW) { $defaults.windowW = [int]$parsed.windowW }
+            if ($parsed.PSObject.Properties['windowH'] -and $null -ne $parsed.windowH) { $defaults.windowH = [int]$parsed.windowH }
+            if ($parsed.PSObject.Properties['lastDisplayName'] -and $null -ne $parsed.lastDisplayName) { $defaults.lastDisplayName = [string]$parsed.lastDisplayName }
             if ($null -ne $parsed.showBenchmarkMaxFps) { $defaults.showBenchmarkMaxFps = [bool]$parsed.showBenchmarkMaxFps }
             if ($null -ne $parsed.setupSeen) { $defaults.setupSeen = [bool]$parsed.setupSeen }
             if ($null -ne $parsed.desktopShortcutAsked) { $defaults.desktopShortcutAsked = [bool]$parsed.desktopShortcutAsked }
@@ -1003,6 +1013,11 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curGpuCrashAuto = if ($p.PSObject.Properties['gpuCrashAuto']) { [bool]$p.gpuCrashAuto } else { $true }
         $curEasyLastStep = if ($p.PSObject.Properties['easyLastStep'] -and ($p.easyLastStep -in @("welcome", "essentials", "saves", "presets", "upgrades", "mods", "ready"))) { [string]$p.easyLastStep } else { "welcome" }
         $curEasyMaxIdx = if ($p.PSObject.Properties['easyMaxUnlockedIdx'] -and $null -ne $p.easyMaxUnlockedIdx) { [Math]::Max(0, [Math]::Min(6, [int]$p.easyMaxUnlockedIdx)) } else { 0 }
+        $curWinX = if ($p.PSObject.Properties['windowX'] -and $null -ne $p.windowX) { [int]$p.windowX } else { $null }
+        $curWinY = if ($p.PSObject.Properties['windowY'] -and $null -ne $p.windowY) { [int]$p.windowY } else { $null }
+        $curWinW = if ($p.PSObject.Properties['windowW'] -and $null -ne $p.windowW) { [int]$p.windowW } else { $null }
+        $curWinH = if ($p.PSObject.Properties['windowH'] -and $null -ne $p.windowH) { [int]$p.windowH } else { $null }
+        $curLastDisp = if ($p.PSObject.Properties['lastDisplayName'] -and $null -ne $p.lastDisplayName) { [string]$p.lastDisplayName } else { "" }
         $curF10SyncMode = if ($p.PSObject.Properties['f10SyncMode'] -and ($p.f10SyncMode -in @("prompt", "auto"))) { [string]$p.f10SyncMode } else { "prompt" }
         $curShowBenchMax = if ($p.PSObject.Properties['showBenchmarkMaxFps']) { [bool]$p.showBenchmarkMaxFps } else { $false }
         $obj = [PSCustomObject]@{
@@ -1073,6 +1088,11 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             gpuCrashAuto                 = $curGpuCrashAuto
             easyLastStep                 = $curEasyLastStep
             easyMaxUnlockedIdx           = $curEasyMaxIdx
+            windowX                      = $curWinX
+            windowY                      = $curWinY
+            windowW                      = $curWinW
+            windowH                      = $curWinH
+            lastDisplayName              = $curLastDisp
         }
         $json = $obj | ConvertTo-Json -Depth 6
         $activeProf = Get-ActiveProfilePaths
@@ -6805,6 +6825,94 @@ function Resolve-RebarStatus {
     }
 }
 
+function Get-RamChannelInfo([object[]]$Dimms = @()) {
+    $valid = @($Dimms | Where-Object { $null -ne $_ -and [uint64]$_.Capacity -gt 0 })
+    if ($valid.Count -eq 0) {
+        return [PSCustomObject]@{ DimmCount = 0; ChannelCount = 0; IsSingleChannel = $false; Status = "INFO"; Summary = "Not reported"; Note = "Could not query memory channel layout." }
+    }
+    $channels = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($d in $valid) {
+        $bl = if ($d.PSObject.Properties['BankLabel'] -and $d.BankLabel) { ([string]$d.BankLabel).Trim() } else { "" }
+        $dl = if ($d.PSObject.Properties['DeviceLocator'] -and $d.DeviceLocator) { ([string]$d.DeviceLocator).Trim() } else { "" }
+        $chKey = ""
+        if ($bl -match '(?i)(channel\s*[A-H]|node\s*\d+\s*channel\s*[A-H]|p0\s*channel\s*[A-H]|bank\s*\d+)') {
+            $chKey = $Matches[1].ToUpperInvariant() -replace '\s+', ' '
+        } elseif ($dl -match '(?i)(channel\s*[A-H]|dimm[_\s-]*([A-H])\d*|slot\s*([A-H])\d*)') {
+            $chKey = $Matches[1].ToUpperInvariant() -replace '\s+', ' '
+        } elseif ($bl) {
+            $chKey = $bl
+        } else {
+            $chKey = $dl
+        }
+        if ($chKey) { [void]$channels.Add($chKey) }
+    }
+    $isSingle = ($valid.Count -eq 1) -or ($valid.Count -ge 2 -and $channels.Count -eq 1)
+    if ($isSingle) {
+        return [PSCustomObject]@{
+            DimmCount       = $valid.Count
+            ChannelCount    = [Math]::Max(1, $channels.Count)
+            IsSingleChannel = $true
+            Status          = "TIP"
+            Summary         = "Single-channel RAM ($($valid.Count) DIMM) - bandwidth bottleneck"
+            Note            = "Single-channel memory cuts bandwidth ~40-50% and sharply lowers 1%/0.1% lows. If your motherboard supports dual-channel, install a matching 2nd stick in the paired slot (e.g. A2 + B2)."
+        }
+    }
+    return [PSCustomObject]@{
+        DimmCount       = $valid.Count
+        ChannelCount    = [Math]::Max($channels.Count, $(if ($valid.Count -ge 2) { 2 } else { 1 }))
+        IsSingleChannel = $false
+        Status          = "OK"
+        Summary         = "Dual/Multi-channel RAM ($($valid.Count) DIMMs)"
+        Note            = "Memory appears to be populated across multiple channels."
+    }
+}
+
+function Test-LikelyIntegratedGpu {
+    param(
+        [string]$Name = "",
+        [int]$VendorId = 0,
+        [uint64]$DedicatedVramBytes = 0,
+        [bool]$IsUma = $false
+    )
+    if ($IsUma) { return $true }
+    $n = ([string]$Name).Trim().ToLowerInvariant()
+    if ([string]::IsNullOrWhiteSpace($n)) { return $false }
+    if ($VendorId -eq 0x10DE -or $n -match '\b(nvidia|geforce|rtx|gtx|quadro|tesla)\b') { return $false }
+    # High-RAM APUs/iGPUs (e.g. Ryzen 780M/890M/8060S, Intel Arc 140V) can reserve 8-16+ GB of UMA RAM.
+    # Never treat them as discrete cards solely due to DedicatedVramBytes (#1454 / 02-larpcity b6290a9e9).
+    if ($VendorId -eq 0x1002 -or $n -match '\b(amd|radeon)\b') {
+        if ($n -match '\bradeon\s+rx\b') { return $false }
+        if ($n -match 'radeon\(tm\)\s+graphics$|radeon\(tm\)\s+[678]\d{2}m|radeon\s+80\d{2}s|radeon\(tm\)\s+vega\s+\d+\s+graphics|radeon\s+graphics$|\b[678]\d{2}m\b|\bapu\b') {
+            return $true
+        }
+        return $false
+    }
+    if ($VendorId -eq 0x8086 -or $n -match '\b(intel|iris|uhd|arc)\b') {
+        if ($n -match 'arc\(tm\)\s+[abc]\d{2,3}\b' -or $n -match '\barc\s+[abc]\d{2,3}\b' -or $n -match '\barc\s+[abc]-series\b') {
+            return $false
+        }
+        if ($n -match 'arc\(tm\)\s+\d{3}v\b|\barc\(tm\)\s+graphics\b|\biris\b|\buhd\b|\bhd\s+graphics\b') {
+            return $true
+        }
+        return $false
+    }
+    return $false
+}
+
+function Select-PrimaryGpuAdapter([object[]]$Adapters = @()) {
+    $list = @($Adapters | Where-Object { $null -ne $_ })
+    if ($list.Count -eq 0) { return $null }
+    return ($list | Sort-Object `
+        @{ Expression = { if ($_.PSObject.Properties['FullyCapable'] -and [bool]$_.FullyCapable) { 1 } else { 0 } }; Descending = $true }, `
+        @{ Expression = {
+            $vid = if ($_.PSObject.Properties['VendorId']) { [int]$_.VendorId } else { 0 }
+            $uma = if ($_.PSObject.Properties['IsUma']) { [bool]$_.IsUma } else { $false }
+            $dv  = if ($_.PSObject.Properties['DedicatedVramBytes']) { [uint64]$_.DedicatedVramBytes } else { [uint64]0 }
+            if (Test-LikelyIntegratedGpu -Name ([string]$_.Name) -VendorId $vid -DedicatedVramBytes $dv -IsUma $uma) { 0 } else { 1 }
+        }; Descending = $true }, `
+        @{ Expression = { if ($_.PSObject.Properties['DedicatedVramBytes']) { [uint64]$_.DedicatedVramBytes } else { [uint64]0 } }; Descending = $true } | Select-Object -First 1)
+}
+
 function Resolve-D3D12FeatureAudit {
     param(
         $Adapters = @(),
@@ -6926,7 +7034,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
     } catch {}
     $ramState = if ($ramGb -ge 24) { "PASS" } elseif ($ramGb -ge 15.0) { "WARN" } elseif ($ramGb -gt 0) { "FAIL" } else { "INFO" }
 
-    $ramCfgMhz = 0; $ramRatedMhz = 0; $xmpSlow = $false
+    $ramCfgMhz = 0; $ramRatedMhz = 0; $xmpSlow = $false; $dimms = @()
     try {
         $dimms = @(Get-CimInstance -ClassName "Win32_PhysicalMemory" -ErrorAction SilentlyContinue | Where-Object { $_.Capacity -gt 0 })
         foreach ($d in $dimms) {
@@ -6937,6 +7045,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             if ($r -ge 2400 -and $c -ge 1600 -and ($c + 200) -lt $r) { $xmpSlow = $true }
         }
     } catch {}
+    $ramChan = Get-RamChannelInfo -Dimms $dimms
 
     # 4. GPU, Multi-GPU D3D12 Features (`37-legend a33bccb`) & Resizable BAR (`51-larp-battlemage ee57513` OPTIONS16 + cfgmgr32 fallback)
     $isUnsupportedGtx = ($GpuInfo.PSObject.Properties['IsUnsupportedGtx'] -and [bool]$GpuInfo.IsUnsupportedGtx)
@@ -6974,11 +7083,13 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
 
     $capableGpus = @($d3dAdapters | Where-Object { $_.FullyCapable })
     $primaryD3D = if ($capableGpus.Count -gt 0) {
-        $capableGpus | Sort-Object DedicatedVramBytes -Descending | Select-Object -First 1
+        Select-PrimaryGpuAdapter $capableGpus
     } elseif ($d3dAdapters.Count -gt 0) {
-        $d3dAdapters | Sort-Object DedicatedVramBytes -Descending | Select-Object -First 1
+        Select-PrimaryGpuAdapter $d3dAdapters
     } else { $null }
-    $isMultiGpuOptimus = ($d3dAdapters.Count -ge 2) -and (@($d3dAdapters | Where-Object { $_.IsUma -or $_.VendorId -eq 0x8086 }).Count -gt 0) -and (@($d3dAdapters | Where-Object { -not $_.IsUma -and $_.DedicatedVramBytes -ge 2GB }).Count -gt 0)
+    $hasIgpuAdp = (@($d3dAdapters | Where-Object { Test-LikelyIntegratedGpu -Name ([string]$_.Name) -VendorId ([int]$_.VendorId) -DedicatedVramBytes ([uint64]$_.DedicatedVramBytes) -IsUma ([bool]$_.IsUma) }).Count -gt 0)
+    $hasDgpuAdp = (@($d3dAdapters | Where-Object { -not (Test-LikelyIntegratedGpu -Name ([string]$_.Name) -VendorId ([int]$_.VendorId) -DedicatedVramBytes ([uint64]$_.DedicatedVramBytes) -IsUma ([bool]$_.IsUma)) -and $_.DedicatedVramBytes -ge 2GB }).Count -gt 0)
+    $isMultiGpuOptimus = ($d3dAdapters.Count -ge 2) -and $hasIgpuAdp -and $hasDgpuAdp
 
     $pciBarBytes = [uint64]0
     $pciBarSource = ""
@@ -7274,10 +7385,10 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             Name        = "NVIDIA Shader Heap (0x001ABC0F)"
             Status      = if (-not $GpuInfo.IsNvidia) { "INFO" } elseif ($GpuInfo.HeapOk) { "OK" } else { "TIP" }
             Value       = $GpuInfo.HeapLabel
-            Note        = if (-not $GpuInfo.IsNvidia) { "AMD/Intel GPUs do not need the NVIDIA shader heap profile." } elseif ($GpuInfo.HeapOk) { "Configured cleanly - prevents 0x887A0005 Device Removed crashes." } else { "Strongly recommended! Raises NVIDIA shader heap and isolates DXCache to avoid 0x887A0005 crashes." }
-            ActionId    = if ($GpuInfo.IsNvidia) { "nvheap" } else { "" }
-            ActionLabel = if (-not $GpuInfo.HeapOk) { "Fix NVIDIA Heap" } else { "Re-apply Heap Fix" }
-            ActionStyle = if (-not $GpuInfo.HeapOk) { "enable" } else { "ok" }
+            Note        = if (-not $GpuInfo.IsNvidia) { "AMD/Intel GPUs do not need the NVIDIA shader heap profile." } elseif ($GpuInfo.HeapOk) { "Configured cleanly - prevents 0x887A0005 Device Removed crashes. Safe Revert restores prior value ONLY if unchanged externally." } else { "Strongly recommended! Raises NVIDIA shader heap and isolates DXCache to avoid 0x887A0005 crashes." }
+            ActionId    = if ($GpuInfo.IsNvidia) { if ($GpuInfo.HeapOk -and (Get-Command Read-NvHeapRevertState -ErrorAction SilentlyContinue) -and (Read-NvHeapRevertState (Get-NvHeapRevertStatePath))) { "nvheap_revert" } else { "nvheap" } } else { "" }
+            ActionLabel = if (-not $GpuInfo.HeapOk) { "Fix NVIDIA Heap" } elseif ((Get-Command Read-NvHeapRevertState -ErrorAction SilentlyContinue) -and (Read-NvHeapRevertState (Get-NvHeapRevertStatePath))) { "Revert Heap Fix" } else { "Re-apply Heap Fix" }
+            ActionStyle = if (-not $GpuInfo.HeapOk) { "enable" } elseif ((Get-Command Read-NvHeapRevertState -ErrorAction SilentlyContinue) -and (Read-NvHeapRevertState (Get-NvHeapRevertStatePath))) { "disable" } else { "ok" }
         },
         [PSCustomObject]@{
             Name        = "GPU Timeout (Windows TDR)"
@@ -7320,6 +7431,12 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             Status = if ($xmpSlow) { "TIP" } elseif ($ramCfgMhz -gt 0) { "OK" } else { "INFO" }
             Value  = if ($xmpSlow) { "$ramCfgMhz MT/s (rated $ramRatedMhz MT/s)" } elseif ($ramCfgMhz -gt 0) { "$ramCfgMhz MT/s" } else { "Not reported" }
             Note   = if ($xmpSlow) { "RAM is running below rated speed! Enable XMP/EXPO in BIOS for higher 1% / 0.1% lows." } else { "No under-clocked memory detected." }
+        },
+        [PSCustomObject]@{
+            Name   = "RAM Channel Layout"
+            Status = $ramChan.Status
+            Value  = $ramChan.Summary
+            Note   = $ramChan.Note
         },
         [PSCustomObject]@{
             Name   = "Storage (SSD / NVMe & Space)"
@@ -7455,12 +7572,12 @@ function Get-GpuSummary {
         }
     }
     if ($d3dAdapters.Count -gt 0) {
-        $bestD3D = $d3dAdapters | Sort-Object @{ Expression = { if ($_.FullyCapable) { 1 } else { 0 } }; Descending = $true }, @{ Expression = { $_.DedicatedVramBytes }; Descending = $true } | Select-Object -First 1
+        $bestD3D = Select-PrimaryGpuAdapter $d3dAdapters
         if ($bestD3D) {
             $gpuName = $bestD3D.Name
             $vendorId = [int]$bestD3D.VendorId
             $deviceId = [int]$bestD3D.DeviceId
-            $isUma = [bool]$bestD3D.IsUma
+            $isUma = [bool]$bestD3D.IsUma -or (Test-LikelyIntegratedGpu -Name $gpuName -VendorId $vendorId -DedicatedVramBytes ([uint64]$bestD3D.DedicatedVramBytes) -IsUma ([bool]$bestD3D.IsUma))
             if ($bestD3D.DedicatedVramBytes -gt 0) {
                 $vramGb = [math]::Round(([double]$bestD3D.DedicatedVramBytes / 1GB), 1)
             }
@@ -9118,6 +9235,108 @@ function New-NvidiaHeapFixCommand {
     return "`$env:LARP_CACHE_DIR = $qCache; & $qExe $nvArgs; `$rc = `$LASTEXITCODE; Write-Host ''; Write-Host 'Updated NVIDIA profile status:'; & $qExe nv-profile; Write-Host ''; if (`$rc -ne 0) { Write-Host ('NVIDIA profile update failed (exit code ' + `$rc + '). Review the message above.') -ForegroundColor Red; Start-Sleep -Milliseconds 3500 } else { Start-Sleep -Milliseconds 1000 }; exit `$rc"
 }
 
+function Get-NvHeapRevertStatePath {
+    return (Join-Path $rootDir "data\nv-drs-heap-state.json")
+}
+
+function Save-NvHeapRevertState {
+    param(
+        [Parameter(Mandatory = $true)][string]$StatePath,
+        [Nullable[int]]$BeforeMb,
+        [int]$WroteMb
+    )
+    $dir = Split-Path -Parent $StatePath
+    if ($dir -and -not (Test-Path -LiteralPath $dir -PathType Container)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+    $obj = [PSCustomObject]@{
+        settingId     = "0x001ABC0F"
+        beforeMb      = if ($null -ne $BeforeMb) { [int]$BeforeMb } else { $null }
+        wroteMb       = [int]$WroteMb
+        recordedAtUtc = [DateTime]::UtcNow.ToString("o")
+    }
+    $json = ($obj | ConvertTo-Json -Depth 3) + "`r`n"
+    [void](Write-TextFileAtomicWithRetry -FilePath $StatePath -Content $json -MaxWaitMs 1500)
+    return $obj
+}
+
+function Read-NvHeapRevertState([string]$StatePath) {
+    if ([string]::IsNullOrWhiteSpace($StatePath) -or -not (Test-Path -LiteralPath $StatePath -PathType Leaf)) { return $null }
+    try {
+        $raw = [System.IO.File]::ReadAllText($StatePath, [System.Text.Encoding]::UTF8)
+        $obj = $raw | ConvertFrom-Json
+        if ($obj -and [string]$obj.settingId -eq "0x001ABC0F" -and $null -ne $obj.wroteMb) {
+            return $obj
+        }
+    } catch {}
+    return $null
+}
+
+function Test-NvHeapRevertSafe {
+    param(
+        $State,
+        [Nullable[int]]$CurrentMb
+    )
+    if (-not $State -or $null -eq $State.wroteMb) {
+        return [PSCustomObject]@{ CanRevert = $false; Reason = "No saved ButterCream 0x001ABC0F heap state found."; RestoreMb = $null }
+    }
+    if ($null -eq $CurrentMb) {
+        return [PSCustomObject]@{ CanRevert = $false; Reason = "Could not read current NVIDIA shader heap value; refusing blind revert."; RestoreMb = $null }
+    }
+    if ([int]$CurrentMb -ne [int]$State.wroteMb) {
+        return [PSCustomObject]@{
+            CanRevert = $false
+            Reason    = "Refusing to revert 0x001ABC0F: current value ($CurrentMb MiB) differs from what ButterCream wrote ($($State.wroteMb) MiB). Keeping external user/NVPI override intact."
+            RestoreMb = $null
+        }
+    }
+    $restore = if ($null -ne $State.beforeMb -and [int]$State.beforeMb -gt 0) { [int]$State.beforeMb } else { 0 }
+    return [PSCustomObject]@{
+        CanRevert = $true
+        Reason    = "Current value matches ButterCream write ($($State.wroteMb) MiB); safe to restore prior value ($(if ($restore -gt 0) { "$restore MiB" } else { 'driver default' }))."
+        RestoreMb = $restore
+    }
+}
+
+function Get-CurrentNvHeapMb([string]$ExePath) {
+    if ([string]::IsNullOrWhiteSpace($ExePath) -or -not (Test-Path -LiteralPath $ExePath -PathType Leaf)) { return $null }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $outText = ((& $ExePath nv-profile 2>&1) | ForEach-Object { $_.ToString() }) -join "`n"
+        if ($outText -match '(\d+)\s*MiB') { return [int]$Matches[1] }
+    } catch {} finally { $ErrorActionPreference = $prevEap }
+    return $null
+}
+
+function Invoke-SafeNvHeapRevert {
+    $statePath = Get-NvHeapRevertStatePath
+    $st = Read-NvHeapRevertState $statePath
+    $fixExe = Get-BcAnyToolExe $binDir
+    if (-not $fixExe) {
+        return [PSCustomObject]@{ Ok = $false; Message = "larp.exe not found." }
+    }
+    $curMb = Get-CurrentNvHeapMb $fixExe
+    $chk = Test-NvHeapRevertSafe -State $st -CurrentMb $curMb
+    if (-not $chk.CanRevert) {
+        return [PSCustomObject]@{ Ok = $false; Message = $chk.Reason }
+    }
+    $restoreMb = if ($chk.RestoreMb -gt 0) { [int]$chk.RestoreMb } else { 512 }
+    $cacheDir = Join-Path $rootDir "cache"
+    $psCmd = New-NvidiaHeapFixCommand -CacheDir $cacheDir -FixExe $fixExe -TargetMb $restoreMb
+    $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
+    try {
+        $proc = Invoke-VerifiedAdminRun -TargetFilePath $fixExe -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -Wait
+        if ($proc -and $proc.ExitCode -eq 0) {
+            if (Test-Path -LiteralPath $statePath -PathType Leaf) { Remove-Item -LiteralPath $statePath -Force -ErrorAction SilentlyContinue }
+            return [PSCustomObject]@{ Ok = $true; Message = "Reverted NVIDIA Shader Heap (0x001ABC0F) to $restoreMb MiB." }
+        }
+        return [PSCustomObject]@{ Ok = $false; Message = "Revert cancelled or failed." }
+    } catch {
+        return [PSCustomObject]@{ Ok = $false; Message = $_.Exception.Message }
+    }
+}
+
 function Invoke-NvidiaHeapFix([int]$TargetMb, [switch]$IsolateDxCache) {
     Capture-SystemBaselineKey "nvprofile"
     $script:lastNvHeapError = ""
@@ -9126,6 +9345,7 @@ function Invoke-NvidiaHeapFix([int]$TargetMb, [switch]$IsolateDxCache) {
         $script:lastNvHeapError = "ButterCream.exe / larp.exe not found."
         return $false
     }
+    $beforeMb = Get-CurrentNvHeapMb $fixExe
     $cacheDir = Join-Path $rootDir "cache"
     $diagFound = Get-BcDiagExe $binDir
     $includeDiag = (-not [string]::IsNullOrWhiteSpace($diagFound)) -and (-not $fixExe.Equals($diagFound, [System.StringComparison]::OrdinalIgnoreCase))
@@ -9134,7 +9354,10 @@ function Invoke-NvidiaHeapFix([int]$TargetMb, [switch]$IsolateDxCache) {
     $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
     try {
         $proc = Invoke-VerifiedAdminRun -TargetFilePath $fixExe -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -Wait
-        if ($proc -and $proc.ExitCode -eq 0) { return $true }
+        if ($proc -and $proc.ExitCode -eq 0) {
+            try { [void](Save-NvHeapRevertState -StatePath (Get-NvHeapRevertStatePath) -BeforeMb $beforeMb -WroteMb $TargetMb) } catch {}
+            return $true
+        }
         if ($proc) {
             $script:lastNvHeapError = "larp.exe nv-profile exited with code $($proc.ExitCode)."
         } else {
@@ -9145,6 +9368,204 @@ function Invoke-NvidiaHeapFix([int]$TargetMb, [switch]$IsolateDxCache) {
         $script:lastNvHeapError = $_.Exception.Message
         return $false
     }
+}
+
+# ==============================================================================
+# Clean-Room PE Completeness Check (Q-3.1, [CLEAN-ROOM ONLY]), Window Geometry,
+# launcher.log Rotation & Cross-Profile Playtime Tracker (Q-2.1 / Q-2.3)
+# ==============================================================================
+function Test-PeFileComplete([string]$FilePath) {
+    if ([string]::IsNullOrWhiteSpace($FilePath) -or -not (Test-Path -LiteralPath $FilePath -PathType Leaf)) {
+        return [PSCustomObject]@{ Ok = $false; Reason = "missing"; FileSize = 0; ExpectedEnd = 0 }
+    }
+    $fs = $null
+    try {
+        $fs = [System.IO.File]::Open($FilePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $len = [uint64]$fs.Length
+        if ($len -lt 64) { return [PSCustomObject]@{ Ok = $false; Reason = "too_small"; FileSize = $len; ExpectedEnd = 64 } }
+        $dos = New-Object byte[] 64
+        if ($fs.Read($dos, 0, 64) -lt 64) { return [PSCustomObject]@{ Ok = $false; Reason = "dos_read_failed"; FileSize = $len; ExpectedEnd = 64 } }
+        if ($dos[0] -ne 0x4D -or $dos[1] -ne 0x5A) { return [PSCustomObject]@{ Ok = $false; Reason = "bad_mz"; FileSize = $len; ExpectedEnd = 0 } }
+        $peOff = [uint64][System.BitConverter]::ToUInt32($dos, 0x3C)
+        if ($peOff -lt 64 -or ($peOff + 24) -gt $len) { return [PSCustomObject]@{ Ok = $false; Reason = "bad_pe_offset"; FileSize = $len; ExpectedEnd = ($peOff + 24) } }
+        $fs.Position = [int64]$peOff
+        $hdr = New-Object byte[] 24
+        if ($fs.Read($hdr, 0, 24) -lt 24) { return [PSCustomObject]@{ Ok = $false; Reason = "coff_read_failed"; FileSize = $len; ExpectedEnd = ($peOff + 24) } }
+        if ($hdr[0] -ne 0x50 -or $hdr[1] -ne 0x45 -or $hdr[2] -ne 0 -or $hdr[3] -ne 0) {
+            return [PSCustomObject]@{ Ok = $false; Reason = "bad_pe_sig"; FileSize = $len; ExpectedEnd = 0 }
+        }
+        $numSec = [int][System.BitConverter]::ToUInt16($hdr, 6)
+        $optSize = [uint64][System.BitConverter]::ToUInt16($hdr, 20)
+        $secTableOff = $peOff + 24 + $optSize
+        if ($numSec -le 0 -or $numSec -gt 96) { return [PSCustomObject]@{ Ok = $false; Reason = "bad_section_count"; FileSize = $len; ExpectedEnd = 0 } }
+        $secTableEnd = $secTableOff + ([uint64]$numSec * 40)
+        if ($secTableEnd -gt $len) { return [PSCustomObject]@{ Ok = $false; Reason = "truncated_section_table"; FileSize = $len; ExpectedEnd = $secTableEnd } }
+        [uint64]$maxEnd = $secTableEnd
+        if ($optSize -ge 64) {
+            $optBuf = New-Object byte[] 64
+            if ($fs.Read($optBuf, 0, 64) -ge 64) {
+                $sizeOfHeaders = [uint64][System.BitConverter]::ToUInt32($optBuf, 60)
+                if ($sizeOfHeaders -gt $len) { return [PSCustomObject]@{ Ok = $false; Reason = "truncated_headers"; FileSize = $len; ExpectedEnd = $sizeOfHeaders } }
+                if ($sizeOfHeaders -gt $maxEnd) { $maxEnd = $sizeOfHeaders }
+            }
+        }
+        $fs.Position = [int64]$secTableOff
+        $secBuf = New-Object byte[] ($numSec * 40)
+        if ($fs.Read($secBuf, 0, $secBuf.Length) -lt $secBuf.Length) {
+            return [PSCustomObject]@{ Ok = $false; Reason = "section_read_failed"; FileSize = $len; ExpectedEnd = $secTableEnd }
+        }
+        for ($i = 0; $i -lt $numSec; $i++) {
+            $base = $i * 40
+            $rawSize = [uint64][System.BitConverter]::ToUInt32($secBuf, $base + 16)
+            $rawPtr = [uint64][System.BitConverter]::ToUInt32($secBuf, $base + 20)
+            if ($rawSize -gt 0) {
+                $end = $rawPtr + $rawSize
+                if ($end -lt $rawPtr -or $end -gt $len) {
+                    return [PSCustomObject]@{ Ok = $false; Reason = "truncated_section_$i"; FileSize = $len; ExpectedEnd = $end }
+                }
+                if ($end -gt $maxEnd) { $maxEnd = $end }
+            }
+        }
+        return [PSCustomObject]@{ Ok = $true; Reason = "ok"; FileSize = $len; ExpectedEnd = $maxEnd }
+    } catch {
+        return [PSCustomObject]@{ Ok = $false; Reason = "io_error"; FileSize = 0; ExpectedEnd = 0 }
+    } finally {
+        if ($fs) { $fs.Dispose() }
+    }
+}
+
+function Invoke-LauncherLogRotation {
+    param(
+        [Parameter(Mandatory = $true)][string]$LogPath,
+        [int64]$MaxBytes = 2097152,
+        [int]$KeepGenerations = 3
+    )
+    if ([string]::IsNullOrWhiteSpace($LogPath) -or -not (Test-Path -LiteralPath $LogPath -PathType Leaf)) { return $false }
+    try {
+        $fi = Get-Item -LiteralPath $LogPath -ErrorAction Stop
+        if ($fi.Length -lt $MaxBytes) { return $false }
+        if ($KeepGenerations -lt 1) { $KeepGenerations = 1 }
+        $oldest = "$LogPath.$KeepGenerations"
+        if (Test-Path -LiteralPath $oldest -PathType Leaf) { Remove-Item -LiteralPath $oldest -Force -ErrorAction SilentlyContinue }
+        for ($i = $KeepGenerations - 1; $i -ge 1; $i--) {
+            $src = "$LogPath.$i"
+            $dst = "$LogPath.$($i + 1)"
+            if (Test-Path -LiteralPath $src -PathType Leaf) { Move-Item -LiteralPath $src -Destination $dst -Force -ErrorAction SilentlyContinue }
+        }
+        Move-Item -LiteralPath $LogPath -Destination "$LogPath.1" -Force -ErrorAction Stop
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Write-LauncherLogLine([string]$Message, [string]$Level = "INFO") {
+    try {
+        $logDir = Join-Path $rootDir "logs"
+        if (-not (Test-Path -LiteralPath $logDir -PathType Container)) {
+            New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+        }
+        $logPath = Join-Path $logDir "launcher.log"
+        [void](Invoke-LauncherLogRotation -LogPath $logPath -MaxBytes 2097152 -KeepGenerations 3)
+        $line = ("{0} [{1}] {2}`r`n" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Level.ToUpperInvariant(), $Message)
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::AppendAllText($logPath, $line, $utf8NoBom)
+    } catch {}
+}
+
+function Resolve-ClampedWindowBounds {
+    param(
+        [int]$X,
+        [int]$Y,
+        [int]$Width,
+        [int]$Height,
+        [object[]]$WorkingAreas = @(),
+        [int]$MinWidth = 1240,
+        [int]$MinHeight = 860
+    )
+    $w = [Math]::Max($MinWidth, $Width)
+    $h = [Math]::Max($MinHeight, $Height)
+    $areas = @($WorkingAreas | Where-Object { $null -ne $_ -and $_.Width -gt 0 -and $_.Height -gt 0 })
+    if ($areas.Count -eq 0) {
+        return [PSCustomObject]@{ X = [Math]::Max(0, $X); Y = [Math]::Max(0, $Y); Width = $w; Height = $h; Clamped = $true }
+    }
+    $targetArea = $null
+    $bestOverlap = -1
+    foreach ($wa in $areas) {
+        $ox = [Math]::Max(0, [Math]::Min(($X + $w), ($wa.X + $wa.Width)) - [Math]::Max($X, $wa.X))
+        $oy = [Math]::Max(0, [Math]::Min(($Y + $h), ($wa.Y + $wa.Height)) - [Math]::Max($Y, $wa.Y))
+        $ov = $ox * $oy
+        if ($ov -gt $bestOverlap) { $bestOverlap = $ov; $targetArea = $wa }
+    }
+    if (-not $targetArea) { $targetArea = $areas[0] }
+    $maxX = [Math]::Max($targetArea.X, ($targetArea.X + $targetArea.Width - [Math]::Min($w, $targetArea.Width)))
+    $maxY = [Math]::Max($targetArea.Y, ($targetArea.Y + $targetArea.Height - [Math]::Min($h, $targetArea.Height)))
+    $cx = [Math]::Max($targetArea.X, [Math]::Min($maxX, $X))
+    $cy = [Math]::Max($targetArea.Y, [Math]::Min($maxY, $Y))
+    return [PSCustomObject]@{ X = [int]$cx; Y = [int]$cy; Width = [int]$w; Height = [int]$h; Clamped = ($cx -ne $X -or $cy -ne $Y -or $w -ne $Width -or $h -ne $Height) }
+}
+
+function Get-PlaytimeStatsPath([string]$BaseRoot = "") {
+    $r = if ($BaseRoot) { $BaseRoot } else { $rootDir }
+    return (Join-Path $r "data\launcher-playtime.json")
+}
+
+function Get-PlaytimeStats([string]$BaseRoot = "") {
+    $path = Get-PlaytimeStatsPath $BaseRoot
+    $empty = [PSCustomObject]@{ totalSeconds = [int64]0; sessions = 0; lastPlayedUtc = ""; profiles = [PSCustomObject]@{} }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $empty }
+    try {
+        $obj = ([System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
+        if ($obj) { return $obj }
+    } catch {}
+    return $empty
+}
+
+function Add-PlaytimeSession {
+    param(
+        [string]$BaseRoot = "",
+        [string]$ProfileId = "default",
+        [double]$Seconds = 0
+    )
+    if ($Seconds -lt 1) { return (Get-PlaytimeStats $BaseRoot) }
+    $addSec = [int64][Math]::Round($Seconds)
+    $st = Get-PlaytimeStats $BaseRoot
+    $pKey = if ([string]::IsNullOrWhiteSpace($ProfileId)) { "default" } else { $ProfileId.Trim() }
+    $profMap = [ordered]@{}
+    if ($st.profiles) {
+        foreach ($prop in $st.profiles.PSObject.Properties) { $profMap[$prop.Name] = [int64]$prop.Value }
+    }
+    $prevP = if ($profMap.Contains($pKey)) { [int64]$profMap[$pKey] } else { [int64]0 }
+    $profMap[$pKey] = $prevP + $addSec
+    $next = [PSCustomObject]@{
+        totalSeconds  = ([int64]$st.totalSeconds + $addSec)
+        sessions      = ([int]$st.sessions + 1)
+        lastPlayedUtc = [DateTime]::UtcNow.ToString("o")
+        profiles      = [PSCustomObject]$profMap
+    }
+    $path = Get-PlaytimeStatsPath $BaseRoot
+    $dir = Split-Path -Parent $path
+    if ($dir -and -not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    [void](Write-TextFileAtomicWithRetry -FilePath $path -Content (($next | ConvertTo-Json -Depth 4) + "`r`n") -MaxWaitMs 1500)
+    return $next
+}
+
+function Reset-PlaytimeStats([string]$BaseRoot = "") {
+    $path = Get-PlaytimeStatsPath $BaseRoot
+    $empty = [PSCustomObject]@{ totalSeconds = [int64]0; sessions = 0; lastPlayedUtc = ""; profiles = [PSCustomObject]@{} }
+    $dir = Split-Path -Parent $path
+    if ($dir -and -not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    [void](Write-TextFileAtomicWithRetry -FilePath $path -Content (($empty | ConvertTo-Json -Depth 4) + "`r`n") -MaxWaitMs 1500)
+    return $empty
+}
+
+function Format-PlaytimeDuration([int64]$TotalSeconds) {
+    if ($TotalSeconds -le 0) { return "0m" }
+    $hrs = [int64][Math]::Floor($TotalSeconds / 3600)
+    $mins = [int64][Math]::Floor(($TotalSeconds % 3600) / 60)
+    if ($hrs -gt 0) { return "${hrs}h ${mins}m" }
+    if ($mins -gt 0) { return "${mins}m" }
+    return "${TotalSeconds}s"
 }
 
 function Show-NvidiaHeapFixFailure($OwnerForm = $form) {
@@ -9975,6 +10396,10 @@ $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
 $form.BackColor = $colBg
 $form.ForeColor = $colText
 
+function ConvertTo-DwmColorRef([System.Drawing.Color]$Color) {
+    return ([int]$Color.R -bor ([int]$Color.G -shl 8) -bor ([int]$Color.B -shl 16))
+}
+
 function Enable-DarkTitleBar($WinForm) {
     if (-not ("BcNativeProbe" -as [type])) { return }
     $apply = {
@@ -9985,6 +10410,12 @@ function Enable-DarkTitleBar($WinForm) {
             $hr = [BcNativeProbe]::DwmSetWindowAttribute($s.Handle, 20, [ref]$val, 4)
             if ($hr -ne 0) {
                 [void][BcNativeProbe]::DwmSetWindowAttribute($s.Handle, 19, [ref]$val, 4)
+            }
+            # Win11+ DWMWA_BORDER_COLOR (34): Whipped ButterCream Espresso border (#30241D) or subtle gold (#F4C97A)
+            if ([Environment]::OSVersion.Version.Build -ge 22000 -and -not $isLightBar) {
+                $borderColor = if ($s -eq $form) { [System.Drawing.Color]::FromArgb(244, 201, 122) } else { [System.Drawing.Color]::FromArgb(48, 36, 29) }
+                $cref = ConvertTo-DwmColorRef $borderColor
+                [void][BcNativeProbe]::DwmSetWindowAttribute($s.Handle, 34, [ref]$cref, 4)
             }
         } catch {}
     }
@@ -11754,7 +12185,7 @@ $btnModCheckUpdates.UseMnemonic = $false
 $btnModCheckUpdates.Text = "Check / Update Mods"
 $btnModCheckUpdates.Font = $fontSmall
 $btnModCheckUpdates.Location = New-Object System.Drawing.Point(514, 56)
-$btnModCheckUpdates.Size = New-Object System.Drawing.Size(168, 34)
+$btnModCheckUpdates.Size = New-Object System.Drawing.Size(136, 34)
 $btnModCheckUpdates.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModCheckUpdates.FlatAppearance.BorderColor = $colAccent
 $btnModCheckUpdates.BackColor = $colBtnSec
@@ -11767,8 +12198,8 @@ $btnModAddFile = New-Object System.Windows.Forms.Button
 $btnModAddFile.UseMnemonic = $false
 $btnModAddFile.Text = "+ Add Mod / ZIP..."
 $btnModAddFile.Font = $fontSmall
-$btnModAddFile.Location = New-Object System.Drawing.Point(688, 56)
-$btnModAddFile.Size = New-Object System.Drawing.Size(136, 34)
+$btnModAddFile.Location = New-Object System.Drawing.Point(656, 56)
+$btnModAddFile.Size = New-Object System.Drawing.Size(118, 34)
 $btnModAddFile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModAddFile.FlatAppearance.BorderColor = $colAccent2
 $btnModAddFile.BackColor = $colBtnSec
@@ -11780,8 +12211,8 @@ $btnModHotkeys = New-Object System.Windows.Forms.Button
 $btnModHotkeys.UseMnemonic = $false
 $btnModHotkeys.Text = "Hotkeys..."
 $btnModHotkeys.Font = $fontSmall
-$btnModHotkeys.Location = New-Object System.Drawing.Point(830, 56)
-$btnModHotkeys.Size = New-Object System.Drawing.Size(88, 34)
+$btnModHotkeys.Location = New-Object System.Drawing.Point(780, 56)
+$btnModHotkeys.Size = New-Object System.Drawing.Size(78, 34)
 $btnModHotkeys.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModHotkeys.FlatAppearance.BorderColor = $colAccent
 $btnModHotkeys.BackColor = $colBtnBlue
@@ -11790,12 +12221,26 @@ $btnModHotkeys.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlModsTop.Controls.Add($btnModHotkeys)
 $script:advToolTip.SetToolTip($btnModHotkeys, "View all ButterCream & installed mod hotkeys (F10 Settings, F9 Overlay, Start+Select VIper menu, custom .toml/.ini bindings) and disable Xbox Game Bar.")
 
+$btnModProfiles = New-Object System.Windows.Forms.Button
+$btnModProfiles.UseMnemonic = $false
+$btnModProfiles.Text = "Profiles..."
+$btnModProfiles.Font = $fontSmall
+$btnModProfiles.Location = New-Object System.Drawing.Point(864, 56)
+$btnModProfiles.Size = New-Object System.Drawing.Size(84, 34)
+$btnModProfiles.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnModProfiles.FlatAppearance.BorderColor = $colAccent2
+$btnModProfiles.BackColor = $colBtnSec
+$btnModProfiles.ForeColor = $colText
+$btnModProfiles.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlModsTop.Controls.Add($btnModProfiles)
+$script:advToolTip.SetToolTip($btnModProfiles, "Save, switch, or delete atomic Mod Profiles (with automatic rollback on failure) and check allowlisted custom GitHub/GTAHub/Codeberg release URLs.")
+
 $btnModEditToml = New-Object System.Windows.Forms.Button
 $btnModEditToml.UseMnemonic = $false
 $btnModEditToml.Text = "Edit viper.toml"
 $btnModEditToml.Font = $fontSmall
-$btnModEditToml.Location = New-Object System.Drawing.Point(924, 56)
-$btnModEditToml.Size = New-Object System.Drawing.Size(116, 34)
+$btnModEditToml.Location = New-Object System.Drawing.Point(954, 56)
+$btnModEditToml.Size = New-Object System.Drawing.Size(98, 34)
 $btnModEditToml.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModEditToml.FlatAppearance.BorderColor = $colBorder
 $btnModEditToml.BackColor = $colBtnSec
@@ -11807,8 +12252,8 @@ $btnModOpenDir = New-Object System.Windows.Forms.Button
 $btnModOpenDir.UseMnemonic = $false
 $btnModOpenDir.Text = "Open Mods Folder"
 $btnModOpenDir.Font = $fontSmall
-$btnModOpenDir.Location = New-Object System.Drawing.Point(1046, 56)
-$btnModOpenDir.Size = New-Object System.Drawing.Size(126, 34)
+$btnModOpenDir.Location = New-Object System.Drawing.Point(1058, 56)
+$btnModOpenDir.Size = New-Object System.Drawing.Size(114, 34)
 $btnModOpenDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnModOpenDir.FlatAppearance.BorderColor = $colBorder
 $btnModOpenDir.BackColor = $colBtnSec
@@ -12444,8 +12889,9 @@ $miLaunchNormal = New-Object System.Windows.Forms.ToolStripMenuItem("Launch Norm
 $miLaunchLite   = New-Object System.Windows.Forms.ToolStripMenuItem("Launch Diag Lite")
 $miLaunchDeep   = New-Object System.Windows.Forms.ToolStripMenuItem("Launch Deep Diag (bin\larp-diag.exe)")
 $miLaunchSep    = New-Object System.Windows.Forms.ToolStripSeparator
+$miLaunchQuick  = New-Object System.Windows.Forms.ToolStripMenuItem("Create Quick Play Desktop Shortcut...")
 $miLaunchCfg    = New-Object System.Windows.Forms.ToolStripMenuItem("Diagnostics Settings...")
-foreach ($mi in @($miLaunchNormal, $miLaunchLite, $miLaunchDeep, $miLaunchCfg)) {
+foreach ($mi in @($miLaunchNormal, $miLaunchLite, $miLaunchDeep, $miLaunchQuick, $miLaunchCfg)) {
     $mi.BackColor = $colCard
     $mi.ForeColor = $colText
     $mi.Padding = New-Object System.Windows.Forms.Padding(8, 5, 10, 5)
@@ -12454,6 +12900,7 @@ foreach ($mi in @($miLaunchNormal, $miLaunchLite, $miLaunchDeep, $miLaunchCfg)) 
 [void]$mnuLaunchModes.Items.Add($miLaunchLite)
 [void]$mnuLaunchModes.Items.Add($miLaunchDeep)
 [void]$mnuLaunchModes.Items.Add($miLaunchSep)
+[void]$mnuLaunchModes.Items.Add($miLaunchQuick)
 [void]$mnuLaunchModes.Items.Add($miLaunchCfg)
 
 $syncLaunchDropMenu = {
@@ -12478,6 +12925,14 @@ $btnLaunchDrop.Add_Click({
 $miLaunchNormal.Add_Click({ Invoke-MainLaunchFlow -Mode "normal" })
 $miLaunchLite.Add_Click({ Invoke-MainLaunchFlow -Mode "lite" })
 $miLaunchDeep.Add_Click({ Invoke-MainLaunchFlow -Mode "diag" })
+$miLaunchQuick.Add_Click({
+    try {
+        $lnk = New-ButterCreamDesktopShortcut -Mode "direct"
+        [System.Windows.Forms.MessageBox]::Show($form, "Quick Play shortcut created:`r`n$lnk", "Quick Play Shortcut Ready", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+    } catch {
+        [System.Windows.Forms.MessageBox]::Show($form, "Could not create shortcut: $($_.Exception.Message)", "Quick Play Shortcut", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+    }
+})
 $miLaunchCfg.Add_Click({ Show-DiagnosticsHubDialog -InitialTab "diag" })
 
 # ==============================================================================
@@ -12550,16 +13005,19 @@ function Invoke-VramTrimToFit {
     if ($script:selectedPreset -eq "ingame") {
         $picWork = @{}
         foreach ($k in $igSnap.Keys) { $picWork[$k] = $igSnap[$k] }
+        # Extras-first VRAM trim ordering (Q-2.3): trim optional extras before core visuals
         $stepChanges = @(
-            @{ Key = "frame_generation"; Val = "off" },
-            @{ Key = "graphics";         Val = "default" },
-            @{ Key = "upscaler_mode";    Val = "balanced" },
-            @{ Key = "texture_detail";   Val = "1 level down" },
-            @{ Key = "ray_tracing";      Val = "reduced" },
-            @{ Key = "upscaler_mode";    Val = "performance" },
-            @{ Key = "texture_detail";   Val = "2 levels down" },
-            @{ Key = "resolution";       Val = "1920x1080" },
-            @{ Key = "ray_tracing";      Val = "off" }
+            @{ Key = "frame_generation";      Val = "off" },
+            @{ Key = "full_size_reflections"; Val = "off" },
+            @{ Key = "graphics";              Val = "default" },
+            @{ Key = "texture_cache";         Val = "256mb" },
+            @{ Key = "upscaler_mode";         Val = "balanced" },
+            @{ Key = "texture_detail";        Val = "1 level down" },
+            @{ Key = "ray_tracing";           Val = "reduced" },
+            @{ Key = "upscaler_mode";         Val = "performance" },
+            @{ Key = "texture_detail";        Val = "2 levels down" },
+            @{ Key = "resolution";            Val = "1920x1080" },
+            @{ Key = "ray_tracing";           Val = "off" }
         )
         $simIg = @{}
         foreach ($k in $curIg.Keys) { $simIg[$k] = $curIg[$k] }
@@ -13465,6 +13923,15 @@ function Invoke-SystemAuditCardAction {
                             Show-NvidiaHeapFixFailure $sdlg
                         }
                     }
+                }
+            }
+            "nvheap_revert" {
+                $revRes = Invoke-SafeNvHeapRevert
+                if ($revRes.Ok) {
+                    $changed = $true
+                    [System.Windows.Forms.MessageBox]::Show($sdlg, $revRes.Message, "NVIDIA Shader Heap Reverted", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                } else {
+                    [System.Windows.Forms.MessageBox]::Show($sdlg, $revRes.Message, "Safe Revert Refused / Failed", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
                 }
             }
             "tdr" {
@@ -14748,10 +15215,10 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch, [string]$CaptureTo =
     $pnlDlss5.Controls.Add($btnDlss5Setup)
 
     $btnOpenBin = New-Object System.Windows.Forms.Button
-    $btnOpenBin.Text = "Open bin\ Folder"
+    $btnOpenBin.Text = "Open bin\"
     $btnOpenBin.Font = $fontSmall
     $btnOpenBin.Location = New-Object System.Drawing.Point(20, 624)
-    $btnOpenBin.Size = New-Object System.Drawing.Size(124, 34)
+    $btnOpenBin.Size = New-Object System.Drawing.Size(102, 34)
     $btnOpenBin.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnOpenBin.FlatAppearance.BorderColor = $colBorder
     $btnOpenBin.BackColor = $colBtnSec
@@ -14760,10 +15227,10 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch, [string]$CaptureTo =
     $dlg.Controls.Add($btnOpenBin)
 
     $btnRecheck = New-Object System.Windows.Forms.Button
-    $btnRecheck.Text = "Check Again"
+    $btnRecheck.Text = "Recheck"
     $btnRecheck.Font = $fontBtn
-    $btnRecheck.Location = New-Object System.Drawing.Point(154, 624)
-    $btnRecheck.Size = New-Object System.Drawing.Size(114, 34)
+    $btnRecheck.Location = New-Object System.Drawing.Point(128, 624)
+    $btnRecheck.Size = New-Object System.Drawing.Size(92, 34)
     $btnRecheck.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnRecheck.FlatAppearance.BorderColor = $colBorder
     $btnRecheck.BackColor = $colBtnSec
@@ -14771,11 +15238,23 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch, [string]$CaptureTo =
     $btnRecheck.Cursor = [System.Windows.Forms.Cursors]::Hand
     $dlg.Controls.Add($btnRecheck)
 
+    $btnRepairDlls = New-Object System.Windows.Forms.Button
+    $btnRepairDlls.Text = "Repair / Verify PE"
+    $btnRepairDlls.Font = $fontSmall
+    $btnRepairDlls.Location = New-Object System.Drawing.Point(226, 624)
+    $btnRepairDlls.Size = New-Object System.Drawing.Size(142, 34)
+    $btnRepairDlls.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnRepairDlls.FlatAppearance.BorderColor = $colAccent2
+    $btnRepairDlls.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40)
+    $btnRepairDlls.ForeColor = $colText
+    $btnRepairDlls.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $dlg.Controls.Add($btnRepairDlls)
+
     $btnDlNow = New-Object System.Windows.Forms.Button
-    $btnDlNow.Text = "Download Selected Packs"
+    $btnDlNow.Text = "Download Selected"
     $btnDlNow.Font = $fontBtn
-    $btnDlNow.Location = New-Object System.Drawing.Point(278, 624)
-    $btnDlNow.Size = New-Object System.Drawing.Size(286, 34)
+    $btnDlNow.Location = New-Object System.Drawing.Point(374, 624)
+    $btnDlNow.Size = New-Object System.Drawing.Size(212, 34)
     $btnDlNow.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnDlNow.FlatAppearance.BorderSize = 0
     $btnDlNow.BackColor = $colLaunch
@@ -14786,8 +15265,8 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch, [string]$CaptureTo =
     $btnClose = New-Object System.Windows.Forms.Button
     $btnClose.Text = "Close"
     $btnClose.Font = $fontSmall
-    $btnClose.Location = New-Object System.Drawing.Point(574, 624)
-    $btnClose.Size = New-Object System.Drawing.Size(106, 34)
+    $btnClose.Location = New-Object System.Drawing.Point(592, 624)
+    $btnClose.Size = New-Object System.Drawing.Size(88, 34)
     $btnClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btnClose.FlatAppearance.BorderColor = $colBorder
     $btnClose.BackColor = $colBtnSec
@@ -14866,6 +15345,53 @@ function Show-RuntimeDllsDialog([switch]$TriggeredByLaunch, [string]$CaptureTo =
         if ($s.AllRequiredOk) {
             [System.Windows.Forms.MessageBox]::Show($dlg, "All required runtime DLLs were found! You are ready to launch.", "Check Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
             if ($TriggeredByLaunch) { $dlg.Close() }
+        }
+    })
+
+    $btnRepairDlls.Add_Click({
+        $dllTargets = @(
+            @{ Pack = "d3d12";   Rel = "D3D12\D3D12Core.dll" },
+            @{ Pack = "dxc";     Rel = "dxcompiler.dll" },
+            @{ Pack = "dxc";     Rel = "dxil.dll" },
+            @{ Pack = "dlss";    Rel = "dlss\nvngx_dlss.dll" },
+            @{ Pack = "dlss";    Rel = "dlss\nvngx_dlssg.dll" },
+            @{ Pack = "dlss";    Rel = "dlss\nvngx_dlssd.dll" },
+            @{ Pack = "skodar";  Rel = "streamline\sl.interposer.dll" },
+            @{ Pack = "skodar";  Rel = "streamline\sl.dlss_g.dll" },
+            @{ Pack = "fsr";     Rel = "fsr\amd_fidelityfx_loader_dx12.dll" },
+            @{ Pack = "fsr";     Rel = "fsr\amd_fidelityfx_upscaler_dx12.dll" },
+            @{ Pack = "fsr";     Rel = "fsr\amd_fidelityfx_framegeneration_dx12.dll" },
+            @{ Pack = "xess";    Rel = "xess\libxess.dll" },
+            @{ Pack = "xess";    Rel = "xess\libxess_fg.dll" },
+            @{ Pack = "dittosr"; Rel = "dittosr\amd_fidelityfx_dx12.dll" },
+            @{ Pack = "sdl3";    Rel = "SDL3.dll" }
+        )
+        $badPacks = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+        $badList = New-Object System.Collections.Generic.List[string]
+        $checkedCount = 0
+        foreach ($dt in $dllTargets) {
+            $fp = Join-Path $binDir $dt.Rel
+            if (Test-Path -LiteralPath $fp -PathType Leaf) {
+                $checkedCount++
+                $pe = Test-PeFileComplete $fp
+                if (-not $pe.Ok) {
+                    [void]$badPacks.Add($dt.Pack)
+                    $badList.Add("$($dt.Rel) ($($pe.Reason))")
+                }
+            }
+        }
+        if ($badList.Count -eq 0) {
+            [System.Windows.Forms.MessageBox]::Show($dlg, "PE header & section completeness check passed on $checkedCount installed DLL(s) (0 truncated/corrupt files).", "DLL PE Integrity OK", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            return
+        }
+        foreach ($bp in $badPacks) {
+            if ($chkMap[$bp]) { $chkMap[$bp].Checked = $true }
+            if ($lblMap[$bp]) { $lblMap[$bp].Text = "TRUNCATED / CORRUPT"; $lblMap[$bp].ForeColor = $colErrFg }
+        }
+        $ans = [System.Windows.Forms.MessageBox]::Show($dlg, ("Detected $($badList.Count) truncated/corrupt DLL(s):`r`n  - " + ($badList -join "`r`n  - ") + "`r`n`r`nRe-download and SHA-256 verify affected pack(s) now?"), "Corrupt Runtime DLL Detected", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+            [void](Invoke-DllDownload -PackIds @($badPacks))
+            [void](& $refreshDialog)
         }
     })
 
@@ -16926,16 +17452,25 @@ function Show-DiagnosticsHubDialog {
     $btnBsCopy = New-Object System.Windows.Forms.Button
     $btnBsCopy.UseMnemonic = $false; $btnBsCopy.Text = "Copy Scorecard"
     $btnBsCopy.Font = $fontSmall
-    $btnBsCopy.Location = New-Object System.Drawing.Point(16, 284); $btnBsCopy.Size = New-Object System.Drawing.Size(166, 32)
+    $btnBsCopy.Location = New-Object System.Drawing.Point(16, 284); $btnBsCopy.Size = New-Object System.Drawing.Size(134, 32)
     $btnBsCopy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnBsCopy.FlatAppearance.BorderColor = $colAccent
     $btnBsCopy.BackColor = $colBtnBlue; $btnBsCopy.ForeColor = $colText
     $btnBsCopy.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pBsPrev.Controls.Add($btnBsCopy)
 
+    $btnBsPng = New-Object System.Windows.Forms.Button
+    $btnBsPng.UseMnemonic = $false; $btnBsPng.Text = "Save PNG Card"
+    $btnBsPng.Font = $fontSmall
+    $btnBsPng.Location = New-Object System.Drawing.Point(158, 284); $btnBsPng.Size = New-Object System.Drawing.Size(134, 32)
+    $btnBsPng.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnBsPng.FlatAppearance.BorderSize = 0
+    $btnBsPng.BackColor = $colLaunch; $btnBsPng.ForeColor = $colAccentFg
+    $btnBsPng.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pBsPrev.Controls.Add($btnBsPng)
+
     $btnBsFluxer = New-Object System.Windows.Forms.Button
     $btnBsFluxer.UseMnemonic = $false; $btnBsFluxer.Text = "Share on Fluxer"
     $btnBsFluxer.Font = $fontSmall
-    $btnBsFluxer.Location = New-Object System.Drawing.Point(192, 284); $btnBsFluxer.Size = New-Object System.Drawing.Size(166, 32)
+    $btnBsFluxer.Location = New-Object System.Drawing.Point(300, 284); $btnBsFluxer.Size = New-Object System.Drawing.Size(134, 32)
     $btnBsFluxer.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnBsFluxer.FlatAppearance.BorderColor = $colAccent2
     $btnBsFluxer.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40); $btnBsFluxer.ForeColor = $colText
     $btnBsFluxer.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -16944,7 +17479,7 @@ function Show-DiagnosticsHubDialog {
     $btnBsGitHub = New-Object System.Windows.Forms.Button
     $btnBsGitHub.UseMnemonic = $false; $btnBsGitHub.Text = "Open GitHub Issues"
     $btnBsGitHub.Font = $fontSmall
-    $btnBsGitHub.Location = New-Object System.Drawing.Point(368, 284); $btnBsGitHub.Size = New-Object System.Drawing.Size(184, 32)
+    $btnBsGitHub.Location = New-Object System.Drawing.Point(442, 284); $btnBsGitHub.Size = New-Object System.Drawing.Size(148, 32)
     $btnBsGitHub.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnBsGitHub.FlatAppearance.BorderColor = $colBorder
     $btnBsGitHub.BackColor = $colBtnSec; $btnBsGitHub.ForeColor = $colText
     $btnBsGitHub.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -16953,7 +17488,7 @@ function Show-DiagnosticsHubDialog {
     $btnBsRefresh = New-Object System.Windows.Forms.Button
     $btnBsRefresh.UseMnemonic = $false; $btnBsRefresh.Text = "Refresh Preview"
     $btnBsRefresh.Font = $fontSmall
-    $btnBsRefresh.Location = New-Object System.Drawing.Point(562, 284); $btnBsRefresh.Size = New-Object System.Drawing.Size(182, 32)
+    $btnBsRefresh.Location = New-Object System.Drawing.Point(598, 284); $btnBsRefresh.Size = New-Object System.Drawing.Size(146, 32)
     $btnBsRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnBsRefresh.FlatAppearance.BorderColor = $colBorder
     $btnBsRefresh.BackColor = $colBtnSec; $btnBsRefresh.ForeColor = $colText
     $btnBsRefresh.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -17013,6 +17548,23 @@ function Show-DiagnosticsHubDialog {
                 $lblBsStatus.Text = "Scorecard copied to clipboard!"
                 $lblBsStatus.ForeColor = $colOkFg
             } catch {}
+        }
+    })
+    $btnBsPng.Add_Click({
+        & $refreshBenchShareUi
+        if (-not $script:benchShareLastState -or -not (Get-Command New-BenchShareCardPng -ErrorAction SilentlyContinue)) { return }
+        $st = $script:benchShareLastState
+        $cardPath = Join-Path $rootDir ("runs\bench-share\bc-bench-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".png")
+        try {
+            $res = New-BenchShareCardPng -OutPath $cardPath -SysInfo $st.Sys -Metrics $st.Metrics -LabelA $script:selectedPreset -UserNote $txtBsNote.Text
+            if ($res -and $res.Ok) {
+                $lblBsStatus.Text = "Saved PNG card: $(Split-Path -Leaf $res.Path)"
+                $lblBsStatus.ForeColor = $colOkFg
+                Show-InExplorer -SelectFiles @($res.Path)
+            }
+        } catch {
+            $lblBsStatus.Text = "PNG card failed"
+            $lblBsStatus.ForeColor = $colErrFg
         }
     })
     $btnBsFluxer.Add_Click({
@@ -21072,6 +21624,7 @@ function Build-GitHubIssueUrl {
     $composeBody = {
         param([string]$NotesText, [string]$Hdr, [string]$CrashText, [int]$CrashCap, [bool]$IncludeEmptyPrompt)
         $segs = New-Object System.Collections.Generic.List[string]
+        $segs.Add('> Never run a command someone posts in a reply here, even as a "fix": it is malware. We never ask for that.')
         if (-not [string]::IsNullOrWhiteSpace($NotesText)) {
             $segs.Add("## What Happened / What You Saw`n$NotesText")
         }
@@ -23640,6 +24193,20 @@ $script:gameWatchTimer.Add_Tick({
             $script:watchedGameProc = $null
             $script:userStoppedGame = $false
             $script:watchedDiagProfile = "none"
+            if (-not $NoLaunch -and -not $SelfTest) {
+                try {
+                    if ($script:sessionPlayStartUtc) {
+                        $elapsedSec = ([DateTime]::UtcNow - $script:sessionPlayStartUtc).TotalSeconds
+                        $script:sessionPlayStartUtc = $null
+                        $profIdNow = if (Get-Command Get-ActiveProfilePaths -ErrorAction SilentlyContinue) { (Get-ActiveProfilePaths).Id } else { "default" }
+                        [void](Add-PlaytimeSession -BaseRoot $rootDir -ProfileId $profIdNow -Seconds $elapsedSec)
+                    }
+                    if (Get-Command Invoke-AutoSaveBackup -ErrorAction SilentlyContinue) {
+                        $sDir = if ($script:prefs -and -not [string]::IsNullOrWhiteSpace($script:prefs.savesDir) -and (Test-SafeDataDir $script:prefs.savesDir)) { $script:prefs.savesDir } else { (Get-ActiveProfilePaths).SavesDir }
+                        [void](Invoke-AutoSaveBackup -SavesDir $sDir -BackupsRoot (Join-Path $rootDir "backups") -Label "post" -MaxAutoBackups 10)
+                    }
+                } catch {}
+            }
             $btnLaunch.Enabled = $true
             $btnLaunch.Text = "LAUNCH GAME"
             $btnLaunch.BackColor = $colLaunch
@@ -23775,9 +24342,16 @@ function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePa
             if ($pendWatch -and $pendWatch -ne "none") { $effWatchedDiag = $pendWatch }
         }
         $script:watchedDiagProfile = if ($effWatchedDiag) { $effWatchedDiag } else { "none" }
+        if (-not $NoLaunch -and -not $SelfTest -and (Get-Command Invoke-AutoSaveBackup -ErrorAction SilentlyContinue)) {
+            try {
+                $sDirPre = if ($script:prefs -and -not [string]::IsNullOrWhiteSpace($script:prefs.savesDir) -and (Test-SafeDataDir $script:prefs.savesDir)) { $script:prefs.savesDir } else { (Get-ActiveProfilePaths).SavesDir }
+                [void](Invoke-AutoSaveBackup -SavesDir $sDirPre -BackupsRoot (Join-Path $rootDir "backups") -Label "pre" -MaxAutoBackups 10)
+            } catch {}
+        }
         $proc = Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $GamePath -PerfOverlay $OverlayFlag -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel $SelectedChannel -DiagProfile $DiagProfile -DiagHeavyD3d12Debug:$DiagHeavyD3d12Debug -DiagCardTimesAll:$DiagCardTimesAll -PassThru -DisableMods:$DisableMods
         if ($proc) {
             $script:watchedGameProc = $proc
+            $script:sessionPlayStartUtc = [DateTime]::UtcNow
             $btnLaunch.Enabled = $true
             $btnLaunch.Text = "CLOSE GAME"
             $btnLaunch.BackColor = [System.Drawing.Color]::FromArgb(153, 27, 27)
@@ -26118,8 +26692,167 @@ $btnModAddFile.Add_Click({
     }
     $ofd.Dispose()
 })
+function Show-ModProfilesDialog([string]$CaptureTo = "") {
+    if (-not (Get-Command Get-ModProfiles -ErrorAction SilentlyContinue)) { return }
+    $mdlg = New-Object System.Windows.Forms.Form
+    $mdlg.Text = "ButterCream Mod Profiles & Custom Update URLs"
+    $mdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $mdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $mdlg.ClientSize = New-Object System.Drawing.Size(640, 446)
+    $mdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $mdlg.MaximizeBox = $false; $mdlg.MinimizeBox = $false
+    $mdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $mdlg.BackColor = $colBg; $mdlg.ForeColor = $colText
+    if ($form.Icon) { $mdlg.Icon = $form.Icon }
+    Enable-DarkTitleBar $mdlg
+    $mdlg.Add_Paint({
+        param($s, $ev)
+        $r = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $b = New-Object System.Drawing.Drawing2D.LinearGradientBrush($r, $colAccent, $colAccent2, 0.0)
+        try { $ev.Graphics.FillRectangle($b, $r) } finally { $b.Dispose() }
+    })
+
+    $lt = New-Object System.Windows.Forms.Label; $lt.UseMnemonic = $false
+    $lt.Text = "Atomic Mod Profiles (Save / Switch / Rollback)"
+    $lt.Font = $fontCardTit; $lt.ForeColor = $colAccent
+    $lt.Location = New-Object System.Drawing.Point(20, 14); $lt.AutoSize = $true
+    $mdlg.Controls.Add($lt)
+
+    $lst = New-Object System.Windows.Forms.ListBox
+    $lst.Location = New-Object System.Drawing.Point(20, 48); $lst.Size = New-Object System.Drawing.Size(372, 188)
+    $lst.Font = $fontBody; $lst.BackColor = $colInputBg; $lst.ForeColor = $colText
+    $lst.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $mdlg.Controls.Add($lst)
+
+    $txtProfName = New-Object System.Windows.Forms.TextBox
+    $txtProfName.Location = New-Object System.Drawing.Point(408, 48); $txtProfName.Size = New-Object System.Drawing.Size(212, 24)
+    $txtProfName.Font = $fontSmall; $txtProfName.BackColor = $colInputBg; $txtProfName.ForeColor = $colText
+    $txtProfName.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $mdlg.Controls.Add($txtProfName)
+
+    $bSave = New-Object System.Windows.Forms.Button; $bSave.Text = "Save Current Mods"; $bSave.Font = $fontBtn
+    $bSave.Location = New-Object System.Drawing.Point(408, 80); $bSave.Size = New-Object System.Drawing.Size(212, 32)
+    $bSave.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $bSave.FlatAppearance.BorderSize = 0
+    $bSave.BackColor = $colLaunch; $bSave.ForeColor = $colAccentFg; $bSave.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $mdlg.Controls.Add($bSave)
+
+    $bApply = New-Object System.Windows.Forms.Button; $bApply.Text = "Apply Selected"; $bApply.Font = $fontBtn
+    $bApply.Location = New-Object System.Drawing.Point(408, 120); $bApply.Size = New-Object System.Drawing.Size(212, 32)
+    $bApply.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $bApply.FlatAppearance.BorderColor = $colAccent
+    $bApply.BackColor = $colBtnBlue; $bApply.ForeColor = $colText; $bApply.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $mdlg.Controls.Add($bApply)
+
+    $bDel = New-Object System.Windows.Forms.Button; $bDel.Text = "Delete Selected"; $bDel.Font = $fontBtn
+    $bDel.Location = New-Object System.Drawing.Point(408, 160); $bDel.Size = New-Object System.Drawing.Size(212, 32)
+    $bDel.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $bDel.FlatAppearance.BorderColor = $colErrFg
+    $bDel.BackColor = $colErrCard; $bDel.ForeColor = $colErrFg; $bDel.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $mdlg.Controls.Add($bDel)
+
+    $pUrl = New-Object System.Windows.Forms.Panel
+    $pUrl.Location = New-Object System.Drawing.Point(20, 250); $pUrl.Size = New-Object System.Drawing.Size(600, 126)
+    $pUrl.BackColor = $colCard; $pUrl.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $mdlg.Controls.Add($pUrl)
+
+    $lu = New-Object System.Windows.Forms.Label; $lu.UseMnemonic = $false
+    $lu.Text = "OPT-IN CUSTOM RELEASE URL CHECK (github.com / git.gtahub.st / codeberg.org)"
+    $lu.Font = $fontCardTag; $lu.ForeColor = $colAccent2
+    $lu.Location = New-Object System.Drawing.Point(14, 10); $lu.AutoSize = $true
+    $pUrl.Controls.Add($lu)
+
+    $txtUrl = New-Object System.Windows.Forms.TextBox
+    $txtUrl.Location = New-Object System.Drawing.Point(14, 34); $txtUrl.Size = New-Object System.Drawing.Size(442, 24)
+    $txtUrl.Font = $fontSmall; $txtUrl.BackColor = $colInputBg; $txtUrl.ForeColor = $colText
+    $txtUrl.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $pUrl.Controls.Add($txtUrl)
+
+    $bCheckUrl = New-Object System.Windows.Forms.Button; $bCheckUrl.Text = "Check Latest"; $bCheckUrl.Font = $fontSmall
+    $bCheckUrl.Location = New-Object System.Drawing.Point(466, 32); $bCheckUrl.Size = New-Object System.Drawing.Size(120, 28)
+    $bCheckUrl.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $bCheckUrl.FlatAppearance.BorderColor = $colAccent
+    $bCheckUrl.BackColor = $colBtnSec; $bCheckUrl.ForeColor = $colAccent; $bCheckUrl.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pUrl.Controls.Add($bCheckUrl)
+
+    $lblUrlRes = New-Object System.Windows.Forms.Label; $lblUrlRes.UseMnemonic = $false
+    $lblUrlRes.Text = "Metadata-only check. Never downloads or executes remote scripts."
+    $lblUrlRes.Font = $fontSmall; $lblUrlRes.ForeColor = $colMuted
+    $lblUrlRes.Location = New-Object System.Drawing.Point(14, 68); $lblUrlRes.Size = New-Object System.Drawing.Size(572, 44)
+    $pUrl.Controls.Add($lblUrlRes)
+
+    $lblStat = New-Object System.Windows.Forms.Label; $lblStat.UseMnemonic = $false
+    $lblStat.Text = ""; $lblStat.Font = $fontSmall; $lblStat.ForeColor = $colOkFg
+    $lblStat.Location = New-Object System.Drawing.Point(20, 396); $lblStat.Size = New-Object System.Drawing.Size(470, 24)
+    $mdlg.Controls.Add($lblStat)
+
+    $bClose = New-Object System.Windows.Forms.Button; $bClose.Text = "Close"; $bClose.Font = $fontBtn
+    $bClose.Location = New-Object System.Drawing.Point(508, 392); $bClose.Size = New-Object System.Drawing.Size(112, 34)
+    $bClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $bClose.FlatAppearance.BorderColor = $colBorder
+    $bClose.BackColor = $colBtnSec; $bClose.ForeColor = $colText; $bClose.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $bClose.Add_Click({ $mdlg.Close() })
+    $mdlg.Controls.Add($bClose); $mdlg.CancelButton = $bClose
+
+    $refreshMp = {
+        $lst.Items.Clear()
+        foreach ($mp in @(Get-ModProfiles $rootDir)) { [void]$lst.Items.Add([string]$mp.name) }
+    }
+    & $refreshMp
+    $bSave.Add_Click({
+        try {
+            $nm = $txtProfName.Text.Trim()
+            if (-not $nm) { $lblStat.Text = "Enter a profile name first."; $lblStat.ForeColor = $colWarnFg; return }
+            [void](Save-ModProfile -RootDir $rootDir -BinDir $binDir -Name $nm)
+            & $refreshMp
+            $lblStat.Text = "Saved mod profile '$nm'."
+            $lblStat.ForeColor = $colOkFg
+        } catch {
+            $lblStat.Text = $_.Exception.Message; $lblStat.ForeColor = $colErrFg
+        }
+    })
+    $bApply.Add_Click({
+        if (-not $lst.SelectedItem) { return }
+        if (Test-LarpProcessRunning) { $lblStat.Text = "Close larp.exe before switching mod profiles."; $lblStat.ForeColor = $colWarnFg; return }
+        $nm = [string]$lst.SelectedItem
+        $res = Apply-ModProfile -RootDir $rootDir -BinDir $binDir -Name $nm
+        if ($res.Ok) {
+            Refresh-ModsTabUi
+            $lblStat.Text = "Applied '$nm'."; $lblStat.ForeColor = $colOkFg
+        } else {
+            $lblStat.Text = $res.Error; $lblStat.ForeColor = $colErrFg
+        }
+    })
+    $bDel.Add_Click({
+        if (-not $lst.SelectedItem) { return }
+        $nm = [string]$lst.SelectedItem
+        [void](Remove-ModProfile -RootDir $rootDir -Name $nm)
+        & $refreshMp
+        $lblStat.Text = "Deleted '$nm'."; $lblStat.ForeColor = $colMuted
+    })
+    $bCheckUrl.Add_Click({
+        $res = Get-CustomModUpdateInfo -ReleasePageUrl $txtUrl.Text
+        if ($res.Ok) {
+            $lblUrlRes.Text = "Latest release: $($res.LatestTag)  $($res.ReleaseTitle)`r`n$($res.HtmlUrl)"
+            $lblUrlRes.ForeColor = $colOkFg
+        } else {
+            $lblUrlRes.Text = $res.Error
+            $lblUrlRes.ForeColor = $colErrFg
+        }
+    })
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $mdlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100
+            $bmp = New-Object System.Drawing.Bitmap($mdlg.Width, $mdlg.Height)
+            $mdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $mdlg.Width, $mdlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+            $mdlg.Close()
+        })
+    }
+    [void]$mdlg.ShowDialog($form)
+    $mdlg.Dispose()
+}
+
 $btnModHotkeys.Add_Click({
     Show-HotkeysDialog -OwnerForm $form
+})
+$btnModProfiles.Add_Click({
+    Show-ModProfilesDialog
 })
 $btnModEditToml.Add_Click({
     if (-not (Get-Command Ensure-ViperSafeDefaults -ErrorAction SilentlyContinue)) { return }
@@ -26855,8 +27588,24 @@ function Show-ProfilesManagerDialog {
     $lblPStat = New-Object System.Windows.Forms.Label
     $lblPStat.UseMnemonic = $false; $lblPStat.Text = ""
     $lblPStat.Font = $fontSmall; $lblPStat.ForeColor = $colOkFg
-    $lblPStat.Location = New-Object System.Drawing.Point(20, 398); $lblPStat.Size = New-Object System.Drawing.Size(470, 26)
+    $lblPStat.Location = New-Object System.Drawing.Point(20, 398); $lblPStat.Size = New-Object System.Drawing.Size(344, 26)
     $pdlg.Controls.Add($lblPStat)
+
+    $ptInit = Get-PlaytimeStats -BaseRoot $rootDir
+    $lblPStat.Text = "Total playtime: $(Format-PlaytimeDuration ([int64]$ptInit.totalSeconds)) ($($ptInit.sessions) sessions)"
+    $lblPStat.ForeColor = $colAccent
+
+    $btnResetPt = New-Object System.Windows.Forms.Button
+    $btnResetPt.Text = "Reset Playtime"; $btnResetPt.Font = $fontSmall
+    $btnResetPt.Location = New-Object System.Drawing.Point(374, 394); $btnResetPt.Size = New-Object System.Drawing.Size(124, 34)
+    $btnResetPt.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnResetPt.FlatAppearance.BorderColor = $colAccent2
+    $btnResetPt.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40); $btnResetPt.ForeColor = $colText; $btnResetPt.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnResetPt.Add_Click({
+        [void](Reset-PlaytimeStats -BaseRoot $rootDir)
+        $lblPStat.Text = "Total playtime: 0m (0 sessions)"
+        $lblPStat.ForeColor = $colMuted
+    })
+    $pdlg.Controls.Add($btnResetPt)
 
     $btnPClose = New-Object System.Windows.Forms.Button
     $btnPClose.Text = "Close"; $btnPClose.Font = $fontBtn
@@ -27916,6 +28665,19 @@ if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoL
 
 $form.Add_Shown({
     Close-BootSplash
+    if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoLaunch) {
+        Write-LauncherLogLine "Launcher v$($script:launcherCfg.launcherVersion) started (preset=$($script:selectedPreset))"
+        if ($script:prefs -and $null -ne $script:prefs.windowX -and $null -ne $script:prefs.windowY) {
+            try {
+                $areas = @([System.Windows.Forms.Screen]::AllScreens | ForEach-Object { $_.WorkingArea })
+                $ww = if ($null -ne $script:prefs.windowW) { [int]$script:prefs.windowW } else { $form.Width }
+                $wh = if ($null -ne $script:prefs.windowH) { [int]$script:prefs.windowH } else { $form.Height }
+                $cl = Resolve-ClampedWindowBounds -X ([int]$script:prefs.windowX) -Y ([int]$script:prefs.windowY) -Width $ww -Height $wh -WorkingAreas $areas -MinWidth $form.MinimumSize.Width -MinHeight $form.MinimumSize.Height
+                $form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+                $form.Location = New-Object System.Drawing.Point($cl.X, $cl.Y)
+            } catch {}
+        }
+    }
     if ($script:activeTab -eq "setup") {
         if (-not $initBuild.HasNormal) {
             [void]$btnVersions.Focus()
@@ -28170,6 +28932,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
         Show-CarryOverDialog -CaptureTo (Join-Path $CaptureDir "04-import-saves.png")
         Show-SaveManagerDialog -CaptureTo (Join-Path $CaptureDir "05-saves.png")
         Show-ProfilesManagerDialog -OwnerForm $form -CaptureTo (Join-Path $CaptureDir "23-profiles-manager.png")
+        Show-ModProfilesDialog -CaptureTo (Join-Path $CaptureDir "39-mod-profiles.png")
         Show-ExportUserSettingsDialog -OwnerForm $form -CaptureTo (Join-Path $CaptureDir "24-export-settings.png")
         Show-SystemCheckDialog -CaptureTo (Join-Path $CaptureDir "06-system-check.png")
         Update-PresetCards "maxsettings"
@@ -28623,6 +29386,21 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
         $form.Close()
     })
 }
+
+$form.Add_FormClosing({
+    if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoLaunch -and $form.WindowState -eq [System.Windows.Forms.FormWindowState]::Normal) {
+        try {
+            $script:prefs.windowX = [int]$form.Location.X
+            $script:prefs.windowY = [int]$form.Location.Y
+            $script:prefs.windowW = [int]$form.Width
+            $script:prefs.windowH = [int]$form.Height
+            $scr = [System.Windows.Forms.Screen]::FromControl($form)
+            if ($scr -and $scr.DeviceName) { $script:prefs.lastDisplayName = [string]$scr.DeviceName }
+            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+            Write-LauncherLogLine "Launcher closed cleanly"
+        } catch {}
+    }
+})
 
 try {
     [void]$form.ShowDialog()

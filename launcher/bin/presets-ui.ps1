@@ -200,7 +200,7 @@ $script:BcWorkbenchSettingsSchema = @(
     @{ Key = "prompts";             Cat = "hud"; Quick = $false; Label = "Button Prompts";   Hint = "Glyph family";               Default = "auto";        DefaultNote = "auto (matches detected controller/keyboard)"; Impact = "Zero FPS impact. Auto-matches detected controller or keyboard."; Opts = @("auto", "xbox", "playstation", "nintendo", "keys") },
     @{ Key = "audio_buffer_ms";     Cat = "hud"; Quick = $false; Label = "Audio Buffer (ms)"; Hint = "LARP_AUDIO_BUFFER_MS";      Default = "60 ms";       Impact = "Stability vs latency: 150-200 ms stops crackling/dropouts on heavy CPU hitches; 60 ms minimizes latency."; Opts = @("default", "60", "100", "150", "200", "250") },
     @{ Key = "audio_mmcss";         Cat = "hud"; Quick = $false; Label = "Audio MMCSS";      Hint = "LARP_AUDIO_MMCSS";           Default = "unused";      DefaultNote = "unused in current engine (OS default)"; Impact = "Low CPU scheduling priority boost for audio thread; reduces crackle during shader compile spikes."; Opts = @("default", "on", "off") },
-    @{ Key = "language";            Cat = "hud"; Quick = $false; Label = "Overlay Language"; Hint = "F10 / F9 / advisor UI";      Default = "auto";        DefaultNote = "auto (Windows locale)"; Impact = "Zero perf impact. Switches menu, overlay & advisor language."; Opts = @("default", "en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR") },
+    @{ Key = "language";            Cat = "hud"; Quick = $false; Label = "Overlay Language"; Hint = "F10 / F9 / advisor UI";      Default = "auto";        DefaultNote = "auto (Windows locale)"; Impact = "Zero perf impact. Switches menu, overlay & advisor language."; Opts = @("default", "en", "de", "fr", "it", "ja", "ko", "pl", "ru", "tr", "zh-CN", "zh-TW", "es", "pt-BR") },
     @{ Key = "key_icons";           Cat = "hud"; Quick = $false; Label = "Keyboard Icons";   Hint = "PC key-cap glyphs";          Default = "on";          Impact = "Zero perf impact. Replaces pad glyphs with keyboard keys when supported."; Opts = $script:BcSwitchOpts },
     @{ Key = "panel_scale";         Cat = "hud"; Quick = $false; Label = "F9 Panel Scale";   Hint = "75% to 150%";                Default = "100";         DefaultNote = "100%"; Impact = "Zero FPS impact. Adjusts compact F9 bar size."; Opts = @("default", "75", "100", "125", "150") },
     @{ Key = "panel_opacity";       Cat = "hud"; Quick = $false; Label = "F9 Bar Opacity";   Hint = "Glass backdrop %";           Default = "50";          DefaultNote = "50%"; Impact = "Zero FPS impact. Adjusts F9 dark-glass transparency."; Opts = @("default", "0", "25", "50", "75", "90") },
@@ -212,7 +212,7 @@ $script:BcWorkbenchSettingsSchema = @(
     @{ Key = "advisor";             Cat = "hud"; Quick = $false; Label = "Startup Advisor";  Hint = "Heap / XMP tips";            Default = "on";          Impact = "Zero FPS impact. off sets LARP_NO_ADVISOR=1 to silence startup RAM/heap warnings."; Opts = $script:BcSwitchOpts },
 
     # --- VENDOR / HARDWARE OPT-IN FLAGS ---
-    @{ Key = "dlss_preset";         Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] DLSS Preset";        Hint = "LARP_DLSS_PRESET";          Default = "K/M/L";  DefaultNote = "K on RTX 20/30; K/M/L per mode on RTX 40/50"; Impact = "NVIDIA RTX only. auto picks VRAM-friendly CNN/Transformer preset; K/J/M/L change sharpness vs GPU cost."; Opts = @("default", "auto", "A", "B", "C", "D", "E", "F", "J", "K", "L", "M") },
+    @{ Key = "dlss_preset";         Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] DLSS Preset";        Hint = "LARP_DLSS_PRESET";          Default = "K/M/L";  DefaultNote = "K on RTX 20/30; K/M/L per mode on RTX 40/50"; Impact = "NVIDIA RTX only. Legacy SR presets A-E are retired; auto picks K/M/L per mode (F/J/K/L/M available)."; Opts = @("default", "auto", "F", "J", "K", "L", "M") },
     @{ Key = "rr_raw";              Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] Raw Reflections";    Hint = "LARP_RR_RAW";               Default = "on";     DefaultNote = "on (auto-gated to DLSS + Ray Reconstruction)"; Impact = "NVIDIA DLSS + Ray Reconstruction only. Sharper full-res raw reflections; off cuts GPU cost slightly."; Opts = @("default", "on", "off") },
     @{ Key = "dlss_nr";             Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] DLSS 5 Neural Rendering"; Hint = "LARP_DLSS_NR (RTX 50 + 610.88+)"; Default = "off";     Impact = "RTX 50 Blackwell + Driver 610.88+ + signed nvngx_dlssnr.dll. Default off (0 B VRAM). Pair with Streamline FG/MFG."; Opts = @("default", "on", "off") },
     @{ Key = "dlss_nr_scale";       Cat = "vendor"; Quick = $false; Vendor = "NVIDIA";  Label = "[NV] DLSS 5 Working Scale";    Hint = "LARP_DLSS_NR_SCALE";              Default = "67";      DefaultNote = "67% working res (applies only when DLSS 5=on)"; Impact = "Working resolution for DLSS 5 NR (50%=fastest, 67%=default, 75%=sharp, 100%=native)."; Opts = @("default", "50", "67", "75", "100") },
@@ -249,7 +249,7 @@ $script:BcWorkbenchSettingsSchema = @(
     @{ Key = "fast_play";           Cat = "boot"; Quick = $false; Label = "Fast Play Mode";        Hint = "LARP_FAST_PLAY=1";             Default = "off";      DefaultNote = "off (full precompile before play)"; Impact = "Much faster boot, but heavy in-game shader stutter until pipelines finish compiling."; Opts = @("default", "on", "off") },
     @{ Key = "shader_cache_max_gb"; Cat = "boot"; Quick = $false; Label = "Shader Cache Cap (GB)"; Hint = "LARP_SHADER_CACHE_MAX_GB";     Default = "4 GB";     Impact = "Disk space only (default 4 GB). Raising to 8-16 GB avoids evicting old shaders across big map runs."; Opts = @("default", "4", "8", "12", "16", "32") },
     @{ Key = "d3d12_dred";          Cat = "boot"; Quick = $false; Label = "Light DRED Breadcrumbs"; Hint = "LARP_D3D12_DRED=hw";          Default = "off";      Impact = "Crash forensics: tiny overhead; captures GPU fault breadcrumbs when troubleshooting device removed crashes."; Opts = @("default", "hw", "off") },
-    @{ Key = "game_language";       Cat = "boot"; Quick = $false; Label = "Game Language";         Hint = "LARP_GAME_LANGUAGE";           Default = "OS locale"; Impact = "Zero perf impact. Overrides Windows display locale for the game."; Opts = @("default", "en-US", "es-MX", "fr-FR", "de-DE", "pt-BR", "it-IT", "ja-JP", "zh-CN", "ru-RU") },
+    @{ Key = "game_language";       Cat = "boot"; Quick = $false; Label = "Game Language";         Hint = "LARP_GAME_LANGUAGE";           Default = "OS locale"; Impact = "Zero perf impact. Overrides Windows display locale for the game."; Opts = @("default", "en-US", "es-ES", "es-MX", "fr-FR", "de-DE", "pt-BR", "it-IT", "ja-JP", "ko-KR", "pl-PL", "zh-CN", "zh-TW", "ru-RU") },
     @{ Key = "larp_fov";            Cat = "boot"; Quick = $false; Label = "Global FOV Override";   Hint = "LARP_FOV (45-120)";            Default = "title";    DefaultNote = "title default"; Impact = "Tiny GPU/CPU impact. Overrides all camera FOVs globally at boot."; Opts = @("default", "60", "70", "80", "90", "100", "110", "120") },
     @{ Key = "preload_threads";     Cat = "boot"; Quick = $false; Label = "Compile Workers";       Hint = "LARP_PRELOAD_THREADS";         Default = "high";     DefaultNote = "high (~75% logical cores)"; Impact = "CPU vs boot time: higher speeds up shader compile (max=100% cores) but raises CPU heat/usage; low keeps PC responsive."; Opts = @("default", "low", "medium", "high", "max") },
     @{ Key = "dstorage_workers";    Cat = "boot"; Quick = $false; Label = "DirectStorage CPUs";    Hint = "LARP_DSTORAGE_WORKERS";        Default = "auto";     DefaultNote = "auto (logical CPU cores)"; Impact = "CPU & streaming IO: tunes NVMe asset decompression threads (lower reduces CPU spikes on 6-8 core CPUs)."; Opts = @("default", "2", "4", "8", "12", "16") },
@@ -1024,9 +1024,141 @@ function Update-WbCardEntry($Entry, [bool]$IsSelected, [double]$GpuGb, [bool]$Re
     }
 }
 
+function Format-RenderResPreview([string]$OutputRes = "", [string]$UpscalerMode = "", [string]$UpscalerName = "") {
+    $res = ([string]$OutputRes).Trim().ToLowerInvariant()
+    if ($res -notmatch '^(\d{3,5})x(\d{3,5})$') { return "" }
+    $ow = [int]$Matches[1]; $oh = [int]$Matches[2]
+    $up = ([string]$UpscalerName).Trim().ToLowerInvariant()
+    if ($up -eq "off") { return "Render: ${ow}x${oh} (native)" }
+    $mode = ([string]$UpscalerMode).Trim().ToLowerInvariant()
+    $scale = switch ($mode) {
+        "native"            { 1.0 }
+        "ultra quality"     { 0.769 }
+        "quality"           { 0.6667 }
+        "balanced"          { 0.5882 }
+        "performance"       { 0.5 }
+        "ultra performance" { 0.3333 }
+        default             { 1.0 }
+    }
+    $rw = [Math]::Max(320, [int][Math]::Round($ow * $scale))
+    $rh = [Math]::Max(180, [int][Math]::Round($oh * $scale))
+    $scTxt = ("{0:0.00}x" -f $scale)
+    if ($scale -ge 0.999) { return "Render: ${ow}x${oh} (1.00x native)" }
+    return "Render: ${rw}x${rh} ($scTxt) -> ${ow}x${oh}"
+}
+
+$script:wbRecommendUndoState = $null
+
+function Get-RecommendedWbOverrides($GpuInfo) {
+    $vram = if ($GpuInfo -and $GpuInfo.PSObject.Properties['VramGb']) { [double]$GpuInfo.VramGb } else { 0.0 }
+    $isNv = if ($GpuInfo -and $GpuInfo.PSObject.Properties['IsNvidia']) { [bool]$GpuInfo.IsNvidia } else { $false }
+    $isAmd = (-not $isNv) -and ($GpuInfo -and $GpuInfo.PSObject.Properties['Name'] -and ([string]$GpuInfo.Name -match '(?i)AMD|Radeon'))
+    $ov = [ordered]@{}
+    if ($vram -gt 0 -and $vram -lt 6.5) {
+        $ov["console"] = "series-s"
+        $ov["resolution"] = "1920x1080"
+        $ov["upscaler"] = if ($isNv) { "dlss" } else { "fsr" }
+        $ov["upscaler_mode"] = "performance"
+        $ov["ray_tracing"] = "off"
+        $ov["texture_detail"] = "2 levels down"
+        $ov["texture_cache"] = "256mb"
+        $ov["frame_generation"] = "off"
+        $ov["rt_minimize_memory"] = "on"
+        $ov["low_vram_mode"] = "on"
+    } elseif ($vram -gt 0 -and $vram -lt 10.5) {
+        $ov["console"] = "series-s"
+        $ov["resolution"] = "1920x1080"
+        $ov["upscaler"] = if ($isNv) { "dlss" } else { "fsr" }
+        $ov["upscaler_mode"] = "quality"
+        $ov["ray_tracing"] = "reduced"
+        $ov["texture_detail"] = "1 level down"
+        $ov["texture_cache"] = "512mb"
+        $ov["frame_generation"] = "off"
+        if ($isAmd) { $ov["anti_lag2"] = "off" }
+    } elseif ($vram -ge 15.5) {
+        $ov["console"] = "series-x"
+        $ov["resolution"] = "3840x2160"
+        $ov["upscaler"] = if ($isNv) { "dlss" } else { "fsr" }
+        $ov["upscaler_mode"] = "quality"
+        $ov["ray_tracing"] = "full"
+        $ov["texture_detail"] = "full"
+        $ov["texture_cache"] = "1gb"
+    } else {
+        $ov["console"] = "series-x"
+        $ov["resolution"] = "2560x1440"
+        $ov["upscaler"] = if ($isNv) { "dlss" } else { "fsr" }
+        $ov["upscaler_mode"] = "quality"
+        $ov["ray_tracing"] = "full"
+        $ov["texture_detail"] = "full"
+        $ov["texture_cache"] = "512mb"
+    }
+    return $ov
+}
+
+function Invoke-WbApplyRecommended {
+    $m = Get-WbActiveMeta
+    if (-not $m -or $m.Kind -eq "unlocked") { return $false }
+    $snapOv = [ordered]@{}
+    if ($m.Overrides) {
+        foreach ($k in $m.Overrides.Keys) { $snapOv[[string]$k] = [string]$m.Overrides[$k] }
+    }
+    $script:wbRecommendUndoState = [PSCustomObject]@{
+        ItemId    = [string]$m.Id
+        Kind      = [string]$m.Kind
+        Overrides = $snapOv
+    }
+    $rec = Get-RecommendedWbOverrides -GpuInfo $script:gpuInfo
+    $nextOv = [ordered]@{}
+    if ($m.Overrides) {
+        foreach ($k in $m.Overrides.Keys) { $nextOv[[string]$k] = [string]$m.Overrides[$k] }
+    }
+    foreach ($k in $rec.Keys) { $nextOv[[string]$k] = [string]$rec[$k] }
+    if ($m.Kind -eq "custom") {
+        [void](Update-CustomPresetOverrides -RootDir $rootDir -PresetId $m.Id -Overrides $nextOv)
+        Refresh-WbCustomList
+    } else {
+        $script:wbState.Drafts[$m.Id] = $nextOv
+        Save-WbDraftsToPrefs
+        Save-Prefs $m.Id $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    }
+    Render-WbAll
+    if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
+    return $true
+}
+
+function Invoke-WbUndoRecommended {
+    $snap = $script:wbRecommendUndoState
+    if (-not $snap) { return $false }
+    $script:wbRecommendUndoState = $null
+    if ($snap.Kind -eq "custom") {
+        [void](Update-CustomPresetOverrides -RootDir $rootDir -PresetId $snap.ItemId -Overrides $snap.Overrides)
+        Refresh-WbCustomList
+    } else {
+        if ($snap.Overrides -and $snap.Overrides.Count -gt 0) {
+            $script:wbState.Drafts[$snap.ItemId] = $snap.Overrides
+        } else {
+            if ($script:wbState.Drafts.ContainsKey($snap.ItemId)) { $script:wbState.Drafts.Remove($snap.ItemId) }
+        }
+        Save-WbDraftsToPrefs
+        Save-Prefs $snap.ItemId $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    }
+    Render-WbAll
+    if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
+    return $true
+}
+
 function Update-WbHeaderChrome($Meta) {
     $script:wbInspTitle.Text = $Meta.Name
     $script:wbInspTitle.ForeColor = if ($Meta.Kind -eq "custom") { $script:colWbCustomTit } else { $colAccent }
+
+    $rPrev = ""
+    if ($Meta.Kind -ne "unlocked") {
+        try {
+            $effNow = Get-WbEffectiveValues $Meta
+            $rPrev = Format-RenderResPreview -OutputRes ([string]$effNow["resolution"]) -UpscalerMode ([string]$effNow["upscaler_mode"]) -UpscalerName ([string]$effNow["upscaler"])
+        } catch {}
+    }
+    $rPrefix = if ($rPrev) { "$rPrev  |  " } else { "" }
 
     if ($Meta.Kind -eq "unlocked") {
         $script:wbInspBadge.Text = "UNLOCKED F10"
@@ -1035,15 +1167,15 @@ function Update-WbHeaderChrome($Meta) {
     } elseif ($Meta.Kind -eq "custom") {
         $script:wbInspBadge.Text = "CUSTOM ($($Meta.DiffCount))"
         $script:wbInspBadge.ForeColor = $colAccent2
-        $script:wbInspLineage.Text = "Based on $($Meta.BaseName) - $($Meta.DiffCount) override$(if ($Meta.DiffCount -eq 1) { '' } else { 's' }) saved in custom-presets.json (hover any option for impact)"
+        $script:wbInspLineage.Text = "$rPrefix`Based on $($Meta.BaseName) - $($Meta.DiffCount) tweak(s)"
     } elseif ($Meta.DiffCount -gt 0) {
         $script:wbInspBadge.Text = "MODIFIED ($($Meta.DiffCount))"
         $script:wbInspBadge.ForeColor = $colWarnFg
-        $script:wbInspLineage.Text = "Standard recipe untouched - $($Meta.DiffCount) tweak(s) active. Click Save as Custom... to name & keep!"
+        $script:wbInspLineage.Text = "$rPrefix$($Meta.DiffCount) tweak(s) active"
     } else {
         $script:wbInspBadge.Text = "DEFAULT"
         $script:wbInspBadge.ForeColor = $colOkFg
-        $script:wbInspLineage.Text = "$($Meta.Desc)  (Editing any option forks '$($Meta.Name) - new(1)')"
+        $script:wbInspLineage.Text = "$rPrefix$($Meta.Desc)"
     }
     $script:wbInspExp.Visible = ($Meta.Exp -and $Meta.Kind -ne "unlocked")
 
@@ -1053,6 +1185,17 @@ function Update-WbHeaderChrome($Meta) {
     $script:wbBtnSaveCustom.Visible = ($Meta.Kind -eq "standard")
     $script:wbBtnRename.Visible     = ($Meta.Kind -eq "custom")
     $script:wbBtnDelete.Visible     = ($Meta.Kind -eq "custom")
+    if ($script:wbBtnApplyRec) {
+        $script:wbBtnApplyRec.Visible = ($Meta.Kind -ne "unlocked")
+        $script:wbBtnApplyRec.Enabled = ($Meta.Kind -ne "unlocked")
+    }
+    if ($script:wbBtnUndoRec) {
+        $hasUndo = ($null -ne $script:wbRecommendUndoState)
+        $script:wbBtnUndoRec.Visible = ($Meta.Kind -ne "unlocked")
+        $script:wbBtnUndoRec.Enabled = $hasUndo
+        $script:wbBtnUndoRec.ForeColor = if ($hasUndo) { $colAccent2 } else { $script:colWbSubtle }
+        $script:wbBtnUndoRec.FlatAppearance.BorderColor = if ($hasUndo) { $colAccent2 } else { $colBorder }
+    }
 
     $script:wbChipModified.Text = "Diff ($($Meta.DiffCount))"
     foreach ($cPair in $script:wbCatChips) {
@@ -2420,8 +2563,24 @@ function Initialize-PresetWorkbenchV2 {
 
     $script:wbInspLineage = New-Object System.Windows.Forms.Label; $script:wbInspLineage.UseMnemonic = $false
     $script:wbInspLineage.AutoEllipsis = $true; $script:wbInspLineage.Font = $fontSmall; $script:wbInspLineage.ForeColor = $colMuted
-    $script:wbInspLineage.Location = New-Object System.Drawing.Point(14, 34); $script:wbInspLineage.Size = New-Object System.Drawing.Size(780, 18)
+    $script:wbInspLineage.Location = New-Object System.Drawing.Point(14, 34); $script:wbInspLineage.Size = New-Object System.Drawing.Size(574, 18)
     $rh.Controls.Add($script:wbInspLineage)
+
+    $script:wbBtnApplyRec = New-Object System.Windows.Forms.Button; $script:wbBtnApplyRec.UseMnemonic = $false
+    $script:wbBtnApplyRec.Text = "Apply Recommended"; $script:wbBtnApplyRec.Font = $script:wbFontChip
+    $script:wbBtnApplyRec.Location = New-Object System.Drawing.Point(594, 33); $script:wbBtnApplyRec.Size = New-Object System.Drawing.Size(134, 21)
+    $script:wbBtnApplyRec.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $script:wbBtnApplyRec.FlatAppearance.BorderColor = $colAccent
+    $script:wbBtnApplyRec.BackColor = $colBtnBlue; $script:wbBtnApplyRec.ForeColor = $colText; $script:wbBtnApplyRec.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $script:wbBtnApplyRec.Add_Click({ [void](Invoke-WbApplyRecommended) })
+    $rh.Controls.Add($script:wbBtnApplyRec)
+
+    $script:wbBtnUndoRec = New-Object System.Windows.Forms.Button; $script:wbBtnUndoRec.UseMnemonic = $false
+    $script:wbBtnUndoRec.Text = "Undo"; $script:wbBtnUndoRec.Font = $script:wbFontChip
+    $script:wbBtnUndoRec.Location = New-Object System.Drawing.Point(732, 33); $script:wbBtnUndoRec.Size = New-Object System.Drawing.Size(64, 21)
+    $script:wbBtnUndoRec.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $script:wbBtnUndoRec.FlatAppearance.BorderColor = $colBorder
+    $script:wbBtnUndoRec.BackColor = $colBtnSec; $script:wbBtnUndoRec.ForeColor = $script:colWbSubtle; $script:wbBtnUndoRec.Enabled = $false; $script:wbBtnUndoRec.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $script:wbBtnUndoRec.Add_Click({ [void](Invoke-WbUndoRecommended) })
+    $rh.Controls.Add($script:wbBtnUndoRec)
 
     # Single crisp row: 8 Category Chips + Live Search Box (total width = 806px)
     $cbBar = New-Object System.Windows.Forms.Panel

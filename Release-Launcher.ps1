@@ -41,8 +41,10 @@ param(
     [string]$MirrorGameRepoUrl = "https://git.gtahub.st/edwearteach247/ButterCream",
     [string]$OutRoot = "",
     [string]$SigningKeyPath = "",
+    [string]$GenerateSigningKeyDir = "",
 
     [switch]$SkipSelfTest,
+    [switch]$SkipViperGate,
     [switch]$SkipCommit,
     [switch]$SkipTag,
     [switch]$SkipPublish,
@@ -293,8 +295,61 @@ function Test-LauncherBatchEntry([string]$LauncherRoot, [string]$Label = "launch
     }
 }
 
+function New-ManifestSigningKeyPair {
+    param(
+        [Parameter(Mandatory = $true)][string]$OutDir,
+        [Parameter(Mandatory = $true)][string]$RepoRootPath
+    )
+    $resolvedOut = [System.IO.Path]::GetFullPath($OutDir).TrimEnd('\', '/')
+    $resolvedRepo = [System.IO.Path]::GetFullPath($RepoRootPath).TrimEnd('\', '/')
+    if ($resolvedOut.StartsWith($resolvedRepo, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to write private signing key inside git repository '$resolvedRepo'. Choose a folder outside git (e.g. %USERPROFILE%\\.buttercream-keys)."
+    }
+    if (-not (Test-Path -LiteralPath $resolvedOut -PathType Container)) {
+        New-Item -ItemType Directory -Path $resolvedOut -Force | Out-Null
+    }
+    $kp = New-Object System.Security.Cryptography.CngKeyCreationParameters
+    $kp.ExportPolicy = [System.Security.Cryptography.CngExportPolicies]::AllowPlaintextExport
+    $key = [System.Security.Cryptography.CngKey]::Create([System.Security.Cryptography.CngAlgorithm]::ECDsaP256, [NullString]::Value, $kp)
+    try {
+        $privB64 = [System.Convert]::ToBase64String($key.Export([System.Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob))
+        $pubB64 = [System.Convert]::ToBase64String($key.Export([System.Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob))
+        $privPath = Join-Path $resolvedOut "bc-manifest-ecdsa-p256.private.b64"
+        $pubPath = Join-Path $resolvedOut "bc-manifest-ecdsa-p256.public.b64"
+        [System.IO.File]::WriteAllText($privPath, ($privB64 + "`r`n"), $utf8NoBom)
+        [System.IO.File]::WriteAllText($pubPath, ($pubB64 + "`r`n"), $utf8NoBom)
+        return [PSCustomObject]@{ PrivateKeyPath = $privPath; PublicKeyPath = $pubPath; PublicKeyBase64 = $pubB64 }
+    } finally {
+        $key.Dispose()
+    }
+}
+
 Push-Location -LiteralPath $repoRoot
 try {
+    if (-not [string]::IsNullOrWhiteSpace($GenerateSigningKeyDir)) {
+        $pair = New-ManifestSigningKeyPair -OutDir $GenerateSigningKeyDir -RepoRootPath $repoRoot
+        Write-Host "Generated CNG ECDSA-P256 manifest signing keypair OUTSIDE git:" -ForegroundColor Green
+        Write-Host "  Private key (KEEP SECRET, NEVER COMMIT): $($pair.PrivateKeyPath)" -ForegroundColor Yellow
+        Write-Host "  Public key file                        : $($pair.PublicKeyPath)" -ForegroundColor White
+        Write-Host "  Pin into launcher\bin\launcher-config.json -> manifestPublicKey:" -ForegroundColor Cyan
+        Write-Host "  $($pair.PublicKeyBase64)" -ForegroundColor Cyan
+        Write-Host "  Sign releases with: -SigningKeyPath `"$($pair.PrivateKeyPath)`" (or env BUTTERCREAM_MANIFEST_SIGN_KEY)" -ForegroundColor Gray
+        return
+    }
+    if (-not $SkipViperGate) {
+        $modsPs1 = Join-Path $repoRoot "launcher\bin\mods.ps1"
+        if (Test-Path -LiteralPath $modsPs1 -PathType Leaf) {
+            . $modsPs1
+            if (Get-Command Test-ViperFreshnessGate -ErrorAction SilentlyContinue) {
+                $vg = Test-ViperFreshnessGate -RootDir (Join-Path $repoRoot "launcher") -BinDir (Join-Path $repoRoot "launcher\bin")
+                foreach ($vw in @($vg.Warnings)) { Write-Warning ("[VIper Gate] " + $vw) }
+                if (-not $vg.Ok) {
+                    throw ("Automated VIper Freshness Gate FAILED: " + ($vg.Errors -join "; ") + " (pass -SkipViperGate only for offline override)")
+                }
+                Write-Host "  [OK] Automated VIper Freshness Gate passed." -ForegroundColor Green
+            }
+        }
+    }
     if (-not (Test-Path -LiteralPath $cfgPath -PathType Leaf)) {
         throw "Missing launcher config: $cfgPath"
     }

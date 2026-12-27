@@ -711,3 +711,163 @@ function New-BenchShareBundle {
         }
     }
 }
+
+# ==============================================================================
+# Whipped ButterCream & Berry Espresso PNG Share Card (Single or A/B Variant)
+# ==============================================================================
+function New-BenchShareCardPng {
+    param(
+        [Parameter(Mandatory = $true)][string]$OutPath,
+        [Parameter(Mandatory = $true)]$SysInfo,
+        [Parameter(Mandatory = $true)]$Metrics,
+        [object]$CompareSysInfo = $null,
+        [object]$CompareMetrics = $null,
+        [string]$LabelA = "Run A",
+        [string]$LabelB = "Run B",
+        [string]$UserNote = ""
+    )
+    Add-Type -AssemblyName System.Drawing
+    $outDir = Split-Path -Parent $OutPath
+    if ($outDir -and -not (Test-Path -LiteralPath $outDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+    }
+    $w = 960; $h = 540
+    $bmp = New-Object System.Drawing.Bitmap($w, $h, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $bmp.SetResolution(96, 96)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    try {
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
+
+        # Official Whipped ButterCream & Berry Espresso tokens
+        $colBg     = [System.Drawing.Color]::FromArgb(18, 14, 12)     # #120E0C
+        $colCard   = [System.Drawing.Color]::FromArgb(27, 21, 18)     # #1B1512
+        $colSurf   = [System.Drawing.Color]::FromArgb(38, 30, 25)     # #261E19
+        $colBorder = [System.Drawing.Color]::FromArgb(62, 49, 41)     # #3E3129
+        $colGold   = [System.Drawing.Color]::FromArgb(244, 201, 122)  # #F4C97A
+        $colBerry  = [System.Drawing.Color]::FromArgb(240, 110, 156)  # #F06E9C
+        $colInk    = [System.Drawing.Color]::FromArgb(255, 245, 228)  # #FFF5E4
+        $colMuted  = [System.Drawing.Color]::FromArgb(203, 185, 166)  # #CBB9A6
+        $colOnGold = [System.Drawing.Color]::FromArgb(26, 17, 12)     # #1A110C
+        $colOk     = [System.Drawing.Color]::FromArgb(110, 231, 168)  # #6EE7A8
+        $colWarn   = [System.Drawing.Color]::FromArgb(245, 185, 66)   # #F5B942
+        $colBad    = [System.Drawing.Color]::FromArgb(242, 109, 125)  # #F26D7D
+
+        $g.Clear($colBg)
+
+        # Top dual-stop gradient bar (#F4C97A -> #F06E9C)
+        $topRect = New-Object System.Drawing.Rectangle(0, 0, $w, 6)
+        $gradBr = New-Object System.Drawing.Drawing2D.LinearGradientBrush($topRect, $colGold, $colBerry, 0.0)
+        try { $g.FillRectangle($gradBr, $topRect) } finally { $gradBr.Dispose() }
+
+        $fTitle  = New-Object System.Drawing.Font("Segoe UI", 22, [System.Drawing.FontStyle]::Bold)
+        $fSub    = New-Object System.Drawing.Font("Segoe UI", 10.5, [System.Drawing.FontStyle]::Regular)
+        $fSec    = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
+        $fBigNum = New-Object System.Drawing.Font("Segoe UI", 26, [System.Drawing.FontStyle]::Bold)
+        $fMedNum = New-Object System.Drawing.Font("Segoe UI", 16, [System.Drawing.FontStyle]::Bold)
+        $fPill   = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
+        $bGold   = New-Object System.Drawing.SolidBrush($colGold)
+        $bBerry  = New-Object System.Drawing.SolidBrush($colBerry)
+        $bInk    = New-Object System.Drawing.SolidBrush($colInk)
+        $bMuted  = New-Object System.Drawing.SolidBrush($colMuted)
+        $bOnGold = New-Object System.Drawing.SolidBrush($colOnGold)
+        $bCard   = New-Object System.Drawing.SolidBrush($colCard)
+        $bSurf   = New-Object System.Drawing.SolidBrush($colSurf)
+        $pBorder = New-Object System.Drawing.Pen($colBorder, 1)
+        $pGold   = New-Object System.Drawing.Pen($colGold, 1.5)
+        try {
+            $g.DrawString("ButterCream Benchmark Card", $fTitle, $bInk, 34, 24)
+            $hasAb = ($null -ne $CompareMetrics)
+            $pillText = if ($hasAb) { "A/B COMPARE" } else { "BENCH & SHARE" }
+            $pillRect = New-Object System.Drawing.Rectangle(788, 30, 138, 30)
+            $g.FillRectangle($bGold, $pillRect)
+            $sfCenter = New-Object System.Drawing.StringFormat
+            $sfCenter.Alignment = [System.Drawing.StringAlignment]::Center
+            $sfCenter.LineAlignment = [System.Drawing.StringAlignment]::Center
+            $g.DrawString($pillText, $fPill, $bOnGold, (New-Object System.Drawing.RectangleF(788, 30, 138, 30)), $sfCenter)
+
+            $gpuLine = if ($SysInfo.PSObject.Properties['gpu'] -and $SysInfo.gpu) { [string]$SysInfo.gpu } elseif ($SysInfo.PSObject.Properties['GpuName']) { [string]$SysInfo.GpuName } else { "GPU" }
+            $cpuLine = if ($SysInfo.PSObject.Properties['cpu'] -and $SysInfo.cpu) { [string]$SysInfo.cpu } elseif ($SysInfo.PSObject.Properties['CpuModel']) { [string]$SysInfo.CpuModel } else { "CPU" }
+            $presetLine = if ($SysInfo.PSObject.Properties['preset'] -and $SysInfo.preset) { [string]$SysInfo.preset } else { "preset" }
+            $resLine = if ($SysInfo.PSObject.Properties['resolution'] -and $SysInfo.resolution) { [string]$SysInfo.resolution } else { "" }
+            $metaStr = Get-BenchShareScrubbedText ("$gpuLine  |  $cpuLine  |  $presetLine" + $(if ($resLine) { " @ $resLine" } else { "" }))
+            $g.DrawString($metaStr, $fSub, $bMuted, (New-Object System.Drawing.RectangleF(36, 70, 890, 26)))
+
+            $getMetric = {
+                param($M, [string]$Key, [double]$Def = 0.0)
+                if ($null -eq $M) { return $Def }
+                if ($M.PSObject.Properties[$Key] -and $null -ne $M.$Key) { return [double]$M.$Key }
+                return $Def
+            }
+            $avgA = & $getMetric $Metrics "avgFps"
+            $p1A  = & $getMetric $Metrics "low1Fps"
+            $p01A = & $getMetric $Metrics "low01Fps"
+            $p99A = & $getMetric $Metrics "p99Ms"
+            $frmA = [int](& $getMetric $Metrics "frames")
+
+            $cards = @(
+                @{ Tit = "AVG FPS";  Val = (Format-BenchShareNumber $avgA 1); Key = "avgFps";   HigherBetter = $true },
+                @{ Tit = "1% LOW";   Val = (Format-BenchShareNumber $p1A 1);  Key = "low1Fps";  HigherBetter = $true },
+                @{ Tit = "0.1% LOW"; Val = (Format-BenchShareNumber $p01A 1); Key = "low01Fps"; HigherBetter = $true },
+                @{ Tit = "P99 MS";   Val = (Format-BenchShareNumber $p99A 2); Key = "p99Ms";    HigherBetter = $false }
+            )
+            $cx = 34
+            $cw = 212
+            $cy = 114
+            $ch = 152
+            foreach ($cd in $cards) {
+                $g.FillRectangle($bCard, $cx, $cy, $cw, $ch)
+                $g.DrawRectangle($pBorder, $cx, $cy, $cw, $ch)
+                $g.FillRectangle($(if ($cd.Key -eq "avgFps") { $bGold } else { $bBerry }), $cx, $cy, $cw, 3)
+                $g.DrawString($cd.Tit, $fSec, $bMuted, ($cx + 16), ($cy + 16))
+                $g.DrawString($cd.Val, $fBigNum, $(if ($cd.Key -eq "avgFps") { $bGold } else { $bInk }), ($cx + 14), ($cy + 44))
+                if ($hasAb) {
+                    $va = & $getMetric $Metrics $cd.Key
+                    $vb = & $getMetric $CompareMetrics $cd.Key
+                    $delta = $vb - $va
+                    $good = if ($cd.HigherBetter) { $delta -gt 0.05 } else { $delta -lt -0.05 }
+                    $bad  = if ($cd.HigherBetter) { $delta -lt -0.05 } else { $delta -gt 0.05 }
+                    $dBr = New-Object System.Drawing.SolidBrush($(if ($good) { $colOk } elseif ($bad) { $colBad } else { $colMuted }))
+                    try {
+                        $sign = if ($delta -gt 0) { "+" } else { "" }
+                        $g.DrawString("$LabelB`: $(Format-BenchShareNumber $vb $(if ($cd.Key -eq 'p99Ms') { 2 } else { 1 })) ($sign$(Format-BenchShareNumber $delta $(if ($cd.Key -eq 'p99Ms') { 2 } else { 1 })))", $fSub, $dBr, ($cx + 16), ($cy + 106))
+                    } finally {
+                        $dBr.Dispose()
+                    }
+                } else {
+                    $g.DrawString("Frames: $frmA", $fSub, $bMuted, ($cx + 16), ($cy + 106))
+                }
+                $cx += ($cw + 14)
+            }
+
+            # Detail panel
+            $g.FillRectangle($bCard, 34, 290, 892, 168)
+            $g.DrawRectangle($pBorder, 34, 290, 892, 168)
+            $g.DrawString("SESSION DETAILS", $fSec, $bGold, 52, 306)
+            $bTag = if ($SysInfo.PSObject.Properties['buildTag']) { [string]$SysInfo.buildTag } else { "" }
+            $lVer = if ($SysInfo.PSObject.Properties['launcherVersion']) { [string]$SysInfo.launcherVersion } else { "" }
+            $det1 = "Build: $(if ($bTag) { $bTag } else { 'local' })   |   Launcher: v$lVer   |   Variant A: $LabelA ($frmA frames)"
+            $det2 = if ($hasAb) { "Variant B: $LabelB ($([int](& $getMetric $CompareMetrics 'frames')) frames)" } else { "Tip: Privacy-scrubbed locally - zero usernames, paths, or save data included." }
+            $noteClean = if ([string]::IsNullOrWhiteSpace($UserNote)) { "Whipped ButterCream & Berry Espresso Scorecard" } else { Get-BenchShareScrubbedText $UserNote.Trim() }
+            if ($noteClean.Length -gt 120) { $noteClean = $noteClean.Substring(0, 117) + "..." }
+            $g.DrawString($det1, $fSub, $bInk, 52, 336)
+            $g.DrawString($det2, $fSub, $bMuted, 52, 366)
+            $g.DrawString("Note: $noteClean", $fSub, $bMuted, (New-Object System.Drawing.RectangleF(52, 398, 856, 44)))
+
+            # Footer
+            $g.DrawLine($pGold, 34, 480, 926, 480)
+            $stamp = (Get-Date).ToString("yyyy-MM-dd HH:mm")
+            $g.DrawString("ButterCream Performance Project  |  Generated $stamp", $fSub, $bMuted, 34, 492)
+            $sfCenter.Dispose()
+        } finally {
+            $pGold.Dispose(); $pBorder.Dispose()
+            $bSurf.Dispose(); $bCard.Dispose(); $bOnGold.Dispose(); $bMuted.Dispose(); $bInk.Dispose(); $bBerry.Dispose(); $bGold.Dispose()
+            $fPill.Dispose(); $fMedNum.Dispose(); $fBigNum.Dispose(); $fSec.Dispose(); $fSub.Dispose(); $fTitle.Dispose()
+        }
+        $bmp.Save($OutPath, [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        $g.Dispose()
+        $bmp.Dispose()
+    }
+    return [PSCustomObject]@{ Ok = $true; Path = $OutPath; Width = $w; Height = $h }
+}

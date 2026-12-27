@@ -85,6 +85,8 @@ try {
         "Test-AmdRx9000Gpu",
         "Resolve-Rx9000RtLocalShadows",
         "Get-HardwareFeatureRefusal",
+        "Strip-BreakpadNoiseLines",
+        "Get-FirstDxgiHresult",
         "Test-CrashReporterBreakpoint",
         "Test-CrashEntryHasFaultAddress",
         "Select-BestCrashEntry",
@@ -98,7 +100,7 @@ try {
         "Write-SettingsIniAtomic"
     )
     . $sb1.Block
-    Assert-Equal $sb1.Count 14 "Imported 14 testable functions from run-game.ps1"
+    Assert-Equal $sb1.Count 16 "Imported 16 testable functions from run-game.ps1"
 
     $sb2 = Get-FunctionsScriptBlock $launcherPath @(
         "Read-TextFileWithRetry",
@@ -3922,6 +3924,275 @@ size = 14702080
     Assert-Match $pr67 'Id = "portwatch"' "PortWatch Test is registered in Preset Workbench V2 standard presets"
     Assert-True ($em67 -notmatch '"portwatch"') "PortWatch Test stays hidden from Easy Mode"
     Assert-Match $ln67 '\$script:selectedPreset -ne "portwatch"' "PortWatch Test skips orphan-mod prompt on launch"
+
+    Write-Host "`n[71] Wave 8.1 Track Q & R (UI Hygiene, Mod Profiles, High-RAM iGPU #1454, Forensics, DRS Revert, PE Check, Save Backups, Bench Card, R-1/R-2)" -ForegroundColor Cyan
+    # Q-0.4 & Q-0.9: presets-ui.ps1 schema options
+    $wbRaw68 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "presets-ui.ps1"))
+    Assert-Match $wbRaw68 'Key = "dlss_preset".*Opts = @\("default", "auto", "F", "J", "K", "L", "M"\)' "Q-0.4 retires deprecated DLSS-SR presets A-E and keeps F/J/K/L/M"
+    foreach ($loc in @('"it"', '"ja"', '"ko"', '"ru"')) {
+        Assert-Match $wbRaw68 ('Key = "language".*' + [regex]::Escape($loc)) "Q-0.9 unlocks F10 locale $loc"
+    }
+    foreach ($gloc in @('"es-ES"', '"ko-KR"', '"pl-PL"', '"zh-TW"')) {
+        Assert-Match $wbRaw68 ('Key = "game_language".*' + [regex]::Escape($gloc)) "Q-0.9 unlocks game_language $gloc"
+    }
+
+    # Q-2.1: Clamped window geometry + Atomic Mod Profiles + Custom URL allowlist
+    $sbLn68 = Get-FunctionsScriptBlock $launcherPath @(
+        "Get-RamChannelInfo",
+        "Test-LikelyIntegratedGpu",
+        "Select-PrimaryGpuAdapter",
+        "Save-NvHeapRevertState",
+        "Read-NvHeapRevertState",
+        "Test-NvHeapRevertSafe",
+        "Test-PeFileComplete",
+        "Invoke-LauncherLogRotation",
+        "Resolve-ClampedWindowBounds",
+        "Get-PlaytimeStatsPath",
+        "Get-PlaytimeStats",
+        "Add-PlaytimeSession",
+        "Reset-PlaytimeStats",
+        "Format-PlaytimeDuration",
+        "ConvertTo-DwmColorRef",
+        "Write-TextFileAtomicWithRetry"
+    )
+    . $sbLn68.Block
+    $area1 = [PSCustomObject]@{ X = 0; Y = 0; Width = 1920; Height = 1040 }
+    $clOff = Resolve-ClampedWindowBounds -X 5000 -Y (-500) -Width 1240 -Height 860 -WorkingAreas @($area1)
+    Assert-True ($clOff.Clamped -and $clOff.X -eq 680 -and $clOff.Y -eq 0) "Q-2.1 clamps off-screen window coordinates onto visible working area"
+    $clOk = Resolve-ClampedWindowBounds -X 100 -Y 50 -Width 1240 -Height 860 -WorkingAreas @($area1)
+    Assert-True (-not $clOk.Clamped -and $clOk.X -eq 100 -and $clOk.Y -eq 50) "Q-2.1 preserves in-bounds window coordinates"
+
+    # Q-2.1 & R-2: mods.ps1
+    $modsPath68 = Join-Path $launcherBinDir "mods.ps1"
+    $sbMods68 = Get-FunctionsScriptBlock $modsPath68 @(
+        "Get-ViperPaths",
+        "Get-ViperKeyConfig",
+        "Test-BcUnsafeFileName",
+        "Test-BcSemVerAtLeast",
+        "Compare-BcSemVer",
+        "Read-ViperStateFile",
+        "Save-ViperStateFile",
+        "Read-NativeLoadOrder",
+        "Write-NativeLoadOrder",
+        "Get-InstalledNativeMods",
+        "Set-NativeModEnabled",
+        "Get-InstalledViperMods",
+        "Get-InstalledViseMods",
+        "Get-LegacyViperPadHostMods",
+        "Get-LegacyViperModsInfo",
+        "Get-ViperFrameworkStatus",
+        "Get-ModProfilesPath",
+        "Get-ModProfiles",
+        "Write-ModProfilesStore",
+        "Get-CurrentModProfileSnapshot",
+        "Save-ModProfile",
+        "Remove-ModProfile",
+        "Apply-ModProfile",
+        "Test-CustomModUpdateUrl",
+        "ConvertTo-SafeRemoteLabel",
+        "Get-CustomModUpdateInfo",
+        "Test-ViperFreshnessGate"
+    )
+    . $sbMods68.Block
+    $mpRoot = Join-Path $tmpRoot "mp-test"
+    $mpBin = Join-Path $mpRoot "bin"
+    $nDir = Join-Path $mpRoot "mods"
+    New-Item -ItemType Directory -Path $nDir, $mpBin -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $nDir "modA.asi"), "stubA")
+    [System.IO.File]::WriteAllText((Join-Path $nDir "modB.asi"), "stubB")
+    [void](Save-ModProfile -RootDir $mpRoot -BinDir $mpBin -Name "AllOn")
+    Set-NativeModEnabled -RootDir $mpRoot -FileName "modA.asi" -Enabled $false
+    [void](Save-ModProfile -RootDir $mpRoot -BinDir $mpBin -Name "OnlyB")
+    $rbRes = Apply-ModProfile -RootDir $mpRoot -BinDir $mpBin -Name "AllOn" -FailAfterFirstStepForTest
+    Assert-True ((-not $rbRes.Ok) -and $rbRes.RolledBack) "Q-2.1 Apply-ModProfile rolls back cleanly on partial failure"
+    $modAState = @(Get-InstalledNativeMods -RootDir $mpRoot -BinDir $mpBin | Where-Object { $_.FileName -eq "modA.asi" })[0]
+    Assert-True (-not $modAState.Enabled) "Q-2.1 rollback preserves modA disabled state"
+    $okApply = Apply-ModProfile -RootDir $mpRoot -BinDir $mpBin -Name "AllOn"
+    Assert-True $okApply.Ok "Q-2.1 Apply-ModProfile switches profile cleanly"
+    $modAState2 = @(Get-InstalledNativeMods -RootDir $mpRoot -BinDir $mpBin | Where-Object { $_.FileName -eq "modA.asi" })[0]
+    Assert-True $modAState2.Enabled "Q-2.1 Apply-ModProfile re-enabled modA"
+    Assert-True (Remove-ModProfile -RootDir $mpRoot -Name "OnlyB") "Q-2.1 Remove-ModProfile deletes profile"
+    Assert-True (Test-CustomModUpdateUrl "https://github.com/org/repo").Valid "Q-2.1 allows github.com https release URL"
+    Assert-True (Test-CustomModUpdateUrl "https://git.gtahub.st/org/repo").Valid "Q-2.1 allows git.gtahub.st https release URL"
+    Assert-True (Test-CustomModUpdateUrl "https://codeberg.org/org/repo").Valid "Q-2.1 allows codeberg.org https release URL"
+    Assert-True (-not (Test-CustomModUpdateUrl "http://github.com/org/repo").Valid) "Q-2.1 rejects non-HTTPS custom mod URL"
+    Assert-True (-not (Test-CustomModUpdateUrl "https://evil.example/org/repo").Valid) "Q-2.1 rejects non-allowlisted custom mod host"
+    Assert-True (-not (Test-CustomModUpdateUrl "https://user:pass@github.com/org/repo").Valid) "Q-2.1 rejects URL with userinfo"
+    $updInfo = Get-CustomModUpdateInfo -ReleasePageUrl "https://github.com/org/repo" -CurrentVersion "1.0.0" -MockJsonText '{"tag_name":"v1.2.0","name":"Test\nRelease","html_url":"https://github.com/org/repo/releases/tag/v1.2.0"}'
+    Assert-True ($updInfo.Ok -and $updInfo.UpdateAvailable -and $updInfo.LatestTag -eq "v1.2.0" -and $updInfo.ReleaseTitle -eq "Test Release") "Q-2.1 parses passive release JSON and strips control chars"
+
+    # Q-2.2: Single-channel RAM + High-RAM iGPU #1454 + forensics
+    $scRam = Get-RamChannelInfo -Dimms @([PSCustomObject]@{ Capacity = [uint64]16GB; BankLabel = "BANK 0"; DeviceLocator = "DIMM A1" })
+    Assert-True ($scRam.IsSingleChannel -and $scRam.Status -eq "TIP") "Q-2.2 flags single DIMM as single-channel RAM"
+    $dcRam = Get-RamChannelInfo -Dimms @(
+        [PSCustomObject]@{ Capacity = [uint64]16GB; BankLabel = "P0 CHANNEL A"; DeviceLocator = "DIMM 1" },
+        [PSCustomObject]@{ Capacity = [uint64]16GB; BankLabel = "P0 CHANNEL B"; DeviceLocator = "DIMM 1" }
+    )
+    Assert-True ((-not $dcRam.IsSingleChannel) -and $dcRam.Status -eq "OK") "Q-2.2 recognizes dual-channel RAM"
+    Assert-True (Test-LikelyIntegratedGpu -Name "AMD Radeon(TM) 780M" -VendorId 0x1002 -DedicatedVramBytes ([uint64]16GB)) "Q-2.2 identifies high-RAM Radeon 780M as iGPU (#1454)"
+    Assert-True (Test-LikelyIntegratedGpu -Name "Intel(R) Arc(TM) 140V GPU (16GB)" -VendorId 0x8086 -DedicatedVramBytes ([uint64]16GB)) "Q-2.2 identifies high-RAM Intel Arc 140V as iGPU (#1454)"
+    Assert-True (-not (Test-LikelyIntegratedGpu -Name "AMD Radeon RX 6500 XT" -VendorId 0x1002 -DedicatedVramBytes ([uint64]4GB))) "Q-2.2 keeps RX 6500 XT as discrete GPU"
+    Assert-True (-not (Test-LikelyIntegratedGpu -Name "Intel(R) Arc(TM) A380 Graphics" -VendorId 0x8086 -DedicatedVramBytes ([uint64]6GB))) "Q-2.2 keeps Intel Arc A380 as discrete GPU"
+    $pickedGpu = Select-PrimaryGpuAdapter -Adapters @(
+        [PSCustomObject]@{ Name = "AMD Radeon(TM) 780M"; VendorId = 0x1002; DedicatedVramBytes = [uint64]16GB; IsUma = $false; FullyCapable = $true },
+        [PSCustomObject]@{ Name = "NVIDIA GeForce RTX 4060"; VendorId = 0x10DE; DedicatedVramBytes = [uint64]8GB; IsUma = $false; FullyCapable = $true }
+    )
+    Assert-Equal $pickedGpu.Name "NVIDIA GeForce RTX 4060" "Q-2.2 RTX 4060 8 GB outranks high-RAM Radeon 780M 16 GB (#1454)"
+
+    $sbRg68 = Get-FunctionsScriptBlock $runGamePath @("Strip-BreakpadNoiseLines", "Get-FirstDxgiHresult", "Test-KnownGameExeHash")
+    . $sbRg68.Block
+    $stripped = @(Strip-BreakpadNoiseLines @("INFO start", "BacktraceBreakpad: frame 0", "BacktraceBreakpad: frame 1", "ERROR 0x887A0005"))
+    Assert-Equal $stripped.Count 2 "Q-2.2 strips BacktraceBreakpad noise lines"
+    $dxHit = Get-FirstDxgiHresult @("ok", "hr=0x887a0006 hung", "hr=0x887a0005 removed")
+    Assert-Equal $dxHit.Code "0x887A0006" "Q-2.2 surfaces FIRST 0x887A00xx HRESULT"
+    $diag68 = Get-CrashDiagnosis -Code (-1073741819) -RawLogLines @(
+        "BacktraceBreakpad: spam",
+        "loaded RTSSHooks64.dll and sl.dlss_g.dll",
+        "larp: unhandled exception 0xc0000005 at nvwgf2umx.dll+0x7c9c79",
+        "archive +0x1330a44 corrupt",
+        "hr=0x887a0005",
+        "ASLR below 4 GiB"
+    ) -DataDirPath (Join-Path $tmpRoot "empty-d68")
+    $hAll = ($diag68.hints -join " ")
+    Assert-True ($diag68.excerpt -notmatch 'BacktraceBreakpad:') "Q-2.2 excerpt excludes BacktraceBreakpad noise"
+    Assert-Match $hAll 'RTSSHooks64' "Q-2.2 detects RTSSHooks64 + sl.dlss_g clash"
+    Assert-Match $hAll '0x7c9c79' "Q-2.2 detects verified nvwgf2umx+0x7c9c79 offset"
+    Assert-Match $hAll '0x1330a44' "Q-2.2 detects .rpf corruption offset +0x1330a44"
+    Assert-Match $hAll '0x887A0005' "Q-2.2 reports first DXGI HRESULT"
+    Assert-Match $hAll 'ASLR' "Q-2.2 reports <4 GiB ASLR advice"
+    Assert-Match $hAll 'malware' "Q-2.2 includes anti-malware-reply warning"
+
+    # Q-2.3: Render-res preview, log rotation, DWMWA_BORDER_COLOR, playtime tracker, 128 #8d DRS safe revert
+    $sbWb68 = Get-FunctionsScriptBlock (Join-Path $launcherBinDir "presets-ui.ps1") @("Format-RenderResPreview", "Get-RecommendedWbOverrides")
+    . $sbWb68.Block
+    Assert-Equal (Format-RenderResPreview -OutputRes "3840x2160" -UpscalerMode "performance" -UpscalerName "dlss") "Render: 1920x1080 (0.50x) -> 3840x2160" "Q-2.3 formats live render-res preview"
+    $rec8 = Get-RecommendedWbOverrides ([PSCustomObject]@{ VramGb = 8.0; IsNvidia = $true; Name = "RTX 4060" })
+    Assert-Equal $rec8["resolution"] "1920x1080" "Q-2.3 recommends 1080p for 8 GB GPU"
+    Assert-Equal (ConvertTo-DwmColorRef ([System.Drawing.Color]::FromArgb(0xF4, 0xC9, 0x7A))) 0x007AC9F4 "Q-2.3 converts #F4C97A to Win32 COLORREF BGR"
+
+    $logRotPath = Join-Path $tmpRoot "rot\launcher.log"
+    New-Item -ItemType Directory -Path (Split-Path -Parent $logRotPath) -Force | Out-Null
+    [System.IO.File]::WriteAllText($logRotPath, ("A" * 2048))
+    Assert-True (Invoke-LauncherLogRotation -LogPath $logRotPath -MaxBytes 1024 -KeepGenerations 3) "Q-2.3 rotates oversized launcher.log"
+    Assert-True ((Test-Path -LiteralPath "$logRotPath.1") -and -not (Test-Path -LiteralPath $logRotPath)) "Q-2.3 creates generation .1 file"
+
+    $ptRoot = Join-Path $tmpRoot "pt-root"
+    [void](Add-PlaytimeSession -BaseRoot $ptRoot -ProfileId "default" -Seconds 125)
+    $ptAfter = Add-PlaytimeSession -BaseRoot $ptRoot -ProfileId "alt" -Seconds 3600
+    Assert-Equal $ptAfter.sessions 2 "Q-2.3 playtime tracks sessions across profiles"
+    Assert-Equal (Format-PlaytimeDuration ([int64]$ptAfter.totalSeconds)) "1h 2m" "Q-2.3 formats playtime duration cleanly"
+    $ptRst = Reset-PlaytimeStats -BaseRoot $ptRoot
+    Assert-Equal $ptRst.totalSeconds 0 "Q-2.3 Reset-PlaytimeStats clears counter"
+
+    $nvStatePath = Join-Path $tmpRoot "nv-state.json"
+    [void](Save-NvHeapRevertState -StatePath $nvStatePath -BeforeMb 512 -WroteMb 2048)
+    $nvLoaded = Read-NvHeapRevertState $nvStatePath
+    $nvSafe = Test-NvHeapRevertSafe -State $nvLoaded -CurrentMb 2048
+    Assert-True ($nvSafe.CanRevert -and $nvSafe.RestoreMb -eq 512) "128 #8d allows revert when current == wrote (restores before=512)"
+    $nvRefuse = Test-NvHeapRevertSafe -State $nvLoaded -CurrentMb 4096
+    Assert-True (-not $nvRefuse.CanRevert) "128 #8d refuses revert when current != wrote (preserves external override)"
+
+    # Q-3.1: Save backup dedup + max-10, Clean-Room Test-PeFileComplete, Bench Share PNG card
+    . (Join-Path $launcherBinDir "saves.ps1")
+    $svSrc = Join-Path $tmpRoot "sv-src"; $svBak = Join-Path $tmpRoot "sv-bak"
+    New-Item -ItemType Directory -Path $svSrc, $svBak, (Join-Path $svBak "manual-keep") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $svSrc "slot0.bin"), "save-v0")
+    $b1 = Invoke-AutoSaveBackup -SavesDir $svSrc -BackupsRoot $svBak -Label "pre" -MaxAutoBackups 10
+    Assert-True ($b1.Ok -and -not $b1.Skipped) "Q-3.1 creates first auto save backup"
+    $bDup = Invoke-AutoSaveBackup -SavesDir $svSrc -BackupsRoot $svBak -Label "post" -MaxAutoBackups 10
+    Assert-True ($bDup.Ok -and $bDup.Skipped -and $bDup.Reason -eq "unchanged") "Q-3.1 deduplicates unchanged saves"
+    for ($si = 1; $si -le 12; $si++) {
+        [System.IO.File]::WriteAllText((Join-Path $svSrc "slot0.bin"), "save-v$si")
+        Start-Sleep -Milliseconds 15
+        [void](Invoke-AutoSaveBackup -SavesDir $svSrc -BackupsRoot $svBak -Label "post" -MaxAutoBackups 10)
+    }
+    $autoDirs = @(Get-ChildItem -LiteralPath $svBak -Directory -Filter "auto-*")
+    Assert-Equal $autoDirs.Count 10 "Q-3.1 caps rolling auto save backups at 10"
+    Assert-True (Test-Path -LiteralPath (Join-Path $svBak "manual-keep")) "Q-3.1 never deletes manual backups"
+
+    # Synthetic valid vs truncated PE check
+    $peGood = Join-Path $tmpRoot "good.dll"
+    $peTrunc = Join-Path $tmpRoot "trunc.dll"
+    $peBadMz = Join-Path $tmpRoot "badmz.dll"
+    $peBytes = New-Object byte[] 1024
+    $peBytes[0] = 0x4D; $peBytes[1] = 0x5A # MZ
+    [Array]::Copy([BitConverter]::GetBytes([uint32]0x80), 0, $peBytes, 0x3C, 4) # e_lfanew=0x80
+    $peBytes[0x80] = 0x50; $peBytes[0x81] = 0x45 # PE\0\0
+    [Array]::Copy([BitConverter]::GetBytes([uint16]1), 0, $peBytes, 0x80 + 6, 2) # NumberOfSections=1
+    [Array]::Copy([BitConverter]::GetBytes([uint16]0xF0), 0, $peBytes, 0x80 + 20, 2) # SizeOfOptionalHeader=0xF0
+    [Array]::Copy([BitConverter]::GetBytes([uint32]0x200), 0, $peBytes, 0x80 + 24 + 60, 4) # SizeOfHeaders=0x200
+    $sOff = 0x80 + 24 + 0xF0
+    [Array]::Copy([BitConverter]::GetBytes([uint32]0x200), 0, $peBytes, $sOff + 16, 4) # SizeOfRawData=0x200
+    [Array]::Copy([BitConverter]::GetBytes([uint32]0x200), 0, $peBytes, $sOff + 20, 4) # PointerToRawData=0x200 (end=0x400=1024)
+    [System.IO.File]::WriteAllBytes($peGood, $peBytes)
+    $truncBytes = New-Object byte[] 768
+    [Array]::Copy($peBytes, 0, $truncBytes, 0, 768)
+    [System.IO.File]::WriteAllBytes($peTrunc, $truncBytes)
+    [System.IO.File]::WriteAllBytes($peBadMz, (New-Object byte[] 128))
+    Assert-True (Test-PeFileComplete $peGood).Ok "Q-3.1 Test-PeFileComplete accepts complete PE"
+    Assert-True (-not (Test-PeFileComplete $peTrunc).Ok) "Q-3.1 Test-PeFileComplete rejects truncated PE section"
+    Assert-True (-not (Test-PeFileComplete $peBadMz).Ok) "Q-3.1 Test-PeFileComplete rejects non-MZ file"
+
+    . (Join-Path $launcherBinDir "bench-share.ps1")
+    $cardPng = Join-Path $tmpRoot "bc-card.png"
+    $cardRes = New-BenchShareCardPng -OutPath $cardPng -SysInfo ([PSCustomObject]@{ gpu = "RTX 4060"; cpu = "Ryzen 7"; preset = "Balanced"; resolution = "2560x1440"; buildTag = "v8.1.0"; launcherVersion = "2.65.0" }) -Metrics ([PSCustomObject]@{ avgFps = 72.4; low1Fps = 54.1; low01Fps = 41.2; p99Ms = 18.42; frames = 3600 }) -CompareMetrics ([PSCustomObject]@{ avgFps = 84.0; low1Fps = 62.0; low01Fps = 48.0; p99Ms = 15.10; frames = 3600 }) -LabelA "Before" -LabelB "After"
+    Assert-True ($cardRes.Ok -and (Test-Path -LiteralPath $cardPng -PathType Leaf) -and (Get-Item -LiteralPath $cardPng).Length -gt 2000) "Q-3.1 New-BenchShareCardPng renders valid A/B PNG share card"
+
+    # R-1: Release-Launcher.ps1 keypair helper refuses inside-repo path & produces verifiable CNG ECDSA-P256 pair outside repo
+    $relSb68 = Get-FunctionsScriptBlock (Join-Path $repoRoot "Release-Launcher.ps1") @("New-ManifestSigningKeyPair")
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    . $relSb68.Block
+    $refusedInRepo = $false
+    try { [void](New-ManifestSigningKeyPair -OutDir (Join-Path $repoRoot "launcher\keys") -RepoRootPath $repoRoot) } catch { $refusedInRepo = $true }
+    Assert-True $refusedInRepo "R-1 New-ManifestSigningKeyPair refuses writing private key inside git repo"
+    $kpDir = Join-Path $tmpRoot "keys-out"
+    $kpOut = New-ManifestSigningKeyPair -OutDir $kpDir -RepoRootPath $repoRoot
+    $privRaw = [Convert]::FromBase64String(([IO.File]::ReadAllText($kpOut.PrivateKeyPath)).Trim())
+    $ck = [System.Security.Cryptography.CngKey]::Import($privRaw, [System.Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
+    $ec = New-Object System.Security.Cryptography.ECDsaCng($ck)
+    try {
+        $ec.HashAlgorithm = [System.Security.Cryptography.CngAlgorithm]::Sha256
+        $mBytes = [Text.Encoding]::UTF8.GetBytes('{"launcherVersion":"9.9.9"}')
+        $sB64 = [Convert]::ToBase64String($ec.SignData($mBytes))
+        Assert-True (Test-ManifestSignature -ManifestBytes $mBytes -SigBase64 $sB64 -PubKeyBase64 $kpOut.PublicKeyBase64).Verified "R-1 generated keypair signs & verifies manifest"
+        $tBytes = [Text.Encoding]::UTF8.GetBytes('{"launcherVersion":"9.9.8"}')
+        Assert-True (-not (Test-ManifestSignature -ManifestBytes $tBytes -SigBase64 $sB64 -PubKeyBase64 $kpOut.PublicKeyBase64).Verified) "R-1 rejects tampered manifest"
+    } finally { $ec.Dispose(); $ck.Dispose() }
+
+    # R-2: Automated VIper freshness gate + .bat CRLF BOM self-heal
+    $vgClean = Test-ViperFreshnessGate -RootDir $mpRoot -BinDir $mpBin
+    Assert-True $vgClean.Ok "R-2 Test-ViperFreshnessGate passes clean setup"
+    $vpModDir = Join-Path $mpRoot "viper\mods"
+    New-Item -ItemType Directory -Path $vpModDir -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $vpModDir "old_pad.dll"), "MZ" + (" " * 64) + "pad_host", [System.Text.Encoding]::GetEncoding(28591))
+    $curSt = Read-ViperStateFile $mpRoot; $curSt.enabled = $true; Save-ViperStateFile -RootDir $mpRoot -State $curSt
+    [System.IO.File]::WriteAllText((Join-Path $mpRoot "viper\viper_core.dll"), "stub")
+    [System.IO.File]::WriteAllText((Join-Path $mpRoot "viper\viper_core.asi.dll"), "stub")
+    $vgBad = Test-ViperFreshnessGate -RootDir $mpRoot -BinDir $mpBin
+    Assert-True ((-not $vgBad.Ok) -and $vgBad.HasLegacyPadHost) "R-2 Test-ViperFreshnessGate blocks legacy pad_host mod"
+
+    $rootBatBytes = [IO.File]::ReadAllBytes((Join-Path $repoRoot "launcher\ButterCream-Launcher.bat"))
+    $rootBatTxt = [Text.Encoding]::ASCII.GetString($rootBatBytes)
+    $rootBatLf = ([regex]::Matches($rootBatTxt, "(?<!`r)`n")).Count
+    Assert-True ($rootBatLf -eq 0 -and $rootBatTxt -match '0xEF') "R-2 ButterCream-Launcher.bat preserves CRLF and includes UTF-8 BOM self-heal"
+    $binBatTxt = [IO.File]::ReadAllText((Join-Path $launcherBinDir "launcher.bat"))
+    Assert-True ($binBatTxt -match '0xEF' -and $binBatTxt -match 'splash\.ps1') "R-2 bin\launcher.bat preserves splash.ps1 and includes UTF-8 BOM self-heal"
+
+    # Functional test of BOM self-heal snippet against temp dir
+    $bomTestRoot = Join-Path $tmpRoot "bom-heal"
+    $bomTestBin = Join-Path $bomTestRoot "bin"
+    New-Item -ItemType Directory -Path $bomTestBin -Force | Out-Null
+    $nonAsciiNoBom = Join-Path $bomTestBin "utf8.ps1"
+    $asciiOnly = Join-Path $bomTestBin "ascii.ps1"
+    [IO.File]::WriteAllBytes($nonAsciiNoBom, [Text.Encoding]::UTF8.GetBytes('# cafe ' + [char]0x00E9))
+    [IO.File]::WriteAllBytes($asciiOnly, [Text.Encoding]::ASCII.GetBytes('# plain ascii'))
+    $env:_BC_BIN = $bomTestBin
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command '$bin=$env:_BC_BIN; foreach($f in Get-ChildItem -LiteralPath $bin -Filter ''*.ps1'' -File -ErrorAction SilentlyContinue){ try { $b=[IO.File]::ReadAllBytes($f.FullName); if($b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF){ continue }; $hi=$false; for($i=0;$i -lt $b.Length;$i++){ if($b[$i] -ge 0x80){ $hi=$true; break } }; if($hi){ $o=New-Object byte[] ($b.Length+3); $o[0]=0xEF;$o[1]=0xBB;$o[2]=0xBF; [Array]::Copy($b,0,$o,3,$b.Length); [IO.File]::WriteAllBytes($f.FullName,$o) } } catch {} }'
+    Remove-Item Env:_BC_BIN -ErrorAction SilentlyContinue
+    $bHealed = [IO.File]::ReadAllBytes($nonAsciiNoBom)
+    $bAscii = [IO.File]::ReadAllBytes($asciiOnly)
+    Assert-True ($bHealed.Length -ge 3 -and $bHealed[0] -eq 0xEF -and $bHealed[1] -eq 0xBB -and $bHealed[2] -eq 0xBF) "R-2 BOM self-heal restores UTF-8 BOM on non-ASCII .ps1"
+    Assert-True (-not ($bAscii.Length -ge 3 -and $bAscii[0] -eq 0xEF)) "R-2 BOM self-heal leaves pure ASCII .ps1 untouched"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {

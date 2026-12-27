@@ -702,3 +702,122 @@ function Use-ExistingSaveFolder([string]$CandidateDir) {
         Message  = "Validated $($sum.Count) save slot(s) in $targetDir (no files moved or copied; existing backups untouched)."
     }
 }
+
+# ==============================================================================
+# Auto Pre/Post-Play Save Backups (Q-3.1 / #1432: atomic SHA-256 dedup, max 10)
+# ==============================================================================
+function Get-SaveTreeDigest([string]$SavesDir) {
+    if ([string]::IsNullOrWhiteSpace($SavesDir) -or -not (Test-Path -LiteralPath $SavesDir -PathType Container)) {
+        return ""
+    }
+    $rootFull = [System.IO.Path]::GetFullPath($SavesDir).TrimEnd('\', '/')
+    $files = @(Get-ChildItem -LiteralPath $SavesDir -Recurse -File -ErrorAction SilentlyContinue | Sort-Object { $_.FullName.ToLowerInvariant() })
+    if ($files.Count -eq 0) { return "" }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $sb = New-Object System.Text.StringBuilder
+        foreach ($f in $files) {
+            $rel = $f.FullName.Substring($rootFull.Length).TrimStart('\', '/').Replace('\', '/')
+            $fBytes = $null
+            $fs = [System.IO.File]::Open($f.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            try {
+                $fhBytes = $sha.ComputeHash($fs)
+                $fhHex = ([System.BitConverter]::ToString($fhBytes)).Replace("-", "").ToLowerInvariant()
+            } finally {
+                $fs.Dispose()
+            }
+            [void]$sb.Append($rel).Append('|').Append([string]$f.Length).Append('|').Append($fhHex).Append("`n")
+        }
+        $treeBytes = [System.Text.Encoding]::UTF8.GetBytes($sb.ToString())
+        $tHash = $sha.ComputeHash($treeBytes)
+        return ([System.BitConverter]::ToString($tHash)).Replace("-", "").ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function Invoke-AutoSaveBackup {
+    param(
+        [Parameter(Mandatory = $true)][string]$SavesDir,
+        [Parameter(Mandatory = $true)][string]$BackupsRoot,
+        [ValidateSet("pre", "post", "manual")][string]$Label = "pre",
+        [int]$MaxAutoBackups = 10
+    )
+    if ([string]::IsNullOrWhiteSpace($SavesDir) -or -not (Test-Path -LiteralPath $SavesDir -PathType Container)) {
+        return [PSCustomObject]@{ Ok = $false; Skipped = $true; Reason = "no_saves_dir"; BackupDir = ""; Digest = ""; PrunedCount = 0 }
+    }
+    $digest1 = ""
+    try {
+        $digest1 = Get-SaveTreeDigest -SavesDir $SavesDir
+    } catch {
+        return [PSCustomObject]@{ Ok = $false; Skipped = $true; Reason = "read_error: $($_.Exception.Message)"; BackupDir = ""; Digest = ""; PrunedCount = 0 }
+    }
+    if ([string]::IsNullOrWhiteSpace($digest1)) {
+        return [PSCustomObject]@{ Ok = $true; Skipped = $true; Reason = "empty_saves"; BackupDir = ""; Digest = ""; PrunedCount = 0 }
+    }
+
+    if (-not (Test-Path -LiteralPath $BackupsRoot -PathType Container)) {
+        New-Item -ItemType Directory -Path $BackupsRoot -Force | Out-Null
+    }
+
+    # Skip duplicate if any existing automatic backup already holds this exact save snapshot
+    $existingAuto = @(Get-ChildItem -LiteralPath $BackupsRoot -Directory -Filter "auto-*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+    foreach ($ex in $existingAuto) {
+        $dFile = Join-Path $ex.FullName ".bc-backup-digest"
+        if (Test-Path -LiteralPath $dFile -PathType Leaf) {
+            try {
+                $prevDigest = ([System.IO.File]::ReadAllText($dFile, [System.Text.Encoding]::UTF8)).Trim().ToLowerInvariant()
+                if ($prevDigest -eq $digest1) {
+                    return [PSCustomObject]@{ Ok = $true; Skipped = $true; Reason = "unchanged"; BackupDir = $ex.FullName; Digest = $digest1; PrunedCount = 0 }
+                }
+            } catch {}
+        }
+    }
+
+    $stamp = Get-Date -Format "yyyyMMdd-HHmmss-fff"
+    $finalName = "auto-$Label-$stamp"
+    $stageDir = Join-Path $BackupsRoot (".tmp-$finalName-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+    $finalDir = Join-Path $BackupsRoot $finalName
+    try {
+        New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+        Copy-Item -Path (Join-Path $SavesDir "*") -Destination $stageDir -Recurse -Force -ErrorAction Stop
+        # Re-hash source and staged copy so every retained backup represents one consistent moment
+        $digest2 = Get-SaveTreeDigest -SavesDir $SavesDir
+        $stageDigest = Get-SaveTreeDigest -SavesDir $stageDir
+        if ($digest2 -ne $digest1 -or $stageDigest -ne $digest1) {
+            Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+            return [PSCustomObject]@{ Ok = $false; Skipped = $true; Reason = "changed_during_copy"; BackupDir = ""; Digest = $digest1; PrunedCount = 0 }
+        }
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText((Join-Path $stageDir ".bc-backup-digest"), ($digest1 + "`r`n"), $utf8NoBom)
+        Move-Item -LiteralPath $stageDir -Destination $finalDir -Force -ErrorAction Stop
+    } catch {
+        if (Test-Path -LiteralPath $stageDir) {
+            Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        return [PSCustomObject]@{ Ok = $false; Skipped = $false; Reason = "copy_failed: $($_.Exception.Message)"; BackupDir = ""; Digest = $digest1; PrunedCount = 0 }
+    }
+
+    # Prune ONLY oldest `auto-*` backups beyond $MaxAutoBackups (manual backups are never touched)
+    $pruned = 0
+    if ($MaxAutoBackups -gt 0) {
+        $allAuto = @(Get-ChildItem -LiteralPath $BackupsRoot -Directory -Filter "auto-*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+        if ($allAuto.Count -gt $MaxAutoBackups) {
+            for ($i = $MaxAutoBackups; $i -lt $allAuto.Count; $i++) {
+                try {
+                    Remove-Item -LiteralPath $allAuto[$i].FullName -Recurse -Force -ErrorAction Stop
+                    $pruned++
+                } catch {}
+            }
+        }
+    }
+
+    return [PSCustomObject]@{
+        Ok          = $true
+        Skipped     = $false
+        Reason      = "created"
+        BackupDir   = $finalDir
+        Digest      = $digest1
+        PrunedCount = $pruned
+    }
+}

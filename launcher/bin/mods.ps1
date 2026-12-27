@@ -3400,3 +3400,326 @@ function Remove-ContainedViperManager([string]$RootDir, [string]$BinDir) {
     return (Get-ViperFrameworkStatus -RootDir $RootDir -BinDir $BinDir)
 }
 
+# ==============================================================================
+# Atomic Mod Profiles & Opt-In Custom Release URL Checker (Q-2.1)
+# ==============================================================================
+function Get-ModProfilesPath([string]$RootDir) {
+    return (Join-Path $RootDir "mods\bc-mod-profiles.json")
+}
+
+function Get-ModProfiles([string]$RootDir) {
+    $path = Get-ModProfilesPath $RootDir
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return @() }
+    try {
+        $raw = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8)
+        $obj = $raw | ConvertFrom-Json
+        if ($obj -and $obj.profiles) { return @($obj.profiles) }
+    } catch {}
+    return @()
+}
+
+function Write-ModProfilesStore([string]$RootDir, [object[]]$Profiles) {
+    $path = Get-ModProfilesPath $RootDir
+    $dir = Split-Path -Parent $path
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $payload = [PSCustomObject]@{
+        schemaVersion = 1
+        updatedAtUtc  = [DateTime]::UtcNow.ToString("o")
+        profiles      = @($Profiles)
+    }
+    $json = $payload | ConvertTo-Json -Depth 8
+    $tmp = $path + ".tmp-" + [Guid]::NewGuid().ToString("N").Substring(0, 8)
+    try {
+        [System.IO.File]::WriteAllText($tmp, ($json + "`r`n"), $utf8NoBom)
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            Move-Item -LiteralPath $tmp -Destination $path -Force -ErrorAction Stop
+        } else {
+            Move-Item -LiteralPath $tmp -Destination $path -ErrorAction Stop
+        }
+    } catch {
+        if (Test-Path -LiteralPath $tmp -PathType Leaf) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+        throw
+    }
+    return $path
+}
+
+function Get-CurrentModProfileSnapshot([string]$RootDir, [string]$BinDir) {
+    $native = @(Get-InstalledNativeMods -RootDir $RootDir -BinDir $BinDir)
+    $nativeEnabled = @($native | Where-Object { $_.Enabled } | ForEach-Object { [string]$_.FileName })
+    $nativeDisabled = @($native | Where-Object { -not $_.Enabled } | ForEach-Object { [string]$_.FileName })
+    $order = @(Read-NativeLoadOrder $RootDir)
+    $vpState = Read-ViperStateFile $RootDir
+    $viperMods = @(Get-InstalledViperMods $RootDir | Where-Object { -not $_.IsFramework })
+    $viperEnabled = @($viperMods | Where-Object { $_.Enabled } | ForEach-Object { [string]$_.FileName })
+    $viperDisabled = @($viperMods | Where-Object { -not $_.Enabled } | ForEach-Object { [string]$_.FileName })
+    return [PSCustomObject]@{
+        viperEnabled   = [bool]$vpState.enabled
+        nativeOrder    = $order
+        nativeEnabled  = $nativeEnabled
+        nativeDisabled = $nativeDisabled
+        viperEnabledMods  = $viperEnabled
+        viperDisabledMods = $viperDisabled
+    }
+}
+
+function Save-ModProfile([string]$RootDir, [string]$BinDir, [string]$Name, [hashtable]$CustomUpdateUrls = $null) {
+    $clean = ([string]$Name).Trim()
+    if ([string]::IsNullOrWhiteSpace($clean) -or $clean.Length -gt 64) {
+        throw "Mod profile name must be 1-64 characters."
+    }
+    $snap = Get-CurrentModProfileSnapshot -RootDir $RootDir -BinDir $BinDir
+    $urlMap = [ordered]@{}
+    if ($CustomUpdateUrls) {
+        foreach ($k in $CustomUpdateUrls.Keys) {
+            $u = ([string]$CustomUpdateUrls[$k]).Trim()
+            if (-not [string]::IsNullOrWhiteSpace($u)) {
+                $chk = Test-CustomModUpdateUrl -Url $u
+                if (-not $chk.Valid) { throw "Rejected custom mod update URL for '$k': $($chk.Error)" }
+                $urlMap[[string]$k] = $chk.NormalizedUrl
+            }
+        }
+    }
+    $entry = [PSCustomObject]@{
+        name             = $clean
+        savedAtUtc       = [DateTime]::UtcNow.ToString("o")
+        snapshot         = $snap
+        customUpdateUrls = [PSCustomObject]$urlMap
+    }
+    $list = New-Object System.Collections.Generic.List[object]
+    foreach ($p in @(Get-ModProfiles $RootDir)) {
+        if (-not ([string]$p.name).Equals($clean, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $list.Add($p)
+        }
+    }
+    $list.Add($entry)
+    [void](Write-ModProfilesStore -RootDir $RootDir -Profiles $list.ToArray())
+    return $entry
+}
+
+function Remove-ModProfile([string]$RootDir, [string]$Name) {
+    $clean = ([string]$Name).Trim()
+    $kept = @(Get-ModProfiles $RootDir | Where-Object { -not ([string]$_.name).Equals($clean, [System.StringComparison]::OrdinalIgnoreCase) })
+    $origCount = @(Get-ModProfiles $RootDir).Count
+    [void](Write-ModProfilesStore -RootDir $RootDir -Profiles $kept)
+    return ($kept.Count -lt $origCount)
+}
+
+function Apply-ModProfile([string]$RootDir, [string]$BinDir, [string]$Name, [switch]$FailAfterFirstStepForTest) {
+    $clean = ([string]$Name).Trim()
+    $target = @(Get-ModProfiles $RootDir | Where-Object { ([string]$_.name).Equals($clean, [System.StringComparison]::OrdinalIgnoreCase) }) | Select-Object -First 1
+    if (-not $target -or -not $target.snapshot) {
+        return [PSCustomObject]@{ Ok = $false; RolledBack = $false; Error = "Mod profile '$clean' not found." }
+    }
+    $prevSnap = Get-CurrentModProfileSnapshot -RootDir $RootDir -BinDir $BinDir
+    $tSnap = $target.snapshot
+    $restoreSnap = {
+        param($Snap)
+        foreach ($fn in @($Snap.nativeEnabled)) {
+            if ($fn) { try { Set-NativeModEnabled -RootDir $RootDir -FileName $fn -Enabled $true } catch {} }
+        }
+        foreach ($fn in @($Snap.nativeDisabled)) {
+            if ($fn) { try { Set-NativeModEnabled -RootDir $RootDir -FileName $fn -Enabled $false } catch {} }
+        }
+        if ($Snap.nativeOrder -and @($Snap.nativeOrder).Count -gt 0) {
+            try { Write-NativeLoadOrder -RootDir $RootDir -Order @($Snap.nativeOrder) } catch {}
+        }
+        foreach ($fn in @($Snap.viperEnabledMods)) {
+            if ($fn -and (Get-Command Set-ViperModEnabled -ErrorAction SilentlyContinue)) {
+                try { Set-ViperModEnabled -RootDir $RootDir -FileName $fn -Enabled $true } catch {}
+            }
+        }
+        foreach ($fn in @($Snap.viperDisabledMods)) {
+            if ($fn -and (Get-Command Set-ViperModEnabled -ErrorAction SilentlyContinue)) {
+                try { Set-ViperModEnabled -RootDir $RootDir -FileName $fn -Enabled $false } catch {}
+            }
+        }
+        try {
+            $curS = Read-ViperStateFile $RootDir
+            $curS.enabled = [bool]$Snap.viperEnabled
+            Save-ViperStateFile -RootDir $RootDir -State $curS
+        } catch {}
+    }
+
+    try {
+        foreach ($fn in @($tSnap.nativeEnabled)) {
+            if ($fn) { Set-NativeModEnabled -RootDir $RootDir -FileName $fn -Enabled $true }
+        }
+        if ($FailAfterFirstStepForTest) { throw "Simulated partial profile swap failure" }
+        foreach ($fn in @($tSnap.nativeDisabled)) {
+            if ($fn) { Set-NativeModEnabled -RootDir $RootDir -FileName $fn -Enabled $false }
+        }
+        if ($tSnap.nativeOrder -and @($tSnap.nativeOrder).Count -gt 0) {
+            Write-NativeLoadOrder -RootDir $RootDir -Order @($tSnap.nativeOrder)
+        }
+        foreach ($fn in @($tSnap.viperEnabledMods)) {
+            if ($fn -and (Get-Command Set-ViperModEnabled -ErrorAction SilentlyContinue)) {
+                Set-ViperModEnabled -RootDir $RootDir -FileName $fn -Enabled $true
+            }
+        }
+        foreach ($fn in @($tSnap.viperDisabledMods)) {
+            if ($fn -and (Get-Command Set-ViperModEnabled -ErrorAction SilentlyContinue)) {
+                Set-ViperModEnabled -RootDir $RootDir -FileName $fn -Enabled $false
+            }
+        }
+        $st = Read-ViperStateFile $RootDir
+        $st.enabled = [bool]$tSnap.viperEnabled
+        Save-ViperStateFile -RootDir $RootDir -State $st
+        return [PSCustomObject]@{ Ok = $true; RolledBack = $false; Profile = $clean; Error = "" }
+    } catch {
+        $errMsg = $_.Exception.Message
+        & $restoreSnap $prevSnap
+        return [PSCustomObject]@{ Ok = $false; RolledBack = $true; Profile = $clean; Error = "Apply failed and rolled back cleanly: $errMsg" }
+    }
+}
+
+function Test-CustomModUpdateUrl([string]$Url) {
+    if ([string]::IsNullOrWhiteSpace($Url)) {
+        return [PSCustomObject]@{ Valid = $false; Error = "Empty URL"; NormalizedUrl = ""; Host = ""; ApiUrl = "" }
+    }
+    $trimmed = $Url.Trim()
+    $uri = $null
+    if (-not [System.Uri]::TryCreate($trimmed, [System.UriKind]::Absolute, [ref]$uri)) {
+        return [PSCustomObject]@{ Valid = $false; Error = "Malformed URL"; NormalizedUrl = ""; Host = ""; ApiUrl = "" }
+    }
+    if ($uri.Scheme -ne "https") {
+        return [PSCustomObject]@{ Valid = $false; Error = "Only https:// URLs are allowed"; NormalizedUrl = ""; Host = ""; ApiUrl = "" }
+    }
+    if (-not [string]::IsNullOrEmpty($uri.UserInfo)) {
+        return [PSCustomObject]@{ Valid = $false; Error = "Userinfo in URL is not allowed"; NormalizedUrl = ""; Host = ""; ApiUrl = "" }
+    }
+    $h = $uri.Host.ToLowerInvariant()
+    if ($h -notin @("github.com", "git.gtahub.st", "codeberg.org")) {
+        return [PSCustomObject]@{ Valid = $false; Error = "Host '$h' is not allowlisted (use github.com, git.gtahub.st, or codeberg.org)"; NormalizedUrl = ""; Host = $h; ApiUrl = "" }
+    }
+    $seg = @($uri.AbsolutePath.Trim('/').Split('/') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($seg.Count -lt 2) {
+        return [PSCustomObject]@{ Valid = $false; Error = "Expected https://$h/<owner>/<repo>"; NormalizedUrl = ""; Host = $h; ApiUrl = "" }
+    }
+    $owner = $seg[0]; $repo = ($seg[1] -replace '\.git$', '')
+    if ($owner -notmatch '^[A-Za-z0-9._-]+$' -or $repo -notmatch '^[A-Za-z0-9._-]+$') {
+        return [PSCustomObject]@{ Valid = $false; Error = "Invalid owner/repo characters"; NormalizedUrl = ""; Host = $h; ApiUrl = "" }
+    }
+    $apiUrl = if ($h -eq "github.com") {
+        "https://api.github.com/repos/$owner/$repo/releases/latest"
+    } else {
+        "https://$h/api/v1/repos/$owner/$repo/releases/latest"
+    }
+    return [PSCustomObject]@{
+        Valid         = $true
+        Error         = ""
+        NormalizedUrl = "https://$h/$owner/$repo"
+        Host          = $h
+        ApiUrl        = $apiUrl
+    }
+}
+
+function ConvertTo-SafeRemoteLabel([string]$Raw, [int]$MaxLen = 120) {
+    if ([string]::IsNullOrEmpty($Raw)) { return "" }
+    $clean = [regex]::Replace($Raw, '[\x00-\x1F\x7F]+', ' ').Trim()
+    if ($clean.Length -gt $MaxLen) { $clean = $clean.Substring(0, $MaxLen) }
+    return $clean
+}
+
+function Get-CustomModUpdateInfo {
+    param(
+        [Parameter(Mandatory = $true)][string]$ReleasePageUrl,
+        [string]$CurrentVersion = "",
+        [string]$MockJsonText = ""
+    )
+    $chk = Test-CustomModUpdateUrl -Url $ReleasePageUrl
+    if (-not $chk.Valid) {
+        return [PSCustomObject]@{ Ok = $false; Error = $chk.Error; UpdateAvailable = $false; LatestTag = ""; HtmlUrl = "" }
+    }
+    $rawJson = $MockJsonText
+    if ([string]::IsNullOrWhiteSpace($rawJson)) {
+        try {
+            $req = [System.Net.HttpWebRequest]::Create($chk.ApiUrl)
+            $req.UserAgent = "ButterCream-Launcher"
+            $req.Timeout = 10000
+            $req.ReadWriteTimeout = 10000
+            $req.AllowAutoRedirect = $true
+            $resp = $req.GetResponse()
+            try {
+                $sr = New-Object System.IO.StreamReader($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+                try { $rawJson = $sr.ReadToEnd() } finally { $sr.Dispose() }
+            } finally {
+                $resp.Dispose()
+            }
+        } catch {
+            return [PSCustomObject]@{ Ok = $false; Error = "Lookup failed: $($_.Exception.Message)"; UpdateAvailable = $false; LatestTag = ""; HtmlUrl = $chk.NormalizedUrl }
+        }
+    }
+    # Remote strings are strictly untrusted passive data (never executed)
+    try {
+        $rel = $rawJson | ConvertFrom-Json
+        $tag = ConvertTo-SafeRemoteLabel ([string]$rel.tag_name) 48
+        $title = ConvertTo-SafeRemoteLabel ([string]$rel.name) 96
+        $html = $chk.NormalizedUrl + "/releases"
+        if ($rel.html_url) {
+            $hChk = Test-CustomModUpdateUrl -Url ([string]$rel.html_url)
+            if ($hChk.Valid) { $html = ([string]$rel.html_url).Trim() }
+        }
+        $isNewer = $false
+        if (-not [string]::IsNullOrWhiteSpace($tag) -and -not [string]::IsNullOrWhiteSpace($CurrentVersion)) {
+            $isNewer = ((Compare-BcSemVer $tag $CurrentVersion) -gt 0)
+        }
+        return [PSCustomObject]@{
+            Ok              = $true
+            Error           = ""
+            LatestTag       = $tag
+            ReleaseTitle    = $title
+            HtmlUrl         = $html
+            UpdateAvailable = $isNewer
+        }
+    } catch {
+        return [PSCustomObject]@{ Ok = $false; Error = "Invalid release JSON"; UpdateAvailable = $false; LatestTag = ""; HtmlUrl = $chk.NormalizedUrl }
+    }
+}
+
+# ==============================================================================
+# Automated VIper Freshness Gate (R-2: runtime warning + pre-release gate)
+# ==============================================================================
+function Test-ViperFreshnessGate {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDir,
+        [Parameter(Mandatory = $true)][string]$BinDir,
+        [int]$MaxAgeDays = 90
+    )
+    $st = Get-ViperFrameworkStatus -RootDir $RootDir -BinDir $BinDir
+    $warnings = New-Object System.Collections.Generic.List[string]
+    $errors = New-Object System.Collections.Generic.List[string]
+    $ageDays = -1
+    $vp = Get-ViperPaths $RootDir
+    if ($st.Installed -and (Test-Path -LiteralPath $vp.CoreDll -PathType Leaf)) {
+        try {
+            $ageDays = [int][Math]::Floor(([DateTime]::UtcNow - (Get-Item -LiteralPath $vp.CoreDll).LastWriteTimeUtc).TotalDays)
+            if ($MaxAgeDays -gt 0 -and $ageDays -gt $MaxAgeDays) {
+                $warnings.Add("VIper core DLL is $ageDays day(s) old (threshold: $MaxAgeDays days).")
+            }
+        } catch {}
+    }
+    if ($st.HasLegacyPadHost) {
+        $errors.Add("Legacy VIper pad_host mod(s) detected: " + ($st.LegacyPadHostMods -join ", "))
+    }
+    if ($st.Installed -and $st.NeedsCompatEnv) {
+        $warnings.Add("VIper v$($st.Version) is older than native compat baseline v$($st.MinNativeCompatVer).")
+    }
+    if ($st.OrphanViperMods) {
+        $warnings.Add("Enabled VIper/VISE mods exist while VIper Framework is disabled.")
+    }
+    return [PSCustomObject]@{
+        Ok               = ($errors.Count -eq 0)
+        Installed        = [bool]$st.Installed
+        CoreVersion      = [string]$st.Version
+        NeedsCompatEnv   = [bool]$st.NeedsCompatEnv
+        HasLegacyPadHost = [bool]$st.HasLegacyPadHost
+        LegacyMods       = @($st.LegacyPadHostMods)
+        AgeDays          = $ageDays
+        Warnings         = @($warnings.ToArray())
+        Errors           = @($errors.ToArray())
+    }
+}
+

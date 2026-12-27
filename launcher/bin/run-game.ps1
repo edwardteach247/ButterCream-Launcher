@@ -173,6 +173,12 @@ if (Test-Path -LiteralPath $d3d12Core -PathType Leaf) {
 # Pre-launch appdata0.rpf / .rpf package check (`47-clancy-larp 58b27f8` / `0781045`, #1018/#967)
 if (-not $NoLaunch) {
     try {
+        if (Get-Command Test-KnownGameExeHash -ErrorAction SilentlyContinue) {
+            $geChk = Test-KnownGameExeHash -ExePath $gameExe
+            if ($geChk.Warning) { $startupWarnings.Add($geChk.Warning) }
+        }
+    } catch {}
+    try {
         $rpfFiles = @(Get-ChildItem -LiteralPath $cleanGameDir -File -ErrorAction Stop | Where-Object { $_.Extension -ieq ".rpf" } | Sort-Object Name)
         $hasAppData = $false
         foreach ($rf in $rpfFiles) { if ($rf.Name -ieq "appdata0.rpf") { $hasAppData = $true; break } }
@@ -2658,6 +2664,69 @@ if ($isLiteDiag -and $effPhaseLog -and (Test-Path -LiteralPath $effPhaseLog -Pat
     Write-Host "Phase log saved to: $effPhaseLog" -ForegroundColor Yellow
 }
 
+function Strip-BreakpadNoiseLines([string[]]$Lines) {
+    if (-not $Lines -or $Lines.Count -eq 0) { return @() }
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($ln in $Lines) {
+        if ($null -eq $ln) { continue }
+        $s = [string]$ln
+        if ($s -match '(?i)^\s*BacktraceBreakpad:') { continue }
+        $out.Add($s)
+    }
+    return @($out.ToArray())
+}
+
+function Get-FirstDxgiHresult([string[]]$Lines) {
+    $map = @{
+        "0x887A0001" = "DXGI_ERROR_INVALID_CALL (invalid API call or resource state)"
+        "0x887A0002" = "DXGI_ERROR_NOT_FOUND (requested display/adapter output not found)"
+        "0x887A0004" = "DXGI_ERROR_UNSUPPORTED (requested feature unsupported on GPU/driver)"
+        "0x887A0005" = "DXGI_ERROR_DEVICE_REMOVED (GPU stopped responding or driver reset)"
+        "0x887A0006" = "DXGI_ERROR_DEVICE_HUNG (GPU command batch timed out / Windows TDR)"
+        "0x887A0007" = "DXGI_ERROR_DEVICE_RESET (driver recovered after bad command)"
+        "0x887A0020" = "DXGI_ERROR_DRIVER_INTERNAL_ERROR (GPU driver internal fault)"
+        "0x887A0022" = "DXGI_ERROR_NOT_CURRENTLY_AVAILABLE (resource busy or display mode locked)"
+        "0x887A002B" = "DXGI_ERROR_ACCESS_DENIED (fullscreen/capture denied by OS or overlay)"
+    }
+    foreach ($ln in @($Lines)) {
+        if ([string]::IsNullOrWhiteSpace($ln)) { continue }
+        if ($ln -match '(?i)(0x887a00[0-9a-f]{2})') {
+            $norm = "0x" + $Matches[1].Substring(2).ToUpperInvariant()
+            $desc = if ($map.ContainsKey($norm)) { $map[$norm] } else { "DXGI error $norm" }
+            return [PSCustomObject]@{ Code = $norm; Description = $desc; Line = ([string]$ln).Trim() }
+        }
+    }
+    return $null
+}
+
+function Test-KnownGameExeHash([string]$ExePath, [string[]]$KnownHashes = @()) {
+    if ([string]::IsNullOrWhiteSpace($ExePath) -or -not (Test-Path -LiteralPath $ExePath -PathType Leaf)) {
+        return [PSCustomObject]@{ Checked = $false; Status = "missing"; Sha256 = ""; Warning = "" }
+    }
+    try {
+        $fi = Get-Item -LiteralPath $ExePath -ErrorAction Stop
+        if ($fi.Length -lt 1048576) {
+            return [PSCustomObject]@{ Checked = $false; Status = "stub"; Sha256 = ""; Warning = "" }
+        }
+        $sha = (Get-FileHash -LiteralPath $ExePath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+        if (-not $KnownHashes -or $KnownHashes.Count -eq 0) {
+            return [PSCustomObject]@{ Checked = $true; Status = "unlisted"; Sha256 = $sha; Warning = "" }
+        }
+        $normKnown = @($KnownHashes | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() } | Where-Object { $_ -match '^[0-9a-f]{64}$' })
+        if ($normKnown.Count -gt 0 -and $normKnown -notcontains $sha) {
+            return [PSCustomObject]@{
+                Checked = $true
+                Status  = "unknown"
+                Sha256  = $sha
+                Warning = "Unrecognized game_scarlett_master.exe SHA-256 ($($sha.Substring(0, 12))...). Expected retail v1.0.2.1; mismatched versions can cause assert crashes."
+            }
+        }
+        return [PSCustomObject]@{ Checked = $true; Status = "match"; Sha256 = $sha; Warning = "" }
+    } catch {
+        return [PSCustomObject]@{ Checked = $false; Status = "error"; Sha256 = ""; Warning = "" }
+    }
+}
+
 function Test-CrashReporterBreakpoint([string]$Line) {
     if ([string]::IsNullOrWhiteSpace($Line)) { return $false }
     return ($Line.Trim() -match '(?i)(?:^|\s)(?:larp:\s*)?unhandled exception 0x80000003 at larp-image-[0-9a-f]{16}\.dll\+0x22106e0(?:\b|$)')
@@ -3203,19 +3272,20 @@ function Get-CrashDiagnosis(
         } catch {}
     }
 
-    $combinedLines = @($tailLines) + @($recentCrashLines)
+    $combinedLines = Strip-BreakpadNoiseLines (@($tailLines) + @($recentCrashLines))
     $bestCrashEntry = Select-BestCrashEntry $combinedLines
     # When RawLogLines directly supplies multiple `unix time` crash blocks, scope diagnosis to the winning block
     # (plus any non-`unix time` preamble lines) so same-second or older weaker blocks do not override it.
     $diagLines = $combinedLines
     if ($null -ne $RawLogLines -and $bestCrashEntry.Found -and $bestCrashEntry.Mode -eq "unix_time") {
         $preamble = New-Object System.Collections.Generic.List[string]
-        foreach ($rl in $RawLogLines) {
+        foreach ($rl in (Strip-BreakpadNoiseLines $RawLogLines)) {
             if ([string]$rl -match '^unix time \d+') { break }
             $preamble.Add([string]$rl)
         }
         $diagLines = @($preamble.ToArray()) + @($bestCrashEntry.Lines)
     }
+    $firstDxgi = Get-FirstDxgiHresult $diagLines
     $combined = ($diagLines -join "`n")
     $loadedModList = New-Object System.Collections.Generic.List[string]
     $loadedModSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
@@ -3452,6 +3522,10 @@ function Get-CrashDiagnosis(
                     $fixes.Add("clear_cache"); $fixes.Add("update_build")
                 }
                 if ($faultingModule -match '(?i)nvwgf2umx\.dll' -or $combined -match '(?i)nvwgf2umx\.dll') {
+                    if ($combined -match '(?i)nvwgf2umx\.dll\+0x7c9c79') {
+                        $hints.Add("Known NVIDIA driver crash signature (nvwgf2umx.dll+0x7c9c79 - command-list queue mismatch / driver 621.47 era): update ButterCream & NVIDIA driver, and clear shader cache.")
+                        $fixes.Add("update_build"); $fixes.Add("clear_cache")
+                    }
                     $hints.Add("NVIDIA driver crash (nvwgf2umx.dll): Apply NVIDIA Shader Heap + DXCache Isolation, update your NVIDIA driver, and close overlays (RTSS / Afterburner / OBS).")
                     $fixes.Add("gpu_heap"); $fixes.Add("check_conflicts")
                 }
@@ -3497,7 +3571,10 @@ function Get-CrashDiagnosis(
             }
             -2147483645 {
                 $title = "Title Assert / Breakpoint (0x80000003)$siteSuffix"
-                if ($combined -match '(?i)\+0x3e42541') {
+                if ($combined -match '(?i)\+0x1330a44') {
+                    $hints.Add("Corrupt or incomplete .rpf archive detected (+0x1330a44). Verify all .rpf files in your game folder (check file sizes, re-copy from backup, and ensure no cloud-only OneDrive placeholders).")
+                    $fixes.Add("verify_game")
+                } elseif ($combined -match '(?i)\+0x3e42541') {
                     $hints.Add("Missing texture DB file! Verify '<game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf' exists (34,411,776 bytes).")
                     $fixes.Add("verify_game")
                 } elseif ($combined -match '(?i)\+0x247af2d') {
@@ -3545,6 +3622,28 @@ function Get-CrashDiagnosis(
         $fixes.Add("gpu_heap"); $fixes.Add("dlls"); $fixes.Add("clean_shaders")
     }
 
+    # Q-2.2 Wave 22/23 forensics: RTSSHooks64 + sl.dlss_g clash, .rpf +0x1330a44, <4 GiB ASLR, first DXGI HRESULT, anti-malware warning
+    $hasRtss = (($thirdPartyModules | Where-Object { $_ -match '(?i)rtsshooks64' }).Count -gt 0) -or ($combined -match '(?i)RTSSHooks64')
+    $hasSlDlssG = (($thirdPartyModules | Where-Object { $_ -match '(?i)sl\.dlss_g' }).Count -gt 0) -or ($combined -match '(?i)sl\.dlss_g')
+    if ($hasRtss -and $hasSlDlssG) {
+        $hints.Insert(0, "Overlay clash detected: RTSSHooks64 (RivaTuner/Afterburner) + sl.dlss_g (Streamline Frame Gen) loaded together. Close RTSS/Afterburner or switch Frame Gen backend off Streamline.")
+        if (-not ($fixes -contains "check_conflicts")) { $fixes.Insert(0, "check_conflicts") }
+    }
+    if ($combined -match '(?i)\+0x1330a44' -and -not (($hints -join " ") -match '0x1330a44')) {
+        $hints.Add("Possible corrupt .rpf game archive (+0x1330a44). Re-verify all .rpf files beside game_scarlett_master.exe.")
+        if (-not ($fixes -contains "verify_game")) { $fixes.Add("verify_game") }
+    }
+    if ($combined -match '(?i)(ASLR|below 4\s*GiB|under 4\s*GiB|<\s*4\s*GiB|0x00000000[0-9a-f]{8}\s+reserved|address space.*4\s*GiB)') {
+        $hints.Add("Low <4 GiB virtual address space / ASLR layout conflict detected. Close resident injectors/overlays and reboot Windows to refresh address-space layout.")
+    }
+    if ($firstDxgi) {
+        $dxLine = "First DXGI HRESULT: $($firstDxgi.Code) - $($firstDxgi.Description)"
+        if (-not (($hints -join " ") -match [regex]::Escape($firstDxgi.Code))) {
+            $hints.Add($dxLine)
+        } elseif ($hints -notcontains $dxLine) {
+            $hints.Add($dxLine)
+        }
+    }
     # Prepend loaded-mods hint & retry-without-mods fix first when mods were active (`26-mandy aef848ae9` / `34ae4c2fa`)
     if ($loadedMods.Count -gt 0) {
         $modPreview = if ($loadedMods.Count -gt 5) {
@@ -3555,10 +3654,12 @@ function Get-CrashDiagnosis(
         $hints.Insert(0, "Mods were loaded ($modPreview): try launching once without mods first (LARP_NO_MODS=1) - a mod runs in the game process and can look like a game or GPU driver crash.")
         $fixes.Insert(0, "retry_no_mods")
     }
+    $hints.Add("Security reminder: Never run commands, scripts, or downloads posted in replies to crash reports - it is malware. We never ask for that.")
 
-    # Build a concise, relevant log excerpt (up to 28 lines)
-    $errMatches = @($tailLines | Where-Object { $_ -match '(?i)(error|panic|assert|exception|fatal|0x[0-9a-f]{6,}|removed|hung|failed|WaterTarget|amdxc64|nvwgf2umx|msvcp140|vcruntime140|ttdb_graphics|1455|commit limit|ERROR_COMMITMENT_LIMIT|missing=|shader_model|mesh_tier|barycentrics|page fault|breadcrumbs|out of memory)' } | Select-Object -Last 12)
-    $endTail = @($tailLines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 16)
+    # Build a concise, relevant log excerpt (up to 28 lines, BacktraceBreakpad noise stripped)
+    $cleanTail = Strip-BreakpadNoiseLines $tailLines
+    $errMatches = @($cleanTail | Where-Object { $_ -match '(?i)(error|panic|assert|exception|fatal|0x[0-9a-f]{6,}|removed|hung|failed|WaterTarget|amdxc64|nvwgf2umx|msvcp140|vcruntime140|ttdb_graphics|1455|commit limit|ERROR_COMMITMENT_LIMIT|missing=|shader_model|mesh_tier|barycentrics|page fault|breadcrumbs|out of memory|RTSSHooks64|sl\.dlss_g|1330a44)' } | Select-Object -Last 12)
+    $endTail = @($cleanTail | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 16)
     $exList = New-Object System.Collections.Generic.List[string]
     foreach ($ln in $errMatches) {
         if (-not $exList.Contains($ln)) { $exList.Add($ln) }
@@ -3569,7 +3670,7 @@ function Get-CrashDiagnosis(
     }
     $excerpt = ($exList -join "`r`n")
     if ($recentCrashText) {
-        $excerpt = ($excerpt + "`r`n--- crashes.log ---`r`n" + $recentCrashText.Trim()).Trim()
+        $excerpt = ($excerpt + "`r`n--- crashes.log ---`r`n" + ((Strip-BreakpadNoiseLines ($recentCrashText -split "`r?`n")) -join "`r`n").Trim()).Trim()
     }
 
     $primaryLine = if ($primaryExc) {
@@ -3600,6 +3701,7 @@ function Get-CrashDiagnosis(
         viperRefused       = @($viperDiagRefused)
         hardwareRefusal    = $hwRefusal
         selectedCrashEntry = $bestCrashEntry
+        firstDxgiHresult   = if ($firstDxgi) { $firstDxgi.Code } else { "" }
         primaryLine        = $primaryLine
         channel        = $effChannel
         diagProfile    = if ($isDiag) { "full" } else { $normDiagProfile }
