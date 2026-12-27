@@ -17,7 +17,7 @@ function Get-WbResOptsForAspect([string]$Aspect = "all") {
         "1600x900", "1440x1080", "1440x900", "1280x960", "1280x800", "1280x720",
         "1024x576", "960x540"
     )
-    if (Get-Command Get-FilteredResolutions -ErrorAction SilentlyContinue) {
+    if (Test-BcWbCmd "Get-FilteredResolutions") {
         return @(Get-FilteredResolutions -Aspect $Aspect)
     }
     return @("default") + $all24
@@ -1092,7 +1092,23 @@ function Format-RenderResPreview([string]$OutputRes = "", [string]$UpscalerMode 
 
 $script:wbRecommendUndoState = $null
 
+$script:bcWbCmdOk = @{}
+function Test-BcWbCmd([string]$Name) {
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
+    if ($script:bcWbCmdOk.ContainsKey($Name)) { return $true }
+    if ($null -ne (Get-Command $Name -CommandType Function,Cmdlet -ErrorAction SilentlyContinue)) {
+        $script:bcWbCmdOk[$Name] = $true
+        return $true
+    }
+    return $false
+}
+
 function Get-RecommendedWbOverrides($GpuInfo) {
+    if ((Get-Command Get-RecommendedPresetProfile -CommandType Function -ErrorAction SilentlyContinue)) {
+        $aud = if ($script:sysAudit) { $script:sysAudit } else { $null }
+        $rp = Get-RecommendedPresetProfile -GpuInfo $GpuInfo -SysAudit $aud
+        if ($rp -and $rp.RecommendedOverrides) { return $rp.RecommendedOverrides }
+    }
     $vram = if ($GpuInfo -and $GpuInfo.PSObject.Properties['VramGb']) { [double]$GpuInfo.VramGb } else { 0.0 }
     $isNv = if ($GpuInfo -and $GpuInfo.PSObject.Properties['IsNvidia']) { [bool]$GpuInfo.IsNvidia } else { $false }
     $isAmd = (-not $isNv) -and ($GpuInfo -and $GpuInfo.PSObject.Properties['Name'] -and ([string]$GpuInfo.Name -match '(?i)AMD|Radeon'))
@@ -1138,6 +1154,23 @@ function Get-RecommendedWbOverrides($GpuInfo) {
     return $ov
 }
 
+function Invoke-WbRetuneFromLastRun {
+    if (-not (Test-BcWbCmd "Get-LastRunPresetAdvice")) { return $false }
+    $m = Get-WbActiveMeta
+    $curId = if ($m -and $m.Kind -ne "unlocked") { if ($m.Kind -eq "custom") { [string]$m.BaseId } else { [string]$m.Id } } else { [string]$script:selectedPreset }
+    $adv = Get-LastRunPresetAdvice -RootDir $rootDir -CurrentPreset $curId
+    if (-not $adv.HasData -or $adv.Action -eq "keep") {
+        [System.Windows.Forms.MessageBox]::Show($form, $adv.Reason, "Re-tune from Last Run", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        return $false
+    }
+    $ans = [System.Windows.Forms.MessageBox]::Show($form, "$($adv.Reason)`r`n`r`nSwitch to '$($adv.SuggestedPreset)' now?", "Re-tune from Last Run", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($ans -eq [System.Windows.Forms.DialogResult]::Yes -and $adv.SuggestedPreset) {
+        Select-WbPreset -ItemId $adv.SuggestedPreset
+        return $true
+    }
+    return $false
+}
+
 function Invoke-WbApplyRecommended {
     $m = Get-WbActiveMeta
     if (-not $m -or $m.Kind -eq "unlocked") { return $false }
@@ -1165,7 +1198,7 @@ function Invoke-WbApplyRecommended {
         Save-Prefs $m.Id $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     }
     Render-WbAll
-    if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
+    if (Test-BcWbCmd "Update-VramBudgetUi") { Update-VramBudgetUi }
     return $true
 }
 
@@ -1186,7 +1219,7 @@ function Invoke-WbUndoRecommended {
         Save-Prefs $snap.ItemId $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     }
     Render-WbAll
-    if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
+    if (Test-BcWbCmd "Update-VramBudgetUi") { Update-VramBudgetUi }
     return $true
 }
 
@@ -1701,7 +1734,7 @@ function Update-WbSearchPanel([string]$Query, $Meta, $Eff, $BaseFlat, [bool]$Que
         }
     }
 
-    if ($panel.IsHandleCreated -and (Get-Command Invoke-LockedRedraw -ErrorAction SilentlyContinue)) {
+    if ($panel.IsHandleCreated -and (Test-BcWbCmd "Invoke-LockedRedraw")) {
         Invoke-LockedRedraw $panel $doUpdate
     } else {
         & $doUpdate
@@ -1843,7 +1876,7 @@ function Apply-WbSettingValue([string]$Key, [string]$Value) {
             }
         }
         Update-WbHeaderChrome $mNow
-        if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
+        if (Test-BcWbCmd "Update-VramBudgetUi") { Update-VramBudgetUi }
         $fl = Get-WbFooterLaunchLine
         if ($lblFooterStatus -and $fl) { $lblFooterStatus.Text = $fl }
         return
@@ -1876,7 +1909,7 @@ function Apply-WbSettingValue([string]$Key, [string]$Value) {
         if ($script:wbState.Category -eq "modified" -or -not [string]::IsNullOrWhiteSpace([string]$script:wbState.Search)) {
             Render-WbInspector
         }
-        if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
+        if (Test-BcWbCmd "Update-VramBudgetUi") { Update-VramBudgetUi }
         $fl = Get-WbFooterLaunchLine
         if ($lblFooterStatus -and $fl) { $lblFooterStatus.Text = $fl }
         return
@@ -1939,7 +1972,7 @@ function Apply-WbSettingValue([string]$Key, [string]$Value) {
     if ($script:wbState.Category -eq "modified" -or -not [string]::IsNullOrWhiteSpace([string]$script:wbState.Search)) {
         Render-WbInspector
     }
-    if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
+    if (Test-BcWbCmd "Update-VramBudgetUi") { Update-VramBudgetUi }
     $fl = Get-WbFooterLaunchLine
     if ($lblFooterStatus -and $fl) { $lblFooterStatus.Text = $fl }
 }
@@ -1958,7 +1991,7 @@ function Select-WbPreset([string]$ItemId) {
         }
     }
     Save-Prefs $baseIdForPrefs $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-    if (Get-Command Sync-BcEasyPresetSelection -ErrorAction SilentlyContinue) {
+    if (Test-BcWbCmd "Sync-BcEasyPresetSelection") {
         Sync-BcEasyPresetSelection $baseIdForPrefs
     }
     $sigNow = Get-WbCardListSignature
@@ -1978,7 +2011,7 @@ function Select-WbPreset([string]$ItemId) {
         $prevSup = $script:wbState.SuppressUi
         $script:wbState.SuppressUi = $true
         try { Render-WbInspector } finally { $script:wbState.SuppressUi = $prevSup }
-        if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
+        if (Test-BcWbCmd "Update-VramBudgetUi") { Update-VramBudgetUi }
         $fl = Get-WbFooterLaunchLine
         if ($lblFooterStatus -and $fl) { $lblFooterStatus.Text = $fl }
         return
@@ -2275,7 +2308,7 @@ function Render-WbAll {
     } finally {
         $script:wbState.SuppressUi = $prevSup
     }
-    if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
+    if (Test-BcWbCmd "Update-VramBudgetUi") { Update-VramBudgetUi }
     $fl = Get-WbFooterLaunchLine
     if ($lblFooterStatus -and $fl) { $lblFooterStatus.Text = $fl }
 }
@@ -2387,7 +2420,7 @@ function Initialize-PresetWorkbenchV2 {
                 } else {
                     # Stale custom preset from an earlier choice (e.g. Easy Mode switched to ps5pro/seriesx)
                     $script:prefs.activeCustomPresetId = ""
-                    if (Get-Command Save-Prefs -ErrorAction SilentlyContinue) {
+                    if (Test-BcWbCmd "Save-Prefs") {
                         Save-Prefs $curPrefPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
                     }
                 }
@@ -2605,8 +2638,16 @@ function Initialize-PresetWorkbenchV2 {
 
     $script:wbInspLineage = New-Object System.Windows.Forms.Label; $script:wbInspLineage.UseMnemonic = $false
     $script:wbInspLineage.AutoEllipsis = $true; $script:wbInspLineage.Font = $fontSmall; $script:wbInspLineage.ForeColor = $colMuted
-    $script:wbInspLineage.Location = New-Object System.Drawing.Point(14, 34); $script:wbInspLineage.Size = New-Object System.Drawing.Size(574, 18)
+    $script:wbInspLineage.Location = New-Object System.Drawing.Point(14, 34); $script:wbInspLineage.Size = New-Object System.Drawing.Size(470, 18)
     $rh.Controls.Add($script:wbInspLineage)
+
+    $script:wbBtnRetuneLog = New-Object System.Windows.Forms.Button; $script:wbBtnRetuneLog.UseMnemonic = $false
+    $script:wbBtnRetuneLog.Text = "Re-tune Log"; $script:wbBtnRetuneLog.Font = $script:wbFontChip
+    $script:wbBtnRetuneLog.Location = New-Object System.Drawing.Point(490, 33); $script:wbBtnRetuneLog.Size = New-Object System.Drawing.Size(98, 21)
+    $script:wbBtnRetuneLog.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $script:wbBtnRetuneLog.FlatAppearance.BorderColor = $colBorderHi
+    $script:wbBtnRetuneLog.BackColor = $colBtnSec; $script:wbBtnRetuneLog.ForeColor = $colText; $script:wbBtnRetuneLog.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $script:wbBtnRetuneLog.Add_Click({ [void](Invoke-WbRetuneFromLastRun) })
+    $rh.Controls.Add($script:wbBtnRetuneLog)
 
     $script:wbBtnApplyRec = New-Object System.Windows.Forms.Button; $script:wbBtnApplyRec.UseMnemonic = $false
     $script:wbBtnApplyRec.Text = "Apply Recommended"; $script:wbBtnApplyRec.Font = $script:wbFontChip
@@ -2614,6 +2655,10 @@ function Initialize-PresetWorkbenchV2 {
     $script:wbBtnApplyRec.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $script:wbBtnApplyRec.FlatAppearance.BorderColor = $colAccent
     $script:wbBtnApplyRec.BackColor = $colBtnBlue; $script:wbBtnApplyRec.ForeColor = $colText; $script:wbBtnApplyRec.Cursor = [System.Windows.Forms.Cursors]::Hand
     $script:wbBtnApplyRec.Add_Click({ [void](Invoke-WbApplyRecommended) })
+    if ($script:wbToolTip) {
+        $script:wbToolTip.SetToolTip($script:wbBtnRetuneLog, "Check your latest play.log peak VRAM and FPS to suggest stepping up or down a preset.")
+        $script:wbToolTip.SetToolTip($script:wbBtnApplyRec, "Apply unified GPU tier, VRAM headroom, display, and system-balanced overrides.")
+    }
     $rh.Controls.Add($script:wbBtnApplyRec)
 
     $script:wbBtnUndoRec = New-Object System.Windows.Forms.Button; $script:wbBtnUndoRec.UseMnemonic = $false
@@ -2825,7 +2870,7 @@ function Initialize-PresetWorkbenchV2 {
 
     if ($btnTabAdv) { $btnTabAdv.Text = "3. Tools & System" }
     if ($lblFooterProfile) { $lblFooterProfile.Text = "PLAYER (SAVES & KEYS)" }
-    if ((Clear-LegacyV1GlobalOverrides -PrefsObj $script:prefs) -and (Get-Command Save-Prefs -ErrorAction SilentlyContinue)) {
+    if ((Clear-LegacyV1GlobalOverrides -PrefsObj $script:prefs) -and (Test-BcWbCmd "Save-Prefs")) {
         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     }
     if ($pnlAdvBeh) {

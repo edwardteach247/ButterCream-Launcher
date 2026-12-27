@@ -103,6 +103,7 @@ try {
     Assert-Equal $sb1.Count 16 "Imported 16 testable functions from run-game.ps1"
 
     $sb2 = Get-FunctionsScriptBlock $launcherPath @(
+        "Test-BcCmd",
         "Read-TextFileWithRetry",
         "Write-TextFileAtomicWithRetry",
         "Assert-SettingsIniReadableAndValid",
@@ -133,7 +134,12 @@ try {
         "Build-GitHubIssueUrl"
     )
     . $sb2.Block
-    Assert-Equal $sb2.Count 28 "Imported 28 testable functions from launcher.ps1"
+    Assert-Equal $sb2.Count 29 "Imported 29 testable functions from launcher.ps1"
+    $script:bcCmdOk = @{}
+    $script:bcEngineSwitchesCache = @{}
+    $script:bcViperStateCache = @{}
+    $script:bcWbCmdOk = @{}
+    $script:bcPrCmdOk = @{}
 
     # Provide minimal script-scoped defaults used by launcher helpers when tested in isolation
     $script:rootDir = $tmpRoot
@@ -4268,6 +4274,74 @@ size = 14702080
     Assert-Match $em73 'function Test-BcEasyCmd' "Easy Mode caches command existence checks"
     Assert-True ($em73 -notmatch 'Get-Command\s+[A-Za-z]') "Easy Mode has zero uncached Get-Command calls"
     Assert-Match $ln73 'lastActivatedSyncUtc' "Add_Activated throttles focus sync on rapid alt-tabbing"
+
+    # [74] Unified Scored Default Preset Selector, Display/Tier/Platform Bias & Last-Run Advisor
+    Write-Host "`n[74] Unified Scored Default Preset Selector & Last-Run Advisor" -ForegroundColor Cyan
+    $pr74 = Join-Path $launcherBinDir "profiles.ps1"
+    . $pr74
+    $fakeMap74 = @{
+        vram4gb = 2.8; uma = 5.8; gtx1080 = 5.6; maxfps = 6.3; performance = 6.7
+        seriess = 7.7; balanced = 8.9; seriesx = 9.9; ps5pro = 10.2; ultra = 11.9; maxsettings = 14.4
+    }
+    $fakeDefs74 = @(
+        [PSCustomObject]@{ Id = "vram4gb"; Title = "3-4 GB"; Desc = "" },
+        [PSCustomObject]@{ Id = "uma"; Title = "UMA"; Desc = "" },
+        [PSCustomObject]@{ Id = "gtx1080"; Title = "GTX 1080"; Desc = "" },
+        [PSCustomObject]@{ Id = "performance"; Title = "Performance"; Desc = "" },
+        [PSCustomObject]@{ Id = "seriess"; Title = "Series S"; Desc = "" },
+        [PSCustomObject]@{ Id = "balanced"; Title = "Balanced"; Desc = "" },
+        [PSCustomObject]@{ Id = "seriesx"; Title = "Series X"; Desc = "" },
+        [PSCustomObject]@{ Id = "ps5pro"; Title = "PS5 Pro"; Desc = "" },
+        [PSCustomObject]@{ Id = "ultra"; Title = "Ultra"; Desc = "" },
+        [PSCustomObject]@{ Id = "maxsettings"; Title = "Max Settings"; Desc = "" }
+    )
+    Assert-Equal (Get-GpuComputeTier ([PSCustomObject]@{ Name = "NVIDIA GeForce RTX 4090"; VramGb = 24; IsNvidia = $true })).TierName "enthusiast" "RTX 4090 classified enthusiast"
+    Assert-Equal (Get-GpuComputeTier ([PSCustomObject]@{ Name = "NVIDIA GeForce RTX 4060 Ti"; VramGb = 16; IsNvidia = $true })).TierName "mid" "RTX 4060 Ti 16GB classified mid (not high)"
+    Assert-Equal (Get-GpuComputeTier ([PSCustomObject]@{ Name = "NVIDIA GeForce RTX 5060 Laptop GPU"; VramGb = 8; IsNvidia = $true })).IsLaptop $true "RTX 5060 Laptop detected as laptop"
+    Assert-Equal (Get-GpuComputeTier ([PSCustomObject]@{ Name = "AMD Radeon RX 6700 XT"; VramGb = 12; IsAmd = $true })).TierName "mid" "RX 6700 XT classified mid"
+    Assert-Equal (Get-GpuComputeTier ([PSCustomObject]@{ Name = "AMD Radeon 780M Graphics"; VramGb = 8; IsAmd = $true })).TierName "uma" "Radeon 780M classified uma"
+    Assert-Equal (Get-GpuComputeTier ([PSCustomObject]@{ Name = "NVIDIA GeForce GTX 1080"; VramGb = 8; IsNvidia = $true; IsNonRtxNvidia = $true })).TierName "legacy" "GTX 1080 classified legacy"
+
+    $p4060Ti = Get-RecommendedPresetProfile -GpuInfo ([PSCustomObject]@{ Name = "NVIDIA GeForce RTX 4060 Ti"; VramGb = 16; IsNvidia = $true }) -MonitorWidth 2560 -MonitorHeight 1440 -MonitorRefreshHz 144 -PresetDefs $fakeDefs74 -PresetVramMap $fakeMap74
+    Assert-True ($p4060Ti.RecommendedId -notin @("ultra", "maxsettings")) "Mid-tier RTX 4060 Ti 16GB stays below 4K Ultra ($($p4060Ti.RecommendedId))"
+    $p5060Lap = Get-RecommendedPresetProfile -GpuInfo ([PSCustomObject]@{ Name = "NVIDIA GeForce RTX 5060 Laptop GPU"; VramGb = 8; IsNvidia = $true }) -MonitorWidth 1920 -MonitorHeight 1080 -MonitorRefreshHz 165 -PresetDefs $fakeDefs74 -PresetVramMap $fakeMap74
+    Assert-Equal $p5060Lap.RecommendedId "performance" "Modern 8GB RTX 5060 Laptop picks performance (never 540p vram4gb)"
+    $p4090_1080 = Get-RecommendedPresetProfile -GpuInfo ([PSCustomObject]@{ Name = "NVIDIA GeForce RTX 4090"; VramGb = 24; IsNvidia = $true }) -MonitorWidth 1920 -MonitorHeight 1080 -MonitorRefreshHz 240 -PresetDefs $fakeDefs74 -PresetVramMap $fakeMap74
+    Assert-True ($p4090_1080.RecommendedId -notin @("ultra", "maxsettings")) "1080p monitor caps 24GB RTX 4090 default below 4K Ultra ($($p4090_1080.RecommendedId))"
+    $p4090_4k = Get-RecommendedPresetProfile -GpuInfo ([PSCustomObject]@{ Name = "NVIDIA GeForce RTX 4090"; VramGb = 24; IsNvidia = $true }) -MonitorWidth 3840 -MonitorHeight 2160 -MonitorRefreshHz 120 -PresetDefs $fakeDefs74 -PresetVramMap $fakeMap74
+    Assert-Equal $p4090_4k.RecommendedId "maxsettings" "4K RTX 4090 picks maxsettings"
+    $p6700 = Get-RecommendedPresetProfile -GpuInfo ([PSCustomObject]@{ Name = "AMD Radeon RX 6700 XT"; VramGb = 12; IsAmd = $true }) -SysAudit ([PSCustomObject]@{ RamGb = 16; XmpSlow = $false; Threads = 12; IsHdd = $false; RebarState = "OFF" }) -MonitorWidth 2560 -MonitorHeight 1440 -MonitorRefreshHz 144 -PresetDefs $fakeDefs74 -PresetVramMap $fakeMap74
+    Assert-True ($p6700.RecommendedId -in @("balanced", "seriess")) "RX 6700 XT 12GB + 16GB RAM + ReBAR OFF stays conservative ($($p6700.RecommendedId))"
+    Assert-Match $p6700.Reason 'headroom' "Unified advisor emits human-readable headroom Reason"
+    Assert-True ($p6700.HeadroomRatio -lt 0.85) "ReBAR OFF tightens safe VRAM headroom ratio ($($p6700.HeadroomRatio))"
+
+    # Last-run telemetry advisor checks
+    $advDownVram = Get-LastRunPresetAdvice -CurrentPreset "seriesx" -Metrics ([PSCustomObject]@{ VramPeakMb = 11700; VramBudgetMb = 12000; AvgFps = 45; Low1Fps = 22; SessionTimestamp = "s1" })
+    Assert-Equal $advDownVram.Action "down" "97.5% VRAM peak advises stepping down"
+    Assert-Equal $advDownVram.SuggestedPreset "balanced" "seriesx steps down to balanced"
+    $advDownFps = Get-LastRunPresetAdvice -CurrentPreset "balanced" -Metrics ([PSCustomObject]@{ VramPeakMb = 7000; VramBudgetMb = 12000; AvgFps = 21; Low1Fps = 12; SessionTimestamp = "s2" })
+    Assert-Equal $advDownFps.Action "down" "Low <28 avg FPS advises stepping down"
+    Assert-Equal $advDownFps.SuggestedPreset "seriess" "balanced steps down to seriess"
+    $advUp = Get-LastRunPresetAdvice -CurrentPreset "balanced" -Metrics ([PSCustomObject]@{ VramPeakMb = 6200; VramBudgetMb = 12000; AvgFps = 72; Low1Fps = 55; SessionTimestamp = "s3" })
+    Assert-Equal $advUp.Action "up" "Low VRAM + high FPS advises stepping up"
+    Assert-Equal $advUp.SuggestedPreset "seriesx" "balanced steps up to seriesx"
+    $advKeep = Get-LastRunPresetAdvice -CurrentPreset "balanced" -Metrics ([PSCustomObject]@{ VramPeakMb = 9200; VramBudgetMb = 12000; AvgFps = 48; Low1Fps = 35; SessionTimestamp = "s4" })
+    Assert-Equal $advKeep.Action "keep" "Healthy middle run advises keeping preset"
+    $advNone = Get-LastRunPresetAdvice -CurrentPreset "balanced" -Metrics $null
+    Assert-Equal $advNone.Action "none" "No session returns Action=none"
+
+    # Boot/UI optimization wiring assertions
+    $ln74 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "launcher.ps1"))
+    $md74 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "mods.ps1"))
+    $prUi74 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "presets-ui.ps1"))
+    $prRep74 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "play-report.ps1"))
+    Assert-Match $ln74 'GetPrimaryDisplayMode' "BcNativeProbe exposes EnumDisplaySettingsW GetPrimaryDisplayMode"
+    Assert-Match $ln74 'bcEngineSwitchesCache' "Read-EngineSwitches caches parsed entries by mtime/length"
+    Assert-Match $md74 'bcViperStateCache' "Read-ViperStateFile caches parsed JSON by mtime/length"
+    Assert-True ($ln74 -notmatch 'auditAsyncPs') "Start-SystemAuditAsync no longer spawns discarded CIM runspace"
+    Assert-Match $prUi74 'wbBtnRetuneLog' "Workbench V2 exposes Re-tune Log button"
+    Assert-True ($prRep74 -notmatch 'Get-Command\s+[A-Za-z]+-[A-Za-z]+\s+-ErrorAction\s+SilentlyContinue') "play-report.ps1 caches Get-Command lookups"
+    Assert-True ($prUi74 -notmatch 'Get-Command\s+(?!Get-RecommendedPresetProfile)[A-Za-z]+-[A-Za-z]+\s+-ErrorAction\s+SilentlyContinue') "presets-ui.ps1 caches Get-Command lookups"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {

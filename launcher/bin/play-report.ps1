@@ -5,9 +5,20 @@
 #
 # Windows PowerShell 5.1 compatible.
 
+$script:bcPrCmdOk = @{}
+function Test-BcPrCmd([string]$Name) {
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
+    if ($script:bcPrCmdOk.ContainsKey($Name)) { return $true }
+    if ($null -ne (Get-Command $Name -CommandType Function,Cmdlet -ErrorAction SilentlyContinue)) {
+        $script:bcPrCmdOk[$Name] = $true
+        return $true
+    }
+    return $false
+}
+
 function Invoke-PlayReportScrub([string]$Text) {
     if ([string]::IsNullOrEmpty($Text)) { return "" }
-    if (Get-Command Scrub-LogTextForPrivacy -ErrorAction SilentlyContinue) {
+    if (Test-BcPrCmd "Scrub-LogTextForPrivacy") {
         return (Scrub-LogTextForPrivacy $Text)
     }
     $out = $Text
@@ -28,7 +39,7 @@ function Invoke-PlayReportScrub([string]$Text) {
 }
 
 function Limit-PlayReportUtf8Bytes([string]$Text, [int]$MaxBytes) {
-    if (Get-Command Limit-Utf8Bytes -ErrorAction SilentlyContinue) {
+    if (Test-BcPrCmd "Limit-Utf8Bytes") {
         return (Limit-Utf8Bytes $Text $MaxBytes)
     }
     if ([string]::IsNullOrEmpty($Text) -or $MaxBytes -le 0) { return "" }
@@ -1052,11 +1063,11 @@ function Show-PlayReportDialog {
     $fBtn   = if ($fontBtn)     { $fontBtn }     else { New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold) }
     $fMono  = New-Object System.Drawing.Font("Consolas", 8.0)
 
-    $cpuLabel = if (Get-Command Get-CpuSummaryText -ErrorAction SilentlyContinue) { Get-CpuSummaryText } else { "" }
+    $cpuLabel = if (Test-BcPrCmd "Get-CpuSummaryText") { Get-CpuSummaryText } else { "" }
     $ramGb = 0.0
     try {
         if ("BcBugReportPacker" -as [type]) { $ramGb = [BcBugReportPacker]::GetTotalRamGb() }
-        elseif (Get-Command Initialize-BugReportPacker -ErrorAction SilentlyContinue) {
+        elseif (Test-BcPrCmd "Initialize-BugReportPacker") {
             if (Initialize-BugReportPacker) { $ramGb = [BcBugReportPacker]::GetTotalRamGb() }
         }
     } catch {}
@@ -1079,8 +1090,8 @@ function Show-PlayReportDialog {
     $dlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
     $dlg.BackColor = $cBg
     $dlg.ForeColor = $cText
-    if (Get-Command Enable-DarkTitleBar -ErrorAction SilentlyContinue) { Enable-DarkTitleBar $dlg }
-    if (Get-Command Set-DoubleBuffered -ErrorAction SilentlyContinue) { Set-DoubleBuffered $dlg }
+    if (Test-BcPrCmd "Enable-DarkTitleBar") { Enable-DarkTitleBar $dlg }
+    if (Test-BcPrCmd "Set-DoubleBuffered") { Set-DoubleBuffered $dlg }
 
     # Signature 3px Whipped ButterCream Gold -> Berry Frosting Rose top accent stripe
     $topBar = New-Object System.Windows.Forms.Panel
@@ -1468,7 +1479,7 @@ function Show-PlayReportDialog {
     $packBar.Location = New-Object System.Drawing.Point(20, 654)
     $packBar.Size = New-Object System.Drawing.Size(728, 10)
     $packBar.BackColor = $cBtnSec
-    if (Get-Command Set-DoubleBuffered -ErrorAction SilentlyContinue) { Set-DoubleBuffered $packBar }
+    if (Test-BcPrCmd "Set-DoubleBuffered") { Set-DoubleBuffered $packBar }
     $packBar.Add_Paint({
         param($s, $e)
         $g = $e.Graphics
@@ -1727,14 +1738,14 @@ function Show-PlayReportDialog {
         $built = Build-PlayReportGitHubUrl -RepoSlug $RepoSlug -Title $title -Body $body
         $firstZip = if (@($AllZipPaths).Count -gt 0) { [string]$AllZipPaths[0] } else { "" }
 
-        if (@($AllZipPaths).Count -gt 0 -and (Get-Command Show-InExplorer -ErrorAction SilentlyContinue)) {
+        if (@($AllZipPaths).Count -gt 0 -and (Test-BcPrCmd "Show-InExplorer")) {
             Show-InExplorer -SelectFiles $AllZipPaths
         }
         try { Start-Process $built.Url | Out-Null } catch {}
 
         $dlg.Hide()
         try {
-            if (Get-Command Show-BugReportReadyDialog -ErrorAction SilentlyContinue) {
+            if (Test-BcPrCmd "Show-BugReportReadyDialog") {
                 Show-BugReportReadyDialog -OwnerForm $OwnerForm -ZipPath $firstZip -ZipBytes $TotalBytes -ZipPaths $AllZipPaths -ZipSizes $AllZipSizes -UrlTruncated $built.Trimmed -HasUserNotes (-not [string]::IsNullOrWhiteSpace($st.PackNotes)) -SessionSummary $SessSum -DialogTitle "Feedback Ready"
             } else {
                 [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Opened GitHub Issues and highlighted your scrubbed feedback .zip file(s) in Explorer.", "Feedback Ready", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
@@ -1795,8 +1806,8 @@ function Show-PlayReportDialog {
             $tags.Add("$($pk.FileIndex)/$($pk.FileCount)")
             if ($pk.PartCount -gt 1) { $tags.Add("part $($pk.PartCount)") }
             if ($pk.HighCompression) { $tags.Add("high compression") }
-            $doneTxt = if (Get-Command Format-CompactBytes -ErrorAction SilentlyContinue) { Format-CompactBytes $done } else { "$done B" }
-            $totTxt = if (Get-Command Format-CompactBytes -ErrorAction SilentlyContinue) { Format-CompactBytes $tot } else { "$tot B" }
+            $doneTxt = if (Test-BcPrCmd "Format-CompactBytes") { Format-CompactBytes $done } else { "$done B" }
+            $totTxt = if (Test-BcPrCmd "Format-CompactBytes") { Format-CompactBytes $tot } else { "$tot B" }
             $lblPackStep.Text = "Packing $($pk.CurrentFile) ($($tags -join ', ')) - $doneTxt / $totTxt"
             $lblPackStep.ForeColor = $cText
         } else {
@@ -1813,7 +1824,7 @@ function Show-PlayReportDialog {
     $btnBugZip.Add_Click({
         $st = $script:prUi
         if ($st.PackActive) { return }
-        if (-not (Get-Command Get-BugReportInputs -ErrorAction SilentlyContinue)) {
+        if (-not (Test-BcPrCmd "Get-BugReportInputs")) {
             [System.Windows.Forms.MessageBox]::Show($dlg, "Log bundling helper is unavailable in standalone mode. Run this from ButterCream Launcher.", "Send Feedback With Logs", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
             return
         }
@@ -1866,7 +1877,7 @@ function Show-PlayReportDialog {
         $packBar.Invalidate()
         [System.Windows.Forms.Application]::DoEvents()
 
-        $hasPacker = (Get-Command Initialize-BugReportPacker -ErrorAction SilentlyContinue) -and (Initialize-BugReportPacker)
+        $hasPacker = (Test-BcPrCmd "Initialize-BugReportPacker") -and (Initialize-BugReportPacker)
         if ($hasPacker) {
             $inp = Get-BugReportInputs -CrashReport $crCtx
             $srcList = New-Object System.Collections.Generic.List[string]
@@ -1915,7 +1926,7 @@ function Show-PlayReportDialog {
             return
         }
 
-        if (Get-Command New-SanitizedBugReportZip -ErrorAction SilentlyContinue) {
+        if (Test-BcPrCmd "New-SanitizedBugReportZip") {
             $lblPackStep.Text = "Packing sanitized logs..."
             $dlg.Refresh()
             [System.Windows.Forms.Application]::DoEvents()

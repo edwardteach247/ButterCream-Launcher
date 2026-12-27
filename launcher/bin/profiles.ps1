@@ -1562,6 +1562,490 @@ function Restore-LegacySharedSettingsIni([string]$SettingsIniPath) {
     return $false
 }
 
+# ==============================================================================
+# Unified Scored Default Preset Advisor & Last-Run Telemetry Re-Tuner (v2.66.0)
+# Single source of truth for Easy Mode, Workbench V2, Guard 3, and Guard 4.
+# ==============================================================================
+function Get-GpuComputeTier($GpuInfo) {
+    $name = if ($GpuInfo -and $GpuInfo.PSObject.Properties['Name'] -and $GpuInfo.Name) { [string]$GpuInfo.Name } else { "" }
+    $vram = if ($GpuInfo -and $GpuInfo.PSObject.Properties['VramGb'] -and $GpuInfo.VramGb) { [double]$GpuInfo.VramGb } else { 0.0 }
+    $isNv = [bool]($GpuInfo -and $GpuInfo.PSObject.Properties['IsNvidia'] -and $GpuInfo.IsNvidia)
+    $isAmd = (-not $isNv) -and ([bool]($GpuInfo -and (($GpuInfo.PSObject.Properties['IsAmd'] -and $GpuInfo.IsAmd) -or ($name -match '(?i)\b(AMD|Radeon)\b'))))
+    $isIntel = (-not $isNv) -and (-not $isAmd) -and ($name -match '(?i)\bIntel\b|\bArc\b')
+    $isUma = [bool]($GpuInfo -and $GpuInfo.PSObject.Properties['IsUma'] -and $GpuInfo.IsUma)
+    if ($name -match '(?i)\b(radeon\s+graphics|radeon\(tm\)\s+8\d{2}m|780m|760m|8060s|8050s|8040s|strix\s+halo|z1\s+extreme|z2\s+extreme|ryzen\s+ai|vega\s+\d+|uhd|iris\s+xe|arc\s+\d{3}v)\b') {
+        $isUma = $true
+    }
+    $isLegacyNv = [bool]($GpuInfo -and $GpuInfo.PSObject.Properties['IsNonRtxNvidia'] -and $GpuInfo.IsNonRtxNvidia)
+    if ($GpuInfo -and $GpuInfo.PSObject.Properties['LegacyCompat'] -and $GpuInfo.LegacyCompat -and $GpuInfo.LegacyCompat.PSObject.Properties['Applies'] -and [bool]$GpuInfo.LegacyCompat.Applies) {
+        $isLegacyNv = $true
+    }
+    $isLegacy = ($isLegacyNv -or ($name -match '(?i)\bGTX\s*(9|10|16)\d{2}\b'))
+    $isLaptop = ($name -match '(?i)\b(laptop(\s+gpu)?|mobile|max-q)\b|\b(gtx|rtx|rx)\s*\d{3,4}m\b')
+    $vendor = if ($isNv) { "nvidia" } elseif ($isAmd) { "amd" } elseif ($isIntel) { "intel" } else { "unknown" }
+
+    $tierName = "mid"
+    $tierScore = 2
+    if ($isUma) {
+        $tierName = "uma"; $tierScore = 1
+    } elseif ($isLegacy) {
+        $tierName = "legacy"; $tierScore = 1
+    } elseif ($isNv -or $name -match '(?i)\bRTX\b') {
+        if ($name -match '(?i)\b(5090|4090|3090\s*ti|pro\s*6000|ada\s*6000)\b') { $tierScore = 4 }
+        elseif ($name -match '(?i)\b(5080|5070\s*ti|4080|4070\s*ti|3090|3080\s*ti|3080|5000\s*ada|4500\s*ada|a6000|a5500)\b') { $tierScore = 3 }
+        elseif ($name -match '(?i)\b(5070|5060\s*ti|5060|4070|4060\s*ti|4060|3070\s*ti|3070|3060\s*ti|3060|2080\s*ti|2080|2070)\b') { $tierScore = 2 }
+        elseif ($name -match '(?i)\b(4050|3050|2060|2050)\b') { $tierScore = 1 }
+        else { $tierScore = if ($vram -ge 20) { 4 } elseif ($vram -ge 15) { 3 } elseif ($vram -ge 10) { 2 } else { 1 } }
+        if ($isLaptop -and $tierScore -gt 1) { $tierScore-- }
+        $tierName = switch ($tierScore) { 4 { "enthusiast" } 3 { "high" } 2 { "mid" } default { "entry" } }
+    } elseif ($isAmd) {
+        if ($name -match '(?i)\b(7900\s*xtx)\b') { $tierScore = 4 }
+        elseif ($name -match '(?i)\b(7900\s*xt|9070\s*xt|9070|6950\s*xt|6900\s*xt)\b') { $tierScore = 3 }
+        elseif ($name -match '(?i)\b(9060\s*xt|7800\s*xt|7700\s*xt|6800\s*xt|6800|6750\s*xt|6700\s*xt)\b') { $tierScore = 2 }
+        elseif ($name -match '(?i)\b(7600|6650\s*xt|6600|6500|6400)\b') { $tierScore = 1 }
+        else { $tierScore = if ($vram -ge 20) { 4 } elseif ($vram -ge 15) { 3 } elseif ($vram -ge 10) { 2 } else { 1 } }
+        if ($isLaptop -and $tierScore -gt 1) { $tierScore-- }
+        $tierName = switch ($tierScore) { 4 { "enthusiast" } 3 { "high" } 2 { "mid" } default { "entry" } }
+    } elseif ($isIntel) {
+        if ($name -match '(?i)\b(b580|b570|a770|a750)\b') { $tierScore = 2 }
+        elseif ($name -match '(?i)\b(a580|a380|a310)\b') { $tierScore = 1 }
+        else { $tierScore = if ($vram -ge 11) { 2 } else { 1 } }
+        $tierName = switch ($tierScore) { 4 { "enthusiast" } 3 { "high" } 2 { "mid" } default { "entry" } }
+    } else {
+        $tierScore = if ($vram -ge 20) { 4 } elseif ($vram -ge 15) { 3 } elseif ($vram -ge 10) { 2 } else { 1 }
+        $tierName = switch ($tierScore) { 4 { "enthusiast" } 3 { "high" } 2 { "mid" } default { "entry" } }
+    }
+
+    return [PSCustomObject]@{
+        TierName  = $tierName
+        TierScore = $tierScore
+        Vendor    = $vendor
+        IsNvidia  = $isNv
+        IsAmd     = $isAmd
+        IsIntel   = $isIntel
+        IsUma     = $isUma
+        IsLegacy  = $isLegacy
+        IsLaptop  = $isLaptop
+    }
+}
+
+function Get-PrimaryDisplayInfo {
+    $w = 0; $h = 0; $hz = 60
+    try {
+        if ("BcNativeProbe" -as [type]) {
+            $dw = 0; $dh = 0; $dhz = 0
+            if ([BcNativeProbe]::GetPrimaryDisplayMode([ref]$dw, [ref]$dh, [ref]$dhz) -and $dw -gt 0 -and $dh -gt 0) {
+                $w = [int]$dw; $h = [int]$dh
+                if ($dhz -ge 30 -and $dhz -le 540) { $hz = [int]$dhz }
+            }
+        }
+    } catch {}
+    if ($w -le 0 -or $h -le 0) {
+        try {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            if ($b -and $b.Width -gt 0 -and $b.Height -gt 0) {
+                $w = [int]$b.Width; $h = [int]$b.Height
+            }
+        } catch {}
+    }
+    $lbl = if ($w -gt 0 -and $h -gt 0) { "${w}x${h}@${hz}Hz" } else { "unknown display" }
+    return [PSCustomObject]@{ Width = $w; Height = $h; RefreshHz = $hz; Label = $lbl }
+}
+
+function Get-RecommendedPresetProfile {
+    param(
+        $GpuInfo = $null,
+        [double]$GpuVramGb = -1.0,
+        $SysAudit = $null,
+        [int]$MonitorWidth = 0,
+        [int]$MonitorHeight = 0,
+        [int]$MonitorRefreshHz = 0,
+        [object[]]$PresetDefs = @(),
+        [hashtable]$PresetVramMap = $null,
+        [double]$HeadroomRatio = 0.0,
+        [switch]$IgnorePlatformBias,
+        [switch]$ShowBenchMaxFps
+    )
+
+    if ($GpuVramGb -lt 0) {
+        $GpuVramGb = if ($GpuInfo -and $GpuInfo.PSObject.Properties['VramGb'] -and $GpuInfo.VramGb) { [double]$GpuInfo.VramGb } else { 0.0 }
+    }
+    $gpuTier = Get-GpuComputeTier $GpuInfo
+    $isUma = [bool]$gpuTier.IsUma
+    $isLegacyNv = [bool]$gpuTier.IsLegacy
+    $isAmd = [bool]$gpuTier.IsAmd
+    $isNv = [bool]$gpuTier.IsNvidia
+    $isLaptop = [bool]$gpuTier.IsLaptop
+
+    if ($MonitorWidth -le 0 -or $MonitorHeight -le 0) {
+        if (-not $IgnorePlatformBias) {
+            $disp = Get-PrimaryDisplayInfo
+            if ($MonitorWidth -le 0) { $MonitorWidth = $disp.Width }
+            if ($MonitorHeight -le 0) { $MonitorHeight = $disp.Height }
+            if ($MonitorRefreshHz -le 0) { $MonitorRefreshHz = $disp.RefreshHz }
+        }
+    }
+    if ($MonitorRefreshHz -le 0) { $MonitorRefreshHz = 60 }
+
+    $ramGb = 0.0; $xmpSlow = $false; $threads = 0; $isHdd = $false; $onBattery = $false
+    $rebarOff = $false; $rebarNeedsDm = $false
+    if ($SysAudit -and -not $IgnorePlatformBias) {
+        if ($SysAudit.PSObject.Properties['RamGb']) { $ramGb = [double]$SysAudit.RamGb }
+        if ($SysAudit.PSObject.Properties['XmpSlow']) { $xmpSlow = [bool]$SysAudit.XmpSlow }
+        if ($SysAudit.PSObject.Properties['Threads']) { $threads = [int]$SysAudit.Threads }
+        if ($SysAudit.PSObject.Properties['IsHdd']) { $isHdd = [bool]$SysAudit.IsHdd }
+        if ($SysAudit.PSObject.Properties['RebarState'] -and ([string]$SysAudit.RebarState -eq "OFF")) { $rebarOff = $true }
+        if ($SysAudit.PSObject.Properties['RebarNeedsDevMode']) { $rebarNeedsDm = [bool]$SysAudit.RebarNeedsDevMode }
+        if ($SysAudit.PSObject.Properties['Battery'] -and $SysAudit.Battery -and $SysAudit.Battery.PSObject.Properties['OnBattery']) {
+            $onBattery = [bool]$SysAudit.Battery.OnBattery
+        }
+    }
+
+    # Safe VRAM ceiling ratio (never 100% in live mode; leaves headroom for spikes/fragmentation)
+    $capRatio = if ($HeadroomRatio -gt 0.0) {
+        [Math]::Max(0.50, [Math]::Min(1.05, $HeadroomRatio))
+    } else {
+        $r = 0.85
+        if ($GpuVramGb -gt 0 -and $GpuVramGb -le 8.5) { $r -= 0.03 }
+        if ($rebarOff -or $rebarNeedsDm) { $r -= 0.03 }
+        if ($isLaptop) { $r -= 0.02 }
+        [Math]::Max(0.76, [Math]::Min(0.90, $r))
+    }
+    $maxSafeGb = if ($GpuVramGb -gt 0) { [Math]::Round(($GpuVramGb * $capRatio), 2) } else { 999.0 }
+
+    $emptyOv = [PSCustomObject]@{
+        resolution = "default"; keptMipsMb = "auto"; drawScale = 100; crowdDensity = 100; trafficDensity = 100
+        streamBudgetMb = 0; compact8GbAmd = $false; compact6Gb = $false
+    }
+    $defaultOrder = @("vram4gb", "uma", "gtx1080", "maxfps", "performance", "seriess", "balanced", "seriesx", "ps5pro", "ultra", "maxsettings")
+    $defMap = @{}
+    foreach ($pd in @($PresetDefs)) {
+        if ($pd -and $pd.Id) { $defMap[[string]$pd.Id] = $pd }
+    }
+
+    $maxTierAllowed = 10
+    $notes = New-Object System.Collections.Generic.List[string]
+    if (-not $IgnorePlatformBias) {
+        # Compute tier caps (prevents slow high-VRAM cards from defaulting to 4K Ultra)
+        switch ($gpuTier.TierScore) {
+            1 { $maxTierAllowed = 5 } # up to seriess (or gtx1080/uma/performance/vram4gb)
+            2 { $maxTierAllowed = 7 } # up to seriesx (12GB mid like RX 6700 XT / RTX 3060 / 4060 Ti 16GB)
+            3 { $maxTierAllowed = 9 } # up to ultra
+            default { $maxTierAllowed = 10 } # enthusiast -> maxsettings
+        }
+        # Display resolution cap: don't default a 1080p monitor into 4K ultra/maxsettings overhead
+        if ($MonitorWidth -gt 0 -and $MonitorHeight -gt 0 -and ($MonitorWidth * $MonitorHeight) -le (1920 * 1200)) {
+            if ($maxTierAllowed -gt 8) {
+                $maxTierAllowed = 8
+                $notes.Add("1080p monitor caps default below 4K Ultra")
+            }
+        }
+        # Platform bottleneck bias (steps down gently)
+        $biasDrop = 0.0
+        if ($ramGb -gt 0 -and $ramGb -le 16.5) { $biasDrop += 0.5; $notes.Add("$([int][Math]::Round($ramGb))GB RAM") }
+        if ($xmpSlow) { $biasDrop += 0.25; $notes.Add("XMP off") }
+        if ($threads -gt 0 -and $threads -lt 12) { $biasDrop += 0.5; $notes.Add("${threads}T CPU") }
+        if ($isHdd) { $biasDrop += 0.75; $notes.Add("HDD storage") }
+        if ($onBattery) { $biasDrop += 0.75; $notes.Add("on battery") }
+        if ($rebarOff -or $rebarNeedsDm) { $notes.Add("ReBAR limited") }
+        if ($isLaptop) { $notes.Add("laptop GPU") }
+        if ($biasDrop -ge 1.5) { $maxTierAllowed = [Math]::Max(4, $maxTierAllowed - 2) }
+        elseif ($biasDrop -ge 0.75) { $maxTierAllowed = [Math]::Max(4, $maxTierAllowed - 1) }
+    }
+
+    $canonicalTier = @{
+        vram4gb = 0; uma = 1; gtx1080 = 2; maxfps = 3; performance = 4
+        seriess = 5; balanced = 6; seriesx = 7; ps5pro = 8; ultra = 9; maxsettings = 10
+    }
+    $candidates = New-Object System.Collections.Generic.List[object]
+    $hasEstSource = ($null -ne $PresetVramMap) -or ($null -ne (Get-Command Get-PresetVramEstimate -ErrorAction SilentlyContinue))
+    $fallbackEst = @{
+        vram4gb = 2.8; uma = 5.8; gtx1080 = 5.6; maxfps = 6.3; performance = 6.7
+        seriess = 7.7; balanced = 8.9; seriesx = 9.9; ps5pro = 10.2; ultra = 11.9; maxsettings = 14.4
+    }
+
+    foreach ($presetKey in $defaultOrder) {
+        if ($presetKey -eq "maxfps" -and -not $ShowBenchMaxFps) { continue }
+        if ($presetKey -eq "uma" -and -not $isUma) { continue }
+        if ($presetKey -eq "gtx1080" -and -not $isLegacyNv) { continue }
+        $tierIdx = if ($canonicalTier.ContainsKey($presetKey)) { [int]$canonicalTier[$presetKey] } else { 5 }
+
+        $estGb = 0.0
+        $sev = "ok"
+        if ($PresetVramMap -and $PresetVramMap.ContainsKey($presetKey)) {
+            $estGb = [double]$PresetVramMap[$presetKey]
+        } elseif ($hasEstSource -and (Get-Command Get-PresetVramEstimate -ErrorAction SilentlyContinue)) {
+            $ve = Get-PresetVramEstimate -PresetId $presetKey -GpuVramGb $GpuVramGb -OverridesObj $emptyOv -InGameMap @{} -SkipRecLookup
+            if ($ve) {
+                $estGb = [double]$ve.TotalGb
+                $sev = [string]$ve.Severity
+            }
+        } elseif ($fallbackEst.ContainsKey($presetKey)) {
+            $estGb = [double]$fallbackEst[$presetKey]
+        } else {
+            continue
+        }
+
+        if ($GpuVramGb -gt 0) {
+            if ($IgnorePlatformBias) {
+                $fits = ($estGb -le ($GpuVramGb + 0.001))
+                $sev = if ($fits) { "ok" } else { "over" }
+            } else {
+                $fits = ($estGb -le ($maxSafeGb + 0.001) -and $sev -ne "over")
+                if ($estGb -le ($maxSafeGb + 0.001)) { $sev = "ok" }
+                elseif ($estGb -le ($GpuVramGb * 0.96 + 0.001)) { $sev = "tight" }
+                else { $sev = "over" }
+            }
+        } else {
+            $fits = $true
+        }
+
+        $score = [double]$tierIdx
+        if (-not $IgnorePlatformBias) {
+            if ($presetKey -eq "uma" -and $isUma) { $score += 100.0 }
+            elseif ($presetKey -eq "gtx1080" -and $isLegacyNv -and $GpuVramGb -gt 4.5) { $score += 90.0 }
+            elseif ($presetKey -eq "vram4gb" -and $GpuVramGb -gt 0 -and $GpuVramGb -le 4.5) { $score += 95.0 }
+            elseif ($tierIdx -gt $maxTierAllowed) { $score -= 10.0 }
+            # High-refresh displays slightly favor balanced/performance over heavy native on ties
+            if ($MonitorRefreshHz -ge 120 -and $presetKey -in @("balanced", "performance")) { $score += 0.3 }
+            if ($onBattery -and $presetKey -eq "balanced") { $score += 0.25 }
+            # Keep modern mid-tier 8 GB cards from collapsing to 540p Ultra-Low
+            if ($presetKey -eq "performance" -and $GpuVramGb -ge 7.5 -and $GpuVramGb -le 8.5 -and $gpuTier.TierScore -ge 1 -and -not $isLegacyNv -and -not $isUma) {
+                $score += 4.0
+            }
+        }
+
+        $pdObj = if ($defMap.ContainsKey($presetKey)) { $defMap[$presetKey] } else { $null }
+        $candidates.Add([PSCustomObject]@{
+            Id          = $presetKey
+            Tier        = $tierIdx
+            Title       = if ($pdObj) { [string]$pdObj.Title } else { $presetKey }
+            ShortTitle  = switch ($presetKey) {
+                "vram4gb"     { "3-4 GB Ultra-Low" }
+                "uma"         { "UMA Auto" }
+                "gtx1080"     { "GTX 1080 1080p" }
+                "maxfps"      { "Max FPS" }
+                "performance" { "Performance" }
+                "seriess"     { "Series S" }
+                "balanced"    { "Balanced 1440p" }
+                "seriesx"     { "Series X" }
+                "ps5pro"      { "PS5 Pro Look" }
+                "ultra"       { "Ultra (1440p->4K)" }
+                "maxsettings" { "Max Settings (4K)" }
+                default       { if ($pdObj) { [string]$pdObj.Title } else { $presetKey } }
+            }
+            Desc        = if ($pdObj) { [string]$pdObj.Desc } else { "" }
+            EstGb       = [Math]::Round($estGb, 1)
+            Fits        = $fits
+            Severity    = $sev
+            Score       = [Math]::Round($score, 2)
+            Recommended = $false
+        })
+    }
+
+    $recId = "seriess"
+    $recEstGb = 0.0
+    if ($candidates.Count -gt 0) {
+        if ($GpuVramGb -le 0) {
+            $hasSs = @($candidates | Where-Object { $_.Id -eq "seriess" })
+            $recId = if ($hasSs.Count -gt 0) { "seriess" } else { [string]$candidates[0].Id }
+        } elseif ($IgnorePlatformBias) {
+            $fitting = @($candidates | Where-Object { $_.Fits })
+            if ($fitting.Count -gt 0) {
+                $best = $fitting | Sort-Object -Property @{ Expression = { $_.EstGb }; Descending = $true }, @{ Expression = { $_.Tier }; Descending = $true } | Select-Object -First 1
+                $recId = [string]$best.Id
+            } else {
+                $lowest = $candidates | Sort-Object -Property @{ Expression = { $_.EstGb }; Descending = $false }, @{ Expression = { $_.Tier }; Descending = $false } | Select-Object -First 1
+                $recId = [string]$lowest.Id
+            }
+        } else {
+            $fitting = @($candidates | Where-Object { $_.Fits })
+            if ($isUma -and @($candidates | Where-Object { $_.Id -eq "uma" }).Count -gt 0) {
+                $recId = "uma"
+            } elseif ($GpuVramGb -le 4.5 -and @($candidates | Where-Object { $_.Id -eq "vram4gb" }).Count -gt 0) {
+                $recId = "vram4gb"
+            } elseif ($isLegacyNv -and $GpuVramGb -gt 4.5 -and @($candidates | Where-Object { $_.Id -eq "gtx1080" }).Count -gt 0) {
+                $recId = "gtx1080"
+            } else {
+                # Modern 8 GB cards should never drop all the way to 540p Ultra-Low vram4gb when 'performance' is safe (<=94% VRAM)
+                $modernFitting = @($fitting | Where-Object { -not ($GpuVramGb -ge 7.5 -and -not $isLegacyNv -and $_.Id -eq "vram4gb") })
+                $perfCand = @($candidates | Where-Object { $_.Id -eq "performance" -and $_.EstGb -le ($GpuVramGb * 0.94 + 0.001) })
+                if ($modernFitting.Count -gt 0) {
+                    $best = $modernFitting | Sort-Object -Property @{ Expression = { $_.Score }; Descending = $true }, @{ Expression = { $_.EstGb }; Descending = $true } | Select-Object -First 1
+                    $recId = [string]$best.Id
+                } elseif ($perfCand.Count -gt 0 -and $GpuVramGb -ge 7.5 -and -not $isLegacyNv) {
+                    $recId = "performance"
+                } elseif ($fitting.Count -gt 0) {
+                    $best = $fitting | Sort-Object -Property @{ Expression = { $_.Score }; Descending = $true }, @{ Expression = { $_.EstGb }; Descending = $true } | Select-Object -First 1
+                    $recId = [string]$best.Id
+                } else {
+                    $lowest = $candidates | Sort-Object -Property @{ Expression = { $_.EstGb }; Descending = $false }, @{ Expression = { $_.Tier }; Descending = $false } | Select-Object -First 1
+                    $recId = [string]$lowest.Id
+                }
+            }
+        }
+        foreach ($c in $candidates) {
+            if ($c.Id -eq $recId) { $c.Recommended = $true; $recEstGb = [double]$c.EstGb }
+        }
+    }
+
+    # Build Workbench override recommendations from the unified hardware/display profile
+    $ov = [ordered]@{}
+    $upName = if ($isNv -and -not $isLegacyNv) { "dlss" } else { "fsr" }
+    $dispCap1080 = ($MonitorWidth -gt 0 -and $MonitorHeight -gt 0 -and ($MonitorWidth * $MonitorHeight) -le (1920 * 1200))
+    if ($isUma) {
+        $ov["console"] = "series-s"; $ov["resolution"] = "1920x1080"; $ov["upscaler"] = $upName
+        $ov["upscaler_mode"] = "performance"; $ov["ray_tracing"] = "reduced"; $ov["texture_detail"] = "1 level down"
+        $ov["rt_minimize_memory"] = "on"; $ov["frame_generation"] = "off"
+    } elseif ($GpuVramGb -gt 0 -and $GpuVramGb -lt 6.5) {
+        $ov["console"] = "series-s"; $ov["resolution"] = "1920x1080"; $ov["upscaler"] = $upName
+        $ov["upscaler_mode"] = "performance"; $ov["ray_tracing"] = "off"; $ov["texture_detail"] = "2 levels down"
+        $ov["texture_cache"] = "256mb"; $ov["frame_generation"] = "off"; $ov["rt_minimize_memory"] = "on"; $ov["low_vram_mode"] = "on"
+    } elseif ($GpuVramGb -gt 0 -and $GpuVramGb -lt 10.5) {
+        $ov["console"] = "series-s"; $ov["resolution"] = "1920x1080"; $ov["upscaler"] = $upName
+        $ov["upscaler_mode"] = "quality"; $ov["ray_tracing"] = "reduced"; $ov["texture_detail"] = "1 level down"
+        $ov["texture_cache"] = "512mb"; $ov["frame_generation"] = "off"
+        if ($isAmd) { $ov["anti_lag2"] = "off" }
+    } elseif ($GpuVramGb -ge 15.5 -and $gpuTier.TierScore -ge 3 -and -not $dispCap1080 -and -not $onBattery) {
+        $ov["console"] = "series-x"; $ov["resolution"] = "3840x2160"; $ov["upscaler"] = $upName
+        $ov["upscaler_mode"] = if ($MonitorRefreshHz -ge 120) { "balanced" } else { "quality" }
+        $ov["ray_tracing"] = "full"; $ov["texture_detail"] = "full"; $ov["texture_cache"] = "1gb"
+    } else {
+        $ov["console"] = "series-x"
+        $ov["resolution"] = if ($dispCap1080) { "1920x1080" } else { "2560x1440" }
+        $ov["upscaler"] = $upName; $ov["upscaler_mode"] = "quality"
+        $ov["ray_tracing"] = if ($gpuTier.TierScore -ge 3) { "full" } else { "default" }
+        $ov["texture_detail"] = "full"; $ov["texture_cache"] = "512mb"
+        if ($onBattery) { $ov["frame_generation"] = "off" }
+    }
+
+    $compact8GbAmd = ($isAmd -and $GpuVramGb -gt 0 -and $GpuVramGb -le 8.5)
+    $compact6Gb = ($GpuVramGb -gt 0 -and $GpuVramGb -le 6.5)
+
+    $gpuLabel = if ($GpuInfo -and $GpuInfo.PSObject.Properties['Name'] -and $GpuInfo.Name) {
+        ([string]$GpuInfo.Name -replace '\s*\[Simulated[^\]]+\]', '').Trim()
+    } else { "Detected GPU" }
+    $headroomGb = if ($GpuVramGb -gt 0 -and $recEstGb -gt 0) { [Math]::Round(($GpuVramGb - $recEstGb), 1) } else { 0.0 }
+    $dispPart = if ($MonitorWidth -gt 0 -and $MonitorHeight -gt 0) { "${MonitorWidth}x${MonitorHeight}@${MonitorRefreshHz}Hz" } else { "" }
+    $reasonParts = New-Object System.Collections.Generic.List[string]
+    if ($GpuVramGb -gt 0) { $reasonParts.Add("$GpuVramGb GB $gpuLabel ($($gpuTier.TierName) tier)") } else { $reasonParts.Add("$gpuLabel ($($gpuTier.TierName) tier)") }
+    if ($dispPart) { $reasonParts.Add($dispPart) }
+    if ($notes.Count -gt 0) { $reasonParts.Add(($notes -join ", ")) }
+    $tailTxt = if ($GpuVramGb -gt 0 -and $recEstGb -gt 0) {
+        if ($headroomGb -ge 0) { "~$recEstGb GB est, ~$headroomGb GB headroom (cap $([int][Math]::Round($capRatio * 100))%)" }
+        else { "~$recEstGb GB est (tight on $GpuVramGb GB)" }
+    } else { "safe default" }
+    $reason = ($reasonParts -join " | ") + " -> $recId ($tailTxt)"
+
+    return [PSCustomObject]@{
+        RecommendedId        = $recId
+        Preset               = $recId
+        GpuVramGb            = $GpuVramGb
+        GpuTier              = $gpuTier.TierName
+        TierScore            = $gpuTier.TierScore
+        IsLaptop             = $isLaptop
+        IsUma                = $isUma
+        HeadroomRatio        = [Math]::Round($capRatio, 2)
+        MaxSafeVramGb        = $maxSafeGb
+        MonitorWidth         = $MonitorWidth
+        MonitorHeight        = $MonitorHeight
+        MonitorRefreshHz     = $MonitorRefreshHz
+        Compact8GbAmd        = $compact8GbAmd
+        Compact6Gb           = $compact6Gb
+        RecommendedOverrides = $ov
+        Reason               = $reason
+        Note                 = $reason
+        Presets              = @($candidates | Sort-Object -Property @{ Expression = { $_.EstGb }; Descending = $false }, @{ Expression = { $_.Tier }; Descending = $false })
+    }
+}
+
+function Get-LastRunPresetAdvice {
+    param(
+        $Metrics = $null,
+        [string]$RootDir = "",
+        [string]$CurrentPreset = ""
+    )
+    if ($null -eq $Metrics) {
+        if (-not [string]::IsNullOrWhiteSpace($RootDir) -and (Get-Command Get-RecentPlaySessions -ErrorAction SilentlyContinue) -and (Get-Command Get-PlayReportMetrics -ErrorAction SilentlyContinue)) {
+            $sess = @(Get-RecentPlaySessions -RootDir $RootDir -MaxCount 1)
+            if ($sess.Count -gt 0) {
+                $Metrics = Get-PlayReportMetrics -Session $sess[0]
+            }
+        }
+    }
+    if ($null -eq $Metrics) {
+        return [PSCustomObject]@{
+            HasData = $false; Action = "none"; CurrentPreset = $CurrentPreset; SuggestedPreset = ""
+            VramPct = 0.0; AvgFps = 0.0; Low1Fps = 0.0; SessionLabel = ""
+            Reason = "No recent play.log session found yet. Launch once and play briefly to enable telemetry re-tuning."
+        }
+    }
+
+    $cur = if (-not [string]::IsNullOrWhiteSpace($CurrentPreset)) { $CurrentPreset.Trim().ToLowerInvariant() }
+           elseif ($Metrics.PSObject.Properties['Preset'] -and $Metrics.Preset) { ([string]$Metrics.Preset).Trim().ToLowerInvariant() }
+           else { "" }
+    $vPeak = if ($Metrics.PSObject.Properties['VramPeakMb']) { [double]$Metrics.VramPeakMb } else { 0.0 }
+    $vBud = if ($Metrics.PSObject.Properties['VramBudgetMb']) { [double]$Metrics.VramBudgetMb } else { 0.0 }
+    $avgFps = if ($Metrics.PSObject.Properties['AvgFps']) { [double]$Metrics.AvgFps } else { 0.0 }
+    $low1 = if ($Metrics.PSObject.Properties['Low1Fps']) { [double]$Metrics.Low1Fps } else { 0.0 }
+    $sLbl = if ($Metrics.PSObject.Properties['SessionTimestamp'] -and $Metrics.SessionTimestamp) { [string]$Metrics.SessionTimestamp } else { "last run" }
+    $vPct = if ($vPeak -gt 0 -and $vBud -gt 0) { [Math]::Round(($vPeak / $vBud) * 100.0, 1) } else { 0.0 }
+
+    if ($vPct -le 0 -and $avgFps -le 0) {
+        return [PSCustomObject]@{
+            HasData = $false; Action = "none"; CurrentPreset = $cur; SuggestedPreset = ""
+            VramPct = 0.0; AvgFps = 0.0; Low1Fps = 0.0; SessionLabel = $sLbl
+            Reason = "Last session ($sLbl) had no FPS or VRAM samples yet."
+        }
+    }
+
+    $ladder = @("vram4gb", "performance", "seriess", "balanced", "seriesx", "ps5pro", "ultra", "maxsettings")
+    $idx = [Array]::IndexOf($ladder, $cur)
+    $action = "keep"
+    $suggested = $cur
+    $statPart = @()
+    if ($vPct -gt 0) { $statPart += ("VRAM peak {0:0}%" -f $vPct) }
+    if ($avgFps -gt 0) { $statPart += ("{0:0.0} FPS avg" -f $avgFps) }
+    if ($low1 -gt 0) { $statPart += ("{0:0.0} 1% low" -f $low1) }
+    $statStr = $statPart -join ", "
+
+    if ($vPct -ge 95.0) {
+        $action = "down"
+        if ($idx -gt 0) { $suggested = $ladder[$idx - 1] }
+        elseif ($idx -lt 0) { $suggested = "performance" }
+        $reason = "Last run (${sLbl}: $statStr) hit near/over VRAM budget - step down to '$suggested' to avoid stutter/paging."
+    } elseif ($avgFps -gt 0 -and $avgFps -lt 28.0) {
+        $action = "down"
+        if ($idx -gt 0) { $suggested = $ladder[$idx - 1] }
+        elseif ($idx -lt 0) { $suggested = "performance" }
+        $reason = "Last run (${sLbl}: $statStr) ran below 28 FPS - step down to '$suggested' for smoother frame pacing."
+    } elseif ($vPct -gt 0 -and $vPct -le 65.0 -and $avgFps -ge 58.0 -and ($low1 -le 0 -or $low1 -ge 40.0)) {
+        $action = "up"
+        if ($idx -ge 0 -and $idx -lt ($ladder.Length - 1)) { $suggested = $ladder[$idx + 1] }
+        elseif ($idx -lt 0) { $suggested = "seriesx" }
+        $reason = "Last run (${sLbl}: $statStr) had strong VRAM and FPS headroom - you can step up to '$suggested'."
+    } else {
+        $reason = "Last run (${sLbl}: $statStr) looks well-balanced on your current preset."
+    }
+
+    if ($suggested -eq $cur -and $action -ne "keep") {
+        $action = "keep"
+        $reason = "Last run (${sLbl}: $statStr) is already at the edge of the preset ladder ('$cur')."
+    }
+
+    return [PSCustomObject]@{
+        HasData         = $true
+        Action          = $action
+        CurrentPreset   = $cur
+        SuggestedPreset = $suggested
+        VramPct         = $vPct
+        AvgFps          = [Math]::Round($avgFps, 1)
+        Low1Fps         = [Math]::Round($low1, 1)
+        SessionLabel    = $sLbl
+        Reason          = $reason
+    }
+}
+
 function Get-PendingF10SyncData([string]$DataDir) {
     $path = Get-PendingF10SyncPath $DataDir
     $empty = [PSCustomObject]@{

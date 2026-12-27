@@ -43,16 +43,23 @@ function Test-BcEasyCmd([string]$Name) {
 function Get-BestFittingPresetForVram {
     <#
     .SYNOPSIS
-      Selects the highest-VRAM user-facing preset whose estimated VRAM does not exceed GpuVramGb.
-      Pure helper (accepts optional -PresetVramMap for deterministic unit testing).
+      Backward-compatible wrapper delegating to unified Get-RecommendedPresetProfile.
+      When called with an explicit -PresetVramMap (unit tests), uses strict VRAM fit (1.0x, no platform bias).
     #>
     param(
         [double]$GpuVramGb = 0.0,
         $GpuInfo = $null,
         [object[]]$PresetDefs = @(),
         [hashtable]$PresetVramMap = $null,
+        $SysAudit = $null,
         [switch]$ShowBenchMaxFps
     )
+    if (Test-BcEasyCmd "Get-RecommendedPresetProfile") {
+        if ($PresetVramMap) {
+            return (Get-RecommendedPresetProfile -GpuInfo $GpuInfo -GpuVramGb $GpuVramGb -PresetDefs $PresetDefs -PresetVramMap $PresetVramMap -HeadroomRatio 1.0 -IgnorePlatformBias -ShowBenchMaxFps:$ShowBenchMaxFps)
+        }
+        return (Get-RecommendedPresetProfile -GpuInfo $GpuInfo -GpuVramGb $GpuVramGb -SysAudit $SysAudit -PresetDefs $PresetDefs -ShowBenchMaxFps:$ShowBenchMaxFps)
+    }
     $isUma = $false
     $isLegacyNv = $false
     if ($GpuInfo) {
@@ -741,8 +748,16 @@ function Refresh-BcEasyPresets {
     $ps = $st.Presets
     $gpuGb = if ($script:gpuInfo) { [double]$script:gpuInfo.VramGb } else { 0.0 }
     $showBench = ($script:prefs -and $script:prefs.PSObject.Properties['showBenchmarkMaxFps'] -and [bool]$script:prefs.showBenchmarkMaxFps)
-    $fit = Get-BestFittingPresetForVram -GpuVramGb $gpuGb -GpuInfo $script:gpuInfo -PresetDefs $presetDefs -ShowBenchMaxFps:$showBench
+    $fit = if (Test-BcEasyCmd "Get-RecommendedPresetProfile") {
+        Get-RecommendedPresetProfile -GpuInfo $script:gpuInfo -GpuVramGb $gpuGb -SysAudit $script:sysAudit -PresetDefs $presetDefs -ShowBenchMaxFps:$showBench
+    } else {
+        Get-BestFittingPresetForVram -GpuVramGb $gpuGb -GpuInfo $script:gpuInfo -PresetDefs $presetDefs -SysAudit $script:sysAudit -ShowBenchMaxFps:$showBench
+    }
     $ps.Fit = $fit
+    if ($ps.SubLabel -and $fit.PSObject.Properties['Reason'] -and $fit.Reason) {
+        $ps.SubLabel.Text = [string]$fit.Reason
+        if ($st.ToolTip) { $st.ToolTip.SetToolTip($ps.SubLabel, [string]$fit.Reason) }
+    }
     $canonId = ""
     if ($script:wbState -and $script:wbState.Initialized -and (Test-BcEasyCmd "Get-WbActiveMeta")) {
         $amEasy = Get-WbActiveMeta
@@ -2513,12 +2528,40 @@ function Show-BcEasyMode {
     $lblPreTit.ForeColor = $t.Ink
     $lblPreTit.BackColor = [System.Drawing.Color]::Transparent
     $lblPreTit.Location = New-Object System.Drawing.Point($pLeft, 100)
-    $lblPreTit.Size = New-Object System.Drawing.Size(900, 40)
+    $lblPreTit.Size = New-Object System.Drawing.Size(724, 40)
     $pgPre.Controls.Add($lblPreTit)
+
+    $btnPreRetune = New-Object System.Windows.Forms.Button
+    $btnPreRetune.UseMnemonic = $false
+    $btnPreRetune.Text = "Re-tune from Last Run"
+    $btnPreRetune.Font = $fSmall
+    $btnPreRetune.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnPreRetune.FlatAppearance.BorderColor = $t.Gold
+    $btnPreRetune.BackColor = $t.Surface
+    $btnPreRetune.ForeColor = $t.Ink
+    $btnPreRetune.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnPreRetune.Location = New-Object System.Drawing.Point(($pLeft + 732), 106)
+    $btnPreRetune.Size = New-Object System.Drawing.Size(168, 30)
+    $btnPreRetune.Add_Click({
+        if (-not (Test-BcEasyCmd "Get-LastRunPresetAdvice")) { return }
+        $psNow = $script:easyState.Presets
+        $curP = if ($psNow -and $psNow.SelectedId) { [string]$psNow.SelectedId } else { [string]$script:selectedPreset }
+        $adv = Get-LastRunPresetAdvice -RootDir $rootDir -CurrentPreset $curP
+        if (-not $adv.HasData -or $adv.Action -eq "keep") {
+            [System.Windows.Forms.MessageBox]::Show((Get-BcEasyOwnerForm), $adv.Reason, "Re-tune from Last Run", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            return
+        }
+        $ans = [System.Windows.Forms.MessageBox]::Show((Get-BcEasyOwnerForm), "$($adv.Reason)`r`n`r`nSwitch to '$($adv.SuggestedPreset)' now?", "Re-tune from Last Run", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes -and $adv.SuggestedPreset) {
+            Select-BcEasyPreset $adv.SuggestedPreset -Persist
+        }
+    })
+    $pgPre.Controls.Add($btnPreRetune)
 
     $lblPreSub = New-Object System.Windows.Forms.Label
     $lblPreSub.UseMnemonic = $false
-    $lblPreSub.Text = "We pre-selected the highest-quality preset that fits your GPU VRAM. Pick another if you like, or keep the default."
+    $lblPreSub.AutoEllipsis = $true
+    $lblPreSub.Text = "We pre-selected a balanced preset based on your GPU tier, VRAM headroom, display, and system specs."
     $lblPreSub.Font = $fSub
     $lblPreSub.ForeColor = $t.Muted
     $lblPreSub.BackColor = [System.Drawing.Color]::Transparent
@@ -3336,6 +3379,7 @@ function Show-BcEasyMode {
         }
         Presets        = @{
             ListPanel  = $pnlPreList
+            SubLabel   = $lblPreSub
             VramTitle  = $lblPreVramTitle
             VramBar    = $pbPreVram
             VramPct    = 0.0

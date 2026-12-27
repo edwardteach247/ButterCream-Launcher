@@ -155,7 +155,7 @@ function Resolve-HttpsRedirectResponse([string]$Url, [int64]$RangeOffset) {
         }
         $req = [System.Net.HttpWebRequest]::Create($currentUri)
         $req.Method = "GET"
-        $req.UserAgent = "ButterCream-Launcher/2.6"
+        $req.UserAgent = if ($userAgent) { $userAgent } else { "ButterCream-Launcher/2.6" }
         $req.AllowAutoRedirect = $false
         $req.Timeout = 30000
         $req.ReadWriteTimeout = 60000

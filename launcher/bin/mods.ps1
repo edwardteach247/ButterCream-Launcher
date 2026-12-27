@@ -926,6 +926,8 @@ function Ensure-ViperSafeDefaults([string]$RootDir) {
     }
 }
 
+$script:bcViperStateCache = @{}
+
 function Read-ViperStateFile([string]$RootDir) {
     $vp = Get-ViperPaths $RootDir
     $def = [PSCustomObject]@{
@@ -941,6 +943,18 @@ function Read-ViperStateFile([string]$RootDir) {
         files             = @{}
     }
     if (-not (Test-Path -LiteralPath $vp.StateFile -PathType Leaf)) { return $def }
+    $cacheKey = $vp.StateFile.ToLowerInvariant()
+    $fiTicks = [int64]-1; $fiLen = [int64]-1
+    try {
+        $fi = New-Object System.IO.FileInfo($vp.StateFile)
+        $fiTicks = $fi.LastWriteTimeUtc.Ticks; $fiLen = $fi.Length
+        if ($script:bcViperStateCache.ContainsKey($cacheKey)) {
+            $ce = $script:bcViperStateCache[$cacheKey]
+            if ($ce.Ticks -eq $fiTicks -and $ce.Len -eq $fiLen) {
+                return $ce.Data
+            }
+        }
+    } catch {}
     try {
         $p = (Get-Content -LiteralPath $vp.StateFile -Raw -ErrorAction Stop) | ConvertFrom-Json
         if ($null -ne $p.installed) { $def.installed = [bool]$p.installed }
@@ -957,6 +971,9 @@ function Read-ViperStateFile([string]$RootDir) {
             foreach ($prop in $p.files.PSObject.Properties) { $ht[$prop.Name] = [string]$prop.Value }
             $def.files = $ht
         }
+        if ($fiTicks -ge 0) {
+            $script:bcViperStateCache[$cacheKey] = [PSCustomObject]@{ Ticks = $fiTicks; Len = $fiLen; Data = $def }
+        }
     } catch {}
     return $def
 }
@@ -966,6 +983,9 @@ function Save-ViperStateFile([string]$RootDir, [object]$State) {
     New-Item -ItemType Directory -Path $vp.ViperHome -Force | Out-Null
     $json = $State | ConvertTo-Json -Depth 4
     Write-BcModFileAtomic -Path $vp.StateFile -Content $json
+    if ($script:bcViperStateCache) {
+        [void]$script:bcViperStateCache.Remove($vp.StateFile.ToLowerInvariant())
+    }
 }
 
 function Invoke-BcHttpsStreamDownload {

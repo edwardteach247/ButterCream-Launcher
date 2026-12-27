@@ -99,9 +99,20 @@ foreach ($modScript in @($savesHelperScript, $profilesHelperScript, $themesHelpe
     }
 }
 
+$script:bcCmdOk = @{}
+function Test-BcCmd([string]$Name) {
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
+    if ($script:bcCmdOk.ContainsKey($Name)) { return $true }
+    if ($null -ne (Get-Command $Name -CommandType Function,Cmdlet -ErrorAction SilentlyContinue)) {
+        $script:bcCmdOk[$Name] = $true
+        return $true
+    }
+    return $false
+}
+
 function Get-ActiveProfilePaths {
     if ($script:activeProfile) { return $script:activeProfile }
-    if (Get-Command Get-ProfilePaths -ErrorAction SilentlyContinue) {
+    if (Test-BcCmd "Get-ProfilePaths") {
         $script:activeProfile = Get-ProfilePaths -RootDir $rootDir
         return $script:activeProfile
     }
@@ -213,6 +224,8 @@ function Get-ExplicitProcessEnvNames([string[]]$ExcludeNames = @()) {
     return ,$set
 }
 
+$script:bcEngineSwitchesCache = @{}
+
 function Read-EngineSwitches([string]$TargetBinDir = "") {
     $effBin = if (-not [string]::IsNullOrWhiteSpace($TargetBinDir)) { $TargetBinDir } else { $binDir }
     $path = Join-Path $effBin "engine-switches.txt"
@@ -221,6 +234,18 @@ function Read-EngineSwitches([string]$TargetBinDir = "") {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         return [PSCustomObject]@{ Path = $path; Exists = $false; Entries = @(); Warnings = @() }
     }
+    $cacheKey = $path.ToLowerInvariant()
+    $fiTicks = [int64]-1; $fiLen = [int64]-1
+    try {
+        $fi = New-Object System.IO.FileInfo($path)
+        $fiTicks = $fi.LastWriteTimeUtc.Ticks; $fiLen = $fi.Length
+        if ($script:bcEngineSwitchesCache.ContainsKey($cacheKey)) {
+            $ce = $script:bcEngineSwitchesCache[$cacheKey]
+            if ($ce.Ticks -eq $fiTicks -and $ce.Len -eq $fiLen) {
+                return $ce.Data
+            }
+        }
+    } catch {}
     $rawText = $null
     try {
         $rawText = Read-TextFileWithRetry -FilePath $path -MaxWaitMs 1000
@@ -306,12 +331,16 @@ function Read-EngineSwitches([string]$TargetBinDir = "") {
 
     $outList = New-Object System.Collections.Generic.List[object]
     foreach ($ev in $entries.Values) { $outList.Add($ev) }
-    return [PSCustomObject]@{
+    $swRes = [PSCustomObject]@{
         Path     = $path
         Exists   = $true
         Entries  = $outList.ToArray()
         Warnings = $warnings.ToArray()
     }
+    if ($fiTicks -ge 0) {
+        $script:bcEngineSwitchesCache[$cacheKey] = [PSCustomObject]@{ Ticks = $fiTicks; Len = $fiLen; Data = $swRes }
+    }
+    return $swRes
 }
 
 function Get-EffectiveEngineSwitchValue([string]$Key, [object]$ParsedSwitches = $null, [string]$TargetBinDir = "") {
@@ -719,7 +748,7 @@ function Confirm-PreLaunchGameChecks($OwnerForm, [string]$GamePath) {
         )
         if ($hfAns -ne [System.Windows.Forms.DialogResult]::Yes) { return $false }
     }
-    if (Get-Command Test-ShaderReplaceAudit -ErrorAction SilentlyContinue) {
+    if (Test-BcCmd "Test-ShaderReplaceAudit") {
         $sa = Test-ShaderReplaceAudit
         if (-not $sa.IsClean) {
             $sampleList = @($sa.ForeignRelFiles | Select-Object -First 5)
@@ -2280,6 +2309,39 @@ public static class BcNativeProbe {
             SafeRelease(sdkConfig);
         }
         return list.ToArray();
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct DEVMODEW {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+        public ushort dmSpecVersion; public ushort dmDriverVersion; public ushort dmSize; public ushort dmDriverExtra;
+        public uint dmFields;
+        public int dmPositionX; public int dmPositionY;
+        public uint dmDisplayOrientation; public uint dmDisplayFixedOutput;
+        public short dmColor; public short dmDuplex; public short dmYResolution; public short dmTTOption; public short dmCollate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+        public ushort dmLogPixels; public uint dmBitsPerPel; public uint dmPelsWidth; public uint dmPelsHeight;
+        public uint dmDisplayFlags; public uint dmDisplayFrequency;
+        public uint dmICMMethod; public uint dmICMIntent; public uint dmMediaType; public uint dmDitherType;
+        public uint dmReserved1; public uint dmReserved2; public uint dmPanningWidth; public uint dmPanningHeight;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool EnumDisplaySettingsW(string lpszDeviceName, int iModeNum, ref DEVMODEW lpDevMode);
+
+    public static bool GetPrimaryDisplayMode(out int width, out int height, out int refreshHz) {
+        width = 0; height = 0; refreshHz = 60;
+        try {
+            DEVMODEW dm = new DEVMODEW();
+            dm.dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODEW));
+            if (EnumDisplaySettingsW(null, -1, ref dm)) {
+                width = (int)dm.dmPelsWidth;
+                height = (int)dm.dmPelsHeight;
+                if (dm.dmDisplayFrequency >= 30 && dm.dmDisplayFrequency <= 540) refreshHz = (int)dm.dmDisplayFrequency;
+                return (width > 0 && height > 0);
+            }
+        } catch {}
+        return false;
     }
 }
 "@ -ErrorAction SilentlyContinue
@@ -5135,13 +5197,13 @@ function Import-F10SyncChanges {
             Remove-Item -LiteralPath $syncFile -Force -ErrorAction SilentlyContinue
             return 0
         }
-        if (Get-Command Merge-F10SyncIntoPending -ErrorAction SilentlyContinue) {
+        if (Test-BcCmd "Merge-F10SyncIntoPending") {
             [void](Merge-F10SyncIntoPending -DataDir $dataDirPath -PresetId $script:selectedPreset -CustomPresetId $curCustomId -SyncFilePath $syncFile)
         }
         Remove-Item -LiteralPath $syncFile -Force -ErrorAction SilentlyContinue
     }
 
-    if (-not (Get-Command Get-PendingF10SyncData -ErrorAction SilentlyContinue)) { return 0 }
+    if (-not (Test-BcCmd "Get-PendingF10SyncData")) { return 0 }
     $pending = Get-PendingF10SyncData -DataDir $dataDirPath
     $applied = 0
 
@@ -5240,79 +5302,17 @@ function Import-F10SyncChanges {
 }
 
 function Get-HardwareAutoProfile($GpuInfo) {
+    if (Test-BcCmd "Get-RecommendedPresetProfile") {
+        $aud = if ($script:sysAudit) { $script:sysAudit } else { $null }
+        return (Get-RecommendedPresetProfile -GpuInfo $GpuInfo -SysAudit $aud)
+    }
     $isAmd = ($GpuInfo -and -not $GpuInfo.IsNvidia -and $GpuInfo.Name -match 'AMD|Radeon')
-    $isStrixHalo = ($isAmd -and $GpuInfo.Name -match '8060S|8050S|8040S|Strix Halo|DEV_1586')
-    $isUmaGpu = ($GpuInfo -and $GpuInfo.PSObject.Properties['IsUma'] -and [bool]$GpuInfo.IsUma)
     $vram = if ($GpuInfo) { [double]$GpuInfo.VramGb } else { 0.0 }
-    if ($isStrixHalo -or $isUmaGpu) {
-        return [PSCustomObject]@{
-            Preset        = "uma"
-            Compact8GbAmd = $false
-            Compact6Gb    = $false
-            Note          = "Recommended for Unified Memory APU / Handheld (UMA): UMA Auto Mode (Series S, Reduced RT, RT Minimize Memory, Texture Drop 1)."
-        }
-    }
-    if ($vram -gt 0 -and $vram -le 4.5) {
-        return [PSCustomObject]@{
-            Preset        = "vram4gb"
-            Compact8GbAmd = $false
-            Compact6Gb    = $true
-            Note          = "Recommended for <=4 GB VRAM GPU: 3-4 GB VRAM / GTX 970M (30 FPS Ultra-Low - 960x540 FSR 0.333x, RT off, Tex -3, 64mb, HardCap)."
-        }
-    }
-    if ($GpuInfo -and $GpuInfo.IsNvidia -and $GpuInfo.Name -match '\bGTX\s*10\d{2}\b' -and $vram -gt 4.5) {
-        return [PSCustomObject]@{
-            Preset        = "gtx1080"
-            Compact8GbAmd = $false
-            Compact6Gb    = $false
-            Note          = "Recommended for legacy GTX 10-series GPU: GTX 1080 / Legacy 1080p (30 FPS - 1920x1080 FSR 0.333x Ultra-Perf, Tex -1, 512mb, low geo/shadows/grass)."
-        }
-    }
-    if ($vram -gt 0 -and $vram -le 6.5) {
-        return [PSCustomObject]@{
-            Preset        = "performance"
-            Compact8GbAmd = $isAmd
-            Compact6Gb    = $true
-            Note          = "Recommended for <=6 GB GPU: Performance + RT Minimize Memory + Auto DLSS Preset (Anti-Lag 2 OFF)."
-        }
-    }
-    if ($isAmd -and $vram -gt 0 -and $vram -le 8.5) {
-        return [PSCustomObject]@{
-            Preset        = "performance"
-            Compact8GbAmd = $true
-            Compact6Gb    = $false
-            Note          = "Recommended for <=8 GB AMD GPU: Compact 1080p FSR Performance, Reduced RT, Texture Drop 1, Anti-Lag 2 OFF."
-        }
-    }
-    if ($vram -gt 0 -and $vram -lt 10.0) {
-        return [PSCustomObject]@{
-            Preset        = "performance"
-            Compact8GbAmd = $false
-            Compact6Gb    = $false
-            Note          = "Recommended for <=8 GB VRAM GPU: Performance (Series S 1080p Balanced) with Anti-Lag 2 OFF."
-        }
-    }
-    if ($vram -ge 24.0) {
-        return [PSCustomObject]@{
-            Preset        = "maxsettings"
-            Compact8GbAmd = $false
-            Compact6Gb    = $false
-            Note          = "Recommended for 24+ GB VRAM GPU: PCMR Max Settings (4K Native, everything maxed), Anti-Lag 2 OFF."
-        }
-    }
-    if ($vram -ge 16.0) {
-        return [PSCustomObject]@{
-            Preset        = "ultra"
-            Compact8GbAmd = $false
-            Compact6Gb    = $false
-            Note          = "Recommended for 16+ GB VRAM GPU: LARP Ultra (1440p->4K Full RT), Anti-Lag 2 OFF."
-        }
-    }
     return [PSCustomObject]@{
-        Preset        = "seriesx"
-        Compact8GbAmd = $false
-        Compact6Gb    = $false
-        Note          = "Recommended balanced profile: Standard Series X, Anti-Lag 2 OFF."
+        Preset        = if ($vram -gt 0 -and $vram -le 4.5) { "vram4gb" } elseif ($vram -gt 0 -and $vram -lt 10.0) { "performance" } else { "seriesx" }
+        Compact8GbAmd = ($isAmd -and $vram -gt 0 -and $vram -le 8.5)
+        Compact6Gb    = ($vram -gt 0 -and $vram -le 6.5)
+        Note          = "Recommended balanced profile (unified advisor fallback)."
     }
 }
 
@@ -5701,11 +5701,11 @@ function Invoke-LarpShaderAbi {
     if (-not [string]::IsNullOrWhiteSpace($ShaderReplaceDir) -and (Test-Path -LiteralPath $ShaderReplaceDir -PathType Container)) {
         $psi.EnvironmentVariables["LARP_SHADER_REPLACE"] = $ShaderReplaceDir
     }
-    if ($ApplyEngineSwitches -and (Get-Command Read-EngineSwitches -ErrorAction SilentlyContinue) -and (Get-Command Apply-EngineSwitchesToStartInfo -ErrorAction SilentlyContinue)) {
+    if ($ApplyEngineSwitches -and (Test-BcCmd "Read-EngineSwitches") -and (Test-BcCmd "Apply-EngineSwitchesToStartInfo")) {
         try {
             $exeDir = Split-Path -Parent $LarpExePath
             $sw = Read-EngineSwitches -TargetBinDir $exeDir
-            $exEnv = if (Get-Command Get-ExplicitProcessEnvNames -ErrorAction SilentlyContinue) {
+            $exEnv = if (Test-BcCmd "Get-ExplicitProcessEnvNames") {
                 Get-ExplicitProcessEnvNames -ExcludeNames @("LARP_SHADER_REPLACE", "LARP_LOG")
             } else { @() }
             [void](Apply-EngineSwitchesToStartInfo -StartInfo $psi -ParsedSwitches $sw -ExplicitEnv $exEnv)
@@ -5767,7 +5767,7 @@ function Write-ShaderAbiMarker {
             updatedAt          = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
         }
         $json = $payload | ConvertTo-Json -Depth 3 -Compress
-        if (Get-Command Write-TextFileAtomicWithRetry -ErrorAction SilentlyContinue) {
+        if (Test-BcCmd "Write-TextFileAtomicWithRetry") {
             [void](Write-TextFileAtomicWithRetry -FilePath $markerPath -Content $json)
         } else {
             $tmp = "$markerPath.tmp." + [guid]::NewGuid().ToString("N").Substring(0, 6)
@@ -6426,7 +6426,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
 
     # When launched from the GUI with buildview.ps1 available, stream stdout/stderr asynchronously
     # into the embedded ButterCream precompile overlay (larp precompile --progress writes to stdout).
-    if ($OwnerForm -and (Get-Command Show-BuildView -ErrorAction SilentlyContinue)) {
+    if ($OwnerForm -and (Test-BcCmd "Show-BuildView")) {
         New-Item -ItemType Directory -Path $dataDir, $cacheDir -Force | Out-Null
         $progFile = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-precompile-" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".progress")
         $outLog = Join-Path $rootDir "logs\precompile-last.log"
@@ -6517,7 +6517,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                         $script:prefs.precompileScope = $script:prefs.precompileHandledScope
                         $script:prefs.precompileScopeChosen = $true
                         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-                        if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
+                        if (Test-BcCmd "Update-PrecompileScopeButtons") { Update-PrecompileScopeButtons }
                     }
                     try {
                         if ($pcExe -and $pcCache) {
@@ -6528,7 +6528,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                     $script:precompileCancelled = $false
                     $script:precompileJustCompleted = $true
                     $script:precompileLastSummary = if ($bvRes -and $bvRes.Summary) { [string]$bvRes.Summary } else { "" }
-                    if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
+                    if (Test-BcCmd "Update-ShaderFreshnessBadge") { Update-ShaderFreshnessBadge }
                     if ($afterCb) {
                         & $afterCb
                     }
@@ -6543,7 +6543,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                         Remove-Item -LiteralPath $script:precompileProgFile -Force -ErrorAction SilentlyContinue
                     }
                     $script:precompileProc = $null
-                    if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
+                    if (Test-BcCmd "Update-ShaderFreshnessBadge") { Update-ShaderFreshnessBadge }
                 } `
                 -OnFail {
                     $rc = -1
@@ -6569,7 +6569,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                             $script:prefs.precompileScope = $script:prefs.precompileHandledScope
                             $script:prefs.precompileScopeChosen = $true
                             Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-                            if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
+                            if (Test-BcCmd "Update-PrecompileScopeButtons") { Update-PrecompileScopeButtons }
                         }
                         try {
                             if ($pcExe -and $pcCache) {
@@ -6580,7 +6580,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                         $script:precompileCancelled = $false
                         $script:precompileJustCompleted = $true
                         $script:precompileLastSummary = if ($bvRes -and $bvRes.Summary) { [string]$bvRes.Summary } else { "" }
-                        if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
+                        if (Test-BcCmd "Update-ShaderFreshnessBadge") { Update-ShaderFreshnessBadge }
                         if ($afterCb) {
                             & $afterCb
                         }
@@ -7341,9 +7341,9 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             Status      = if (-not $GpuInfo.IsNvidia) { "INFO" } elseif ($GpuInfo.HeapOk) { "OK" } else { "TIP" }
             Value       = $GpuInfo.HeapLabel
             Note        = if (-not $GpuInfo.IsNvidia) { "AMD/Intel GPUs do not need the NVIDIA shader heap profile." } elseif ($GpuInfo.HeapOk) { "Configured cleanly - prevents 0x887A0005 Device Removed crashes. Safe Revert restores prior value ONLY if unchanged externally." } else { "Strongly recommended! Raises NVIDIA shader heap and isolates DXCache to avoid 0x887A0005 crashes." }
-            ActionId    = if ($GpuInfo.IsNvidia) { if ($GpuInfo.HeapOk -and (Get-Command Read-NvHeapRevertState -ErrorAction SilentlyContinue) -and (Read-NvHeapRevertState (Get-NvHeapRevertStatePath))) { "nvheap_revert" } else { "nvheap" } } else { "" }
-            ActionLabel = if (-not $GpuInfo.HeapOk) { "Fix NVIDIA Heap" } elseif ((Get-Command Read-NvHeapRevertState -ErrorAction SilentlyContinue) -and (Read-NvHeapRevertState (Get-NvHeapRevertStatePath))) { "Revert Heap Fix" } else { "Re-apply Heap Fix" }
-            ActionStyle = if (-not $GpuInfo.HeapOk) { "enable" } elseif ((Get-Command Read-NvHeapRevertState -ErrorAction SilentlyContinue) -and (Read-NvHeapRevertState (Get-NvHeapRevertStatePath))) { "disable" } else { "ok" }
+            ActionId    = if ($GpuInfo.IsNvidia) { if ($GpuInfo.HeapOk -and (Test-BcCmd "Read-NvHeapRevertState") -and (Read-NvHeapRevertState (Get-NvHeapRevertStatePath))) { "nvheap_revert" } else { "nvheap" } } else { "" }
+            ActionLabel = if (-not $GpuInfo.HeapOk) { "Fix NVIDIA Heap" } elseif ((Test-BcCmd "Read-NvHeapRevertState") -and (Read-NvHeapRevertState (Get-NvHeapRevertStatePath))) { "Revert Heap Fix" } else { "Re-apply Heap Fix" }
+            ActionStyle = if (-not $GpuInfo.HeapOk) { "enable" } elseif ((Test-BcCmd "Read-NvHeapRevertState") -and (Read-NvHeapRevertState (Get-NvHeapRevertStatePath))) { "disable" } else { "ok" }
         },
         [PSCustomObject]@{
             Name        = "GPU Timeout (Windows TDR)"
@@ -7472,6 +7472,11 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
         HighPerfGpu     = $highPerfGpu
         GameConfigStore = $gameConfigStore
         Battery         = $batPower
+        RamGb           = $ramGb
+        XmpSlow         = $xmpSlow
+        Threads         = $threads
+        HasAvx512       = $hasAvx512
+        IsHdd           = [bool]($cacheStore.IsHdd -or ($gameStore -and $gameStore.IsHdd))
     }
 }
 
@@ -8318,26 +8323,27 @@ function Get-PresetVramEstimate {
 
     $recPreset = "performance"; $recGb = 0.0
     if (-not $SkipRecLookup -and $GpuVramGb -gt 0) {
+        $picked = $null
         $cleanOv = [PSCustomObject]@{
             resolution = "default"; keptMipsMb = "auto"; drawScale = 100; crowdDensity = 100; trafficDensity = 100
             streamBudgetMb = 0; enableMfgUnlocker = $false; compact8GbAmd = $false; compact6Gb = $false
         }
-        $picked = $null
-        foreach ($cand in @("maxsettings", "ultra", "seriesx", "balanced", "seriess", "performance", "vram4gb")) {
-            $ce = Get-PresetVramEstimate -PresetId $cand -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
-            if ($ce.Ratio -le [double]$m.thresholds.safeRatio) { $picked = $ce; break }
-        }
-        if (-not $picked) {
-            foreach ($cand in @("ultra", "seriesx", "balanced", "seriess", "performance", "vram4gb")) {
+        if (Test-BcCmd "Get-RecommendedPresetProfile") {
+            $rp = Get-RecommendedPresetProfile -GpuInfo $script:gpuInfo -GpuVramGb $GpuVramGb -SysAudit $script:sysAudit
+            $recPreset = $rp.RecommendedId
+            $ceRec = Get-PresetVramEstimate -PresetId $recPreset -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
+            $recGb = if ($ceRec) { $ceRec.TotalGb } else { 0.0 }
+        } else {
+            foreach ($cand in @("maxsettings", "ultra", "seriesx", "balanced", "seriess", "performance", "vram4gb")) {
                 $ce = Get-PresetVramEstimate -PresetId $cand -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
-                if ($ce.Ratio -le [double]$m.thresholds.warnRatio) { $picked = $ce; break }
+                if ($ce.Ratio -le [double]$m.thresholds.safeRatio) { $picked = $ce; break }
             }
+            if (-not $picked) {
+                $picked = Get-PresetVramEstimate -PresetId $(if ($GpuVramGb -le 4.5) { "vram4gb" } else { "performance" }) -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
+            }
+            $recPreset = $picked.PresetId
+            $recGb = $picked.TotalGb
         }
-        if (-not $picked) {
-            $picked = Get-PresetVramEstimate -PresetId $(if ($GpuVramGb -le 4.5) { "vram4gb" } else { "performance" }) -GpuVramGb $GpuVramGb -OverridesObj $cleanOv -InGameMap $ig -SkipRecLookup
-        }
-        $recPreset = $picked.PresetId
-        $recGb = $picked.TotalGb
     }
 
     $rtTag = if ($isMaxPreset) { "Full RT + Ultra+" } elseif ($isInGameUltra) { "Full RT + Ultra" } elseif ($rtMode -eq "default") { "Default RT" } else { "RT: $rtMode" }
@@ -9784,8 +9790,8 @@ function Get-LaunchDropMenuState {
     } else {
         "Launch Diag Lite ($lp)"
     }
-    $normFound = if ((Get-Command Get-BcNormalExe -ErrorAction SilentlyContinue) -and $binDir) { Get-BcNormalExe $binDir } else { "" }
-    $diagFound = if ((Get-Command Get-BcDiagExe -ErrorAction SilentlyContinue) -and $binDir) { Get-BcDiagExe $binDir } else { "" }
+    $normFound = if ((Test-BcCmd "Get-BcNormalExe") -and $binDir) { Get-BcNormalExe $binDir } else { "" }
+    $diagFound = if ((Test-BcCmd "Get-BcDiagExe") -and $binDir) { Get-BcDiagExe $binDir } else { "" }
     $normLeafDisp = if ($normFound) { [System.IO.Path]::GetFileName($normFound) } else { "larp.exe" }
     $diagLeafDisp = if ($diagFound) { [System.IO.Path]::GetFileName($diagFound) } else { "larp-diag.exe" }
     $diagLbl = if ($hasDiag) {
@@ -9901,7 +9907,7 @@ function Start-SelectedGame(
         }
         if ($p.compact8GbAmd) { $argList += "-Compact8GbAmd" }
         if ($p.PSObject.Properties['compact6Gb'] -and $p.compact6Gb) { $argList += "-Compact6Gb" }
-        if (Get-Command Get-WbLaunchOverridesForRunGame -ErrorAction SilentlyContinue) {
+        if (Test-BcCmd "Get-WbLaunchOverridesForRunGame") {
             $wbOv = Get-WbLaunchOverridesForRunGame
             $wbMatchesPreset = $wbOv -and (
                 ($wbOv.Kind -ne "custom" -and $wbOv.BaseId -eq $SelectedPreset) -or
@@ -10317,7 +10323,7 @@ $colMuted     = [System.Drawing.Color]::FromArgb(203, 185, 166)  # #CBB9A6 Warm 
 $colInputBg   = [System.Drawing.Color]::FromArgb(22, 17, 14)     # #16110E
 
 # Apply saved user theme from launcher-prefs.json before constructing any WinForms controls
-if (Get-Command Apply-BcThemeToGlobals -ErrorAction SilentlyContinue) {
+if (Test-BcCmd "Apply-BcThemeToGlobals") {
     $initThemeChoice = if ($prefs -and $prefs.PSObject.Properties['overlayTheme'] -and $prefs.overlayTheme -and $prefs.overlayTheme -ne "ingame") {
         [string]$prefs.overlayTheme
     } else { "buttercream" }
@@ -10661,7 +10667,7 @@ $form.Add_FormClosed({
     if ($script:precompileProgFile -and (Test-Path -LiteralPath $script:precompileProgFile -PathType Leaf)) {
         Remove-Item -LiteralPath $script:precompileProgFile -Force -ErrorAction SilentlyContinue
     }
-    if (Get-Command Close-BuildView -ErrorAction SilentlyContinue) {
+    if (Test-BcCmd "Close-BuildView") {
         try { Close-BuildView } catch {}
     }
     if ($script:DecorBmp) { $script:DecorBmp.Dispose(); $script:DecorBmp = $null }
@@ -11874,7 +11880,7 @@ $chkAdvShowBenchMaxFps.Add_Click({
         $script:prefs | Add-Member -NotePropertyName "showBenchmarkMaxFps" -NotePropertyValue ([bool]$chkAdvShowBenchMaxFps.Checked) -Force
     }
     Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-    if (Get-Command Render-WbPresetList -ErrorAction SilentlyContinue) { Render-WbPresetList }
+    if (Test-BcCmd "Render-WbPresetList") { Render-WbPresetList }
 })
 
 $chkAdvRawRefl.Add_Click({
@@ -12926,9 +12932,9 @@ function Select-LauncherTab([ValidateSet("setup", "play", "advanced", "mods")][s
     if ($TabId -eq "advanced") {
         Reload-InGameSettingsControls
         Sync-AdvOverridesFromPrefs
-        if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
+        if (Test-BcCmd "Update-VramBudgetUi") { Update-VramBudgetUi }
     } elseif ($TabId -eq "mods") {
-        if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { Refresh-ModsTabUi }
+        if (Test-BcCmd "Refresh-ModsTabUi") { Refresh-ModsTabUi }
     }
 }
 
@@ -13049,7 +13055,7 @@ function Update-VramBudgetUi {
     $ig = Get-LiveInGameSelectionMap
     $wbActive = ($script:wbState -and $script:wbState.Initialized)
 
-    $est = if ($wbActive -and (Get-Command Get-WbVramEstimateForMeta -ErrorAction SilentlyContinue)) {
+    $est = if ($wbActive -and (Test-BcCmd "Get-WbVramEstimateForMeta")) {
         Get-WbVramEstimateForMeta -Meta (Get-WbActiveMeta) -GpuVramGb $gpuGb
     } else {
         Get-PresetVramEstimate -PresetId $script:selectedPreset -GpuVramGb $gpuGb -OverridesObj $ov -InGameMap $ig
@@ -13166,8 +13172,8 @@ function Update-VramBudgetUi {
     $lblVramMeta.BackColor = $pnlVramBar.BackColor
     $lblVramStatus.BackColor = $pnlVramBar.BackColor
     if ($picVramMeter) { $picVramMeter.Invalidate() }
-    if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
-    if (Get-Command Update-SetupReadinessState -ErrorAction SilentlyContinue) { Update-SetupReadinessState }
+    if (Test-BcCmd "Update-PrecompileScopeButtons") { Update-PrecompileScopeButtons }
+    if (Test-BcCmd "Update-SetupReadinessState") { Update-SetupReadinessState }
 }
 
 function Show-VramBreakdownDialog([string]$CaptureTo = "") {
@@ -13379,7 +13385,7 @@ function Update-SetupReadinessState {
         $btnGoPlay.FlatAppearance.BorderColor = $colBorder
     }
 
-    $presetFriendly = if ($script:wbState -and $script:wbState.Initialized -and (Get-Command Get-WbActiveMeta -ErrorAction SilentlyContinue)) {
+    $presetFriendly = if ($script:wbState -and $script:wbState.Initialized -and (Test-BcCmd "Get-WbActiveMeta")) {
         $wmFoot = Get-WbActiveMeta
         if ($wmFoot.Kind -eq "unlocked") { "In-Game F10 (Unlocked)" }
         elseif ($wmFoot.Kind -eq "custom") { "$($wmFoot.Name) [CUSTOM, $($wmFoot.DiffCount) tweaks]" }
@@ -13522,10 +13528,10 @@ function Update-PresetCards([string]$ChosenId, [switch]$KeepCustomPreset) {
     if (-not $KeepCustomPreset -and $script:wbState -and $script:wbState.Initialized -and $script:wbState.ActiveItemId -ne $ChosenId) {
         $script:wbState.ActiveItemId = $ChosenId
     }
-    if (Get-Command Update-Rx9000StatusHint -ErrorAction SilentlyContinue) { Update-Rx9000StatusHint }
-    if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
-    if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
-    if (Get-Command Update-SetupReadinessState -ErrorAction SilentlyContinue) { Update-SetupReadinessState }
+    if (Test-BcCmd "Update-Rx9000StatusHint") { Update-Rx9000StatusHint }
+    if (Test-BcCmd "Update-VramBudgetUi") { Update-VramBudgetUi }
+    if (Test-BcCmd "Update-PrecompileScopeButtons") { Update-PrecompileScopeButtons }
+    if (Test-BcCmd "Update-SetupReadinessState") { Update-SetupReadinessState }
 }
 
 function Get-PrecompileButtonStyle($Freshness, [bool]$JustCompleted = $false, [bool]$HasCatalog = $false, [bool]$ScopeNeedsUpgrade = $false, [string]$Summary = "", [bool]$Cancelled = $false) {
@@ -13669,8 +13675,8 @@ function Update-PipelineCards([string]$ChosenMode) {
     } else {
         $lblKeys.Text = "In-Game Keys:  F9 = Perf Overlay   |   F10 = Settings Menu   |   F7 = First Person`r`nPre-compile: Wait for the top shader bar to hit 100% before pressing inputs."
     }
-    if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
-    if (Get-Command Update-SetupReadinessState -ErrorAction SilentlyContinue) { Update-SetupReadinessState }
+    if (Test-BcCmd "Update-PrecompileScopeButtons") { Update-PrecompileScopeButtons }
+    if (Test-BcCmd "Update-SetupReadinessState") { Update-SetupReadinessState }
 }
 
 function Update-SystemBar([switch]$Reprobe) {
@@ -13711,8 +13717,8 @@ function Update-SystemBar([switch]$Reprobe) {
         $btnSysCheck.FlatAppearance.BorderColor = $colBorder
     }
     Update-InlineSystemList
-    if (Get-Command Update-DevModeButtons -ErrorAction SilentlyContinue) { Update-DevModeButtons }
-    if (Get-Command Update-VramBudgetUi -ErrorAction SilentlyContinue) { Update-VramBudgetUi }
+    if (Test-BcCmd "Update-DevModeButtons") { Update-DevModeButtons }
+    if (Test-BcCmd "Update-VramBudgetUi") { Update-VramBudgetUi }
     Update-SetupReadinessState
 }
 
@@ -16555,7 +16561,7 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
                         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
                     }
                 }
-                if (Get-Command Show-RebarWarningIfNeeded -ErrorAction SilentlyContinue) {
+                if (Test-BcCmd "Show-RebarWarningIfNeeded") {
                     [void](Show-RebarWarningIfNeeded -OwnerForm $bdlg -Context "install")
                 }
                 if ($chkPrewarmAfterUpd.Checked) {
@@ -16656,10 +16662,10 @@ function Show-BuildsDialog([switch]$FocusDiag, [string]$InitialTag = "", [string
                 $script:prefs.precompileScope = "used"
                 $script:prefs.precompileScopeChosen = $true
                 Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-                if (Get-Command Update-PrecompileScopeButtons -ErrorAction SilentlyContinue) { Update-PrecompileScopeButtons }
+                if (Test-BcCmd "Update-PrecompileScopeButtons") { Update-PrecompileScopeButtons }
             }
         }
-        $hasCatPost = if (Get-Command Test-BcHasPipelineCatalog -ErrorAction SilentlyContinue) { Test-BcHasPipelineCatalog } else { $false }
+        $hasCatPost = if (Test-BcCmd "Test-BcHasPipelineCatalog") { Test-BcHasPipelineCatalog } else { $false }
         if ($script:easyState -and $hasCatPost) {
             Set-BcEasyStep "ready"
             $prevAfterCb = $postAfterCb
@@ -17460,7 +17466,7 @@ function Show-DiagnosticsHubDialog {
 
     $script:benchShareLastState = $null
     $refreshBenchShareUi = {
-        if (-not (Get-Command Get-BenchShareSystemSummary -ErrorAction SilentlyContinue)) {
+        if (-not (Test-BcCmd "Get-BenchShareSystemSummary")) {
             $lblBsStatus.Text = "Module bin\bench-share.ps1 missing"
             $lblBsStatus.ForeColor = $colErrFg
             $txtBsPreview.Text = "Bench & Share module (bin\bench-share.ps1) is missing. Re-extract the latest ButterCream Launcher."
@@ -17509,7 +17515,7 @@ function Show-DiagnosticsHubDialog {
     })
     $btnBsPng.Add_Click({
         & $refreshBenchShareUi
-        if (-not $script:benchShareLastState -or -not (Get-Command New-BenchShareCardPng -ErrorAction SilentlyContinue)) { return }
+        if (-not $script:benchShareLastState -or -not (Test-BcCmd "New-BenchShareCardPng")) { return }
         $st = $script:benchShareLastState
         $cardPath = Join-Path $rootDir ("runs\bench-share\bc-bench-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".png")
         try {
@@ -17776,7 +17782,7 @@ function Show-DiagnosticsHubDialog {
     $btnPlayReportHub.ForeColor = $colText
     $btnPlayReportHub.Cursor = [System.Windows.Forms.Cursors]::Hand
     $btnPlayReportHub.Add_Click({
-        if (Get-Command Show-PlayReportDialog -ErrorAction SilentlyContinue) {
+        if (Test-BcCmd "Show-PlayReportDialog") {
             Show-PlayReportDialog -OwnerForm $hdlg -RootDir $rootDir
         } else {
             [System.Windows.Forms.MessageBox]::Show($hdlg, "Send Feedback module (bin\play-report.ps1) is missing.", "Send Feedback", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
@@ -19019,7 +19025,7 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
             [System.Windows.Forms.MessageBox]::Show($cdlg, "Close running larp.exe / larp-diag.exe before importing saves.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
             return
         }
-        if (-not (Get-Command Import-LarpSaves -ErrorAction SilentlyContinue)) {
+        if (-not (Test-BcCmd "Import-LarpSaves")) {
             [System.Windows.Forms.MessageBox]::Show($cdlg, "Cross-fork safe save importer module (bin\saves.ps1) is not loaded.", "Module Missing", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
             return
         }
@@ -19160,7 +19166,7 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
                 [void](Update-GameFolderStatus)
                 [void](Update-DllStatus)
                 Update-SystemBar -Reprobe
-                if (Get-Command Reload-InGameSettingsControls -ErrorAction SilentlyContinue) { Reload-InGameSettingsControls }
+                if (Test-BcCmd "Reload-InGameSettingsControls") { Reload-InGameSettingsControls }
                 [System.Windows.Forms.MessageBox]::Show($cdlg, ("Imported successfully:`r`n  - " + ($done -join "`r`n  - ")), "Import Complete", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
                 $cdlg.Close()
             }
@@ -20646,7 +20652,7 @@ function Get-BugReportInputs($CrashReport = $null) {
             $mPartsS.Add((@($sess.LoadedMods) -join ", "))
         }
         if ($mPartsS.Count -gt 0) { $modLineTxt = ($mPartsS -join " | ") }
-    } elseif (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue) {
+    } elseif (Test-BcCmd "Get-ViperFrameworkStatus") {
         try {
             $vsBug = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
             $modTagParts = New-Object System.Collections.Generic.List[string]
@@ -20809,7 +20815,7 @@ function Get-BugReportInputs($CrashReport = $null) {
             try { $pickedFiles.Add((Get-Item -LiteralPath $ep)) } catch {}
         }
     }
-    if (Get-Command Get-ViperPaths -ErrorAction SilentlyContinue) {
+    if (Test-BcCmd "Get-ViperPaths") {
         try {
             $vpBug = Get-ViperPaths $rootDir
             if (Test-Path -LiteralPath $vpBug.CoreLogFile -PathType Leaf) {
@@ -21490,7 +21496,7 @@ function Build-GitHubIssueUrl {
     )
     if ([string]::IsNullOrWhiteSpace($RepoSlug)) { $RepoSlug = "edwardteach247/ButterCream" }
     $baseUrl = "https://github.com/$RepoSlug/issues/new"
-    $canScrub = [bool](Get-Command Scrub-LogTextForPrivacy -ErrorAction SilentlyContinue)
+    $canScrub = [bool](Test-BcCmd "Scrub-LogTextForPrivacy")
 
     $hasCrashCode = $false
     $codePart = ""
@@ -22033,7 +22039,7 @@ function Invoke-LauncherFixAction([string]$ActionId, $OwnerForm = $form) {
                     $script:precompileJustCompleted = $false
                     $script:precompileCancelled = $false
                     $script:precompileLastSummary = ""
-                    if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
+                    if (Test-BcCmd "Update-ShaderFreshnessBadge") { Update-ShaderFreshnessBadge }
                     [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Shader & pipeline cache cleared ($cDir). Shaders will rebuild cleanly on your next launch.", "Cache Cleared", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
                 } catch {
                     [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Could not fully clear cache: $($_.Exception.Message)", "Cache Error", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
@@ -22941,7 +22947,7 @@ function Show-RebarWarningIfNeeded {
         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
         if ($choice -eq "enable_devmode") {
             if (Invoke-SetWinDevMode -Enable $true) {
-                if (Get-Command Update-DevModeButtons -ErrorAction SilentlyContinue) { Update-DevModeButtons }
+                if (Test-BcCmd "Update-DevModeButtons") { Update-DevModeButtons }
                 Update-SystemBar -Reprobe
                 [System.Windows.Forms.MessageBox]::Show($OwnerForm, "Windows Developer Mode is now ENABLED! (No reboot needed.)", "Enable Windows Developer Mode", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
             } else {
@@ -23370,7 +23376,7 @@ function Get-GpuDriverCacheTargets {
         [string]$CacheDirOverride = ""
     )
     $lad = if (-not [string]::IsNullOrWhiteSpace($LocalAppDataOverride)) { $LocalAppDataOverride } else { [string]$env:LOCALAPPDATA }
-    $cDir = if (-not [string]::IsNullOrWhiteSpace($CacheDirOverride)) { $CacheDirOverride } elseif (Get-Command Get-ActiveCacheDir -ErrorAction SilentlyContinue) { Get-ActiveCacheDir } else { "" }
+    $cDir = if (-not [string]::IsNullOrWhiteSpace($CacheDirOverride)) { $CacheDirOverride } elseif (Test-BcCmd "Get-ActiveCacheDir") { Get-ActiveCacheDir } else { "" }
 
     $candidates = New-Object System.Collections.Generic.List[object]
     if (-not [string]::IsNullOrWhiteSpace($cDir)) {
@@ -23455,7 +23461,7 @@ function Clear-GpuDriverCacheTarget {
         SkippedBytes = [int64]0
         Error        = ""
     }
-    if (-not $SkipRunningCheck -and (Get-Command Test-LarpProcessRunning -ErrorAction SilentlyContinue) -and (Test-LarpProcessRunning)) {
+    if (-not $SkipRunningCheck -and (Test-BcCmd "Test-LarpProcessRunning") -and (Test-LarpProcessRunning)) {
         $res.Error = "Close running larp.exe / larp-diag.exe before cleaning GPU driver caches."
         return $res
     }
@@ -23829,61 +23835,13 @@ function Show-FixProblemsDialog([string]$CaptureTo = "") {
 }
 
 # Non-blocking background System Audit starter (8s timeout; synchronous in -SelfTest / -CaptureDir)
-$script:auditAsyncPs = $null
-$script:auditAsyncHandle = $null
-$script:auditAsyncWatch = $null
-$script:auditAsyncTimer = $null
-
 function Start-SystemAuditAsync {
-    if ($SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) {
+    # Get-SystemAudit already ran during boot; reuse $script:sysAudit instead of
+    # spawning a discarded CIM runspace + full duplicate probe.
+    if ($null -eq $script:sysAudit) {
         Update-SystemBar -Reprobe
-        return
-    }
-    $lblSysReq.Text = "Checking hardware & Windows readiness in background..."
-    $lblSysReq.ForeColor = $colMuted
-    $lblSysPerf.Text = "Probing GPU, ReBAR, Pagefile, TDR, Dev Mode, and storage..."
-    $lblSysPerf.ForeColor = $colMuted
-
-    try {
-        $ps = [powershell]::Create()
-        [void]$ps.AddScript({
-            $out = @{}
-            try { $out.Os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue } catch {}
-            try { $out.Cs = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue } catch {}
-            return $out
-        })
-        $script:auditAsyncPs = $ps
-        $script:auditAsyncHandle = $ps.BeginInvoke()
-        $script:auditAsyncWatch = [System.Diagnostics.Stopwatch]::StartNew()
-        $script:auditAsyncTimer = New-Object System.Windows.Forms.Timer
-        $script:auditAsyncTimer.Interval = 120
-        $script:auditAsyncTimer.Add_Tick({
-            try {
-                $done = ($null -eq $script:auditAsyncHandle) -or $script:auditAsyncHandle.IsCompleted
-                $timedOut = ($script:auditAsyncWatch -and $script:auditAsyncWatch.ElapsedMilliseconds -ge 8000)
-                if ($done -or $timedOut) {
-                    $script:auditAsyncTimer.Stop()
-                    if ($script:auditAsyncPs) {
-                        try {
-                            if ($done) { [void]$script:auditAsyncPs.EndInvoke($script:auditAsyncHandle) }
-                            else { $script:auditAsyncPs.Stop() }
-                        } catch {}
-                        try { $script:auditAsyncPs.Dispose() } catch {}
-                    }
-                    $script:auditAsyncPs = $null
-                    $script:auditAsyncHandle = $null
-                    if (-not $form.IsDisposed) {
-                        Update-SystemBar -Reprobe
-                    }
-                }
-            } catch {
-                if ($script:auditAsyncTimer) { $script:auditAsyncTimer.Stop() }
-                if (-not $form.IsDisposed) { Update-SystemBar -Reprobe }
-            }
-        })
-        $script:auditAsyncTimer.Start()
-    } catch {
-        Update-SystemBar -Reprobe
+    } else {
+        Update-SystemBar
     }
 }
 
@@ -23942,7 +23900,7 @@ function Start-LauncherUpdateCheckAsync {
 
                         $inEasyNow = ($null -ne $script:easyState)
                         $ignVer = if ($script:prefs -and $script:prefs.PSObject.Properties['ignoredLauncherUpdateVersion']) { [string]$script:prefs.ignoredLauncherUpdateVersion } else { "" }
-                        $shouldPopEasy = (Get-Command Should-ShowEasyLauncherUpdatePrompt -ErrorAction SilentlyContinue) -and (
+                        $shouldPopEasy = (Test-BcCmd "Should-ShowEasyLauncherUpdatePrompt") -and (
                             Should-ShowEasyLauncherUpdatePrompt -InEasyMode $inEasyNow -LatestVersion ([string]$info.latestVersion) -IgnoredVersion $ignVer -AlreadyShownThisSession ([bool]$script:easyLauncherUpdPromptShown)
                         )
                         if ($shouldPopEasy) {
@@ -24043,7 +24001,7 @@ function Start-GameUpdateCheckAsync {
                         $script:gameUpdateInfo = $gInfo
                         Update-GameUpdateButton
                         Update-SetupReadinessState
-                        if ($script:easyState -and $script:easyState.Step -eq "essentials" -and (Get-Command Refresh-BcEasyEssentials -ErrorAction SilentlyContinue)) {
+                        if ($script:easyState -and $script:easyState.Step -eq "essentials" -and (Test-BcCmd "Refresh-BcEasyEssentials")) {
                             Refresh-BcEasyEssentials
                         }
                     }
@@ -24152,10 +24110,10 @@ $script:gameWatchTimer.Add_Tick({
                     if ($script:sessionPlayStartUtc) {
                         $elapsedSec = ([DateTime]::UtcNow - $script:sessionPlayStartUtc).TotalSeconds
                         $script:sessionPlayStartUtc = $null
-                        $profIdNow = if (Get-Command Get-ActiveProfilePaths -ErrorAction SilentlyContinue) { (Get-ActiveProfilePaths).Id } else { "default" }
+                        $profIdNow = if (Test-BcCmd "Get-ActiveProfilePaths") { (Get-ActiveProfilePaths).Id } else { "default" }
                         [void](Add-PlaytimeSession -BaseRoot $rootDir -ProfileId $profIdNow -Seconds $elapsedSec)
                     }
-                    if (Get-Command Invoke-AutoSaveBackup -ErrorAction SilentlyContinue) {
+                    if (Test-BcCmd "Invoke-AutoSaveBackup") {
                         $sDir = if ($script:prefs -and -not [string]::IsNullOrWhiteSpace($script:prefs.savesDir) -and (Test-SafeDataDir $script:prefs.savesDir)) { $script:prefs.savesDir } else { (Get-ActiveProfilePaths).SavesDir }
                         [void](Invoke-AutoSaveBackup -SavesDir $sDir -BackupsRoot (Join-Path $rootDir "backups") -Label "post" -MaxAutoBackups 10)
                     }
@@ -24264,7 +24222,7 @@ $script:gameWatchTimer.Add_Tick({
 function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePath, [bool]$OverlayFlag, [string]$DiagProfile = "none", [switch]$DiagHeavyD3d12Debug, [switch]$DiagCardTimesAll, [switch]$DisableMods, $OwnerForm = $null) {
     $effOwner = if ($null -ne $OwnerForm -and -not $OwnerForm.IsDisposed) { $OwnerForm } elseif ([System.Windows.Forms.Form]::ActiveForm) { [System.Windows.Forms.Form]::ActiveForm } else { $form }
     if (-not (Show-BatteryWarningIfNeeded -OwnerForm $effOwner)) { return }
-    if (-not $NoLaunch -and -not $DisableMods -and $script:selectedPreset -ne "portwatch" -and (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue)) {
+    if (-not $NoLaunch -and -not $DisableMods -and $script:selectedPreset -ne "portwatch" -and (Test-BcCmd "Get-ViperFrameworkStatus")) {
         try {
             $vstLaunch = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
             if ($vstLaunch.OrphanViperMods) {
@@ -24296,7 +24254,7 @@ function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePa
             if ($pendWatch -and $pendWatch -ne "none") { $effWatchedDiag = $pendWatch }
         }
         $script:watchedDiagProfile = if ($effWatchedDiag) { $effWatchedDiag } else { "none" }
-        if (-not $NoLaunch -and -not $SelfTest -and (Get-Command Invoke-AutoSaveBackup -ErrorAction SilentlyContinue)) {
+        if (-not $NoLaunch -and -not $SelfTest -and (Test-BcCmd "Invoke-AutoSaveBackup")) {
             try {
                 $sDirPre = if ($script:prefs -and -not [string]::IsNullOrWhiteSpace($script:prefs.savesDir) -and (Test-SafeDataDir $script:prefs.savesDir)) { $script:prefs.savesDir } else { (Get-ActiveProfilePaths).SavesDir }
                 [void](Invoke-AutoSaveBackup -SavesDir $sDirPre -BackupsRoot (Join-Path $rootDir "backups") -Label "pre" -MaxAutoBackups 10)
@@ -24538,7 +24496,7 @@ function Show-LocalModPreviewDialog {
 
     $warnLines = New-Object System.Collections.Generic.List[string]
     foreach ($w in @($Plan.Warnings)) { if ($w) { $warnLines.Add($w) } }
-    if ($Plan.HasViperMods -and (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue)) {
+    if ($Plan.HasViperMods -and (Test-BcCmd "Get-ViperFrameworkStatus")) {
         $vsCheck = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
         if (-not $vsCheck.Installed -or -not $vsCheck.Enabled) {
             $warnLines.Insert(0, "MANDATORY: VIper Framework must be installed & enabled to load VIper .dll mods (you will be prompted to enable it after install).")
@@ -24722,7 +24680,7 @@ function Show-LocalModPreviewDialog {
 }
 
 function Invoke-InstallOrUpdateViperUi([switch]$SilentConfirm) {
-    if (-not (Get-Command Install-ViperFramework -ErrorAction SilentlyContinue)) {
+    if (-not (Test-BcCmd "Install-ViperFramework")) {
         [System.Windows.Forms.MessageBox]::Show($form, "Mod manager helper (bin\mods.ps1) is missing.", "Mods Unavailable", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         return $false
     }
@@ -24771,7 +24729,7 @@ function Invoke-InstallOrUpdateViperUi([switch]$SilentConfirm) {
 }
 
 function Invoke-AddLocalModUi([string[]]$Paths) {
-    if (-not (Get-Command Inspect-LocalModSource -ErrorAction SilentlyContinue)) { return }
+    if (-not (Test-BcCmd "Inspect-LocalModSource")) { return }
     if (Test-LarpProcessRunning) {
         [System.Windows.Forms.MessageBox]::Show($form, "Close running larp.exe / larp-diag.exe before adding mods.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         return
@@ -24817,7 +24775,7 @@ function Invoke-AddLocalModUi([string[]]$Paths) {
 }
 
 function Refresh-ModsTabUi {
-    if (-not (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue)) { return }
+    if (-not (Test-BcCmd "Get-ViperFrameworkStatus")) { return }
     $st = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
     $script:viperStatusCache = $st
 
@@ -24902,11 +24860,11 @@ function Refresh-ModsTabUi {
     $script:viperPendingDismissKeys = @()
 
     $ignKeys = if ($script:prefs -and $script:prefs.PSObject.Properties['ignoredViperUpdateKeys'] -and $script:prefs.ignoredViperUpdateKeys) { @($script:prefs.ignoredViperUpdateKeys) } else { @() }
-    $pendSum = if ($script:viperUpdateSummary -and (Get-Command Get-PendingViperUpdates -ErrorAction SilentlyContinue)) {
+    $pendSum = if ($script:viperUpdateSummary -and (Test-BcCmd "Get-PendingViperUpdates")) {
         Get-PendingViperUpdates -Summary $script:viperUpdateSummary -IgnoredKeys $ignKeys
     } else { $null }
     $legUnmatchedKeys = @()
-    if (-not $pendSum -and $st.HasLegacyPadHost -and (Get-Command Test-BcUpdateKeyDismissed -ErrorAction SilentlyContinue)) {
+    if (-not $pendSum -and $st.HasLegacyPadHost -and (Test-BcCmd "Test-BcUpdateKeyDismissed")) {
         foreach ($lf in @($st.LegacyPadHostMods)) {
             $lk = "legacy:$($lf.ToLowerInvariant())"
             if (-not (Test-BcUpdateKeyDismissed -IgnoredKeys $ignKeys -Key $lk)) { $legUnmatchedKeys += $lk }
@@ -25015,7 +24973,7 @@ function Refresh-ModsTabUi {
     Invoke-LockedRedraw $pnlViperModsList {
         $pnlViperModsList.Controls.Clear()
         $vMods = @(Get-InstalledViperMods $rootDir)
-        $viseMods = if (Get-Command Get-InstalledViseMods -ErrorAction SilentlyContinue) { @(Get-InstalledViseMods $rootDir) } else { @() }
+        $viseMods = if (Test-BcCmd "Get-InstalledViseMods") { @(Get-InstalledViseMods $rootDir) } else { @() }
         if ($vMods.Count -eq 0 -and $viseMods.Count -eq 0) {
             $lblEmptyV = New-Object System.Windows.Forms.Label
             $lblEmptyV.UseMnemonic = $false
@@ -25386,7 +25344,7 @@ function Show-HotkeysDialog {
         $scroll.Controls.Clear()
         $sum = if ($null -ne $MockSummary) {
             $MockSummary
-        } elseif (Get-Command Get-BcInstalledHotkeySummary -ErrorAction SilentlyContinue) {
+        } elseif (Test-BcCmd "Get-BcInstalledHotkeySummary") {
             Get-BcInstalledHotkeySummary -RootDir $rootDir
         } else {
             [PSCustomObject]@{
@@ -25723,7 +25681,7 @@ function Show-HotkeysDialog {
     $btnToml.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnToml.FlatAppearance.BorderColor = $colAccent
     $btnToml.BackColor = $colBtnBlue; $btnToml.ForeColor = $colAccent; $btnToml.Cursor = [System.Windows.Forms.Cursors]::Hand
     $btnToml.Add_Click({
-        if (-not (Get-Command Ensure-ViperSafeDefaults -ErrorAction SilentlyContinue)) { return }
+        if (-not (Test-BcCmd "Ensure-ViperSafeDefaults")) { return }
         Ensure-ViperSafeDefaults $rootDir
         $vp = Get-ViperPaths $rootDir
         try { Start-Process notepad.exe -ArgumentList "`"$($vp.ViperToml)`"" } catch {}
@@ -25736,7 +25694,7 @@ function Show-HotkeysDialog {
     $btnDir.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnDir.FlatAppearance.BorderColor = $colBorder
     $btnDir.BackColor = $colBtnSec; $btnDir.ForeColor = $colText; $btnDir.Cursor = [System.Windows.Forms.Cursors]::Hand
     $btnDir.Add_Click({
-        if (-not (Get-Command Get-ViperPaths -ErrorAction SilentlyContinue)) { return }
+        if (-not (Test-BcCmd "Get-ViperPaths")) { return }
         $vp = Get-ViperPaths $rootDir
         $td = if (Test-Path -LiteralPath $vp.ViperModsDir -PathType Container) { $vp.ViperModsDir } else {
             New-Item -ItemType Directory -Path $vp.NativeModsDir -Force | Out-Null
@@ -25778,7 +25736,7 @@ function Show-ViperManagerDialog {
         [System.Windows.Forms.Form]$OwnerForm = $null,
         [string]$CaptureTo = ""
     )
-    if (-not (Get-Command Get-ViperFrameworkStatus -ErrorAction SilentlyContinue)) { return }
+    if (-not (Test-BcCmd "Get-ViperFrameworkStatus")) { return }
     $dlgM = New-Object System.Windows.Forms.Form
     $dlgM.Text = "VIper Mod Manager (Opt-In Contained Companion)"
     $dlgM.ClientSize = New-Object System.Drawing.Size(616, 488)
@@ -26065,7 +26023,7 @@ function Select-ModsSubTab([string]$SubTab) {
 }
 
 function Invoke-LoadViperStoreUi([switch]$ForceRefresh) {
-    if (-not (Get-Command Get-VerifiedViperStoreIndex -ErrorAction SilentlyContinue)) { return }
+    if (-not (Test-BcCmd "Get-VerifiedViperStoreIndex")) { return }
     $btnStoreRefresh.Enabled = $false
     $lblStoreSigStatus.ForeColor = $colAccent
     $lblStoreSigStatus.Text = "Verifying Ed25519 signature on VIper store-v1.toml..."
@@ -26518,7 +26476,7 @@ function Invoke-CheckViperModUpdatesUi {
         $OwnerForm = $null
     )
     $owner = if ($null -ne $OwnerForm -and -not $OwnerForm.IsDisposed) { $OwnerForm } else { $form }
-    if (-not (Get-Command Get-ViperModUpdateSummary -ErrorAction SilentlyContinue)) { return $true }
+    if (-not (Test-BcCmd "Get-ViperModUpdateSummary")) { return $true }
 
     $prevCur = $owner.Cursor
     $prevBtnTxt = $btnModCheckUpdates.Text
@@ -26611,7 +26569,7 @@ $btnViperBannerDismiss.Add_Click({
 })
 $btnViperInstall.Add_Click({ [void](Invoke-InstallOrUpdateViperUi) })
 $btnViperToggle.Add_Click({
-    if (-not (Get-Command Set-ViperFrameworkEnabled -ErrorAction SilentlyContinue)) { return }
+    if (-not (Test-BcCmd "Set-ViperFrameworkEnabled")) { return }
     if (Test-LarpProcessRunning) {
         [System.Windows.Forms.MessageBox]::Show($form, "Close running larp.exe before toggling VIper Framework.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         return
@@ -26623,7 +26581,7 @@ $btnViperToggle.Add_Click({
     Refresh-ModsTabUi
 })
 $btnViperPrivacy.Add_Click({
-    if (-not (Get-Command Set-ViperTelemetryAllowed -ErrorAction SilentlyContinue)) { return }
+    if (-not (Test-BcCmd "Set-ViperTelemetryAllowed")) { return }
     $st = Get-ViperFrameworkStatus -RootDir $rootDir -BinDir $binDir
     if ($st.AllowTelemetry) {
         [void](Set-ViperTelemetryAllowed -RootDir $rootDir -BinDir $binDir -Allow $false)
@@ -26647,7 +26605,7 @@ $btnModAddFile.Add_Click({
     $ofd.Dispose()
 })
 function Show-ModProfilesDialog([string]$CaptureTo = "") {
-    if (-not (Get-Command Get-ModProfiles -ErrorAction SilentlyContinue)) { return }
+    if (-not (Test-BcCmd "Get-ModProfiles")) { return }
     $mdlg = New-Object System.Windows.Forms.Form
     $mdlg.Text = "ButterCream Mod Profiles & Custom Update URLs"
     $mdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
@@ -26809,13 +26767,13 @@ $btnModProfiles.Add_Click({
     Show-ModProfilesDialog
 })
 $btnModEditToml.Add_Click({
-    if (-not (Get-Command Ensure-ViperSafeDefaults -ErrorAction SilentlyContinue)) { return }
+    if (-not (Test-BcCmd "Ensure-ViperSafeDefaults")) { return }
     Ensure-ViperSafeDefaults $rootDir
     $vp = Get-ViperPaths $rootDir
     try { Start-Process notepad.exe -ArgumentList "`"$($vp.ViperToml)`"" } catch {}
 })
 $btnModOpenDir.Add_Click({
-    if (-not (Get-Command Get-ViperPaths -ErrorAction SilentlyContinue)) { return }
+    if (-not (Test-BcCmd "Get-ViperPaths")) { return }
     $vp = Get-ViperPaths $rootDir
     $targetDir = if (Test-Path -LiteralPath $vp.ViperModsDir -PathType Container) { $vp.ViperModsDir } else {
         New-Item -ItemType Directory -Path $vp.NativeModsDir -Force | Out-Null
@@ -26845,7 +26803,7 @@ $btnViperBannerAct.Add_Click({
 
 function Open-ViperCreditsSite {
     $siteUrl = "https://viper-mods.com"
-    if (Get-Command Get-ViperKeyConfig -ErrorAction SilentlyContinue) {
+    if (Test-BcCmd "Get-ViperKeyConfig") {
         try {
             $kCfg = Get-ViperKeyConfig $binDir
             if ($kCfg -and $kCfg.mirrorBaseUrl -and ([string]$kCfg.mirrorBaseUrl).StartsWith("https://", [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -26956,7 +26914,7 @@ $chkAdvMfg.Add_Click({
     $script:prefs.enableMfgUnlocker = $chkAdvMfg.Checked
     Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     Update-VramBudgetUi
-    if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { Refresh-ModsTabUi }
+    if (Test-BcCmd "Refresh-ModsTabUi") { Refresh-ModsTabUi }
 })
 
 # Helper: update a key inside the pure-data Unlocked In-Game settings store
@@ -27131,7 +27089,7 @@ $script:suppressProfileEvents = $false
 $script:footerProfileIds = @()
 
 function Refresh-FooterProfilePicker {
-    if (-not $cmbFooterProfile -or -not (Get-Command Get-ProfileRegistry -ErrorAction SilentlyContinue)) { return }
+    if (-not $cmbFooterProfile -or -not (Test-BcCmd "Get-ProfileRegistry")) { return }
     $reg = Get-ProfileRegistry -RootDir $rootDir
     $ap = Get-ProfilePaths -RootDir $rootDir -ProfileId $reg.activeProfileId
     $script:activeProfile = $ap
@@ -27158,7 +27116,7 @@ function Refresh-FooterProfilePicker {
 }
 
 function Switch-ActiveLauncherProfile([string]$ProfileId) {
-    if (-not (Get-Command Set-ActiveLauncherProfile -ErrorAction SilentlyContinue)) { return $false }
+    if (-not (Test-BcCmd "Set-ActiveLauncherProfile")) { return $false }
     if (Test-LarpProcessRunning) {
         [System.Windows.Forms.MessageBox]::Show($form, "Close the running game before switching player profiles.", "Game Running", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         Refresh-FooterProfilePicker
@@ -27597,7 +27555,7 @@ $btnAdvLegacyGpu.Add_Click({ Show-LegacyGpuCompatDialog -OwnerForm $form })
 $btnAdvDriverCache.Add_Click({ Show-GpuDriverCacheDialog -OwnerForm $form })
 $btnAdvCarry.Add_Click({ Show-CarryOverDialog })
 $btnAdvControls.Add_Click({
-    if (Get-Command Show-ControlsEditorDialog -ErrorAction SilentlyContinue) {
+    if (Test-BcCmd "Show-ControlsEditorDialog") {
         $ap = Get-ActiveProfilePaths
         Show-ControlsEditorDialog -OwnerForm $form -RootDir $rootDir -ControlsIniPath $ap.ControlsIni
     } else {
@@ -27605,7 +27563,7 @@ $btnAdvControls.Add_Click({
     }
 })
 $btnAdvHdr.Add_Click({
-    if (Get-Command Show-HdrCalibratorDialog -ErrorAction SilentlyContinue) {
+    if (Test-BcCmd "Show-HdrCalibratorDialog") {
         Show-HdrCalibratorDialog -OwnerForm $form -RootDir $rootDir -OnSaveHdr {
             param($hdrUpdates)
             try {
@@ -27681,7 +27639,7 @@ $btnAdvClearCache.Add_Click({
 
 $btnSysCheck.Add_Click({ Show-SystemCheckDialog })
 $openEasyModeFromAdv = {
-    if (Get-Command Show-BcEasyMode -ErrorAction SilentlyContinue) {
+    if (Test-BcCmd "Show-BcEasyMode") {
         $resumeEasy = if ($script:prefs -and $script:prefs.PSObject.Properties['easyLastStep'] -and ($script:prefs.easyLastStep -in @("welcome", "essentials", "saves", "presets", "upgrades", "mods", "ready"))) {
             [string]$script:prefs.easyLastStep
         } else { "welcome" }
@@ -27707,7 +27665,7 @@ if ($script:advToolTip) {
     $script:advToolTip.SetToolTip($btnFluxer, "Join our Fluxer community with bug reports or to discuss new features ($($script:fluxerInviteUrl))")
 }
 $btnPlayReport.Add_Click({
-    if (Get-Command Show-PlayReportDialog -ErrorAction SilentlyContinue) {
+    if (Test-BcCmd "Show-PlayReportDialog") {
         Show-PlayReportDialog -OwnerForm $form -RootDir $rootDir
     } else {
         [System.Windows.Forms.MessageBox]::Show($form, "Send Feedback module (bin\play-report.ps1) is missing.", "Send Feedback", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
@@ -27743,7 +27701,7 @@ $btnScopeUsed.Add_Click({
         Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
     }
     Update-PrecompileScopeButtons
-    if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
+    if (Test-BcCmd "Update-ShaderFreshnessBadge") { Update-ShaderFreshnessBadge }
 })
 $btnScopeFull.Add_Click({
     if ($script:prefs) {
@@ -27753,7 +27711,7 @@ $btnScopeFull.Add_Click({
     }
     if ($script:prefs -and $script:prefs.precompileHandledScope -ne "all") { $script:precompileJustCompleted = $false }
     Update-PrecompileScopeButtons
-    if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
+    if (Test-BcCmd "Update-ShaderFreshnessBadge") { Update-ShaderFreshnessBadge }
 })
 $btnPrecompile.Add_Click({
     if (Test-LarpProcessRunning) {
@@ -28289,7 +28247,7 @@ function Invoke-MainLaunchFlow {
                         if ($abiNow.Ok) { [void](Write-ShaderAbiMarker -CacheDir (Get-ActiveCacheDir) -AbiResult $abiNow) }
                     } catch {}
                 }
-                if (Get-Command Update-ShaderFreshnessBadge -ErrorAction SilentlyContinue) { Update-ShaderFreshnessBadge }
+                if (Test-BcCmd "Update-ShaderFreshnessBadge") { Update-ShaderFreshnessBadge }
             }
         }
     }
@@ -28341,13 +28299,13 @@ $initBuild = Update-BuildStatus
 $initStatus = Update-GameFolderStatus
 $initDlls = Update-DllStatus
 Update-SystemBar
-if (Get-Command Initialize-PresetWorkbenchV2 -ErrorAction SilentlyContinue) {
+if (Test-BcCmd "Initialize-PresetWorkbenchV2") {
     Initialize-PresetWorkbenchV2
 }
 Update-VramBudgetUi
 Refresh-FooterProfilePicker
 Set-BootSplashStatus "Loading mods & finishing up..."
-if (Get-Command Refresh-ModsTabUi -ErrorAction SilentlyContinue) { Refresh-ModsTabUi }
+if (Test-BcCmd "Refresh-ModsTabUi") { Refresh-ModsTabUi }
 
 # Smart startup tab routing:
 # - First time opening the launcher (setupSeen == false) OR any required check fails -> Tab 1 (Setup & Requirements)
@@ -28362,7 +28320,7 @@ Start-LauncherUpdateCheckAsync
 Start-GameUpdateCheckAsync
 if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir)) {
     Update-OwnedDesktopShortcuts
-    if (Get-Command Restore-LegacySharedSettingsIni -ErrorAction SilentlyContinue) {
+    if (Test-BcCmd "Restore-LegacySharedSettingsIni") {
         try {
             $apRec = Get-ActiveProfilePaths
             if (-not (Get-Process -Name "ButterCream","larp" -ErrorAction SilentlyContinue)) {
@@ -28423,7 +28381,7 @@ $form.Add_Shown({
 
     # Paint the dark-theme window completely before popping any first-time welcome splash or optional modal
     $form.Refresh()
-    $openEasyOnBoot = ((-not $script:prefs.welcomeChosen) -or ($script:prefs.uiMode -eq "easy")) -and -not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoLaunch -and (Get-Command Show-BcEasyMode -ErrorAction SilentlyContinue)
+    $openEasyOnBoot = ((-not $script:prefs.welcomeChosen) -or ($script:prefs.uiMode -eq "easy")) -and -not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoLaunch -and (Test-BcCmd "Show-BcEasyMode")
     if ($openEasyOnBoot) {
         $script:startupShowCarryOver = $false
         $bootEasyStep = if (-not $script:prefs.welcomeChosen) {
@@ -28795,10 +28753,10 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
             $script:sysAudit = $savedAuditCap
             Update-SystemBar
         }
-        if (Get-Command Show-ControlsEditorDialog -ErrorAction SilentlyContinue) {
+        if (Test-BcCmd "Show-ControlsEditorDialog") {
             Show-ControlsEditorDialog -OwnerForm $form -RootDir $rootDir -CaptureTo (Join-Path $CaptureDir "10-controls-editor.png")
         }
-        if (Get-Command Show-HdrCalibratorDialog -ErrorAction SilentlyContinue) {
+        if (Test-BcCmd "Show-HdrCalibratorDialog") {
             Show-HdrCalibratorDialog -OwnerForm $form -RootDir $rootDir -CaptureTo (Join-Path $CaptureDir "11-hdr-calibrator.png")
         }
         $mockPcCheck = [PSCustomObject]@{ HasCatalog = $true; Exact = $true; NeedsRebuild = $true; Listed = 93868; Selected = 6985; Cached = 6643; ToCompile = 342; Unresolved = 0; Scope = "used"; Reason = "exact_rebuild" }
@@ -28829,7 +28787,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
         [void](Show-BugReportComposerDialog -OwnerForm $form -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "15-bugreport-composer-packing.png") -CaptureMock @{ Ready = $false; Frac = 0.62; Step = "Packing larp-diag-20261217.log (1/3) - 134.2 MB / 216.5 MB"; Pct = "62%"; Notes = "Driving down Vice Beach at night with rain after turning DLSS-FG 2x on. Ran smooth for ~20s, then froze for a couple seconds and closed." })
         [void](Show-BugReportComposerDialog -OwnerForm $form -CrashReport $mockCrash -CaptureTo (Join-Path $CaptureDir "15b-bugreport-composer-ready.png") -CaptureMock @{ Ready = $true; Frac = 1.0; Step = "Log bundle ready (4.2 MB) - username scrubbed"; Pct = "Ready"; Notes = "Driving down Vice Beach at night with rain after turning DLSS-FG 2x on. Ran smooth for ~20s, then froze for a couple seconds and closed." })
         [void](Show-BugReportComposerDialog -OwnerForm $form -CrashReport $null -CaptureTo (Join-Path $CaptureDir "15c-bugreport-composer-nocrash.png") -CaptureMock @{ Ready = $true; Frac = 1.0; Step = "Log bundle ready (1.1 MB) - username scrubbed"; Pct = "Ready"; Notes = "" })
-        if (Get-Command Show-PlayReportDialog -ErrorAction SilentlyContinue) {
+        if (Test-BcCmd "Show-PlayReportDialog") {
             $mockPrStats = [PSCustomObject]@{
                 EvaluatedSessions = 8
                 CrashCount        = 1
@@ -28965,7 +28923,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
             $script:buildState = $savedBsCap
             [void](Update-BuildStatus)
         }
-        if (Get-Command Show-BuildView -ErrorAction SilentlyContinue) {
+        if (Test-BcCmd "Show-BuildView") {
             Show-BuildView -Parent $form -RootDir $rootDir -Scope "used" -IsAlive { $true }
             $script:bv.Watch.Restart()
             Apply-BcPrecompileEvent (Parse-PrecompileProgressLine "precompile     93868 listed, 6985 selected (6643 cached, 342 to compile, 0 unresolved)")
@@ -28991,7 +28949,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
             $bvFullBmp.Dispose()
             Close-BuildView
         }
-        if (Get-Command Show-BcEasyMode -ErrorAction SilentlyContinue) {
+        if (Test-BcCmd "Show-BcEasyMode") {
             Show-BcEasyMode -Parent $form -InitialStep "welcome" -SkipAutoScan
             [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
             $ewBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
@@ -29018,14 +28976,14 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
             $vcBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
             $form.DrawToBitmap($vcBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
             $vcBmp.Save((Join-Path $CaptureDir "01b-tab-setup-vice.png"), [System.Drawing.Imaging.ImageFormat]::Png); $vcBmp.Dispose()
-            if (Get-Command Invoke-BcLiveThemeSwitch -ErrorAction SilentlyContinue) {
+            if (Test-BcCmd "Invoke-BcLiveThemeSwitch") {
                 [void](Invoke-BcLiveThemeSwitch -ThemeId "buttercream_bright" -RootForm $form)
             }
             [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 90
             $brBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
             $form.DrawToBitmap($brBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
             $brBmp.Save((Join-Path $CaptureDir "01c-tab-setup-bright.png"), [System.Drawing.Imaging.ImageFormat]::Png); $brBmp.Dispose()
-            if (Get-Command Invoke-BcLiveThemeSwitch -ErrorAction SilentlyContinue) {
+            if (Test-BcCmd "Invoke-BcLiveThemeSwitch") {
                 [void](Invoke-BcLiveThemeSwitch -ThemeId "buttercream" -RootForm $form)
             }
             Show-BcEasyMode -Parent $form -InitialStep "essentials" -SkipAutoScan
@@ -29093,7 +29051,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
             $ewuBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
             $form.DrawToBitmap($ewuBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
             $ewuBmp.Save((Join-Path $CaptureDir "29g-welcome-unlocked.png"), [System.Drawing.Imaging.ImageFormat]::Png); $ewuBmp.Dispose()
-            if (Get-Command Show-BcEasyLauncherUpdatePrompt -ErrorAction SilentlyContinue) {
+            if (Test-BcCmd "Show-BcEasyLauncherUpdatePrompt") {
                 [void](Show-BcEasyLauncherUpdatePrompt -OwnerForm $form -CurrentVersion ([string]$script:launcherCfg.launcherVersion) -LatestVersion "2.99.0" -Notes "Sample release notes: faster boot & themed updates." -CaptureTo (Join-Path $CaptureDir "35-easy-launcher-update-prompt.png"))
             }
             Close-BcEasyMode
