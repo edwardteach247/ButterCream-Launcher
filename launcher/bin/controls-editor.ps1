@@ -294,6 +294,19 @@ function Split-BindingSlots([string]$RawVal) {
     return @($s1, $s2)
 }
 
+function Test-ValidOverlayHotkey([string]$Token, [ValidateSet("menu", "panel")][string]$Role = "menu") {
+    if ([string]::IsNullOrWhiteSpace($Token)) { return $false }
+    $t = $Token.Trim().ToLowerInvariant()
+    # F11 is strictly reserved for profiling/HDR (.lhdr) captures.
+    if ($t -eq "f11") { return $false }
+    $allowed = if ($Role -eq "panel") {
+        @("f9", "f12", "home", "insert", "end", "pageup", "pagedown")
+    } else {
+        @("f10", "f12", "home", "insert", "end", "pageup", "pagedown")
+    }
+    return ($allowed -contains $t)
+}
+
 function Join-BindingSlots([string]$Slot1, [string]$Slot2) {
     $list = @()
     if (-not [string]::IsNullOrWhiteSpace($Slot1)) { $list += $Slot1.Trim().ToUpperInvariant() }

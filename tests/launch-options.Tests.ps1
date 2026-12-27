@@ -3197,7 +3197,7 @@ size = 14702080
             'console','game_language','display_mode',
             'amd_glass_prepass','audio_buffer_ms','audio_mmcss','compact_8gb_amd','d3d12_dred',
             'dlss_preset','dstorage_staging_mb','dstorage_workers',
-            'fast_play','fg_backend','fg_hudless','fg_pace_made','frame_warp','keep_game_taa',
+            'fast_play','fg_backend','fg_hudless','fg_pace_made','keep_game_taa',
             'keyboard_driving','larp_fov','legacy_bary','low_vram_mode','map_mouse','max_settings',
             'motion_blur_zero','mouse_camera_direct','mouse_thread','nan_scrub','pipeline_wait_ms',
             'preload_threads','ram_budget_mb','rr_raw','rt_minimize_memory','shader_cache_max_gb',
@@ -3229,7 +3229,7 @@ size = 14702080
     Assert-True $mWbHelpers.Success "Extracted Workbench schema, default helpers & search index"
     $script:BcRes24Opts = @("default", "1920x1080", "2560x1440")
     Invoke-Expression $mWbHelpers.Groups[1].Value
-    Assert-Equal $script:BcWorkbenchSettingsSchema.Count 210 "Workbench schema contains 210 options"
+    Assert-Equal $script:BcWorkbenchSettingsSchema.Count 246 "Workbench schema contains 246 options"
     $seenWbKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     $badDefaults = New-Object System.Collections.Generic.List[string]
     $dupWbKeys = New-Object System.Collections.Generic.List[string]
@@ -4193,6 +4193,56 @@ size = 14702080
     $bAscii = [IO.File]::ReadAllBytes($asciiOnly)
     Assert-True ($bHealed.Length -ge 3 -and $bHealed[0] -eq 0xEF -and $bHealed[1] -eq 0xBB -and $bHealed[2] -eq 0xBF) "R-2 BOM self-heal restores UTF-8 BOM on non-ASCII .ps1"
     Assert-True (-not ($bAscii.Length -ge 3 -and $bAscii[0] -eq 0xEF)) "R-2 BOM self-heal leaves pure ASCII .ps1 untouched"
+
+    Write-Host "`n[72] Wave 8.1-A 1:1 SETTINGS_SCHEMA Parity Sync (36 new keys + perf_overlay 3-state + FOV 70/75 + Cap 20 + F11 ban)" -ForegroundColor Cyan
+    $newKeys72 = @(
+        "dark_edges","depth_of_field","no_aim_vignette","screenfx_vignette","screenfx_grain","screenfx_flares","screenfx_ca",
+        "luma_sharpen","vibrance","vsync","present_vsync","no_tearing",
+        "ds_speaker","ds_speaker_route","ds_haptics","ds_bt_haptics","controls_mode",
+        "dlss_rr_preset","dlss_rr_scale","aniso_16","rain_fix","weather_fix",
+        "frame_warp","frame_warp_max_deg","no_letterbox","uw_map","gamepad_hide_cursor",
+        "kb_throttle_ramp","mnk_enabled","ds_wanted_lightbar","xbox_view_tap_hold","auto_sprint",
+        "menu_key","panel_key","menu_scale","hide_pipeline_banner","perf_overlay"
+    )
+    $rgText72 = [IO.File]::ReadAllText($runGamePath)
+    foreach ($nk in $newKeys72) {
+        $wDef = Get-WbDefByKey $nk
+        Assert-True ($null -ne $wDef) "Workbench exposes SETTINGS_SCHEMA key '$nk'"
+        Assert-True (Test-AllowedPresetOverrideKey $nk) "profiles.ps1 allowlists '$nk'"
+        Assert-True ($rgText72.Contains('"' + $nk + '"')) "run-game.ps1 forwards '$nk'"
+    }
+    Assert-Equal ((Get-WbDefByKey "ds_speaker").Default) "off" "W22E-4 ds_speaker defaults OFF"
+    Assert-Equal ((Get-WbDefByKey "rain_fix").Default) "off" "Q-0.6 rain_fix defaults OFF"
+    Assert-Equal ((Get-WbDefByKey "weather_fix").Default) "off" "Q-0.6 weather_fix defaults OFF"
+    Assert-Match ((Get-WbDefByKey "rain_fix").Impact) "Hurricane|story" "Q-0.6 rain_fix warns about Hurricane/story weather"
+    Assert-Match ((Get-WbDefByKey "weather_fix").Impact) "Hurricane|story" "Q-0.6 weather_fix warns about Hurricane/story weather"
+    Assert-Equal (((Get-WbDefByKey "perf_overlay").Opts) -join ",") "default,0,1,2" "Q-0.7 perf_overlay is 3-state (0|1|2)"
+    Assert-Equal (((Get-WbDefByKey "frame_cap").Opts) -contains "20") $true "Q-2.3 frame_cap includes 20 FPS"
+    Assert-Equal (((Get-WbDefByKey "fov_third_on_foot").Opts) -contains "70") $true "Q-2.3 FOV includes 70"
+    Assert-Equal (((Get-WbDefByKey "fov_third_on_foot").Opts) -contains "75") $true "Q-2.3 FOV includes 75"
+    Assert-True (((Get-WbDefByKey "menu_key").Opts) -notcontains "f11") "Q-1.2 menu_key strictly forbids f11"
+    Assert-True (((Get-WbDefByKey "panel_key").Opts) -notcontains "f11") "Q-1.2 panel_key strictly forbids f11"
+    Assert-True (((Get-WbDefByKey "dlss_rr_preset").Opts) -join "," -eq "default,d,e,f") "Q-0.4 dlss_rr_preset exposes unified d/e/f"
+    $sbCe72 = Get-FunctionsScriptBlock (Join-Path $launcherBinDir "controls-editor.ps1") @("Test-ValidOverlayHotkey")
+    . $sbCe72.Block
+    Assert-True (-not (Test-ValidOverlayHotkey "f11" "menu")) "controls-editor refuses f11 for menu_key"
+    Assert-True (-not (Test-ValidOverlayHotkey "F11" "panel")) "controls-editor refuses F11 for panel_key"
+    Assert-True (Test-ValidOverlayHotkey "f10" "menu") "controls-editor allows f10 for menu_key"
+    Assert-True (Test-ValidOverlayHotkey "f9" "panel") "controls-editor allows f9 for panel_key"
+
+    # Dry-run spot-check forwarding of Wave 8.1-A overrides via PresetOverridesFile
+    $ov81File = Join-Path $tmpRoot "ov81.json"
+    [System.IO.File]::WriteAllText($ov81File, '{"perf_overlay":"2","rain_fix":"1","aniso_16":"1","dlss_rr_preset":"f","dlss_rr_scale":"0.75","menu_key":"f11","panel_key":"home","ds_speaker":"0","menu_scale":"125","hide_pipeline_banner":"1"}')
+    $dr81 = Invoke-RunGameDryRun @("-Preset", "balanced", "-PresetOverridesFile", $ov81File)
+    Assert-Equal $dr81.ExitCode 0 "run-game.ps1 -NoLaunch handles Wave 8.1-A overrides"
+    Assert-Match $dr81.Text 'LARP_PERF_OVERLAY=2' "PresetOverridesFile forwards perf_overlay=2 (Full)"
+    Assert-Match $dr81.Text 'LARP_ANISO_16=1' "PresetOverridesFile forwards aniso_16=1"
+    Assert-Match $dr81.Text 'LARP_DLSS_RR_PRESET=f' "PresetOverridesFile forwards dlss_rr_preset=f"
+    Assert-Match $dr81.Text 'LARP_DLSS_RR_SCALE=0.75' "PresetOverridesFile forwards dlss_rr_scale=0.75"
+    Assert-Match $dr81.Text 'LARP_PANEL_KEY=home' "PresetOverridesFile forwards panel_key=home"
+    Assert-True ($dr81.Text -notmatch 'LARP_MENU_KEY=f11') "run-game.ps1 refuses menu_key=f11"
+    Assert-Match $dr81.Text 'LARP_MENU_SCALE=125' "PresetOverridesFile forwards menu_scale=125"
+    Assert-Match $dr81.Text 'LARP_HIDE_PIPELINE_BANNER=1' "PresetOverridesFile forwards hide_pipeline_banner=1"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {

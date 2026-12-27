@@ -82,9 +82,19 @@ $script:BcAllowedUntestedKeys = @(
 
 $script:BcAllowedMenuKeys = @(
     "console", "display_mode", "stretch", "overlay_theme",
-    "panel_style", "panel_corner", "panel_scale", "panel_opacity", "panel_color", "panel_small_detail",
+    "perf_overlay", "panel_style", "panel_corner", "panel_scale", "panel_opacity", "panel_color", "panel_small_detail",
     "prompts", "advisor", "ds_triggers", "upscaler_sharpener", "texture_sharpness", "color_filter",
-    "native_input", "phone_touch"
+    "native_input", "phone_touch",
+    "dark_edges", "depth_of_field", "no_aim_vignette",
+    "screenfx_vignette", "screenfx_grain", "screenfx_flares", "screenfx_ca",
+    "luma_sharpen", "vibrance",
+    "vsync", "present_vsync", "no_tearing",
+    "ds_speaker", "ds_speaker_route", "ds_haptics", "ds_bt_haptics", "controls_mode",
+    "dlss_rr_preset", "dlss_rr_scale", "aniso_16",
+    "rain_fix", "weather_fix",
+    "frame_warp", "frame_warp_max_deg", "no_letterbox", "uw_map", "gamepad_hide_cursor",
+    "kb_throttle_ramp", "mnk_enabled", "ds_wanted_lightbar", "xbox_view_tap_hold", "auto_sprint",
+    "menu_key", "panel_key", "menu_scale", "hide_pipeline_banner"
 )
 
 function Write-ProfileTextAtomic([string]$FilePath, [string]$Content) {

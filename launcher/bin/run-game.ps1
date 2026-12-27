@@ -1517,9 +1517,33 @@ if ($Preset -ne "ingame") {
                 "map_mouse"          = "LARP_MAP_MOUSE"
                 "stretch"            = "LARP_STRETCH"
                 "panel_small_detail" = "LARP_PANEL_SMALL_DETAIL"
-                "ds_triggers"        = "LARP_DS_TRIGGERS"
-                "native_input"       = "LARP_NATIVE_INPUT"
-                "phone_touch"        = "LARP_PHONE_TOUCH"
+                "ds_triggers"          = "LARP_DS_TRIGGERS"
+                "native_input"         = "LARP_NATIVE_INPUT"
+                "phone_touch"          = "LARP_PHONE_TOUCH"
+                "dark_edges"           = "LARP_DARK_EDGES"
+                "depth_of_field"       = "LARP_DEPTH_OF_FIELD"
+                "no_aim_vignette"      = "LARP_NO_AIM_VIGNETTE"
+                "screenfx_vignette"    = "LARP_SCREENFX_VIGNETTE"
+                "screenfx_grain"       = "LARP_SCREENFX_GRAIN"
+                "screenfx_flares"      = "LARP_SCREENFX_FLARES"
+                "screenfx_ca"          = "LARP_SCREENFX_CA"
+                "vsync"                = "LARP_VSYNC"
+                "present_vsync"        = "LARP_PRESENT_VSYNC"
+                "no_tearing"           = "LARP_NO_TEARING"
+                "ds_speaker"           = "LARP_DS_SPEAKER"
+                "ds_haptics"           = "LARP_DS_HAPTICS"
+                "ds_bt_haptics"        = "LARP_DS_BT_HAPTICS"
+                "aniso_16"             = "LARP_ANISO_16"
+                "rain_fix"             = "LARP_RAIN_FIX"
+                "weather_fix"          = "LARP_WEATHER_FIX"
+                "no_letterbox"         = "LARP_NO_LETTERBOX"
+                "uw_map"               = "LARP_UW_MAP"
+                "gamepad_hide_cursor"  = "LARP_GAMEPAD_HIDE_CURSOR"
+                "mnk_enabled"          = "LARP_MNK"
+                "ds_wanted_lightbar"   = "LARP_DS_WANTED_LIGHTBAR"
+                "xbox_view_tap_hold"   = "LARP_XBOX_VIEW_TAP_HOLD"
+                "auto_sprint"          = "LARP_AUTO_SPRINT"
+                "hide_pipeline_banner" = "LARP_HIDE_PIPELINE_BANNER"
             }
             foreach ($k in $ovPairs.Keys) {
                 $v = $ovPairs[$k]
@@ -1680,6 +1704,42 @@ if ($Preset -ne "ingame") {
                 }
                 elseif ($k -eq "color_filter" -and $v -match '^\d+$' -and [int]$v -ge 0 -and [int]$v -le 100) {
                     $env:LARP_COLOR_FILTER = $v; $ovApplied++
+                }
+                elseif ($k -eq "perf_overlay" -and $vl -in @("0", "1", "2")) {
+                    $env:LARP_PERF_OVERLAY = $vl; $ovApplied++
+                }
+                elseif ($k -eq "luma_sharpen" -and $vl -in @("0", "0.25", "0.5", "0.75", "1", "1.5", "2")) {
+                    $env:LARP_LUMASHARPEN = $vl; $ovApplied++
+                }
+                elseif ($k -eq "vibrance" -and $vl -in @("-0.5", "-0.25", "0", "0.15", "0.25", "0.5", "0.75", "1")) {
+                    $env:LARP_VIBRANCE = $vl; $ovApplied++
+                }
+                elseif ($k -eq "ds_speaker_route" -and $vl -in @("both", "pad_only", "main_only")) {
+                    $env:LARP_DS_SPEAKER_ROUTE = $vl; $ovApplied++
+                }
+                elseif ($k -eq "controls_mode" -and $vl -in @("auto", "pad", "mnk")) {
+                    $env:LARP_CONTROLS = $vl; $ovApplied++
+                }
+                elseif ($k -eq "dlss_rr_preset" -and $vl -in @("default", "d", "e", "f")) {
+                    $env:LARP_DLSS_RR_PRESET = $vl; $ovApplied++
+                }
+                elseif ($k -eq "dlss_rr_scale" -and $vl -in @("auto", "0.5", "0.67", "0.75", "1")) {
+                    $env:LARP_DLSS_RR_SCALE = $vl; $ovApplied++
+                }
+                elseif ($k -eq "frame_warp_max_deg" -and $vl -in @("2", "4", "6", "8", "12")) {
+                    $env:LARP_FRAME_WARP_MAX_DEG = $vl; $ovApplied++
+                }
+                elseif ($k -eq "kb_throttle_ramp" -and $vl -in @("0", "smooth", "80", "160", "250", "400")) {
+                    $env:LARP_KB_THROTTLE_RAMP = $vl; $ovApplied++
+                }
+                elseif ($k -eq "menu_key" -and $vl -in @("f10", "f12", "home", "insert", "end", "pageup", "pagedown") -and $vl -ne "f11") {
+                    $env:LARP_MENU_KEY = $vl; $ovApplied++
+                }
+                elseif ($k -eq "panel_key" -and $vl -in @("f9", "f12", "home", "insert", "end", "pageup", "pagedown") -and $vl -ne "f11") {
+                    $env:LARP_PANEL_KEY = $vl; $ovApplied++
+                }
+                elseif ($k -eq "menu_scale" -and $vl -in @("75", "85", "100", "115", "125", "150")) {
+                    $env:LARP_MENU_SCALE = $vl; $ovApplied++
                 }
                 elseif ($envToggleMap.ContainsKey($k)) {
                     $envName = $envToggleMap[$k]
