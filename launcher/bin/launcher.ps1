@@ -1515,7 +1515,33 @@ function Test-ForeignSettingsIniAudit([string]$IniPath = "", [double]$GpuVramGb 
         "weapon_texture_limit", "weapon_max_texture_quality", "world_height_shadow_quality", "map_msaa", "vrs_enabled",
         "timecycle_quality", "manual_mip_bias", "sharpen_intensity", "ssro_sample_count", "transfer_queues_enabled",
         "grass_lod", "object_detail_distance", "texture_distance_all", "sync_interval", "rr_mode", "rr_preset",
-        "nvapi_cvv", "console", "display_mode", "overlay_theme", "panel_style", "panel_corner", "prompts"
+        "nvapi_cvv", "console", "display_mode", "overlay_theme", "panel_style", "panel_corner", "prompts",
+        # Synced from ButterCream crates/larp-game/src/settings.rs SETTINGS_SCHEMA (SettingsIni-store keys)
+        "ai_behavior_quality", "ai_components_quality", "ai_motion_quality", "ai_timeslicing_quality",
+        "alpha_transmission", "decoration_resolution_shift", "dlss_mfg_unlock", "ds_trigger_strength",
+        "exit_game", "fsr4_int8", "full_size_reflections", "hair_display_quality", "hdr_black_floor",
+        "hdr_contrast", "hdr_peak_brightness", "hdr_saturation", "hdr_vignette", "heat_haze",
+        "internal_sharpen", "key_icons", "language", "lens_flares_screen_res_div_exponent", "lod_scale",
+        "max_tex_upgrades_per_frame", "motion_blur_limit", "motion_blur_scale", "ped_max_texture_quality",
+        "ped_prop_max_texture_quality", "physics_quality", "small_cull_threshold",
+        "terrain_virtual_texture_quality", "tex_lod_scale_buildings", "tex_lod_scale_global",
+        "tex_lod_scale_hd", "tex_lod_scale_lod", "tex_lod_scale_mat_high", "tex_lod_scale_mat_low",
+        "tex_lod_scale_mat_med", "tex_lod_scale_objects", "tex_lod_scale_orphan_hd", "tex_lod_scale_slod1",
+        "tex_lod_scale_slod2", "tex_lod_scale_slod3", "tex_lod_scale_slod4", "wronggpu_sr",
+        # Synced from ButterCream crates/larp-game/src/settings.rs SETTINGS_SCHEMA (MenuStyle / ControlsIni keys)
+        "advisor", "aniso_16", "auto_sprint", "card_budget", "color_filter", "controls_mode", "dark_edges",
+        "depth_of_field", "dlss_nr", "dlss_nr_intensity", "dlss_nr_scale", "dlss_nr_style", "dlss_rr_preset",
+        "dlss_rr_scale", "ds_bt_haptics", "ds_haptics", "ds_hid", "ds_speaker", "ds_speaker_route",
+        "ds_triggers", "ds_wanted_lightbar", "edge_fnl", "edge_fnr", "first_person_key",
+        "frame_warp_max_deg", "gamepad_hide_cursor", "hide_pipeline_banner", "invert_y", "kb_throttle_ramp",
+        "legacy_bary_mode", "legacy_nan_scrub", "legacy_skip_grass", "legacy_skip_shadow_mesh",
+        "luma_sharpen", "menu_key", "menu_scale", "mnk_enabled", "mouse_linear_look", "native_input",
+        "no_aim_vignette", "no_letterbox", "no_tearing", "panel_advanced_info", "panel_color", "panel_key",
+        "panel_opacity", "panel_scale", "panel_small_detail", "perf_overlay", "phone_touch", "present_vsync",
+        "rain_fix", "raw_reflections", "screenfx_ca", "screenfx_flares", "screenfx_grain",
+        "screenfx_vignette", "sensitivity", "shot_debug_info", "stream_budget", "stretch", "texture_sharpness",
+        "upscaler_sharpener", "uw_cutscenes", "uw_map", "vehicle_auto_center", "vibrance", "vsync",
+        "weather_fix", "wheel_invert", "xbox_view_tap_hold"
     )) { [void]$knownKeys.Add($k) }
 
     $riskyLowVram = @(
@@ -18195,7 +18221,6 @@ function Show-LauncherUpdateDialog([string]$LocalSourceOverride = "", [string]$C
             [System.Windows.Forms.Application]::DoEvents()
             $udlg.Close()
             $form.Close()
-            [System.Windows.Forms.Application]::Exit()
             Release-LauncherGuiMutex
             [Environment]::Exit(0)
         } else {
@@ -21011,6 +21036,76 @@ function Compress-BugReportScreenshot {
     }
 }
 
+function New-CappedBugReportFileCopy {
+    param(
+        [Parameter(Mandatory = $true)][string]$SrcPath,
+        [Parameter(Mandatory = $true)][string]$LeafName,
+        [int]$MaxBytes = 262144,
+        [ValidateSet("Tail", "HeadTail")][string]$Mode = "Tail",
+        [string]$TempDir = ""
+    )
+    if (-not (Test-Path -LiteralPath $SrcPath -PathType Leaf)) {
+        return [PSCustomObject]@{ Ok = $false; Path = ""; TempDir = $TempDir; Capped = $false }
+    }
+    $fi = $null
+    try { $fi = Get-Item -LiteralPath $SrcPath -ErrorAction Stop } catch {
+        return [PSCustomObject]@{ Ok = $false; Path = ""; TempDir = $TempDir; Capped = $false }
+    }
+    if ($fi.Length -le $MaxBytes -or $MaxBytes -lt 4096) {
+        return [PSCustomObject]@{ Ok = $true; Path = $SrcPath; TempDir = $TempDir; Capped = $false }
+    }
+    $fs = $null
+    try {
+        if ([string]::IsNullOrWhiteSpace($TempDir)) {
+            $TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-bugreport-extra-" + [guid]::NewGuid().ToString("N").Substring(0, 10))
+        }
+        if (-not (Test-Path -LiteralPath $TempDir -PathType Container)) {
+            New-Item -ItemType Directory -Path $TempDir -Force | Out-Null
+        }
+        $dstPath = Join-Path $TempDir $LeafName
+        $origLen = [int64]$fi.Length
+        $fs = [System.IO.File]::Open($SrcPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        if ($Mode -eq "HeadTail") {
+            $headBudget = [Math]::Min(65536, [int]($MaxBytes / 4))
+            $tailBudget = $MaxBytes - $headBudget
+            $headBuf = New-Object byte[] $headBudget
+            $nH = $fs.Read($headBuf, 0, $headBudget)
+            $headTxt = $utf8NoBom.GetString($headBuf, 0, $nH)
+            $lastNl = $headTxt.LastIndexOf("`n")
+            if ($lastNl -gt 0 -and $lastNl -lt ($headTxt.Length - 1)) {
+                $headTxt = $headTxt.Substring(0, $lastNl + 1)
+            }
+            [void]$fs.Seek(-[int64]$tailBudget, [System.IO.SeekOrigin]::End)
+            $tailBuf = New-Object byte[] $tailBudget
+            $nT = $fs.Read($tailBuf, 0, $tailBudget)
+            $tailTxt = $utf8NoBom.GetString($tailBuf, 0, $nT)
+            $firstNl = $tailTxt.IndexOf("`n")
+            if ($firstNl -ge 0 -and $firstNl -lt ($tailTxt.Length - 1)) {
+                $tailTxt = $tailTxt.Substring($firstNl + 1)
+            }
+            $combined = $headTxt + "`r`n... [truncated middle of $LeafName; original $origLen bytes] ...`r`n" + $tailTxt
+            [System.IO.File]::WriteAllText($dstPath, $combined, $utf8NoBom)
+        } else {
+            [void]$fs.Seek(-[int64]$MaxBytes, [System.IO.SeekOrigin]::End)
+            $tailBuf = New-Object byte[] $MaxBytes
+            $nT = $fs.Read($tailBuf, 0, $MaxBytes)
+            $tailTxt = $utf8NoBom.GetString($tailBuf, 0, $nT)
+            $firstNl = $tailTxt.IndexOf("`n")
+            if ($firstNl -ge 0 -and $firstNl -lt ($tailTxt.Length - 1)) {
+                $tailTxt = $tailTxt.Substring($firstNl + 1)
+            }
+            $combined = "[... truncated earlier lines of $LeafName; original $origLen bytes ...]`r`n" + $tailTxt
+            [System.IO.File]::WriteAllText($dstPath, $combined, $utf8NoBom)
+        }
+        return [PSCustomObject]@{ Ok = $true; Path = $dstPath; TempDir = $TempDir; Capped = $true }
+    } catch {
+        return [PSCustomObject]@{ Ok = $false; Path = $SrcPath; TempDir = $TempDir; Capped = $false }
+    } finally {
+        if ($fs) { $fs.Dispose() }
+    }
+}
+
 function Get-BugReportInputs($CrashReport = $null, [string]$LogFileOverride = "") {
     $logsRoot = Join-Path $rootDir "logs"
     New-Item -ItemType Directory -Path $logsRoot -Force | Out-Null
@@ -21213,6 +21308,17 @@ function Get-BugReportInputs($CrashReport = $null, [string]$LogFileOverride = ""
     if ($script:sysAudit) {
         $summaryLines.Add("- **Checks:** $($script:sysAudit.ReqSummary)")
         $summaryLines.Add("- **Boosts:** $($script:sysAudit.PerfSummary)")
+        if ($script:sysAudit.PSObject.Properties['ForeignIni'] -and $script:sysAudit.ForeignIni -and -not $script:sysAudit.ForeignIni.IsClean) {
+            if (@($script:sysAudit.ForeignIni.ForeignKeys).Count -gt 0) {
+                $summaryLines.Add("- **Foreign INI Keys:** " + (@($script:sysAudit.ForeignIni.ForeignKeys) -join ", "))
+            }
+            if (@($script:sysAudit.ForeignIni.RiskyLowVram).Count -gt 0) {
+                $summaryLines.Add("- **Risky <=8GB INI Overrides:** " + (@($script:sysAudit.ForeignIni.RiskyLowVram) -join ", "))
+            }
+            if ($script:sysAudit.ForeignIni.IsCorrupt) {
+                $summaryLines.Add("- **Foreign INI Detail:** $($script:sysAudit.ForeignIni.Summary)")
+            }
+        }
     }
     try {
         $esBug = Read-EngineSwitches -TargetBinDir $binDir
@@ -21249,9 +21355,12 @@ function Get-BugReportInputs($CrashReport = $null, [string]$LogFileOverride = ""
     }
     $searchDirs = @($logsRoot, $rootDir, $binDir, (Join-Path $rootDir "data\7952987A"))
     $logCands = New-Object System.Collections.Generic.List[object]
+    $reservedLogNames = @("launcher.log", "precompile-last.log")
     foreach ($sd in $searchDirs) {
         if (Test-Path -LiteralPath $sd -PathType Container) {
             foreach ($f in (Get-ChildItem -LiteralPath $sd -Filter "*.log" -File -ErrorAction SilentlyContinue)) {
+                # Keep *-phases.log, launcher.log, and precompile-last.log out of the generic 3-log cap so they never evict each other or session logs.
+                if ($f.Name -like "*-phases.log" -or ($reservedLogNames -contains $f.Name.ToLowerInvariant())) { continue }
                 if ($seenPaths.Add($f.FullName)) { $logCands.Add($f) }
             }
         }
@@ -21285,6 +21394,26 @@ function Get-BugReportInputs($CrashReport = $null, [string]$LogFileOverride = ""
     foreach ($ep in @($extraCsv, $extraPhase)) {
         if ($ep -and (Test-Path -LiteralPath $ep -PathType Leaf) -and $seenPaths.Add($ep)) {
             try { $pickedFiles.Add((Get-Item -LiteralPath $ep)) } catch {}
+        }
+    }
+    # Always include diagnostic sidecar logs/state when present (capped at 256 KiB for logs; scrubbed by BcBugReportPacker / fallback)
+    foreach ($extraSpec in @(
+        @{ Leaf = "launcher.log";                 Cap = 262144; Mode = "Tail" },
+        @{ Leaf = "precompile-last.log";          Cap = 262144; Mode = "HeadTail" },
+        @{ Leaf = "gpu-details-state.json";       Cap = 0;      Mode = "Tail" },
+        @{ Leaf = "active-preset-overrides.json"; Cap = 0;      Mode = "Tail" }
+    )) {
+        $candPath = Join-Path $logsRoot $extraSpec.Leaf
+        if ((Test-Path -LiteralPath $candPath -PathType Leaf) -and $seenPaths.Add($candPath)) {
+            if ($extraSpec.Cap -gt 0) {
+                $capRes = New-CappedBugReportFileCopy -SrcPath $candPath -LeafName $extraSpec.Leaf -MaxBytes $extraSpec.Cap -Mode $extraSpec.Mode -TempDir $shotCleanupDir
+                if ($capRes.TempDir) { $shotCleanupDir = $capRes.TempDir }
+                if ($capRes.Ok -and $capRes.Path) {
+                    try { $pickedFiles.Add((Get-Item -LiteralPath $capRes.Path)) } catch {}
+                }
+            } else {
+                try { $pickedFiles.Add((Get-Item -LiteralPath $candPath)) } catch {}
+            }
         }
     }
     if (Test-BcCmd "Get-ViperPaths") {
@@ -24409,7 +24538,6 @@ function Start-LauncherUpdateCheckAsync {
                                         $uResEasy = Invoke-BuildJson $uArgsEasy
                                         if ($uResEasy -and $uResEasy.ok -and $uResEasy.updated) {
                                             $form.Close()
-                                            [System.Windows.Forms.Application]::Exit()
                                             Release-LauncherGuiMutex
                                             [Environment]::Exit(0)
                                         } else {
@@ -29570,6 +29698,15 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
     })
 }
 
+$script:loggedCleanClose = $false
+function Invoke-LauncherCleanClose {
+    if ($script:loggedCleanClose) { return $false }
+    $script:loggedCleanClose = $true
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    Write-LauncherLogLine "Launcher closed cleanly"
+    return $true
+}
+
 $form.Add_FormClosing({
     if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoLaunch -and $form.WindowState -eq [System.Windows.Forms.FormWindowState]::Normal) {
         try {
@@ -29579,8 +29716,7 @@ $form.Add_FormClosing({
             $script:prefs.windowH = [int]$form.Height
             $scr = [System.Windows.Forms.Screen]::FromControl($form)
             if ($scr -and $scr.DeviceName) { $script:prefs.lastDisplayName = [string]$scr.DeviceName }
-            Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
-            Write-LauncherLogLine "Launcher closed cleanly"
+            [void](Invoke-LauncherCleanClose)
         } catch {}
     }
 })

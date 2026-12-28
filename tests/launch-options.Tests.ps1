@@ -4667,6 +4667,217 @@ size = 14702080
     Assert-Match $ln77 '\$btnBsAbPng' "launcher.ps1 wires Compare A/B button in Bench & Share"
     Assert-Match $ln77 'Invoke-BenchAbCompareCard' "launcher.ps1 invokes Invoke-BenchAbCompareCard"
 
+    # [80] GH #86: Full SETTINGS_SCHEMA Foreign INI Sync, Bug-Report Sidecar Attachments & Double-Close Guard
+    Write-Host "`n[80] GH #86 SETTINGS_SCHEMA Sync, Bug-Report Sidecars & Clean-Close Guard" -ForegroundColor Cyan
+    $gh86FnSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @(
+        "Test-ForeignSettingsIniAudit",
+        "New-CappedBugReportFileCopy",
+        "Get-BugReportInputs",
+        "Initialize-BugReportPacker",
+        "Invoke-LauncherCleanClose"
+    )
+    . $gh86FnSb.Block
+
+    # (a) Every canonical SETTINGS_SCHEMA key passes Test-ForeignSettingsIniAudit; bogus key still warns
+    $gh86StaticKeys = @(
+        "color_filter", "stretch", "texture_sharpness", "upscaler_sharpener", "shot_debug_info",
+        "ai_behavior_quality", "ai_components_quality", "ai_motion_quality", "ai_timeslicing_quality",
+        "alpha_transmission", "decoration_resolution_shift", "dlss_mfg_unlock", "ds_trigger_strength",
+        "exit_game", "fsr4_int8", "full_size_reflections", "hair_display_quality", "hdr_black_floor",
+        "hdr_contrast", "hdr_peak_brightness", "hdr_saturation", "hdr_vignette", "heat_haze",
+        "internal_sharpen", "key_icons", "language", "lens_flares_screen_res_div_exponent", "lod_scale",
+        "max_tex_upgrades_per_frame", "motion_blur_limit", "motion_blur_scale", "ped_max_texture_quality",
+        "ped_prop_max_texture_quality", "physics_quality", "small_cull_threshold",
+        "terrain_virtual_texture_quality", "tex_lod_scale_buildings", "tex_lod_scale_global",
+        "tex_lod_scale_hd", "tex_lod_scale_lod", "tex_lod_scale_mat_high", "tex_lod_scale_mat_low",
+        "tex_lod_scale_mat_med", "tex_lod_scale_objects", "tex_lod_scale_orphan_hd", "tex_lod_scale_slod1",
+        "tex_lod_scale_slod2", "tex_lod_scale_slod3", "tex_lod_scale_slod4", "wronggpu_sr"
+    )
+    $schemaKeys80 = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($sk in $gh86StaticKeys) { [void]$schemaKeys80.Add($sk) }
+    $parent1 = Split-Path -Parent $repoRoot
+    $parent3 = if ($parent1 -and (Split-Path -Parent $parent1)) { Split-Path -Parent (Split-Path -Parent $parent1) } else { "" }
+    $settingsRsCandidates = @()
+    if ($parent1) { $settingsRsCandidates += (Join-Path $parent1 "ButterCream\crates\larp-game\src\settings.rs") }
+    if ($parent3) { $settingsRsCandidates += (Join-Path $parent3 "ButterCream\crates\larp-game\src\settings.rs") }
+    $foundSettingsRs = $settingsRsCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if ($foundSettingsRs) {
+        $rsText80 = [System.IO.File]::ReadAllText($foundSettingsRs, [System.Text.Encoding]::UTF8)
+        $si80 = $rsText80.IndexOf("pub const SETTINGS_SCHEMA")
+        $se80 = $rsText80.IndexOf("pub fn setting_def", $si80)
+        $sl80 = $rsText80.Substring($si80, $se80 - $si80)
+        foreach ($m80 in [regex]::Matches($sl80, 'SettingDef\s*\{[\s\S]*?key:\s*"([^"]+)"')) {
+            [void]$schemaKeys80.Add($m80.Groups[1].Value.ToLowerInvariant())
+        }
+        Assert-True ($schemaKeys80.Count -ge 234) "Loaded canonical SETTINGS_SCHEMA dynamically from settings.rs ($($schemaKeys80.Count) keys)"
+    }
+    $ini80AllLines = @("[picture]")
+    foreach ($k80 in ($schemaKeys80 | Sort-Object)) { $ini80AllLines += "$k80 = 1" }
+    $ini80AllPath = Join-Path $tmpRoot "gh86-all-schema.ini"
+    [System.IO.File]::WriteAllText($ini80AllPath, (($ini80AllLines -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+    $audit80All = Test-ForeignSettingsIniAudit -IniPath $ini80AllPath -GpuVramGb 12.0
+    Assert-Equal @($audit80All.ForeignKeys).Count 0 ("All $($schemaKeys80.Count) SETTINGS_SCHEMA keys pass Test-ForeignSettingsIniAudit clean (got: " + (@($audit80All.ForeignKeys) -join ",") + ")")
+    Assert-True $audit80All.IsClean "Test-ForeignSettingsIniAudit reports IsClean=true for full SETTINGS_SCHEMA"
+
+    $ini80BogusPath = Join-Path $tmpRoot "gh86-bogus.ini"
+    [System.IO.File]::WriteAllText($ini80BogusPath, (($ini80AllLines + @("totally_bogus_foreign_key = 1")) -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
+    $audit80Bogus = Test-ForeignSettingsIniAudit -IniPath $ini80BogusPath -GpuVramGb 12.0
+    Assert-True (-not $audit80Bogus.IsClean) "totally_bogus_foreign_key still makes IsClean=false"
+    Assert-Equal ((@($audit80Bogus.ForeignKeys)) -join ",") "totally_bogus_foreign_key" "Only totally_bogus_foreign_key flagged"
+
+    # (b) Get-BugReportInputs sidecars, 3-log cap exclusion, 256 KiB capping, Foreign INI summary & ScrubLine privacy
+    $mockRoot80 = Join-Path $tmpRoot "gh86-bugroot"
+    $mockLogs80 = Join-Path $mockRoot80 "logs"
+    $mockBin80  = Join-Path $mockRoot80 "bin"
+    New-Item -ItemType Directory -Path $mockLogs80 -Force | Out-Null
+    New-Item -ItemType Directory -Path $mockBin80 -Force | Out-Null
+    $utf8NoBom80 = New-Object System.Text.UTF8Encoding($false)
+    $now80 = Get-Date
+    $sessLog80   = Join-Path $mockLogs80 "buttercreme-test.log"
+    $phaseLog80  = Join-Path $mockLogs80 "buttercreme-test-phases.log"
+    $crashLog80  = Join-Path $mockLogs80 "crashes.log"
+    $oldLog1_80  = Join-Path $mockLogs80 "older1.log"
+    $oldLog2_80  = Join-Path $mockLogs80 "older2.log"
+    $oldLog3_80  = Join-Path $mockLogs80 "older3.log"
+    $launchLog80 = Join-Path $mockLogs80 "launcher.log"
+    $precomp80   = Join-Path $mockLogs80 "precompile-last.log"
+    $gpuDet80    = Join-Path $mockLogs80 "gpu-details-state.json"
+    $ovJson80    = Join-Path $mockLogs80 "active-preset-overrides.json"
+    [System.IO.File]::WriteAllText($sessLog80,  "session ok`r`n", $utf8NoBom80)
+    [System.IO.File]::WriteAllText($phaseLog80, "phase ok`r`n", $utf8NoBom80)
+    [System.IO.File]::WriteAllText($crashLog80, "crash ok`r`n", $utf8NoBom80)
+    [System.IO.File]::WriteAllText($oldLog1_80, "old1`r`n", $utf8NoBom80)
+    [System.IO.File]::WriteAllText($oldLog2_80, "old2`r`n", $utf8NoBom80)
+    [System.IO.File]::WriteAllText($oldLog3_80, "old3`r`n", $utf8NoBom80)
+    $bigFill80 = ("X" * 120 + "`r`n") * 2600 # ~317 KB
+    [System.IO.File]::WriteAllText($launchLog80, "LAUNCHER_EARLY_SENTINEL`r`n" + $bigFill80 + "C:\Users\SecretTestUser99\launch.txt`r`nLAUNCHER_TAIL_SENTINEL`r`n", $utf8NoBom80)
+    [System.IO.File]::WriteAllText($precomp80,   "PRECOMP_HEAD_SENTINEL`r`n" + $bigFill80 + "C:\Users\SecretTestUser99\shader.bin`r`nPRECOMP_TAIL_SENTINEL`r`n", $utf8NoBom80)
+    [System.IO.File]::WriteAllText($gpuDet80,    '{"remainingCleanExits":3,"lastReason":"test","path":"C:\\Users\\SecretTestUser99\\g"}', $utf8NoBom80)
+    [System.IO.File]::WriteAllText($ovJson80,    '{"exposure":"-2.0","path":"C:\\Users\\SecretTestUser99\\o"}', $utf8NoBom80)
+    (Get-Item -LiteralPath $phaseLog80).LastWriteTime  = $now80.AddSeconds(5)
+    (Get-Item -LiteralPath $launchLog80).LastWriteTime = $now80.AddSeconds(4)
+    (Get-Item -LiteralPath $precomp80).LastWriteTime   = $now80.AddSeconds(3)
+    (Get-Item -LiteralPath $crashLog80).LastWriteTime  = $now80.AddSeconds(2)
+    (Get-Item -LiteralPath $oldLog1_80).LastWriteTime  = $now80.AddSeconds(1)
+    (Get-Item -LiteralPath $oldLog2_80).LastWriteTime  = $now80.AddSeconds(-1)
+    (Get-Item -LiteralPath $oldLog3_80).LastWriteTime  = $now80.AddSeconds(-2)
+
+    $inp80 = $null
+    $zip80 = Join-Path $tmpRoot "gh86-packed.zip"
+    try {
+        $inp80 = & {
+            $rootDir = $mockRoot80
+            $binDir = $mockBin80
+            $txtGameDir = $null
+            $script:buildState = $null
+            $script:gpuInfo = [PSCustomObject]@{ Name = "Test GPU"; VramGb = 8.0 }
+            $script:sysAudit = [PSCustomObject]@{
+                ReqItems    = @([PSCustomObject]@{ Name = "OS"; Value = "Win11" })
+                ReqSummary  = "REQ: OK"
+                PerfSummary = "BOOST: [WARN] Foreign INI"
+                ForeignIni  = [PSCustomObject]@{ IsClean = $false; IsCorrupt = $false; ForeignKeys = @("bad_ini_key_86"); RiskyLowVram = @(); Summary = "1 foreign key(s): bad_ini_key_86" }
+            }
+            $script:launcherCfg = [PSCustomObject]@{ launcherVersion = "2.68.1" }
+            $script:selectedPreset = "seriess"
+            $script:selectedPipelineMode = "precompile"
+            $script:prefs = [PSCustomObject]@{ enableMfgUnlocker = $false }
+            function Resolve-BugReportSessionInfo { param($LogsRoot, $CrashReport)
+                [PSCustomObject]@{
+                    Found = $true; ZipBaseTag = "gh86test"; Timestamp = "2026-12-28 13:00:00"
+                    Channel = "release"; Preset = "seriess"; DiagProfile = "all"; Build = "8.3.0-pre.1"
+                    LogFile = $sessLog80; FrameCsvFile = ""; PhaseLogFile = $phaseLog80
+                    HasModSnapshot = $false; LoadedMods = @(); ThirdPartyModules = @(); Crashed = $false; DisplayLine = "test"
+                }
+            }
+            function Format-BugReportBuildHeader { param($InstalledBuild, $ReportedBuild) "8.3.0-pre.1" }
+            function Get-ActiveProfilePaths { [PSCustomObject]@{ IsDefault = $true; SettingsIni = ""; MenuStyleIni = ""; TitleDataDir = "" } }
+            function Get-SessionDisplaySummary { param($LogFile, $SettingsIniPath, $MenuStyleIniPath) [PSCustomObject]@{ ScreenRes = "1920x1080"; GameRes = "1920x1080"; DisplayMode = "Borderless" } }
+            function Get-SessionF12Screenshots { param($LogFile, $MaxCount, $PadMinutes) @() }
+            function Get-FolderThirdPartyModules { param($SearchDirs, $MaxModules) @() }
+            function Get-CpuSummaryText { "Test CPU" }
+            function Read-EngineSwitches { param($TargetBinDir) [PSCustomObject]@{ Entries = @(); Warnings = @() } }
+            function Scrub-LogTextForPrivacy { param($Text) [string]$Text }
+            function Test-BcCmd { param($Name) $false }
+            Get-BugReportInputs -CrashReport $null
+        }
+        $entries80 = @($inp80.EntryNames)
+        foreach ($req80 in @("buttercreme-test.log", "buttercreme-test-phases.log", "crashes.log", "older1.log", "launcher.log", "precompile-last.log", "gpu-details-state.json", "active-preset-overrides.json")) {
+            Assert-True ($entries80 -contains $req80) "Get-BugReportInputs includes '$req80'"
+        }
+        Assert-True ($entries80 -notcontains "older2.log") "Generic 3-log cap holds (older2.log excluded; *-phases.log/launcher.log/precompile-last.log did not consume cap)"
+        Assert-Match $inp80.SummaryText '\*\*Foreign INI Keys:\*\* bad_ini_key_86' "system-summary.txt lists offending Foreign INI key names"
+
+        $hasPacker80 = Initialize-BugReportPacker
+        Assert-True $hasPacker80 "BcBugReportPacker compiles cleanly"
+        if ($hasPacker80) {
+            $pk80 = New-Object BcBugReportPacker
+            if ($inp80.CleanupDir) { $pk80.SetCleanupDir($inp80.CleanupDir) }
+            $pk80.Run($zip80, $inp80.SummaryText, $inp80.SrcPaths, $inp80.EntryNames, "SecretTestUser99", "C:\Users\SecretTestUser99", $false)
+            Assert-True $pk80.Ok "BcBugReportPacker packs GH #86 bundle cleanly"
+            Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+            $za80 = [System.IO.Compression.ZipFile]::OpenRead($zip80)
+            try {
+                $readEntry80 = {
+                    param([string]$Name)
+                    $e = $za80.GetEntry($Name)
+                    if (-not $e) { return "" }
+                    $sr = New-Object System.IO.StreamReader($e.Open(), [System.Text.Encoding]::UTF8)
+                    try { return $sr.ReadToEnd() } finally { $sr.Dispose() }
+                }
+                $llTxt80 = & $readEntry80 "launcher.log"
+                $pcTxt80 = & $readEntry80 "precompile-last.log"
+                $gdTxt80 = & $readEntry80 "gpu-details-state.json"
+                $ovTxt80 = & $readEntry80 "active-preset-overrides.json"
+                Assert-True ($llTxt80.Length -lt 270000 -and $llTxt80 -match 'LAUNCHER_TAIL_SENTINEL' -and $llTxt80 -notmatch 'LAUNCHER_EARLY_SENTINEL') "launcher.log capped to ~256 KiB tail"
+                Assert-True ($pcTxt80.Length -lt 270000 -and $pcTxt80 -match 'PRECOMP_HEAD_SENTINEL' -and $pcTxt80 -match 'PRECOMP_TAIL_SENTINEL' -and $pcTxt80 -match 'truncated middle') "precompile-last.log capped to ~256 KiB head+tail"
+                foreach ($pair80 in @(@("launcher.log", $llTxt80), @("precompile-last.log", $pcTxt80), @("gpu-details-state.json", $gdTxt80), @("active-preset-overrides.json", $ovTxt80))) {
+                    Assert-True ($pair80[1] -notmatch 'SecretTestUser99') ("ScrubLine removed username from " + $pair80[0])
+                }
+            } finally { $za80.Dispose() }
+            Assert-True ([string]::IsNullOrEmpty($inp80.CleanupDir) -or -not (Test-Path -LiteralPath $inp80.CleanupDir)) "BcBugReportPacker deleted temp CleanupDir"
+        }
+    } finally {
+        if ($inp80 -and $inp80.CleanupDir -and (Test-Path -LiteralPath $inp80.CleanupDir -PathType Container)) {
+            Remove-Item -LiteralPath $inp80.CleanupDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # (c) Double-close guard logs exactly once & update handlers drop redundant Application::Exit()
+    $closeRes80 = & {
+        $script:loggedCleanClose = $false
+        $script:selectedPreset = "seriess"
+        $script:selectedPipelineMode = "precompile"
+        $chkOverlay = [PSCustomObject]@{ Checked = $false }
+        $chkHighPerf = [PSCustomObject]@{ Checked = $false }
+        $state = @{ SaveHits = 0 }
+        $logMsgs = New-Object System.Collections.Generic.List[string]
+        function Save-Prefs { param($a, $b, $c, $d) $state.SaveHits++ }
+        function Write-LauncherLogLine { param([string]$Message, [string]$Level = "INFO") $logMsgs.Add($Message) }
+        $r1 = Invoke-LauncherCleanClose
+        $r2 = Invoke-LauncherCleanClose
+        [PSCustomObject]@{ R1 = $r1; R2 = $r2; SaveHits = $state.SaveHits; LogCount = $logMsgs.Count; FirstLog = if ($logMsgs.Count -gt 0) { $logMsgs[0] } else { "" } }
+    }
+    Assert-True ($closeRes80.R1 -and -not $closeRes80.R2) "Invoke-LauncherCleanClose returns true once and false on re-entry"
+    Assert-Equal $closeRes80.SaveHits 1 "Invoke-LauncherCleanClose calls Save-Prefs exactly once"
+    Assert-Equal $closeRes80.LogCount 1 "Invoke-LauncherCleanClose logs exactly once"
+    Assert-Equal $closeRes80.FirstLog "Launcher closed cleanly" "Invoke-LauncherCleanClose emits exact clean-close message"
+    $ln80 = [System.IO.File]::ReadAllText($launcherPath)
+    Assert-True ($ln80 -notmatch '\$form\.Close\(\)\s*\[System\.Windows\.Forms\.Application\]::Exit\(\)') "Both self-update handlers drop redundant Application::Exit() after `$form.Close()"
+
+    # (d) Guard LARP_D3D12_DEBUG=1 behind System32\d3d12sdklayers.dll availability
+    $dbg80Sb = Get-FunctionsScriptBlock -ScriptPath $runGamePath -FunctionNames @("Test-D3D12DebugLayerAvailable")
+    . $dbg80Sb.Block
+    $fakeSysOk80 = Join-Path $tmpRoot "sysroot-ok"
+    $fakeSysNo80 = Join-Path $tmpRoot "sysroot-no"
+    New-Item -ItemType Directory -Path (Join-Path $fakeSysOk80 "System32") -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $fakeSysNo80 "System32") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $fakeSysOk80 "System32\d3d12sdklayers.dll"), "stub")
+    Assert-True (Test-D3D12DebugLayerAvailable -SystemRoot $fakeSysOk80) "Test-D3D12DebugLayerAvailable returns true when System32\d3d12sdklayers.dll exists"
+    Assert-True (-not (Test-D3D12DebugLayerAvailable -SystemRoot $fakeSysNo80)) "Test-D3D12DebugLayerAvailable returns false when Graphics Tools is missing"
+    Assert-True (-not (Test-D3D12DebugLayerAvailable -SystemRoot "")) "Test-D3D12DebugLayerAvailable returns false for empty SystemRoot"
+    $rg80 = [System.IO.File]::ReadAllText($runGamePath)
+    Assert-Match $rg80 'if \(\$DiagHeavyD3d12Debug\)\s*\{\s*if \(Test-D3D12DebugLayerAvailable\)' "run-game.ps1 guards LARP_D3D12_DEBUG=1 with Test-D3D12DebugLayerAvailable"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

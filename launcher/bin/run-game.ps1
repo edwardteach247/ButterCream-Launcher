@@ -841,6 +841,12 @@ if ($Preset -ne "ingame" -or $isDiag -or $diagStutter) {
     $env:LARP_PERF_OVERLAY = if ($PerfOverlay -ne 0 -or $isDiag -or $diagStutter) { "1" } else { "0" }
 }
 
+function Test-D3D12DebugLayerAvailable([string]$SystemRoot = $env:SystemRoot) {
+    if ([string]::IsNullOrWhiteSpace($SystemRoot)) { return $false }
+    $sdkLayers = Join-Path $SystemRoot "System32\d3d12sdklayers.dll"
+    return (Test-Path -LiteralPath $sdkLayers -PathType Leaf)
+}
+
 if ($isDiag) {
     $env:LARP_LOG = "info,larp=debug,larp_hle::modules::audio=info,larp_hle::modules::apu=info"
     $env:LARP_CARD_TIMES = "1"
@@ -863,7 +869,11 @@ if ($isDiag) {
         $env:LARP_SYNC_LOG = "1"
         $env:LARP_CRASH_DUMP = "small"
         if ($DiagHeavyD3d12Debug) {
-            $env:LARP_D3D12_DEBUG = "1"
+            if (Test-D3D12DebugLayerAvailable) {
+                $env:LARP_D3D12_DEBUG = "1"
+            } else {
+                $startupWarnings.Add("Skipped LARP_D3D12_DEBUG=1: Windows Graphics Tools (System32\d3d12sdklayers.dll) is not installed.")
+            }
         }
     }
 }
