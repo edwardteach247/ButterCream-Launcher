@@ -21,7 +21,7 @@ Dedicated repository ([github.com/edwardteach247/ButterCream-Launcher](https://g
 
 ```text
 ButterCream-Launcher\
-  AGENTS.md                            # Agent mandate: always run Release-Launcher.cmd after launcher updates
+  AGENTS.md                            # Contributor & coding-agent guidelines (PS 5.1, UI theme, testing, updater contract)
   AUTO-UPDATER-SETUP.md                # Step-by-step auto-updater & GitHub Release publishing guide
   Release-Launcher.cmd                 # 1-command launcher verify + version bump + tag + package + push + gh release (CRLF)
   Release-Launcher.ps1                 # Automated launcher release pipeline for edwardteach247/ButterCream-Launcher

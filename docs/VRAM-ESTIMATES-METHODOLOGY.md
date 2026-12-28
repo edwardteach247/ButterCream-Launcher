@@ -1,6 +1,6 @@
 # ButterCream Launcher — VRAM Budget Estimates Methodology & Recalibration Guide
 
-> **For AI Agents & Maintainers:** This document explains exactly how the Launcher's live VRAM progress bar (`launcher\bin\vram-estimates.json` + `Get-PresetVramEstimate` in `launcher\bin\launcher.ps1`) was derived from real `runs/` telemetry and `ButterCream` engine memory pools, and how to update the numbers cleanly as the engine's VRAM footprint evolves.
+> **For Contributors & Maintainers:** This document explains how the Launcher's live VRAM progress bar (`launcher\bin\vram-estimates.json` + `Get-PresetVramEstimate` in `launcher\bin\launcher.ps1`) was derived from real benchmark telemetry and `ButterCream` engine memory pools, and how to recalibrate the numbers cleanly as the engine's VRAM footprint evolves.
 
 ---
 
@@ -32,7 +32,7 @@
 
 All baseline anchors come from **`Tour-Explosion`** runs (Keys + Downtown Vice City 16-car/14-wave explosion chaos + Vice Beach night rain/explosion glide + Brickell glide + panorama) on RTX 3080 Ti (12 GB, where `<10 GB` auto-throttling is inactive):
 
-| Anchor Run (`<WORKSPACE>\runs\...`) | Preset / Config | `start` (OS+apps) | `rawPeak` | **Game Steady (p50)** | **Game Peak (`rawPeak - start`)** |
+| Anchor Run | Preset / Config | `start` (OS+apps) | `rawPeak` | **Game Steady (p50)** | **Game Peak (`rawPeak - start`)** |
 | --- | --- | ---: | ---: | ---: | ---: |
 | `buttercreme-bench\cycle5-tour-explosion-post200-2.1.0-maxfps-20261214-124542` | **Max FPS** (`series-s`, `1280x720`, `0.333x` -> `426x240`, DLSS, default RT) | 2,090 MiB | 8,897 MiB | 6,607 MiB (6.45 GiB) | **6,807 MiB (6.65 GiB)** |
 | `buttercream-fast-iter\cycle0-tour-explosion-loop8-cpu-fast-rel-20261214-141812` | Max FPS verify (`series-s`, `1280x720`, `0.333x`) | 2,090 MiB | 8,825 MiB | 6,471 MiB (6.32 GiB) | **6,735 MiB (6.58 GiB)** |
@@ -83,15 +83,15 @@ $$\text{TotalMiB} = \max\Big(3200,\; \text{ConsoleBase} + \text{RenderTargets} +
 
 ---
 
-## 6. How Future Agents Should Recalibrate as ButterCream Evolves
+## 6. How to Recalibrate as ButterCream Evolves
 
-Whenever a `ButterCream` release changes VRAM usage meaningfully (e.g., `Peak VRAM` delta `>= 300 MiB` in `handoff_deltas.md`, new BVH/texture compaction, new render passes, or new F10 quality options):
+Whenever a `ButterCream` release changes VRAM usage meaningfully (e.g., `Peak VRAM` delta `>= 300 MiB` in benchmark reports, new BVH/texture compaction, new render passes, or new F10 quality options):
 
 1. **Extract the new `gamePeak` (`rawPeak - start`) from the newest release `Tour-Explosion` runs:**
    ```powershell
    foreach ($run in @(
-       '<WORKSPACE>\runs\buttercreme-bench\<NEW_MAXFPS_RUN>',
-       '<WORKSPACE>\runs\buttercreme-bench\<NEW_1440P_RUN>'
+       '<BENCH_DIR>\<NEW_MAXFPS_RUN>',
+       '<BENCH_DIR>\<NEW_1440P_RUN>'
    )) {
        $v = @(Get-Content (Join-Path $run 'gpu_samples.csv') | ForEach-Object {
            $p = $_ -split ','; if ($p.Count -ge 4 -and $p[3].Trim() -match '^\d+$') { [int]$p[3].Trim() }
