@@ -4381,6 +4381,87 @@ size = 14702080
     Assert-Match $prRaw75 'display mode: window switched' "play-report.ps1 parses display mode switches"
     Assert-Match $prRaw75 'screen \$\(\$m\.ScreenRes\)' "play-report.ps1 includes screen resolution in GitHub markdown"
 
+    # [76] Compressed F12 Screenshots in Bug Report & Feedback Zips
+    Write-Host "`n[76] Compressed F12 Screenshots in Bug Report & Feedback Zips" -ForegroundColor Cyan
+    $shotSb76 = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Initialize-BugReportPacker", "Get-LogTimeWindowUtc", "Get-SessionF12Screenshots", "Compress-BugReportScreenshot")
+    . ([scriptblock]::Create($shotSb76.Block))
+    Assert-True (Initialize-BugReportPacker) "BcBugReportPacker compiles cleanly with binary asset + CleanupDir support"
+
+    $sDir76 = Join-Path $tmpRoot "shots76"
+    $stage76 = Join-Path $tmpRoot "stage76"
+    New-Item -ItemType Directory -Path $sDir76, $stage76 -Force | Out-Null
+    Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
+    # Build a detailed synthetic 4K PNG (~large) to prove downscale + JPEG compression
+    $bmp4k = New-Object System.Drawing.Bitmap(3840, 2160, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $g4k = [System.Drawing.Graphics]::FromImage($bmp4k)
+    try {
+        $g4k.Clear([System.Drawing.Color]::FromArgb(24, 18, 16))
+        $rng76 = New-Object System.Random(42)
+        for ($ri = 0; $ri -lt 120; $ri++) {
+            $br = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb($rng76.Next(256), $rng76.Next(256), $rng76.Next(256)))
+            $g4k.FillRectangle($br, $rng76.Next(3700), $rng76.Next(2000), 120, 120)
+            $br.Dispose()
+        }
+        $f4k = New-Object System.Drawing.Font("Segoe UI", 48, [System.Drawing.FontStyle]::Bold)
+        $g4k.DrawString("F9: 60.0 FPS | 1% 48.2", $f4k, [System.Drawing.Brushes]::White, 80, 80)
+        $f4k.Dispose()
+    } finally { $g4k.Dispose() }
+    $inShot = Join-Path $sDir76 "larp-20261228_030005.png"
+    $bmp4k.Save($inShot, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bmp4k.Dispose()
+    $oldShot = Join-Path $sDir76 "larp-20261201_000000.png"
+    Copy-Item -LiteralPath $inShot -Destination $oldShot -Force
+    $jxrShot = Join-Path $sDir76 "larp-20261228_030005.jxr"
+    [System.IO.File]::WriteAllBytes($jxrShot, [byte[]](1..16))
+    $tStart = [DateTime]::UtcNow.AddMinutes(-10)
+    $tEnd   = [DateTime]::UtcNow.AddMinutes(-5)
+    [System.IO.File]::SetLastWriteTimeUtc($inShot, $tStart.AddMinutes(2))
+    [System.IO.File]::SetLastWriteTimeUtc($oldShot, $tStart.AddDays(-5))
+    [System.IO.File]::SetLastWriteTimeUtc($jxrShot, $tStart.AddMinutes(2))
+
+    $log76 = Join-Path $tmpRoot "play76.log"
+    [System.IO.File]::WriteAllText($log76, ("{0:yyyy-MM-ddTHH:mm:ssZ} INFO start C:\Users\TestUser76\file.txt`n{1:yyyy-MM-ddTHH:mm:ssZ} INFO exit`n" -f $tStart, $tEnd))
+    $picked76 = @(Get-SessionF12Screenshots -LogFile $log76 -ScreenshotDirsOverride @($sDir76) -MaxCount 12 -PadMinutes 2)
+    Assert-Equal $picked76.Count 1 "Only matching playthrough PNG selected (old & .jxr excluded)"
+    Assert-Equal $picked76[0].Name "larp-20261228_030005.png" "Selected exact in-session F12 screenshot"
+
+    $outJpg = Join-Path $stage76 "larp-20261228_030005.jpg"
+    Assert-True (Compress-BugReportScreenshot -SrcPath $inShot -DstJpgPath $outJpg) "Compress-BugReportScreenshot creates compressed JPEG"
+    $jpgBytes = [System.IO.File]::ReadAllBytes($outJpg)
+    Assert-True ($jpgBytes.Length -ge 2 -and $jpgBytes[0] -eq 0xFF -and $jpgBytes[1] -eq 0xD8) "Output starts with valid JPEG SOI marker"
+    $chkImg = [System.Drawing.Image]::FromFile($outJpg)
+    try {
+        Assert-Equal $chkImg.Width 1920 "4K screenshot downscaled cleanly to 1920px wide"
+        Assert-Equal $chkImg.Height 1080 "Aspect ratio preserved at 1080px tall"
+    } finally { $chkImg.Dispose() }
+    Assert-True ($jpgBytes.Length -lt (New-Object System.IO.FileInfo($inShot)).Length) "Compressed JPEG is smaller than source PNG"
+
+    $zip76 = Join-Path $tmpRoot "bugreport76.zip"
+    $pk76 = New-Object BcBugReportPacker
+    $pk76.SetCleanupDir($stage76)
+    $pk76.Run($zip76, "Summary", [string[]]@($log76, $outJpg), [string[]]@("play76.log", "screenshots/larp-20261228_030005.jpg"), "TestUser76", "C:\Users\TestUser76", $false)
+    Assert-True $pk76.Ok "BcBugReportPacker succeeded with mixed log + binary JPEG"
+    Assert-True (-not (Test-Path -LiteralPath $stage76)) "SetCleanupDir removed temp screenshot staging directory"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+    $za76 = [System.IO.Compression.ZipFile]::OpenRead($zip76)
+    try {
+        $eLog = $za76.GetEntry("play76.log")
+        $srL = New-Object System.IO.StreamReader($eLog.Open())
+        $logTxt = $srL.ReadToEnd(); $srL.Dispose()
+        Assert-True ($logTxt -notmatch 'TestUser76' -and $logTxt -match '<USER>') "Text log entry still PII-scrubbed"
+        $eImg = $za76.GetEntry("screenshots/larp-20261228_030005.jpg")
+        Assert-True ($null -ne $eImg) "Compressed F12 JPEG stored under screenshots/"
+        $ms = New-Object System.IO.MemoryStream
+        $es = $eImg.Open(); $es.CopyTo($ms); $es.Dispose()
+        $zipImgBytes = $ms.ToArray(); $ms.Dispose()
+        Assert-Equal $zipImgBytes.Length $jpgBytes.Length "Binary JPEG packed byte-for-byte without text corruption"
+        Assert-True ($zipImgBytes[0] -eq 0xFF -and $zipImgBytes[1] -eq 0xD8) "Packed JPEG retains SOI marker"
+    } finally { $za76.Dispose() }
+
+    $prRaw76 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "play-report.ps1"))
+    Assert-Match $prRaw76 'LogFileOverride' "play-report.ps1 passes selected session log for F12 screenshot matching"
+    Assert-Match $prRaw76 'SetCleanupDir' "play-report.ps1 cleans up temp screenshot staging dir"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

@@ -19674,6 +19674,7 @@ public sealed class BcBugReportPacker {
     private volatile bool _cancelled;
     private volatile string _error = "";
     private volatile string _userReportText;
+    private string _cleanupDir = "";
     public volatile bool CancelRequested;
     private readonly List<string> _included = new List<string>();
     private readonly List<string> _zipPaths = new List<string>();
@@ -19725,6 +19726,10 @@ public sealed class BcBugReportPacker {
         lock (_evLock) {
             if (!_evDisposed && _submitEvent != null) { _submitEvent.Set(); }
         }
+    }
+
+    public void SetCleanupDir(string dirPath) {
+        _cleanupDir = dirPath ?? "";
     }
 
     public Thread StartAsync(string zipPath, string summaryText, string[] srcPaths, string[] entryNames, string userName, string userProfile) {
@@ -19869,9 +19874,43 @@ public sealed class BcBugReportPacker {
                 _currentFile = en;
                 _step = "Packing";
 
-                if (zfs.Position >= softSplit) {
+                if (zfs.Position >= softSplit && zfs.Position > 0) {
                     closeCurrentPart();
                     openNextPart();
+                }
+
+                string enExtLow = (enExt ?? "").ToLowerInvariant();
+                bool isBinaryAsset = (enExtLow == ".jpg" || enExtLow == ".jpeg" || enExtLow == ".png" || enExtLow == ".webp" || enExtLow == ".gif");
+                if (isBinaryAsset) {
+                    if (zfs.Position > 0 && (zfs.Position + fLen) >= softSplit) {
+                        closeCurrentPart();
+                        openNextPart();
+                    }
+                    try {
+                        using (var fs = new FileStream(sp, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 131072)) {
+                            var imgEntry = zip.CreateEntry(en, CompressionLevel.NoCompression);
+                            using (var es = imgEntry.Open()) {
+                                byte[] buf = new byte[65536];
+                                int read;
+                                long copied = 0;
+                                while ((read = fs.Read(buf, 0, buf.Length)) > 0) {
+                                    if (CancelRequested) { removePartial = true; _cancelled = true; return; }
+                                    es.Write(buf, 0, read);
+                                    copied += read;
+                                    long curPos = baseBytes + copied;
+                                    if (curPos > total && total > 0) curPos = total;
+                                    Interlocked.Exchange(ref _bytesDone, curPos);
+                                    Interlocked.Exchange(ref _zipBytes, closedPartsBytes + zfs.Position);
+                                }
+                            }
+                        }
+                        lock (_incLock) { _included.Add(en); }
+                    } catch {
+                        if (CancelRequested) { removePartial = true; _cancelled = true; return; }
+                    }
+                    baseBytes += fLen;
+                    Interlocked.Exchange(ref _bytesDone, baseBytes);
+                    continue;
                 }
 
                 try {
@@ -20034,6 +20073,9 @@ public sealed class BcBugReportPacker {
                     try { _submitEvent.Dispose(); } catch {}
                     _submitEvent = null;
                 }
+            }
+            if (!string.IsNullOrEmpty(_cleanupDir)) {
+                try { if (Directory.Exists(_cleanupDir)) Directory.Delete(_cleanupDir, true); } catch {}
             }
             _done = true;
         }
@@ -20745,7 +20787,171 @@ function Get-SessionDisplaySummary {
     }
 }
 
-function Get-BugReportInputs($CrashReport = $null) {
+function Get-LogTimeWindowUtc([string]$LogFile) {
+    if ([string]::IsNullOrWhiteSpace($LogFile) -or -not (Test-Path -LiteralPath $LogFile -PathType Leaf)) {
+        return $null
+    }
+    $startUtc = $null
+    $endUtc = $null
+    try {
+        $fs = [System.IO.File]::Open($LogFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try {
+            $len = $fs.Length
+            $headLen = [int][Math]::Min(16384L, $len)
+            if ($headLen -gt 0) {
+                $hb = New-Object byte[] $headLen
+                $hr = $fs.Read($hb, 0, $headLen)
+                $ht = [System.Text.Encoding]::UTF8.GetString($hb, 0, $hr)
+                $hm = [regex]::Match($ht, '(?m)^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)')
+                if ($hm.Success) {
+                    $startUtc = [DateTimeOffset]::Parse($hm.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture).UtcDateTime
+                }
+            }
+            $tailOff = [Math]::Max(0L, ($len - 16384L))
+            $tailLen = [int]($len - $tailOff)
+            if ($tailLen -gt 0) {
+                [void]$fs.Seek($tailOff, [System.IO.SeekOrigin]::Begin)
+                $tb = New-Object byte[] $tailLen
+                $tr = $fs.Read($tb, 0, $tailLen)
+                $tt = [System.Text.Encoding]::UTF8.GetString($tb, 0, $tr)
+                $tms = [regex]::Matches($tt, '(?m)^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)')
+                if ($tms.Count -gt 0) {
+                    $endUtc = [DateTimeOffset]::Parse($tms[$tms.Count - 1].Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture).UtcDateTime
+                }
+            }
+        } finally { $fs.Dispose() }
+    } catch {}
+    try {
+        $fi = New-Object System.IO.FileInfo($LogFile)
+        if ($null -eq $startUtc) {
+            if ($fi.Name -match '(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})') {
+                $dtLoc = [DateTime]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], [int]$Matches[4], [int]$Matches[5], [int]$Matches[6], [DateTimeKind]::Local)
+                $startUtc = $dtLoc.ToUniversalTime()
+            } else {
+                $startUtc = $fi.CreationTimeUtc
+            }
+        }
+        if ($null -eq $endUtc) { $endUtc = $fi.LastWriteTimeUtc }
+    } catch {}
+    if ($null -eq $startUtc -or $null -eq $endUtc) { return $null }
+    if ($endUtc -lt $startUtc) { $endUtc = $startUtc }
+    return [PSCustomObject]@{ StartUtc = $startUtc; EndUtc = $endUtc }
+}
+
+function Get-SessionF12Screenshots {
+    param(
+        [string]$LogFile = "",
+        [object]$TimeWindow = $null,
+        [string[]]$ScreenshotDirsOverride = $null,
+        [int]$MaxCount = 12,
+        [int]$PadMinutes = 2
+    )
+    if ($null -eq $TimeWindow -and -not [string]::IsNullOrWhiteSpace($LogFile)) {
+        $TimeWindow = Get-LogTimeWindowUtc -LogFile $LogFile
+    }
+    if ($null -eq $TimeWindow) { return @() }
+    $winStart = ([DateTime]$TimeWindow.StartUtc).AddMinutes(-$PadMinutes)
+    $winEnd   = ([DateTime]$TimeWindow.EndUtc).AddMinutes($PadMinutes)
+
+    $dirs = New-Object System.Collections.Generic.List[string]
+    if ($null -ne $ScreenshotDirsOverride) {
+        foreach ($d in $ScreenshotDirsOverride) { if ($d) { $dirs.Add([string]$d) } }
+    } else {
+        $ap = Get-ActiveProfilePaths
+        foreach ($cand in @(
+            (Join-Path $ap.DataDir "screenshots"),
+            (Join-Path $ap.TitleDataDir "screenshots"),
+            (Join-Path $rootDir "screenshots"),
+            (Join-Path $binDir "screenshots")
+        )) {
+            if ($cand -and -not ($dirs -contains $cand)) { $dirs.Add($cand) }
+        }
+    }
+
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $hits = New-Object System.Collections.Generic.List[object]
+    foreach ($dir in $dirs) {
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+        foreach ($f in @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue)) {
+            $ext = $f.Extension.ToLowerInvariant()
+            if ($ext -notin @(".png", ".jpg", ".jpeg", ".bmp")) { continue }
+            if (-not $seen.Add($f.FullName)) { continue }
+            if ($f.LastWriteTimeUtc -ge $winStart -and $f.LastWriteTimeUtc -le $winEnd) {
+                $hits.Add($f)
+            }
+        }
+    }
+    if ($hits.Count -eq 0) { return @() }
+    # Take the newest MaxCount shots from the playthrough, ordered chronologically
+    $picked = @($hits | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First $MaxCount | Sort-Object LastWriteTimeUtc)
+    return $picked
+}
+
+function Compress-BugReportScreenshot {
+    param(
+        [Parameter(Mandatory = $true)][string]$SrcPath,
+        [Parameter(Mandatory = $true)][string]$DstJpgPath,
+        [int]$MaxWidth = 1920,
+        [int64]$Quality = 82,
+        [int64]$MaxBytes = 1572864
+    )
+    if (-not (Test-Path -LiteralPath $SrcPath -PathType Leaf)) { return $false }
+    try { Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue } catch {}
+    $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" } | Select-Object -First 1
+    if (-not $jpegCodec) { return $false }
+
+    $saveJpg = {
+        param($SourceImg, [int]$TargetMaxW, [int64]$Q, [string]$OutPath)
+        $sw = [int]$SourceImg.Width
+        $sh = [int]$SourceImg.Height
+        if ($sw -le 0 -or $sh -le 0) { return $false }
+        $tw = $sw; $th = $sh
+        if ($TargetMaxW -gt 0 -and $sw -gt $TargetMaxW) {
+            $tw = $TargetMaxW
+            $th = [Math]::Max(1, [int][Math]::Round(($sh * ([double]$TargetMaxW / [double]$sw))))
+        }
+        $bmp = New-Object System.Drawing.Bitmap($tw, $th, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+        try {
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            try {
+                $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+                $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+                $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
+                $g.Clear([System.Drawing.Color]::Black)
+                $g.DrawImage($SourceImg, (New-Object System.Drawing.Rectangle(0, 0, $tw, $th)))
+            } finally { $g.Dispose() }
+            $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
+            $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, $Q)
+            try {
+                $bmp.Save($OutPath, $jpegCodec, $ep)
+            } finally { $ep.Dispose() }
+        } finally { $bmp.Dispose() }
+        return (Test-Path -LiteralPath $OutPath -PathType Leaf)
+    }
+
+    $fs = $null; $img = $null
+    try {
+        $dstDir = Split-Path -Parent $DstJpgPath
+        if ($dstDir -and -not (Test-Path -LiteralPath $dstDir -PathType Container)) {
+            New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
+        }
+        $fs = [System.IO.File]::Open($SrcPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $img = [System.Drawing.Image]::FromStream($fs, $false, $true)
+        if (-not (& $saveJpg $img $MaxWidth $Quality $DstJpgPath)) { return $false }
+        if ($MaxBytes -gt 0 -and (New-Object System.IO.FileInfo($DstJpgPath)).Length -gt $MaxBytes) {
+            [void](& $saveJpg $img 1280 72 $DstJpgPath)
+        }
+        return (Test-Path -LiteralPath $DstJpgPath -PathType Leaf)
+    } catch {
+        return $false
+    } finally {
+        if ($img) { $img.Dispose() }
+        if ($fs) { $fs.Dispose() }
+    }
+}
+
+function Get-BugReportInputs($CrashReport = $null, [string]$LogFileOverride = "") {
     $logsRoot = Join-Path $rootDir "logs"
     New-Item -ItemType Directory -Path $logsRoot -Force | Out-Null
     $sess = Resolve-BugReportSessionInfo -LogsRoot $logsRoot -CrashReport $CrashReport
@@ -20803,9 +21009,45 @@ function Get-BugReportInputs($CrashReport = $null) {
     }
     $summaryLines.Add("- **Diag Profile:** $effDiagTxt")
     $apSum = Get-ActiveProfilePaths
-    $dispSum = Get-SessionDisplaySummary -LogFile ([string]$sess.LogFile) -SettingsIniPath $apSum.SettingsIni -MenuStyleIniPath $apSum.MenuStyleIni
+    $effLogForMeta = if (-not [string]::IsNullOrWhiteSpace($LogFileOverride) -and (Test-Path -LiteralPath $LogFileOverride -PathType Leaf)) { $LogFileOverride } else { [string]$sess.LogFile }
+    $dispSum = Get-SessionDisplaySummary -LogFile $effLogForMeta -SettingsIniPath $apSum.SettingsIni -MenuStyleIniPath $apSum.MenuStyleIni
     $summaryLines.Add("- **Screen:** $($dispSum.ScreenRes)")
     $summaryLines.Add("- **Game Res / Mode:** $($dispSum.GameRes) | $($dispSum.DisplayMode)")
+    $shotCleanupDir = ""
+    $shotSrcList = New-Object System.Collections.Generic.List[string]
+    $shotEntryList = New-Object System.Collections.Generic.List[string]
+    try {
+        $rawShots = @(Get-SessionF12Screenshots -LogFile $effLogForMeta -MaxCount 12 -PadMinutes 2)
+        if ($rawShots.Count -gt 0) {
+            $shotCleanupDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-bugreport-shots-" + [guid]::NewGuid().ToString("N").Substring(0, 10))
+            New-Item -ItemType Directory -Path $shotCleanupDir -Force | Out-Null
+            $shotNames = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($rs in $rawShots) {
+                $stem = [System.IO.Path]::GetFileNameWithoutExtension($rs.Name)
+                if ([string]::IsNullOrWhiteSpace($stem)) { $stem = "shot" }
+                $jpgName = "$stem.jpg"
+                $sIdx = 1
+                while (-not $shotNames.Add($jpgName)) { $jpgName = "$stem-$sIdx.jpg"; $sIdx++ }
+                $dstJpg = Join-Path $shotCleanupDir $jpgName
+                if (Compress-BugReportScreenshot -SrcPath $rs.FullName -DstJpgPath $dstJpg) {
+                    $shotSrcList.Add($dstJpg)
+                    $shotEntryList.Add("screenshots/$jpgName")
+                }
+            }
+            if ($shotSrcList.Count -eq 0) {
+                try { Remove-Item -LiteralPath $shotCleanupDir -Recurse -Force -ErrorAction SilentlyContinue } catch {}
+                $shotCleanupDir = ""
+            }
+        }
+    } catch {
+        if ($shotCleanupDir -and (Test-Path -LiteralPath $shotCleanupDir)) {
+            try { Remove-Item -LiteralPath $shotCleanupDir -Recurse -Force -ErrorAction SilentlyContinue } catch {}
+        }
+        $shotCleanupDir = ""
+    }
+    if ($shotSrcList.Count -gt 0) {
+        $summaryLines.Add("- **Screenshots:** $($shotSrcList.Count) F12 shot(s) compressed into zip (screenshots/*.jpg)")
+    }
     if (-not $apSum.IsDefault) {
         $summaryLines.Add("- **Player Profile:** Custom isolated profile")
     }
@@ -21020,13 +21262,20 @@ function Get-BugReportInputs($CrashReport = $null) {
         $entryNames.Add($dstName)
     }
 
+    for ($si = 0; $si -lt $shotSrcList.Count; $si++) {
+        $srcPaths.Add($shotSrcList[$si])
+        $entryNames.Add($shotEntryList[$si])
+    }
+
     return [PSCustomObject]@{
-        ZipPath        = $zipPath
-        SummaryText    = $summaryText
-        RamGb          = $ramGb
-        SrcPaths       = [string[]]$srcPaths.ToArray()
-        EntryNames     = [string[]]$entryNames.ToArray()
-        SessionSummary = [string]$sess.DisplayLine
+        ZipPath         = $zipPath
+        SummaryText     = $summaryText
+        RamGb           = $ramGb
+        SrcPaths        = [string[]]$srcPaths.ToArray()
+        EntryNames      = [string[]]$entryNames.ToArray()
+        SessionSummary  = [string]$sess.DisplayLine
+        CleanupDir      = $shotCleanupDir
+        ScreenshotCount = $shotSrcList.Count
     }
 }
 
@@ -21035,6 +21284,7 @@ function New-SanitizedBugReportZip($CrashReport = $null, [string]$UserReportText
     $inp = Get-BugReportInputs -CrashReport $CrashReport
     if ($hasPacker) {
         $packer = New-Object BcBugReportPacker
+        if ($inp.CleanupDir) { $packer.SetCleanupDir($inp.CleanupDir) }
         if (-not [string]::IsNullOrWhiteSpace($UserReportText)) { $packer.Complete($UserReportText) }
         $packer.Run($inp.ZipPath, $inp.SummaryText, $inp.SrcPaths, $inp.EntryNames, [string]$env:USERNAME, [string]$env:USERPROFILE, $false)
         $zPaths = if ($packer.Ok) { [string[]]@($packer.GetZipPaths()) } else { [string[]]@() }
@@ -21069,8 +21319,19 @@ function New-SanitizedBugReportZip($CrashReport = $null, [string]$UserReportText
         }
         for ($i = 0; $i -lt $inp.SrcPaths.Count; $i++) {
             try {
-                $raw = Get-Content -LiteralPath $inp.SrcPaths[$i] -Raw -ErrorAction Stop
-                [System.IO.File]::WriteAllText((Join-Path $stageDir $inp.EntryNames[$i]), (Scrub-LogTextForPrivacy $raw), $utf8NoBom)
+                $dstRel = $inp.EntryNames[$i] -replace '/', '\'
+                $dstFull = Join-Path $stageDir $dstRel
+                $dstParent = Split-Path -Parent $dstFull
+                if ($dstParent -and -not (Test-Path -LiteralPath $dstParent -PathType Container)) {
+                    New-Item -ItemType Directory -Path $dstParent -Force | Out-Null
+                }
+                $extLow = [System.IO.Path]::GetExtension($dstRel).ToLowerInvariant()
+                if ($extLow -in @(".jpg", ".jpeg", ".png", ".webp", ".gif")) {
+                    Copy-Item -LiteralPath $inp.SrcPaths[$i] -Destination $dstFull -Force -ErrorAction Stop
+                } else {
+                    $raw = Get-Content -LiteralPath $inp.SrcPaths[$i] -Raw -ErrorAction Stop
+                    [System.IO.File]::WriteAllText($dstFull, (Scrub-LogTextForPrivacy $raw), $utf8NoBom)
+                }
                 $included.Add($inp.EntryNames[$i])
             } catch {}
         }
@@ -21082,6 +21343,7 @@ function New-SanitizedBugReportZip($CrashReport = $null, [string]$UserReportText
         return [PSCustomObject]@{ Ok = $false; Cancelled = $false; ZipPath = ""; ZipPaths = [string[]]@(); ZipSizes = [long[]]@(); ZipBytes = [long]0; Files = @(); Markdown = ""; RamGb = [double]$inp.RamGb; Error = $_.Exception.Message }
     } finally {
         if (Test-Path -LiteralPath $stageDir -PathType Container) { Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($inp.CleanupDir -and (Test-Path -LiteralPath $inp.CleanupDir -PathType Container)) { Remove-Item -LiteralPath $inp.CleanupDir -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
 
@@ -21584,6 +21846,7 @@ function Show-BugReportComposerDialog($OwnerForm = $form, $CrashReport = $null, 
                 if ($st.CancelRequested) { $cdlg.Close(); return }
                 $inp = Get-BugReportInputs -CrashReport $CrashReport
                 $pk = New-Object BcBugReportPacker
+                if ($inp.CleanupDir) { $pk.SetCleanupDir($inp.CleanupDir) }
                 $st.Inputs = $inp
                 $st.Packer = $pk
                 if ($inp.SessionSummary) {
@@ -24208,8 +24471,9 @@ function Start-AutoDiagZipBackground {
         }
         $ps = [powershell]::Create()
         [void]$ps.AddScript({
-            param($ZipPath, $SummaryText, $SrcPaths, $EntryNames, $UserName, $UserProfile)
+            param($ZipPath, $SummaryText, $SrcPaths, $EntryNames, $UserName, $UserProfile, $CleanupDir)
             $p = New-Object BcBugReportPacker
+            if ($CleanupDir) { $p.SetCleanupDir([string]$CleanupDir) }
             $p.Run($ZipPath, $SummaryText, $SrcPaths, $EntryNames, $UserName, $UserProfile, $false)
             return [PSCustomObject]@{
                 Ok       = [bool]$p.Ok
@@ -24218,7 +24482,7 @@ function Start-AutoDiagZipBackground {
                 ZipBytes = [long]$p.ZipBytes
                 Error    = [string]$p.Error
             }
-        }).AddArgument($inp.ZipPath).AddArgument($inp.SummaryText).AddArgument($inp.SrcPaths).AddArgument($inp.EntryNames).AddArgument([string]$env:USERNAME).AddArgument([string]$env:USERPROFILE)
+        }).AddArgument($inp.ZipPath).AddArgument($inp.SummaryText).AddArgument($inp.SrcPaths).AddArgument($inp.EntryNames).AddArgument([string]$env:USERNAME).AddArgument([string]$env:USERPROFILE).AddArgument([string]$inp.CleanupDir)
         $script:autoDiagZipPs = $ps
         $script:autoDiagZipHandle = $ps.BeginInvoke()
         if (-not $script:autoDiagZipTimer) {

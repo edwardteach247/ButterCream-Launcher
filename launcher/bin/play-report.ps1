@@ -1917,7 +1917,8 @@ function Show-PlayReportDialog {
 
         $hasPacker = (Test-BcPrCmd "Initialize-BugReportPacker") -and (Initialize-BugReportPacker)
         if ($hasPacker) {
-            $inp = Get-BugReportInputs -CrashReport $crCtx
+            $selLogOv = if ($selSess -and $selSess.LogFile) { [string]$selSess.LogFile } else { "" }
+            $inp = Get-BugReportInputs -CrashReport $crCtx -LogFileOverride $selLogOv
             $srcList = New-Object System.Collections.Generic.List[string]
             $entList = New-Object System.Collections.Generic.List[string]
             $seenP = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
@@ -1957,6 +1958,7 @@ function Show-PlayReportDialog {
             $st.PackInputs = $inp
             $st.PackSessSum = if ($selSess -and $selSess.Display) { [string]$selSess.Display } else { [string]$inp.SessionSummary }
             $pk = New-Object BcBugReportPacker
+            if ($inp.CleanupDir) { $pk.SetCleanupDir([string]$inp.CleanupDir) }
             $st.Packer = $pk
             [void]$pk.StartAsync($zipTarget, $inp.SummaryText, [string[]]$srcList.ToArray(), [string[]]$entList.ToArray(), [string]$env:USERNAME, [string]$env:USERPROFILE, $true)
             $pk.Complete($uDoc)
