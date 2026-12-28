@@ -1744,6 +1744,15 @@ if ($Preset -ne "ingame") {
                 elseif ($k -eq "panel_key" -and $vl -in @("f9", "f12", "home", "insert", "end", "pageup", "pagedown") -and $vl -ne "f11") {
                     $env:LARP_PANEL_KEY = $vl; $ovApplied++
                 }
+                elseif ($k -eq "first_person_key" -and $vl -in @("f7", "f8", "f12", "home", "insert", "end", "pageup", "pagedown") -and $vl -ne "f11") {
+                    $env:LARP_FIRST_PERSON_KEY = $vl; $ovApplied++
+                }
+                elseif ($k -eq "edge_fnl" -and $vl -in @("none", "a", "b", "x", "y", "lb", "rb", "ls", "rs", "view", "menu", "up", "down", "left", "right")) {
+                    $env:LARP_EDGE_FNL = $vl; $ovApplied++
+                }
+                elseif ($k -eq "edge_fnr" -and $vl -in @("none", "a", "b", "x", "y", "lb", "rb", "ls", "rs", "view", "menu", "up", "down", "left", "right")) {
+                    $env:LARP_EDGE_FNR = $vl; $ovApplied++
+                }
                 elseif ($k -eq "menu_scale" -and $vl -in @("75", "85", "100", "115", "125", "150")) {
                     $env:LARP_MENU_SCALE = $vl; $ovApplied++
                 }

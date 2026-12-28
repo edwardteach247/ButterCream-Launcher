@@ -84,7 +84,7 @@ $script:BcAllowedMenuKeys = @(
     "rain_fix", "weather_fix",
     "frame_warp", "frame_warp_max_deg", "no_letterbox", "uw_cutscenes", "uw_map", "gamepad_hide_cursor",
     "kb_throttle_ramp", "mnk_enabled", "ds_wanted_lightbar", "xbox_view_tap_hold", "auto_sprint",
-    "menu_key", "panel_key", "menu_scale", "hide_pipeline_banner"
+    "menu_key", "panel_key", "first_person_key", "edge_fnl", "edge_fnr", "menu_scale", "hide_pipeline_banner"
 )
 
 function Write-ProfileTextAtomic([string]$FilePath, [string]$Content) {

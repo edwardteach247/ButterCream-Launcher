@@ -3237,7 +3237,7 @@ size = 14702080
     Assert-True $mWbHelpers.Success "Extracted Workbench schema, default helpers & search index"
     $script:BcRes24Opts = @("default", "1920x1080", "2560x1440")
     Invoke-Expression $mWbHelpers.Groups[1].Value
-    Assert-Equal $script:BcWorkbenchSettingsSchema.Count 248 "Workbench schema contains 248 options"
+    Assert-Equal $script:BcWorkbenchSettingsSchema.Count 251 "Workbench schema contains 251 options"
     $seenWbKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     $badDefaults = New-Object System.Collections.Generic.List[string]
     $dupWbKeys = New-Object System.Collections.Generic.List[string]
@@ -4593,17 +4593,42 @@ size = 14702080
         Assert-True (Test-AllowedPresetOverrideKey $k78) "profiles.ps1 allowlists '$k78'"
     }
     $langDef78 = Get-WbDefByKey "language"
-    foreach ($lc78 in @("it", "ja", "ko", "ru")) {
+    foreach ($lc78 in @("it", "ja", "ko", "ru", "vi")) {
         Assert-True ($langDef78.Opts -contains $lc78) "language includes '$lc78'"
+    }
+    foreach ($k82e in @("first_person_key", "edge_fnl", "edge_fnr")) {
+        Assert-True ($null -ne (Get-WbDefByKey $k82e)) "Wave 8.2-E presets-ui.ps1 exposes '$k82e'"
+        Assert-True (Test-AllowedPresetOverrideKey $k82e) "Wave 8.2-E profiles.ps1 allowlists '$k82e'"
+    }
+    $fpKeyDef82e = Get-WbDefByKey "first_person_key"
+    Assert-Equal $fpKeyDef82e.Default "f7" "Wave 8.2-E first_person_key defaults to f7"
+    Assert-Equal $fpKeyDef82e.Cat "display" "Wave 8.2-E first_person_key lives in Display"
+    Assert-Equal ($fpKeyDef82e.Opts -join ",") "default,f7,f8,f12,home,insert,end,pageup,pagedown" "Wave 8.2-E first_person_key exposes exact choices"
+    Assert-True ($fpKeyDef82e.Opts -notcontains "f11") "Wave 8.2-E first_person_key strictly forbids f11"
+    $edgeDomain82e = "default,none,a,b,x,y,lb,rb,ls,rs,view,menu,up,down,left,right"
+    foreach ($ek82e in @("edge_fnl", "edge_fnr")) {
+        $eDef82e = Get-WbDefByKey $ek82e
+        Assert-Equal $eDef82e.Default "none" "Wave 8.2-E $ek82e defaults to none"
+        Assert-Equal ($eDef82e.Opts -join ",") $edgeDomain82e "Wave 8.2-E $ek82e exposes exact DualSense Edge button choices"
     }
     Assert-True ($prUi77 -notmatch 'kgnr|SettingStore::NrIni|\bnr_ini\b') "presets-ui.ps1 has zero dead kgnr/nr_ini references"
     Assert-True ($rg77 -notmatch 'kgnr|SettingStore::NrIni|\bnr_ini\b') "run-game.ps1 has zero dead kgnr/nr_ini references"
     $ov78File = Join-Path $tmpRoot "ov78.json"
-    [System.IO.File]::WriteAllText($ov78File, '{"uw_cutscenes":"fill","ds_hid":"0"}')
+    [System.IO.File]::WriteAllText($ov78File, '{"uw_cutscenes":"fill","ds_hid":"0","first_person_key":"f8","edge_fnl":"ls","edge_fnr":"rs"}')
     $dr78 = Invoke-RunGameDryRun @("-Preset", "balanced", "-PresetOverridesFile", $ov78File)
-    Assert-Equal $dr78.ExitCode 0 "run-game.ps1 -NoLaunch handles Wave 8.2-C overrides"
+    Assert-Equal $dr78.ExitCode 0 "run-game.ps1 -NoLaunch handles Wave 8.2-C/E overrides"
     Assert-Match $dr78.Text 'LARP_UW_CUTSCENES=fill' "run-game.ps1 forwards uw_cutscenes=fill"
     Assert-Match $dr78.Text 'LARP_DS_HID=0' "run-game.ps1 forwards ds_hid=0"
+    Assert-Match $dr78.Text 'LARP_FIRST_PERSON_KEY=f8' "run-game.ps1 forwards first_person_key=f8"
+    Assert-Match $dr78.Text 'LARP_EDGE_FNL=ls' "run-game.ps1 forwards edge_fnl=ls"
+    Assert-Match $dr78.Text 'LARP_EDGE_FNR=rs' "run-game.ps1 forwards edge_fnr=rs"
+    $ov82eBadFile = Join-Path $tmpRoot "ov82e-bad.json"
+    [System.IO.File]::WriteAllText($ov82eBadFile, '{"first_person_key":"f11","edge_fnl":"bogus","edge_fnr":"none"}')
+    $dr82eBad = Invoke-RunGameDryRun @("-Preset", "balanced", "-PresetOverridesFile", $ov82eBadFile)
+    Assert-Equal $dr82eBad.ExitCode 0 "run-game.ps1 -NoLaunch handles Wave 8.2-E guard cases"
+    Assert-True ($dr82eBad.Text -notmatch 'LARP_FIRST_PERSON_KEY=f11') "run-game.ps1 refuses first_person_key=f11"
+    Assert-True ($dr82eBad.Text -notmatch 'LARP_EDGE_FNL=bogus') "run-game.ps1 refuses invalid edge_fnl=bogus"
+    Assert-Match $dr82eBad.Text 'LARP_EDGE_FNR=none' "run-game.ps1 forwards edge_fnr=none to override pad.ini"
 
     foreach ($off78 in @("0x7c9c79", "0x528d58", "0x460b97", "0xfd8ab9", "0xb1722c", "0xb17200")) {
         $d78 = Get-CrashDiagnosis -Code (-1073741819) -RawLogLines @("larp: unhandled exception 0xc0000005 at nvwgf2umx.dll+$off78") -DataDirPath (Join-Path $tmpRoot "empty-d78")
