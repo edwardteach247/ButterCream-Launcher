@@ -4878,6 +4878,14 @@ size = 14702080
     $rg80 = [System.IO.File]::ReadAllText($runGamePath)
     Assert-Match $rg80 'if \(\$DiagHeavyD3d12Debug\)\s*\{\s*if \(Test-D3D12DebugLayerAvailable\)' "run-game.ps1 guards LARP_D3D12_DEBUG=1 with Test-D3D12DebugLayerAvailable"
 
+    # (e) Explicit preset override mfg_unlocker=off/0/false overrides global -EnableMfgUnlocker
+    $ovMfgOff80 = Join-Path $tmpRoot "ov80-mfg-off.json"
+    [System.IO.File]::WriteAllText($ovMfgOff80, '{"mfg_unlocker":"off"}')
+    $drMfgOff80 = Invoke-RunGameDryRun @("-Preset", "seriess", "-EnableMfgUnlocker", "-PresetOverridesFile", $ovMfgOff80)
+    Assert-Equal $drMfgOff80.ExitCode 0 "run-game.ps1 -NoLaunch handles mfg_unlocker=off with -EnableMfgUnlocker"
+    Assert-True ($drMfgOff80.Text -notmatch 'LARP_MFG_UNLOCKER=1') "mfg_unlocker=off suppresses LARP_MFG_UNLOCKER=1 even when -EnableMfgUnlocker is set"
+    Assert-Match $drMfgOff80.Text 'MFGUnlocker=OFF \(preset override\)' "run-game.ps1 logs MFGUnlocker=OFF (preset override)"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

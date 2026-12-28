@@ -1366,6 +1366,7 @@ switch ($Preset) {
 
 # Optional Advanced / Tuning overrides from launcher GUI
 $tuningNotes = New-Object System.Collections.Generic.List[string]
+$mfgUnlockerDisabledByOverride = $false
 if ($Preset -ne "ingame") {
     if (-not [string]::IsNullOrWhiteSpace($Resolution) -and $Resolution.Trim().ToLowerInvariant() -ne "default") {
         $env:LARP_RESOLUTION = $Resolution.Trim()
@@ -1647,11 +1648,18 @@ if ($Preset -ne "ingame") {
                     [Environment]::SetEnvironmentVariable("LARP_ANTILAG2", $null, "Process")
                     $ovApplied++
                 }
-                elseif ($k -eq "mfg_unlocker" -and $vl -in @("on", "1", "true")) {
-                    $mfgDllOv = Join-Path $binDir "mfg\MFGUnlocker.dll"
-                    if (Test-Path -LiteralPath $mfgDllOv -PathType Leaf) {
-                        $env:LARP_MFG_UNLOCKER = "1"
-                        $env:LARP_MFG_UNLOCKER_DLL = $mfgDllOv
+                elseif ($k -eq "mfg_unlocker") {
+                    if ($vl -in @("on", "1", "true")) {
+                        $mfgDllOv = Join-Path $binDir "mfg\MFGUnlocker.dll"
+                        if (Test-Path -LiteralPath $mfgDllOv -PathType Leaf) {
+                            $env:LARP_MFG_UNLOCKER = "1"
+                            $env:LARP_MFG_UNLOCKER_DLL = $mfgDllOv
+                            $ovApplied++
+                        }
+                    } elseif ($vl -in @("off", "0", "false")) {
+                        $mfgUnlockerDisabledByOverride = $true
+                        [Environment]::SetEnvironmentVariable("LARP_MFG_UNLOCKER", $null, "Process")
+                        [Environment]::SetEnvironmentVariable("LARP_MFG_UNLOCKER_DLL", $null, "Process")
                         $ovApplied++
                     }
                 }
@@ -2041,13 +2049,15 @@ $mergedOwnedInit = Merge-LarpOwnedIds (@($callerLarpOwned) + $launcherOwnedIds.T
 if ($mergedOwnedInit) {
     $env:LARP_OWNED = $mergedOwnedInit
 }
-if ($EnableMfgUnlocker) {
+if ($EnableMfgUnlocker -and -not $mfgUnlockerDisabledByOverride) {
     $mfgDll = Join-Path $binDir "mfg\MFGUnlocker.dll"
     if (Test-Path -LiteralPath $mfgDll -PathType Leaf) {
         $env:LARP_MFG_UNLOCKER = "1"
         $env:LARP_MFG_UNLOCKER_DLL = $mfgDll
         $tuningNotes.Add("MFGUnlocker=ON")
     }
+} elseif ($EnableMfgUnlocker -and $mfgUnlockerDisabledByOverride) {
+    $tuningNotes.Add("MFGUnlocker=OFF (preset override)")
 }
 # Optional Legacy / NoMesh GPU compatibility overrides (only emitted when user explicitly opts out of fastest defaults;
 # zero env vars set on modern GPUs or default Fast mode; user engine-switches.txt / user.env still take precedence).
