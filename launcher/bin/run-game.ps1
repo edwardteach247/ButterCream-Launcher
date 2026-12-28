@@ -64,6 +64,7 @@ param(
     [ValidateSet("prompt", "auto")]
     [string]$F10SyncMode = "prompt",
     [switch]$LauncherManaged,
+    [switch]$SkipAutoPrecompile,
     [switch]$NoLaunch,
 
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -668,6 +669,7 @@ foreach ($varName in @(
     "LARP_REFLEX",
     "LARP_GRAPHICS",
     "LARP_MAX_SETTINGS",
+    "LARP_AUTO_PRECOMPILE",
     "LARP_FAST_PLAY",
     "LARP_FAST_PLAY_BASE",
     "LARP_FSR_PATH",
@@ -868,9 +870,7 @@ if ($isDiag) {
 
 $pipelineSummary = "Pre-compile at boot (Recommended)"
 if ($PipelineMode -eq "fast") {
-    $env:LARP_FAST_PLAY = "1"
-    $env:LARP_FAST_PLAY_BASE = "512"
-    $pipelineSummary = "Fast Mode (LARP_FAST_PLAY=1, base=512) - faster boot, stutters while compiling"
+    $pipelineSummary = "Fast Mode - skips auto-precompile on launch (stutters while compiling in-game)"
 }
 
 $consoleArg = ""
@@ -1507,6 +1507,7 @@ if ($Preset -ne "ingame") {
                 "frame_warp"         = "LARP_FRAME_WARP"
                 "audio_mmcss"        = "LARP_AUDIO_MMCSS"
                 "mouse_thread"       = "LARP_MOUSE_THREAD"
+                "auto_precompile"    = "LARP_AUTO_PRECOMPILE"
                 "fast_play"          = "LARP_FAST_PLAY"
                 "max_settings"       = "LARP_MAX_SETTINGS"
                 "fg_hudless"         = "LARP_FG_HUDLESS"
@@ -2274,8 +2275,8 @@ if ($SetHighPerfGpu) {
     }
 }
 
-# Reflect effective LARP_FAST_PLAY and LARP_WARM state after engine-switches.txt / user.env / user.ps1
-$effFastPlay = ($env:LARP_FAST_PLAY -eq "1")
+# Reflect effective Fast Mode (LARP_AUTO_PRECOMPILE=0 or legacy LARP_FAST_PLAY=1) and LARP_WARM state after overrides
+$effFastPlay = ($env:LARP_FAST_PLAY -eq "1") -or ($env:LARP_AUTO_PRECOMPILE -match '^(?i)(0|false|off|no|skip)$') -or ($PipelineMode -eq "fast")
 if ([string]::IsNullOrWhiteSpace($env:LARP_WARM)) {
     $usedPipeFile = Join-Path $cacheDir "pipelines\used-pipelines.txt"
     $hasUsedPipes = (Test-Path -LiteralPath $usedPipeFile -PathType Leaf) -and ((Get-Item -LiteralPath $usedPipeFile -ErrorAction SilentlyContinue).Length -gt 0)
@@ -2288,12 +2289,16 @@ if ([string]::IsNullOrWhiteSpace($env:LARP_WARM)) {
     }
 }
 $effWarmLabel = if (-not [string]::IsNullOrWhiteSpace($env:LARP_WARM)) { $env:LARP_WARM } else { "all (default)" }
-if ($PipelineMode -eq "fast" -and -not $effFastPlay) {
-    $fpDisp = if ($null -ne $env:LARP_FAST_PLAY) { $env:LARP_FAST_PLAY } else { "<unset>" }
-    $pipelineSummary = "Pre-compile at boot (Fast Mode disabled via override: LARP_FAST_PLAY=$fpDisp; LARP_WARM=$effWarmLabel)"
-} elseif ($PipelineMode -ne "fast" -and $effFastPlay) {
-    $pipelineSummary = "Fast Mode (enabled via override: LARP_FAST_PLAY=1; LARP_WARM=$effWarmLabel)"
-} elseif (-not $effFastPlay) {
+if ($PipelineMode -eq "fast") {
+    if ($env:LARP_AUTO_PRECOMPILE -match '^(?i)(1|true|on|yes|used|used_only|all|full)$') {
+        $pipelineSummary = "Pre-compile at boot (Fast Mode overridden by LARP_AUTO_PRECOMPILE=$($env:LARP_AUTO_PRECOMPILE); LARP_WARM=$effWarmLabel)"
+        $effFastPlay = $false
+    } else {
+        $pipelineSummary = "Fast Mode - skips auto-precompile on launch (LARP_WARM=$effWarmLabel)"
+    }
+} elseif ($effFastPlay) {
+    $pipelineSummary = "Fast Mode (enabled via override; LARP_WARM=$effWarmLabel)"
+} else {
     if ($env:LARP_WARM -eq "used_only") {
         $pipelineSummary = "Pre-compile at boot - Used Only (LARP_WARM=used_only, matches --used-only precompile)"
     } else {
@@ -2457,6 +2462,13 @@ try {
     $runArgs = @("run", $gameExe, "--execute")
     if (-not [string]::IsNullOrWhiteSpace($consoleArg)) {
         $runArgs += @("--console", $consoleArg)
+    }
+    # Pass --no-precompile only to builds supporting LARP_AUTO_PRECOMPILE (zero clap errors or stamp drift on older rollbacks).
+    $wantSkipAutoPc = ($SkipAutoPrecompile -or $effFastPlay -or $isDiag -or $isLiteDiag -or $LauncherManaged)
+    if ($wantSkipAutoPc -and (Get-Command Test-ExeSupportsAutoPrecompile -ErrorAction SilentlyContinue) -and (Test-ExeSupportsAutoPrecompile $larpExe)) {
+        if ($runArgs -notcontains "--no-precompile") {
+            $runArgs += "--no-precompile"
+        }
     }
     if ($ExtraArgs) {
         $runArgs += $ExtraArgs

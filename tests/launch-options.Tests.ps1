@@ -4462,6 +4462,30 @@ size = 14702080
     Assert-Match $prRaw76 'LogFileOverride' "play-report.ps1 passes selected session log for F12 screenshot matching"
     Assert-Match $prRaw76 'SetCleanupDir' "play-report.ps1 cleans up temp screenshot staging dir"
 
+    # [77] Auto-Precompile Gate & Dead LARP_FAST_PLAY Removal
+    Write-Host "`n[77] Auto-Precompile Gate & Dead LARP_FAST_PLAY Removal" -ForegroundColor Cyan
+    $rg77 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "run-game.ps1"))
+    $ln77 = [System.IO.File]::ReadAllText($launcherPath)
+    $prUi77 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "presets-ui.ps1"))
+    Assert-True ($rg77 -notmatch '\$env:LARP_FAST_PLAY\s*=\s*"1"') "run-game.ps1 no longer emits dead LARP_FAST_PLAY=1"
+    Assert-True ($rg77 -notmatch '\$env:LARP_FAST_PLAY_BASE\s*=\s*"512"') "run-game.ps1 no longer emits dead LARP_FAST_PLAY_BASE=512"
+    Assert-Match $rg77 '\[switch\]\$SkipAutoPrecompile' "run-game.ps1 exposes -SkipAutoPrecompile switch"
+    Assert-Match $rg77 'Test-ExeSupportsAutoPrecompile' "run-game.ps1 gates --no-precompile behind exe capability probe"
+    Assert-Match $rg77 '"auto_precompile"\s*=\s*"LARP_AUTO_PRECOMPILE"' "run-game.ps1 maps auto_precompile in engine-switches"
+    Assert-Match $ln77 '\[switch\]\$SkipAutoPrecompile' "launcher.ps1 forwards -SkipAutoPrecompile"
+    Assert-Match $ln77 '\$skipExeAutoPc\s*=\s*\(\$script:selectedPipelineMode\s*-eq\s*"fast"\)' "launcher.ps1 bypasses Guard 5 dialog in Fast Mode"
+    Assert-Match $prUi77 'Hint\s*=\s*"LARP_AUTO_PRECOMPILE=0"' "presets-ui.ps1 documents fast_play as LARP_AUTO_PRECOMPILE=0"
+
+    $probeSb77 = Get-FunctionsScriptBlock -ScriptPath (Join-Path $launcherBinDir "profiles.ps1") -FunctionNames @("Test-ExeSupportsAutoPrecompile")
+    $script:BcAutoPrecompileProbeCache = @{}
+    . ([scriptblock]::Create($probeSb77.Block))
+    $oldExe77 = Join-Path $tmpRoot "old-larp.exe"
+    $newExe77 = Join-Path $tmpRoot "new-larp.exe"
+    [System.IO.File]::WriteAllBytes($oldExe77, [System.Text.Encoding]::ASCII.GetBytes("LARP_SETTINGS_PATH_ONLY_PAYLOAD"))
+    [System.IO.File]::WriteAllBytes($newExe77, [System.Text.Encoding]::ASCII.GetBytes("PREFIX_LARP_AUTO_PRECOMPILE_SUFFIX"))
+    Assert-Equal (Test-ExeSupportsAutoPrecompile $oldExe77) $false "Test-ExeSupportsAutoPrecompile returns false for older builds"
+    Assert-Equal (Test-ExeSupportsAutoPrecompile $newExe77) $true "Test-ExeSupportsAutoPrecompile returns true for capable builds"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

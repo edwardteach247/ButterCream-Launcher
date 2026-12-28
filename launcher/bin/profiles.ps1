@@ -1453,6 +1453,7 @@ $script:BcF10GlobalIgnoreKeys = @(
     "hdr_max_nits", "hdr_full_frame_nits", "hdr_min_nits", "monitor"
 )
 $script:BcSettingsPathProbeCache = @{}
+$script:BcAutoPrecompileProbeCache = @{}
 
 function Get-PendingF10SyncPath([string]$DataDir) {
     return (Join-Path $DataDir "pending-f10-sync.json")
@@ -1484,6 +1485,25 @@ function Test-ExeSupportsSettingsPath([string]$ExePath) {
         $text = [System.IO.File]::ReadAllText($ExePath, $enc)
         $found = ($text.IndexOf("LARP_SETTINGS_PATH", [System.StringComparison]::Ordinal) -ge 0)
         $script:BcSettingsPathProbeCache[$cacheKey] = $found
+        return $found
+    } catch {
+        return $false
+    }
+}
+
+function Test-ExeSupportsAutoPrecompile([string]$ExePath) {
+    if ([string]::IsNullOrWhiteSpace($ExePath) -or -not (Test-Path -LiteralPath $ExePath -PathType Leaf)) { return $false }
+    try {
+        $fi = Get-Item -LiteralPath $ExePath -ErrorAction Stop
+        if ($fi.Length -lt 16 -or $fi.Length -gt 250MB) { return $false }
+        $cacheKey = "$ExePath|$($fi.Length)|$($fi.LastWriteTimeUtc.Ticks)"
+        if ($script:BcAutoPrecompileProbeCache.ContainsKey($cacheKey)) {
+            return [bool]$script:BcAutoPrecompileProbeCache[$cacheKey]
+        }
+        $enc = [System.Text.Encoding]::GetEncoding(28591)
+        $text = [System.IO.File]::ReadAllText($ExePath, $enc)
+        $found = ($text.IndexOf("LARP_AUTO_PRECOMPILE", [System.StringComparison]::Ordinal) -ge 0)
+        $script:BcAutoPrecompileProbeCache[$cacheKey] = $found
         return $found
     } catch {
         return $false

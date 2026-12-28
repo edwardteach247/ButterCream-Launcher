@@ -9844,7 +9844,8 @@ function Start-SelectedGame(
     [switch]$DiagHeavyD3d12Debug,
     [switch]$DiagCardTimesAll,
     [switch]$PassThru,
-    [switch]$DisableMods
+    [switch]$DisableMods,
+    [switch]$SkipAutoPrecompile
 ) {
     Save-GameDir $SelectedGameDir
     $p = if ($script:prefs) { $script:prefs } else { Load-Prefs }
@@ -9890,6 +9891,7 @@ function Start-SelectedGame(
     }
     if ($SetHighPerfGpu) { $argList += "-SetHighPerfGpu" }
     if ($DisableMods) { $argList += "-DisableMods" }
+    if ($SkipAutoPrecompile) { $argList += "-SkipAutoPrecompile" }
     if ($script:gpuInfo -and $script:gpuInfo.VramGb -gt 0 -and $script:gpuInfo.VramGb -lt 9.0) { $argList += "-LowVramGpu" }
     if ($script:gpuInfo -and $script:gpuInfo.PSObject.Properties['IsAmdRx9000'] -and $script:gpuInfo.IsAmdRx9000) { $argList += "-AmdRx9000" }
     if ($SelectedPreset -eq "ingame") {
@@ -24653,7 +24655,7 @@ $script:gameWatchTimer.Add_Tick({
     }
 })
 
-function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePath, [bool]$OverlayFlag, [string]$DiagProfile = "none", [switch]$DiagHeavyD3d12Debug, [switch]$DiagCardTimesAll, [switch]$DisableMods, $OwnerForm = $null) {
+function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePath, [bool]$OverlayFlag, [string]$DiagProfile = "none", [switch]$DiagHeavyD3d12Debug, [switch]$DiagCardTimesAll, [switch]$DisableMods, [switch]$SkipAutoPrecompile, $OwnerForm = $null) {
     $effOwner = if ($null -ne $OwnerForm -and -not $OwnerForm.IsDisposed) { $OwnerForm } elseif ([System.Windows.Forms.Form]::ActiveForm) { [System.Windows.Forms.Form]::ActiveForm } else { $form }
     if (-not (Show-BatteryWarningIfNeeded -OwnerForm $effOwner)) { return }
     if (-not $NoLaunch -and -not $DisableMods -and $script:selectedPreset -ne "portwatch" -and (Test-BcCmd "Get-ViperFrameworkStatus")) {
@@ -24694,7 +24696,7 @@ function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePa
                 [void](Invoke-AutoSaveBackup -SavesDir $sDirPre -BackupsRoot (Join-Path $rootDir "backups") -Label "pre" -MaxAutoBackups 10)
             } catch {}
         }
-        $proc = Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $GamePath -PerfOverlay $OverlayFlag -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel $SelectedChannel -DiagProfile $DiagProfile -DiagHeavyD3d12Debug:$DiagHeavyD3d12Debug -DiagCardTimesAll:$DiagCardTimesAll -PassThru -DisableMods:$DisableMods
+        $proc = Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $GamePath -PerfOverlay $OverlayFlag -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel $SelectedChannel -DiagProfile $DiagProfile -DiagHeavyD3d12Debug:$DiagHeavyD3d12Debug -DiagCardTimesAll:$DiagCardTimesAll -PassThru -DisableMods:$DisableMods -SkipAutoPrecompile:$SkipAutoPrecompile
         if ($proc) {
             $script:watchedGameProc = $proc
             $script:sessionPlayStartUtc = [DateTime]::UtcNow
@@ -24715,7 +24717,7 @@ function Invoke-LaunchWithAutoMinimize([string]$SelectedChannel, [string]$GamePa
             return
         }
     }
-    [void](Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $GamePath -PerfOverlay $OverlayFlag -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel $SelectedChannel -DiagProfile $DiagProfile -DiagHeavyD3d12Debug:$DiagHeavyD3d12Debug -DiagCardTimesAll:$DiagCardTimesAll -DisableMods:$DisableMods)
+    [void](Start-SelectedGame -SelectedPreset $script:selectedPreset -SelectedPipelineMode $script:selectedPipelineMode -SelectedGameDir $GamePath -PerfOverlay $OverlayFlag -SetHighPerfGpu $chkHighPerf.Checked -SelectedChannel $SelectedChannel -DiagProfile $DiagProfile -DiagHeavyD3d12Debug:$DiagHeavyD3d12Debug -DiagCardTimesAll:$DiagCardTimesAll -DisableMods:$DisableMods -SkipAutoPrecompile:$SkipAutoPrecompile)
     $form.Close()
 }
 
@@ -27956,7 +27958,7 @@ $btnAdvEngineSwitches.Add_Click({
             "# LARP_PIPELINE_PRECOMPILE=0",
             "# LARP_DEDICATED_GPU=0        # Skip automatic High-Performance GPU pin",
             "# LARP_LAUNCHER_MINIMIZE=0    # Keep launcher visible while game runs",
-            "# LARP_FAST_PLAY=0            # Disable Fast Mode even if selected",
+            "# LARP_AUTO_PRECOMPILE=0      # Skip stale-cache precompile prompt (legacy: LARP_FAST_PLAY=1)",
             "# LARP_CARD_TIMES=0           # Disable GPU pass timing in Diagnostics mode"
         ) -join "`r`n"
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -28616,7 +28618,8 @@ function Invoke-MainLaunchFlow {
 
     # Pre-launch Guard 5: Smart new-build pipeline rebuild check (shows first-launch info when no catalog exists yet,
     # or offers offline Precompile Shaders whenever a recorded catalog needs rebuilding)
-    if ($Mode -eq "normal" -and -not $NoLaunch -and -not $SelfTest -and -not $script:prefs.skipNewBuildPrecompilePrompt) {
+    $skipExeAutoPc = ($script:selectedPipelineMode -eq "fast")
+    if ($Mode -eq "normal" -and -not $NoLaunch -and -not $SelfTest -and -not $skipExeAutoPc -and -not $script:prefs.skipNewBuildPrecompilePrompt) {
         $curBuildKey = Get-InstalledNormalBuildKey
         $effScope = if ($script:prefs.PSObject.Properties['precompileScope'] -and $script:prefs.precompileScope -eq "all") { "all" } else { "used" }
         $handledScope = if ($script:prefs.PSObject.Properties['precompileHandledScope']) { [string]$script:prefs.precompileHandledScope } else { "" }
@@ -28664,7 +28667,8 @@ function Invoke-MainLaunchFlow {
                     [void](Invoke-PrecompileShaders -SelectedGameDir $status.Path -AllPipelines:($chosenScope -eq "all") -OwnerForm $form -AfterComplete $afterBlock)
                     return
                 }
-                # User chose Skip & Boot Game: remember this build so we don't nag again
+                # User chose Skip & Boot Game: remember this build so we don't nag again (and suppress exe prompt this run)
+                $skipExeAutoPc = $true
                 $script:prefs.precompileHandledBuild = $curBuildKey
                 $script:prefs.precompileHandledScope = $effScope
                 $script:prefs.setupSeen = $true
@@ -28694,7 +28698,7 @@ function Invoke-MainLaunchFlow {
         $ovLite = if ($menuStateNow.LiteStutter) { $true } else { [bool]$chkOverlay.Checked }
         Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $status.Path -OverlayFlag $ovLite -DiagProfile $menuStateNow.LiteProfile -DiagHeavyD3d12Debug:($menuStateNow.LiteGpu -and $menuStateNow.LiteHeavyD3d) -DiagCardTimesAll:($menuStateNow.LiteStutter -and $menuStateNow.LiteCardAll)
     } else {
-        Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $status.Path -OverlayFlag $chkOverlay.Checked
+        Invoke-LaunchWithAutoMinimize -SelectedChannel "release" -GamePath $status.Path -OverlayFlag $chkOverlay.Checked -SkipAutoPrecompile:$skipExeAutoPc
     }
 }
 
