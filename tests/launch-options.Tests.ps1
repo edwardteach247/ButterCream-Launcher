@@ -4343,6 +4343,44 @@ size = 14702080
     Assert-True ($prRep74 -notmatch 'Get-Command\s+[A-Za-z]+-[A-Za-z]+\s+-ErrorAction\s+SilentlyContinue') "play-report.ps1 caches Get-Command lookups"
     Assert-True ($prUi74 -notmatch 'Get-Command\s+(?!Get-RecommendedPresetProfile)[A-Za-z]+-[A-Za-z]+\s+-ErrorAction\s+SilentlyContinue') "presets-ui.ps1 caches Get-Command lookups"
 
+    # [75] Screen Resolution, Game Resolution & Display Mode in Bug/Feedback Reports
+    Write-Host "`n[75] Screen Res, Game Res & Display Mode in Bug/Feedback Reports" -ForegroundColor Cyan
+    $dispHelperSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Get-SessionDisplaySummary")
+    . ([scriptblock]::Create($dispHelperSb.Block))
+    $scrMock = [PSCustomObject]@{ Width = 3840; Height = 2160; RefreshHz = 165 }
+    $logLines75 = @(
+        "display mode: borderless fullscreen queued on window thread mode=borderless",
+        "swap chain: presenting to a window width=2560 height=1440 format=24 oversized=false",
+        "DLSS: feature made render=1707x960 output=2560x1440 perf_quality=2"
+    )
+    $ds75 = Get-SessionDisplaySummary -ScreenInfo $scrMock -LogLinesOverride $logLines75
+    Assert-Equal $ds75.ScreenRes "3840x2160 @ 165Hz" "Bug report captures screen resolution and refresh rate"
+    Assert-Equal $ds75.GameRes "2560x1440 (1707x960 render)" "Bug report captures game output and render resolution"
+    Assert-Equal $ds75.DisplayMode "Borderless fullscreen" "Bug report captures borderless fullscreen mode from log"
+
+    $logSw75 = @(
+        "display mode: borderless fullscreen active over monitor",
+        "swap chain: presenting to a window width=3840 height=2160 oversized=true",
+        "display mode: window switched switch=1 to_borderless=false"
+    )
+    $dsSw75 = Get-SessionDisplaySummary -ScreenInfo $scrMock -LogLinesOverride $logSw75
+    Assert-Equal $dsSw75.DisplayMode "Windowed (switched)" "Tracks mid-run switch to windowed mode"
+    Assert-Match $dsSw75.GameRes '3840x2160 \[oversized swapchain\]' "Flags oversized swapchain when present"
+
+    $cfgIni75 = Join-Path $tmpRoot "disp75-settings.ini"
+    [System.IO.File]::WriteAllText($cfgIni75, "[picture]`r`nresolution = 1920x1080`r`n[menu]`r`ndisplay_mode = windowed`r`n")
+    $dsCfg75 = Get-SessionDisplaySummary -ScreenInfo $scrMock -SettingsIniPath $cfgIni75 -LogLinesOverride @()
+    Assert-Equal $dsCfg75.GameRes "1920x1080 (config)" "Falls back to settings.ini resolution on early crash"
+    Assert-Equal $dsCfg75.DisplayMode "Windowed (config)" "Falls back to settings.ini display_mode on early crash"
+
+    Assert-Match $ln74 '\*\*Screen:\*\*' "Get-BugReportInputs emits Screen line near top of issue summary"
+    Assert-Match $ln74 '\*\*Game Res / Mode:\*\*' "Get-BugReportInputs emits Game Res / Mode line near top of issue summary"
+
+    $prRaw75 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "play-report.ps1"))
+    Assert-Match $prRaw75 'swap chain: presenting to a window' "play-report.ps1 parses swapchain resolution"
+    Assert-Match $prRaw75 'display mode: window switched' "play-report.ps1 parses display mode switches"
+    Assert-Match $prRaw75 'screen \$\(\$m\.ScreenRes\)' "play-report.ps1 includes screen resolution in GitHub markdown"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

@@ -20578,6 +20578,173 @@ function Format-BugReportBuildHeader {
     return "$repFmt (installed: $inst)"
 }
 
+function Get-SessionDisplaySummary {
+    param(
+        [string]$LogFile = "",
+        [string]$SettingsIniPath = "",
+        [string]$MenuStyleIniPath = "",
+        [object]$ScreenInfo = $null,
+        [string[]]$LogLinesOverride = $null
+    )
+    if ($null -eq $ScreenInfo -and (Test-BcCmd "Get-PrimaryDisplayInfo")) {
+        try { $ScreenInfo = Get-PrimaryDisplayInfo } catch {}
+    }
+    $screenText = "unknown"
+    if ($ScreenInfo -and $ScreenInfo.PSObject.Properties['Width'] -and [int]$ScreenInfo.Width -gt 0 -and [int]$ScreenInfo.Height -gt 0) {
+        $hzPart = if ($ScreenInfo.PSObject.Properties['RefreshHz'] -and [int]$ScreenInfo.RefreshHz -ge 30) { " @ $([int]$ScreenInfo.RefreshHz)Hz" } else { "" }
+        $screenText = "$([int]$ScreenInfo.Width)x$([int]$ScreenInfo.Height)$hzPart"
+    }
+
+    $lines = $null
+    if ($null -ne $LogLinesOverride) {
+        $lines = $LogLinesOverride
+    } elseif (-not [string]::IsNullOrWhiteSpace($LogFile) -and (Test-Path -LiteralPath $LogFile -PathType Leaf)) {
+        $tmpList = New-Object System.Collections.Generic.List[string]
+        try {
+            $fs = [System.IO.File]::Open($LogFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            try {
+                $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8, $true)
+                try {
+                    while (-not $sr.EndOfStream) {
+                        $tmpList.Add($sr.ReadLine())
+                    }
+                } finally { $sr.Dispose() }
+            } finally { $fs.Dispose() }
+            $lines = $tmpList.ToArray()
+        } catch {}
+    }
+
+    $outRes = ""
+    $renRes = ""
+    $swapRes = ""
+    $oversized = $false
+    $dispMode = ""
+    $dispSource = ""
+    $envRes = ""
+    $envMode = ""
+    $switched = $false
+
+    if ($lines) {
+        foreach ($ln in $lines) {
+            if ([string]::IsNullOrEmpty($ln)) { continue }
+            if ($ln.Contains("swap chain: presenting to a window")) {
+                if ($ln -match 'width=(\d+).*?height=(\d+)') {
+                    $swapRes = "$($Matches[1])x$($Matches[2])"
+                }
+                if ($ln -match 'oversized=(true|false)') {
+                    $oversized = ($Matches[1] -eq "true")
+                }
+            } elseif ($ln.Contains("DLSS: feature made")) {
+                if ($ln -match 'output=(\d+x\d+)') { $outRes = $Matches[1] }
+                if ($ln -match 'render=(\d+x\d+)') { $renRes = $Matches[1] }
+            } elseif ($ln.Contains("upscaler: the title made its FidelityFX context")) {
+                if ($ln -match 'max_upscale=(\d+x\d+)') { $outRes = $Matches[1] }
+                if ($ln -match 'max_render=(\d+x\d+)') { $renRes = $Matches[1] }
+            } elseif ($ln.Contains("display mode: window switched")) {
+                if ($ln -match 'to_borderless=(true|false)') {
+                    $dispMode = if ($Matches[1] -eq "true") { "Borderless fullscreen" } else { "Windowed" }
+                    $dispSource = "switched"
+                    $switched = $true
+                }
+            } elseif ($ln.Contains("display mode: borderless fullscreen active over monitor")) {
+                $dispMode = "Borderless fullscreen"
+                $dispSource = "log"
+            } elseif ($ln.Contains("display mode: borderless fullscreen queued on window thread")) {
+                if (-not $switched) {
+                    if ($ln -match 'mode=([A-Za-z0-9_-]+)') {
+                        $mLow = $Matches[1].Trim().ToLowerInvariant()
+                        $dispMode = switch -Regex ($mLow) {
+                            '^(fullscreen|exclusive)$' { "Fullscreen (exclusive)" }
+                            '^windowed$'               { "Windowed" }
+                            default                    { "Borderless fullscreen" }
+                        }
+                    } else {
+                        $dispMode = "Borderless fullscreen"
+                    }
+                    $dispSource = "log"
+                }
+            } elseif ($ln.Contains("display mode: left DXGI exclusive fullscreen")) {
+                $dispMode = "Windowed"
+                $dispSource = "switched"
+                $switched = $true
+            } elseif ($ln.Contains("LARP_DISPLAY_MODE=") -and -not $envMode) {
+                if ($ln -match 'LARP_DISPLAY_MODE=([A-Za-z0-9_-]+)') { $envMode = $Matches[1].Trim().ToLowerInvariant() }
+            } elseif ($ln.Contains("LARP_RESOLUTION=") -and -not $envRes) {
+                if ($ln -match 'LARP_RESOLUTION=(\d+x\d+)') { $envRes = $Matches[1] }
+            }
+        }
+    }
+
+    # Config fallback when the session log exited before creating the swap chain
+    $cfgRes = ""
+    $cfgMode = ""
+    if (-not $outRes -and -not $swapRes -and $envRes) { $cfgRes = $envRes }
+    if (-not $dispMode -and $envMode) { $cfgMode = $envMode }
+    if ((-not $outRes -and -not $swapRes -and -not $cfgRes) -or (-not $dispMode -and -not $cfgMode)) {
+        if (-not [string]::IsNullOrWhiteSpace($SettingsIniPath) -and (Test-Path -LiteralPath $SettingsIniPath -PathType Leaf)) {
+            try {
+                foreach ($sLn in [System.IO.File]::ReadLines($SettingsIniPath)) {
+                    $t = $sLn.Trim()
+                    if (-not $t -or $t.StartsWith("#") -or $t.StartsWith(";") -or $t.StartsWith("[")) { continue }
+                    if (-not $cfgRes -and $t -match '^(?i)resolution\s*=\s*(\d+x\d+)') { $cfgRes = $Matches[1] }
+                    elseif (-not $cfgMode -and $t -match '^(?i)display_mode\s*=\s*([A-Za-z0-9_-]+)') { $cfgMode = $Matches[1].Trim().ToLowerInvariant() }
+                }
+            } catch {}
+        }
+        if (-not $dispMode -and -not $cfgMode -and -not [string]::IsNullOrWhiteSpace($MenuStyleIniPath) -and (Test-Path -LiteralPath $MenuStyleIniPath -PathType Leaf)) {
+            try {
+                foreach ($mLn in [System.IO.File]::ReadLines($MenuStyleIniPath)) {
+                    if ($mLn.Trim() -match '^(?i)display_mode\s*=\s*([A-Za-z0-9_-]+)') {
+                        $cfgMode = $Matches[1].Trim().ToLowerInvariant()
+                        break
+                    }
+                }
+            } catch {}
+        }
+    }
+
+    $gameResText = "unknown"
+    $finalOut = if ($outRes) { $outRes } elseif ($swapRes) { $swapRes } else { "" }
+    if ($finalOut -and $renRes -and $renRes -ne $finalOut) {
+        $gameResText = "$finalOut ($renRes render)"
+    } elseif ($finalOut) {
+        $gameResText = $finalOut
+    } elseif ($cfgRes) {
+        $gameResText = "$cfgRes (config)"
+    }
+    if ($oversized -and $swapRes) {
+        $gameResText += " [oversized swapchain]"
+    }
+
+    if (-not $dispMode) {
+        if ($cfgMode) {
+            $dispMode = switch -Regex ($cfgMode) {
+                '^(fullscreen|exclusive)$' { "Fullscreen (exclusive) (config)" }
+                '^windowed$'               { "Windowed (config)" }
+                '^borderless'              { "Borderless fullscreen (config)" }
+                default                    { "$cfgMode (config)" }
+            }
+            $dispSource = "config"
+        } else {
+            $dispMode = "Borderless fullscreen (default)"
+            $dispSource = "default"
+        }
+    } elseif ($dispSource -eq "switched") {
+        $dispMode = "$dispMode (switched)"
+    }
+
+    return [PSCustomObject]@{
+        ScreenRes   = $screenText
+        GameRes     = $gameResText
+        OutputRes   = $finalOut
+        RenderRes   = $renRes
+        SwapRes     = $swapRes
+        Oversized   = $oversized
+        DisplayMode = $dispMode
+        ModeSource  = $dispSource
+    }
+}
+
 function Get-BugReportInputs($CrashReport = $null) {
     $logsRoot = Join-Path $rootDir "logs"
     New-Item -ItemType Directory -Path $logsRoot -Force | Out-Null
@@ -20636,6 +20803,9 @@ function Get-BugReportInputs($CrashReport = $null) {
     }
     $summaryLines.Add("- **Diag Profile:** $effDiagTxt")
     $apSum = Get-ActiveProfilePaths
+    $dispSum = Get-SessionDisplaySummary -LogFile ([string]$sess.LogFile) -SettingsIniPath $apSum.SettingsIni -MenuStyleIniPath $apSum.MenuStyleIni
+    $summaryLines.Add("- **Screen:** $($dispSum.ScreenRes)")
+    $summaryLines.Add("- **Game Res / Mode:** $($dispSum.GameRes) | $($dispSum.DisplayMode)")
     if (-not $apSum.IsDefault) {
         $summaryLines.Add("- **Player Profile:** Custom isolated profile")
     }

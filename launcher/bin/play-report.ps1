@@ -471,8 +471,12 @@ function Get-PlayReportMetrics {
         CpuLabel         = $CpuLabel
         RamGb            = $RamGb
         OsLabel          = $OsLabel
+        ScreenRes        = ""
         RenderRes        = ""
         OutputRes        = ""
+        SwapChainRes     = ""
+        OversizedSwap    = $false
+        DisplayMode      = ""
         Upscaler         = ""
         UpscalerMode     = ""
         UpscalerPreset   = ""
@@ -601,6 +605,27 @@ function Get-PlayReportMetrics {
                     if ($ln -match 'upscaler="([^"]+)"') { $m.Upscaler = $Matches[1].Trim() }
                     if ($ln -match 'max_render=(\d+x\d+)') { $m.RenderRes = $Matches[1] }
                     if ($ln -match 'max_upscale=(\d+x\d+)') { $m.OutputRes = $Matches[1] }
+                } elseif ($ln.Contains("swap chain: presenting to a window")) {
+                    if ($ln -match 'width=(\d+).*?height=(\d+)') { $m.SwapChainRes = "$($Matches[1])x$($Matches[2])" }
+                    if ($ln -match 'oversized=(true|false)') { $m.OversizedSwap = ($Matches[1] -eq "true") }
+                } elseif ($ln.Contains("display mode: window switched")) {
+                    if ($ln -match 'to_borderless=(true|false)') {
+                        $m.DisplayMode = if ($Matches[1] -eq "true") { "borderless fullscreen" } else { "windowed" }
+                    }
+                } elseif ($ln.Contains("display mode: borderless fullscreen active over monitor")) {
+                    $m.DisplayMode = "borderless fullscreen"
+                } elseif ($ln.Contains("display mode: borderless fullscreen queued on window thread") -and -not $m.DisplayMode) {
+                    if ($ln -match 'mode=([A-Za-z0-9_-]+)') {
+                        $m.DisplayMode = switch -Regex ($Matches[1].Trim().ToLowerInvariant()) {
+                            '^(fullscreen|exclusive)$' { "fullscreen (exclusive)" }
+                            '^windowed$'               { "windowed" }
+                            default                    { "borderless fullscreen" }
+                        }
+                    } else {
+                        $m.DisplayMode = "borderless fullscreen"
+                    }
+                } elseif ($ln.Contains("display mode: left DXGI exclusive fullscreen")) {
+                    $m.DisplayMode = "windowed"
                 } elseif ($ln.Contains("DLSS: feature made")) {
                     if ($ln -match 'render=(\d+x\d+)') { $m.RenderRes = $Matches[1] }
                     if ($ln -match 'output=(\d+x\d+)') { $m.OutputRes = $Matches[1] }
@@ -814,6 +839,16 @@ function Get-PlayReportMetrics {
         }
     }
 
+    if (-not $m.ScreenRes) {
+        try {
+            if (Test-BcPrCmd "Get-PrimaryDisplayInfo") {
+                $dpPr = Get-PrimaryDisplayInfo
+                if ($dpPr -and $dpPr.Width -gt 0 -and $dpPr.Height -gt 0) {
+                    $m.ScreenRes = "$($dpPr.Width)x$($dpPr.Height)@$($dpPr.RefreshHz)Hz"
+                }
+            }
+        } catch {}
+    }
     return $m
 }
 
@@ -842,12 +877,15 @@ function Format-PlayReportMarkdown {
     if ($m.CpuLabel) { $pcParts.Add($m.CpuLabel) }
     if ($m.RamGb -gt 0) { $pcParts.Add((Format-PlayReportNumber $m.RamGb 1) + " GB RAM") }
     if ($m.OsLabel) { $pcParts.Add($m.OsLabel) }
+    if ($m.ScreenRes) { $pcParts.Add("screen $($m.ScreenRes)") }
 
     $setParts = New-Object System.Collections.Generic.List[string]
     if ($m.ConsoleProfile) { $setParts.Add("$($m.ConsoleProfile) profile") }
     elseif ($m.Preset) { $setParts.Add("$($m.Preset) preset") }
     if ($m.OutputRes -and $m.RenderRes) { $setParts.Add("$($m.OutputRes) output ($($m.RenderRes) render)") }
     elseif ($m.OutputRes) { $setParts.Add($m.OutputRes) }
+    elseif ($m.SwapChainRes) { $setParts.Add("$($m.SwapChainRes) swapchain$(if ($m.OversizedSwap) { ' [oversized]' } else { '' })") }
+    if ($m.DisplayMode) { $setParts.Add($m.DisplayMode) }
     if ($m.Upscaler) {
         $uTxt = $m.Upscaler
         if ($m.UpscalerMode) { $uTxt += " $($m.UpscalerMode)" }
