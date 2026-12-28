@@ -1924,6 +1924,249 @@ function Get-LocalAmdRx9000Status {
     return $false
 }
 
+function Get-LocalAmdGpuStatus {
+    try {
+        $regPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*"
+        foreach ($ad in @(Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue)) {
+            $dd = if ($ad.PSObject.Properties['DriverDesc']) { [string]$ad.DriverDesc } else { "" }
+            $mid = if ($ad.PSObject.Properties['MatchingDeviceId']) { [string]$ad.MatchingDeviceId } else { "" }
+            if ($mid -match '(?i)ven_1002' -or $dd -match '(?i)\b(AMD|RADEON)\b') {
+                return $true
+            }
+        }
+    } catch {}
+    return $false
+}
+
+function Get-AmdDxcCacheExePrefixHash([string]$ExePathOrName) {
+    $base = ""
+    if (-not [string]::IsNullOrWhiteSpace($ExePathOrName)) {
+        try { $base = [System.IO.Path]::GetFileName($ExePathOrName.Trim()) } catch { $base = $ExePathOrName.Trim() }
+    }
+    if ([string]::IsNullOrWhiteSpace($base)) { return "" }
+    $bytes = [System.Text.Encoding]::Unicode.GetBytes($base.ToLowerInvariant())
+    [uint64]$h = 2166136261
+    foreach ($b in $bytes) {
+        $h = (($h -bxor [uint64]$b) * [uint64]16777619) -band [uint64]4294967295
+    }
+    return ([uint32]$h).ToString("x8", [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Get-AmdDxcCacheSnapshot {
+    param(
+        [string]$ExePathOrName = "larp.exe",
+        [string]$DxcCacheDir = ""
+    )
+    $exeBase = ""
+    try { $exeBase = [System.IO.Path]::GetFileName($ExePathOrName.Trim()) } catch { $exeBase = "larp.exe" }
+    if ([string]::IsNullOrWhiteSpace($exeBase)) { $exeBase = "larp.exe" }
+    $prefix = Get-AmdDxcCacheExePrefixHash -ExePathOrName $exeBase
+    $unpadded = if ($prefix) { $prefix.TrimStart('0') } else { "" }
+    if ([string]::IsNullOrWhiteSpace($unpadded) -and $prefix) { $unpadded = "0" }
+    $dir = if (-not [string]::IsNullOrWhiteSpace($DxcCacheDir)) {
+        $DxcCacheDir
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        Join-Path $env:LOCALAPPDATA "AMD\DxcCache"
+    } else {
+        ""
+    }
+    [int]$count = 0
+    [int64]$totalBytes = 0
+    $dirExists = $false
+    if (-not [string]::IsNullOrWhiteSpace($dir) -and -not [string]::IsNullOrWhiteSpace($prefix) -and (Test-Path -LiteralPath $dir -PathType Container)) {
+        $dirExists = $true
+        $pDot = $prefix + "."
+        $uDot = $unpadded + "."
+        foreach ($fi in @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue)) {
+            $nl = $fi.Name.ToLowerInvariant()
+            if (-not $nl.EndsWith(".parc")) { continue }
+            if ($nl.StartsWith($pDot) -or $nl.StartsWith($uDot)) {
+                $count++
+                $totalBytes += [int64]$fi.Length
+            }
+        }
+    }
+    return [PSCustomObject]@{
+        ExeName     = $exeBase
+        PrefixHex   = $prefix
+        CacheDir    = $dir
+        DirExists   = $dirExists
+        FileCount   = $count
+        TotalBytes  = $totalBytes
+        SnapshotUtc = ([DateTime]::UtcNow.ToString("o"))
+    }
+}
+
+function Find-SlowShaderLoadWindow {
+    param(
+        [string[]]$LogLines = @(),
+        [double]$ThresholdMs = 200.0,
+        [int]$MinCount = 3,
+        [int]$WindowSeconds = 300
+    )
+    if (-not $LogLines -or $LogLines.Count -eq 0) {
+        return [PSCustomObject]@{ Count = 0; MaxInWindow = 0; Triggered = $false }
+    }
+    $timed = New-Object System.Collections.Generic.List[double]
+    $untimed = 0
+    $rxSlow = '(?i)(?:pipeline\s+blobs?:\s*(?:created|made)\b.*?\bin|from\s+its\s+blob\s+in|shader\b.*?(?:load(?:ed|ing)?|compil(?:e|ed|ing)|pipeline).*?\bin)\s+(\d+(?:\.\d+)?)\s*ms\b'
+    $rxIso = '(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)'
+    $rxHms = '(?<!\d)(\d{2}):(\d{2}):(\d{2})(?!\d)'
+    foreach ($ln in $LogLines) {
+        if ([string]::IsNullOrWhiteSpace($ln)) { continue }
+        $msMatch = [Regex]::Match($ln, $rxSlow)
+        if (-not $msMatch.Success) { continue }
+        $msVal = 0.0
+        if (-not [double]::TryParse($msMatch.Groups[1].Value, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$msVal)) { continue }
+        if ($msVal -lt $ThresholdMs) { continue }
+        $isoM = [Regex]::Match($ln, $rxIso)
+        if ($isoM.Success) {
+            $dt = [DateTimeOffset]::MinValue
+            if ([DateTimeOffset]::TryParse($isoM.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$dt)) {
+                $timed.Add($dt.ToUnixTimeMilliseconds() / 1000.0)
+                continue
+            }
+        }
+        $hmsM = [Regex]::Match($ln, $rxHms)
+        if ($hmsM.Success) {
+            $sec = ([int]$hmsM.Groups[1].Value * 3600) + ([int]$hmsM.Groups[2].Value * 60) + [int]$hmsM.Groups[3].Value
+            $timed.Add([double]$sec)
+            continue
+        }
+        $untimed++
+    }
+    $maxWin = 0
+    if ($timed.Count -gt 0) {
+        $sorted = @($timed.ToArray() | Sort-Object)
+        $left = 0
+        for ($right = 0; $right -lt $sorted.Count; $right++) {
+            while ($left -lt $right -and ($sorted[$right] - $sorted[$left]) -gt $WindowSeconds) {
+                $left++
+            }
+            $span = $right - $left + 1
+            if ($span -gt $maxWin) { $maxWin = $span }
+        }
+    }
+    if ($untimed -gt $maxWin) { $maxWin = $untimed }
+    $total = $timed.Count + $untimed
+    return [PSCustomObject]@{
+        Count       = $total
+        MaxInWindow = $maxWin
+        Triggered   = ($maxWin -ge $MinCount)
+    }
+}
+
+function Test-AmdDxcCacheLoss {
+    param(
+        [bool]$IsAmd = $false,
+        $Snapshot = $null,
+        $Current = $null,
+        [string[]]$LogLines = @(),
+        [DateTimeOffset]$NowUtc = ([DateTimeOffset]::UtcNow),
+        [int64]$MinWarmBytes = 2097152,
+        [int64]$MinShrinkDeltaBytes = 2097152,
+        [double]$CooldownHours = 24.0
+    )
+    $res = [PSCustomObject]@{
+        ShouldWarn           = $false
+        Reason               = ""
+        SuppressedByCooldown = $false
+        SnapshotFiles        = 0
+        SnapshotBytes        = [int64]0
+        CurrentFiles         = 0
+        CurrentBytes         = [int64]0
+        SlowLoadCount        = 0
+        PrefixHex            = ""
+        Message              = ""
+    }
+    if (-not $IsAmd) { return $res }
+    if ($null -ne $Current) {
+        $res.CurrentFiles = [int]$Current.FileCount
+        $res.CurrentBytes = [int64]$Current.TotalBytes
+        $res.PrefixHex = [string]$Current.PrefixHex
+    }
+    $reason = ""
+    if ($null -ne $Snapshot) {
+        $snapFiles = 0
+        if ($Snapshot.PSObject.Properties['fileCount'] -and $null -ne $Snapshot.fileCount) { $snapFiles = [int]$Snapshot.fileCount }
+        elseif ($Snapshot.PSObject.Properties['FileCount'] -and $null -ne $Snapshot.FileCount) { $snapFiles = [int]$Snapshot.FileCount }
+        $snapBytes = [int64]0
+        if ($Snapshot.PSObject.Properties['totalBytes'] -and $null -ne $Snapshot.totalBytes) { $snapBytes = [int64]$Snapshot.totalBytes }
+        elseif ($Snapshot.PSObject.Properties['TotalBytes'] -and $null -ne $Snapshot.TotalBytes) { $snapBytes = [int64]$Snapshot.TotalBytes }
+        $res.SnapshotFiles = $snapFiles
+        $res.SnapshotBytes = $snapBytes
+        if ([string]::IsNullOrWhiteSpace($res.PrefixHex) -and $Snapshot.PSObject.Properties['prefixHex']) {
+            $res.PrefixHex = [string]$Snapshot.prefixHex
+        }
+        if ($snapFiles -gt 0 -and $snapBytes -ge $MinWarmBytes -and $null -ne $Current) {
+            $curFiles = [int]$Current.FileCount
+            $curBytes = [int64]$Current.TotalBytes
+            if ($curFiles -eq 0 -or $curBytes -eq 0) {
+                $reason = "missing"
+            } elseif ($curBytes -lt $MinWarmBytes -or (($curBytes -lt ($snapBytes * 0.5)) -and (($snapBytes - $curBytes) -ge $MinShrinkDeltaBytes))) {
+                $reason = "shrunk"
+            }
+        }
+    }
+    $slow = Find-SlowShaderLoadWindow -LogLines $LogLines -ThresholdMs 200.0 -MinCount 3 -WindowSeconds 300
+    $res.SlowLoadCount = $slow.MaxInWindow
+    if ([string]::IsNullOrWhiteSpace($reason) -and $slow.Triggered) {
+        $reason = "slow_loads"
+    }
+    if ([string]::IsNullOrWhiteSpace($reason)) { return $res }
+
+    $lastWarnRaw = ""
+    if ($null -ne $Snapshot -and $Snapshot.PSObject.Properties['lastWarnUtc'] -and $null -ne $Snapshot.lastWarnUtc) {
+        $lastWarnRaw = [string]$Snapshot.lastWarnUtc
+    }
+    if (-not [string]::IsNullOrWhiteSpace($lastWarnRaw)) {
+        $lastDt = [DateTimeOffset]::MinValue
+        if ([DateTimeOffset]::TryParse($lastWarnRaw, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$lastDt)) {
+            if (($NowUtc - $lastDt).TotalHours -lt $CooldownHours) {
+                $res.Reason = $reason
+                $res.SuppressedByCooldown = $true
+                return $res
+            }
+        }
+    }
+
+    $res.ShouldWarn = $true
+    $res.Reason = $reason
+    $snapMb = [Math]::Round(($res.SnapshotBytes / 1048576.0), 1)
+    $curMb = [Math]::Round(($res.CurrentBytes / 1048576.0), 1)
+    $res.Message = switch ($reason) {
+        "missing" { "AMD DxcCache entries for this build disappeared (was $snapMb MiB across $($res.SnapshotFiles) file(s), now 0). A driver update or cache reset may have cleared it; re-prepare shaders in the Launcher to avoid stutter." }
+        "shrunk"  { "AMD DxcCache entries shrank unexpectedly (was $snapMb MiB across $($res.SnapshotFiles) file(s), now $curMb MiB across $($res.CurrentFiles) file(s)). Consider re-preparing shaders in the Launcher to avoid stutter." }
+        default   { "Detected $($res.SlowLoadCount) slow shader/pipeline loads (>=200 ms within 5 min) on AMD. Your driver shader cache may have been cleared; consider re-preparing shaders in the Launcher." }
+    }
+    return $res
+}
+
+function Update-AmdDxcCacheLastWarn([string]$StatePath, $Snapshot, $Current, [DateTimeOffset]$NowUtc = ([DateTimeOffset]::UtcNow)) {
+    if ([string]::IsNullOrWhiteSpace($StatePath)) { return }
+    try {
+        $dir = Split-Path -Parent $StatePath
+        if ($dir -and -not (Test-Path -LiteralPath $dir -PathType Container)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+        $exeName = if ($Current -and $Current.ExeName) { [string]$Current.ExeName } elseif ($Snapshot -and $Snapshot.PSObject.Properties['exeName']) { [string]$Snapshot.exeName } else { "larp.exe" }
+        $prefixHex = if ($Current -and $Current.PrefixHex) { [string]$Current.PrefixHex } elseif ($Snapshot -and $Snapshot.PSObject.Properties['prefixHex']) { [string]$Snapshot.prefixHex } else { "" }
+        $fileCount = if ($Snapshot -and $Snapshot.PSObject.Properties['fileCount']) { [int]$Snapshot.fileCount } elseif ($Current) { [int]$Current.FileCount } else { 0 }
+        $totalBytes = if ($Snapshot -and $Snapshot.PSObject.Properties['totalBytes']) { [int64]$Snapshot.totalBytes } elseif ($Current) { [int64]$Current.TotalBytes } else { [int64]0 }
+        $snapUtc = if ($Snapshot -and $Snapshot.PSObject.Properties['snapshotUtc']) { [string]$Snapshot.snapshotUtc } elseif ($Current -and $Current.SnapshotUtc) { [string]$Current.SnapshotUtc } else { $NowUtc.ToString("o") }
+        $obj = [PSCustomObject]@{
+            exeName     = $exeName
+            prefixHex   = $prefixHex
+            fileCount   = $fileCount
+            totalBytes  = $totalBytes
+            snapshotUtc = $snapUtc
+            lastWarnUtc = $NowUtc.ToUniversalTime().ToString("o")
+        }
+        $utf8NoBomLocal = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($StatePath, ($obj | ConvertTo-Json -Compress), $utf8NoBomLocal)
+    } catch {}
+}
+
 # W11E++-4: On AMD RX 9000 (RDNA 4), auto-apply rt_local_shadows = low for RT-enabled presets
 $rx9000LogNote = ""
 $isRx9000Detected = $false
@@ -2541,11 +2784,113 @@ using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
 namespace ButterCream {
     public static class PipePump {
+        private const int JobObjectExtendedLimitInformation = 9;
+        private const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000u;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JOBOBJECT_BASIC_LIMIT_INFORMATION {
+            public long PerProcessUserTimeLimit;
+            public long PerJobUserTimeLimit;
+            public uint LimitFlags;
+            public UIntPtr MinimumWorkingSetSize;
+            public UIntPtr MaximumWorkingSetSize;
+            public uint ActiveProcessLimit;
+            public UIntPtr Affinity;
+            public uint PriorityClass;
+            public uint SchedulingClass;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct IO_COUNTERS {
+            public ulong ReadOperationCount;
+            public ulong WriteOperationCount;
+            public ulong OtherOperationCount;
+            public ulong ReadTransferCount;
+            public ulong WriteTransferCount;
+            public ulong OtherTransferCount;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+            public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+            public IO_COUNTERS IoInfo;
+            public UIntPtr ProcessMemoryLimit;
+            public UIntPtr JobMemoryLimit;
+            public UIntPtr PeakProcessMemoryUsed;
+            public UIntPtr PeakJobMemoryUsed;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string lpName);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetInformationJobObject(IntPtr hJob, int JobObjectInfoClass, IntPtr lpJobObjectInfo, uint cbJobObjectInfoLength);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        public static int ExtendedLimitInfoStructSize() {
+            return Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
+        }
+
+        public static bool TryAttachKillOnCloseJob(IntPtr processHandle, out IntPtr jobHandle, out string warning) {
+            jobHandle = IntPtr.Zero;
+            warning = "";
+            if (processHandle == IntPtr.Zero) {
+                warning = "invalid process handle";
+                return false;
+            }
+            IntPtr hJob = CreateJobObjectW(IntPtr.Zero, null);
+            if (hJob == IntPtr.Zero) {
+                warning = "CreateJobObjectW failed (win32=" + Marshal.GetLastWin32Error() + ")";
+                return false;
+            }
+            IntPtr infoPtr = IntPtr.Zero;
+            try {
+                var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                int size = Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
+                infoPtr = Marshal.AllocHGlobal(size);
+                Marshal.StructureToPtr(info, infoPtr, false);
+                if (!SetInformationJobObject(hJob, JobObjectExtendedLimitInformation, infoPtr, (uint)size)) {
+                    warning = "SetInformationJobObject failed (win32=" + Marshal.GetLastWin32Error() + ")";
+                    CloseHandle(hJob);
+                    return false;
+                }
+                if (!AssignProcessToJobObject(hJob, processHandle)) {
+                    warning = "AssignProcessToJobObject failed (win32=" + Marshal.GetLastWin32Error() + ")";
+                    CloseHandle(hJob);
+                    return false;
+                }
+                jobHandle = hJob;
+                return true;
+            } catch (Exception ex) {
+                warning = ex.Message;
+                try { CloseHandle(hJob); } catch { }
+                return false;
+            } finally {
+                if (infoPtr != IntPtr.Zero) Marshal.FreeHGlobal(infoPtr);
+            }
+        }
+
+        public static void ReleaseJobHandle(IntPtr jobHandle) {
+            if (jobHandle != IntPtr.Zero) {
+                try { CloseHandle(jobHandle); } catch { }
+            }
+        }
+
         public static string QuoteArg(string arg) {
             if (arg == null) return "\"\"";
             if (arg.Length > 0 && arg.IndexOfAny(new char[] { ' ', '\t', '\n', '\v', '"' }) < 0) return arg;
@@ -2651,9 +2996,36 @@ namespace ButterCream {
             consoleThread.Start();
 
             int code;
+            IntPtr jobHandle = IntPtr.Zero;
             try {
                 using (var proc = new Process { StartInfo = psi }) {
                     proc.Start();
+                    try {
+                        if (!proc.HasExited) {
+                            string jobWarn;
+                            if (!TryAttachKillOnCloseJob(proc.Handle, out jobHandle, out jobWarn) && !string.IsNullOrEmpty(jobWarn)) {
+                                string msg = "[WARN] Win32 Job Object containment unavailable (non-fatal): " + jobWarn;
+                                if (logWriter != null) {
+                                    lock (logLock) {
+                                        try { logWriter.WriteLine(msg); } catch { }
+                                    }
+                                }
+                                if (Interlocked.Increment(ref queued) <= MaxConsoleQueue) {
+                                    consoleQueue.Enqueue(msg);
+                                    consoleWake.Set();
+                                } else {
+                                    Interlocked.Decrement(ref queued);
+                                }
+                            }
+                        }
+                    } catch (Exception ex) {
+                        string msg = "[WARN] Win32 Job Object containment skipped (non-fatal): " + ex.Message;
+                        if (logWriter != null) {
+                            lock (logLock) {
+                                try { logWriter.WriteLine(msg); } catch { }
+                            }
+                        }
+                    }
                     var tOut = new Thread(delegate() { pumpReader(proc.StandardOutput); }) { IsBackground = true };
                     var tErr = new Thread(delegate() { pumpReader(proc.StandardError); }) { IsBackground = true };
                     tOut.Start();
@@ -2664,6 +3036,8 @@ namespace ButterCream {
                     code = proc.ExitCode;
                 }
             } finally {
+                ReleaseJobHandle(jobHandle);
+                jobHandle = IntPtr.Zero;
                 Volatile.Write(ref done, true);
                 consoleWake.Set();
                 consoleThread.Join(2000);
@@ -3998,6 +4372,30 @@ if ($sessCrashed -and $diag) {
             Read-Host "Press Enter to close"
         }
     }
+}
+
+if (-not $NoLaunch) {
+    try {
+        $isAmdForCache = $isRx9000Detected -or ($GpuNameOverride -match '(?i)\b(AMD|RADEON)\b') -or (Get-LocalAmdGpuStatus)
+        if ($isAmdForCache) {
+            $amdStatePath = Join-Path $cacheDir "amd-dxccache-state.json"
+            $amdSnap = $null
+            if (Test-Path -LiteralPath $amdStatePath -PathType Leaf) {
+                try { $amdSnap = (Get-Content -LiteralPath $amdStatePath -Raw -ErrorAction Stop) | ConvertFrom-Json } catch { $amdSnap = $null }
+            }
+            $amdCur = Get-AmdDxcCacheSnapshot -ExePathOrName $exeName
+            $amdLogTail = @()
+            if (Test-Path -LiteralPath $logFile -PathType Leaf) {
+                $amdLogTail = @(Get-Content -LiteralPath $logFile -Tail 4000 -ErrorAction SilentlyContinue)
+            }
+            $amdCheck = Test-AmdDxcCacheLoss -IsAmd $true -Snapshot $amdSnap -Current $amdCur -LogLines $amdLogTail
+            if ($amdCheck.ShouldWarn) {
+                Write-Host ""
+                Write-Host ("[AMD DxcCache] " + $amdCheck.Message) -ForegroundColor Yellow
+                Update-AmdDxcCacheLastWarn -StatePath $amdStatePath -Snapshot $amdSnap -Current $amdCur
+            }
+        }
+    } catch {}
 }
 
 exit $exitCode

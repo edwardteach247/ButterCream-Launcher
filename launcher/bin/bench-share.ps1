@@ -41,8 +41,14 @@ function Get-BenchShareScrubbedText([string]$Text) {
         $out = [Regex]::Replace($out, '\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9.$_-]+', '\\<HOST>\<SHARE>')
         # Redact common token/key query parameters or headers if ever logged
         $out = [Regex]::Replace($out, '(?i)(token|api[_-]?key|authorization|bearer|secret|password)(\s*[:=]\s*)([^\s,;]+)', '${1}${2}<REDACTED>')
-        # Redact LARP_OWNED entitlement lists
-        $out = [Regex]::Replace($out, '(?i)(LARP_OWNED\s*[:=]\s*)([^\r\n]+)', '${1}<REDACTED>')
+        # Redact LARP_OWNED, xstore owned lists, store IDs, product IDs, and entitlements
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])(LARP_OWNED\s*[:=]\s*)([^\r\n]+)', '${1}[REDACTED_STORE_ID]')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])(owned\s*[:=]\s*)\[(?:\s*[^\s\]]+[^\r\n\]]*)\]', '${1}[REDACTED_STORE_ID]')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\s*[:=]\s*)\[(?:\s*[^\s\]]+[^\r\n\]]*)\]', '${1}${2}[REDACTED_STORE_ID]')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\s*[:=]\s*)Some\(\s*(?:"[^"\r\n]*"|''[^''\r\n]*''|[^\s\)\r\n]+)\s*\)', '${1}${2}Some([REDACTED_STORE_ID])')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\s*[:=]\s*)"[^"\r\n]+"', '${1}${2}"[REDACTED_STORE_ID]"')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\s*[:=]\s*)''[^''\r\n]+''', '${1}${2}''[REDACTED_STORE_ID]''')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\s*[:=]\s*)(?!\[REDACTED_STORE_ID\]|Some\(|"|''|\s)([^\s,;\]\)}]+)', '${1}${2}[REDACTED_STORE_ID]')
     } catch {}
     return $out
 }

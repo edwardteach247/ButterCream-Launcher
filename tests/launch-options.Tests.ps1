@@ -4886,6 +4886,186 @@ size = 14702080
     Assert-True ($drMfgOff80.Text -notmatch 'LARP_MFG_UNLOCKER=1') "mfg_unlocker=off suppresses LARP_MFG_UNLOCKER=1 even when -EnableMfgUnlocker is set"
     Assert-Match $drMfgOff80.Text 'MFGUnlocker=OFF \(preset override\)' "run-game.ps1 logs MFGUnlocker=OFF (preset override)"
 
+    Write-Host "`n[87] NS3-8.4: bvh_quality Restart, Job Object, Intel <0x12B, Store-ID Scrub, AMD DxcCache" -ForegroundColor Cyan
+    # (a) bvh_quality restart honesty (keep async_compute_enabled Restart & sharpen_intensity intact)
+    $wb87 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "presets-ui.ps1"))
+    $bvhLine87 = ([regex]::Match($wb87, '[^\r\n]*Key\s*=\s*"bvh_quality"[^\r\n]*')).Value
+    $asyncLine87 = ([regex]::Match($wb87, '[^\r\n]*Key\s*=\s*"async_compute_enabled"[^\r\n]*')).Value
+    $sharpLine87 = ([regex]::Match($wb87, '[^\r\n]*Key\s*=\s*"sharpen_intensity"[^\r\n]*')).Value
+    Assert-Match $bvhLine87 'Label\s*=\s*"BVH / RT Struct\*"' "bvh_quality label carries '*' restart marker"
+    Assert-Match $bvhLine87 'Restart required' "bvh_quality Hint/Impact notes Restart required"
+    Assert-Match $asyncLine87 'Label\s*=\s*"Async Compute\*"' "async_compute_enabled stays marked Restart required"
+    Assert-Match $asyncLine87 'Restart required' "async_compute_enabled Impact notes Restart required"
+    Assert-True (-not [string]::IsNullOrWhiteSpace($sharpLine87)) "sharpen_intensity remains in presets-ui.ps1"
+
+    # (b) Win32 Job Object containment (compile PipePump C# block in-memory, verify x64 struct size & live attach/release)
+    $rg87 = [System.IO.File]::ReadAllText($runGamePath)
+    Assert-Match $rg87 'JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE' "run-game.ps1 defines JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE"
+    Assert-Match $rg87 'TryAttachKillOnCloseJob\(proc\.Handle,\s*out\s+jobHandle,\s*out\s+jobWarn\)' "PipePump.Run attaches launched process to kill-on-close job"
+    Assert-Match $rg87 'ReleaseJobHandle\(jobHandle\)' "PipePump.Run releases job handle cleanly in finally"
+    $mPipe87 = [regex]::Match($rg87, '(?s)Add-Type -TypeDefinition @"\r?\n(.*?)\r?\n"@')
+    Assert-True $mPipe87.Success "Extracted ButterCream.PipePump C# source"
+    if (-not ("ButterCream.PipePump" -as [type]) -and $mPipe87.Success) {
+        Add-Type -TypeDefinition $mPipe87.Groups[1].Value
+    }
+    if ("ButterCream.PipePump" -as [type]) {
+        $expectedSize87 = if ([IntPtr]::Size -eq 8) { 144 } else { 112 }
+        Assert-Equal ([ButterCream.PipePump]::ExtendedLimitInfoStructSize()) $expectedSize87 "JOBOBJECT_EXTENDED_LIMIT_INFORMATION struct size matches Win32 ABI ($expectedSize87 B)"
+        $psi87 = New-Object System.Diagnostics.ProcessStartInfo
+        $psi87.FileName = "cmd.exe"
+        $psi87.Arguments = "/c ping -n 3 127.0.0.1 >nul"
+        $psi87.UseShellExecute = $false
+        $psi87.CreateNoWindow = $true
+        $dummy87 = [System.Diagnostics.Process]::Start($psi87)
+        try {
+            [IntPtr]$jh87 = [IntPtr]::Zero
+            [string]$jw87 = ""
+            $okJob87 = [ButterCream.PipePump]::TryAttachKillOnCloseJob($dummy87.Handle, [ref]$jh87, [ref]$jw87)
+            Assert-True ($okJob87 -or -not [string]::IsNullOrWhiteSpace($jw87)) "TryAttachKillOnCloseJob either attaches cleanly or returns non-fatal warning ($jw87)"
+            if ($jh87 -ne [IntPtr]::Zero) {
+                [ButterCream.PipePump]::ReleaseJobHandle($jh87)
+                Start-Sleep -Milliseconds 150
+                Assert-True $dummy87.HasExited "Closing KILL_ON_JOB_CLOSE handle terminates contained child process"
+            }
+        } finally {
+            try { if (-not $dummy87.HasExited) { $dummy87.Kill() } } catch {}
+            $dummy87.Dispose()
+        }
+    }
+
+    # (c) Intel 13th/14th-gen Raptor Lake microcode <0x12B helper
+    $mcSb87 = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Test-IntelRaptorLakeMicrocode")
+    . $mcSb87.Block
+    $b4Low  = [byte[]]@(0x2A, 0x01, 0x00, 0x00) # 0x12A
+    $b4Ok   = [byte[]]@(0x2B, 0x01, 0x00, 0x00) # 0x12B
+    $b8Low  = [byte[]]@(0x00, 0x00, 0x00, 0x00, 0x23, 0x01, 0x00, 0x00) # 0x123 in upper 4B
+    $b8Ok   = [byte[]]@(0x00, 0x00, 0x00, 0x00, 0x2F, 0x01, 0x00, 0x00) # 0x12F in upper 4B
+    $bZero  = [byte[]]@(0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
+    $bShort = [byte[]]@(0x23, 0x01)
+    Assert-True (Test-IntelRaptorLakeMicrocode -ProcessorName "13th Gen Intel(R) Core(TM) i9-13900K" -UpdateRevisionBytes $b4Low).ShouldWarn "i9-13900K 4B LE 0x12A warns"
+    Assert-True (Test-IntelRaptorLakeMicrocode -ProcessorName "Intel(R) Core(TM) i9-14900KS" -UpdateRevisionBytes $b8Low).ShouldWarn "i9-14900KS 8B LE 0x123 warns"
+    Assert-Equal (Test-IntelRaptorLakeMicrocode -ProcessorName "Intel(R) Core(TM) i7-14700HX" -UpdateRevisionBytes $b8Low).RevisionHex "0x123" "i7-14700HX parses upper 4B LE as 0x123"
+    Assert-True (Test-IntelRaptorLakeMicrocode -ProcessorName "Intel(R) Core(TM) i5-13600KF" -UpdateRevisionBytes $b4Low).ShouldWarn "i5-13600KF warns below 0x12B"
+    Assert-True (Test-IntelRaptorLakeMicrocode -ProcessorName "Intel(R) Core(TM) i5-14400" -UpdateRevisionBytes $b4Low).ShouldWarn "i5-14400 warns below 0x12B"
+    Assert-True (-not (Test-IntelRaptorLakeMicrocode -ProcessorName "13th Gen Intel(R) Core(TM) i9-13900K" -UpdateRevisionBytes $b4Ok).ShouldWarn) "i9-13900K at 0x12B does not warn"
+    Assert-True (-not (Test-IntelRaptorLakeMicrocode -ProcessorName "Intel(R) Core(TM) i9-14900K" -UpdateRevisionBytes $b8Ok).ShouldWarn) "i9-14900K at 0x12F does not warn"
+    Assert-True (-not (Test-IntelRaptorLakeMicrocode -ProcessorName "13th Gen Intel(R) Core(TM) i9-13900K" -UpdateRevisionBytes $bZero).ShouldWarn) "Zero revision does not warn"
+    Assert-True (-not (Test-IntelRaptorLakeMicrocode -ProcessorName "13th Gen Intel(R) Core(TM) i9-13900K" -UpdateRevisionBytes $bShort).ShouldWarn) "Short 2B revision does not warn"
+    Assert-True (-not (Test-IntelRaptorLakeMicrocode -ProcessorName "AMD Ryzen 7 9800X3D 8-Core Processor" -UpdateRevisionBytes $b8Low).ShouldWarn) "AMD Ryzen CPU does not warn"
+    Assert-True (-not (Test-IntelRaptorLakeMicrocode -ProcessorName "12th Gen Intel(R) Core(TM) i9-12900K" -UpdateRevisionBytes $b8Low).ShouldWarn) "12th gen i9-12900K does not warn"
+    Assert-True (-not (Test-IntelRaptorLakeMicrocode -ProcessorName "13th Gen Intel(R) Core(TM) i7-13700H" -UpdateRevisionBytes $b8Low).ShouldWarn) "Mobile non-HX i7-13700H does not warn"
+    Assert-True (-not (Test-IntelRaptorLakeMicrocode -ProcessorName "13th Gen Intel(R) Core(TM) i5-1335U" -UpdateRevisionBytes $b8Low).ShouldWarn) "Mobile U-series i5-1335U does not warn"
+    Assert-True (-not (Test-IntelRaptorLakeMicrocode -ProcessorName "13th Gen Intel(R) Core(TM) i3-13100" -UpdateRevisionBytes $b8Low).ShouldWarn) "i3-13100 does not warn"
+    Assert-True (-not (Test-IntelRaptorLakeMicrocode -ProcessorName "Intel(R) Core(TM) Ultra 9 285K" -UpdateRevisionBytes $b8Low).ShouldWarn) "Core Ultra 9 285K does not warn"
+    $ln87 = [System.IO.File]::ReadAllText($launcherPath)
+    Assert-Match $ln87 'Show-IntelMicrocodeWarningIfNeeded' "launcher.ps1 wires Show-IntelMicrocodeWarningIfNeeded before precompile/launch"
+    Assert-Match ([System.IO.File]::ReadAllText((Join-Path $launcherBinDir "profiles.ps1"))) 'intelMicrocodeWarnedRev' "profiles.ps1 includes intelMicrocodeWarnedRev in BcGlobalPrefKeys"
+
+    # (d) Store-ID & entitlement privacy scrubber across all 4 scrubbers
+    $sampleStoreLog87 = @(
+        'INFO xstore: owned = [9PN4LLBR8RCH, 9PLVSSH8849X] count=2'
+        'INFO xstore: store_id = 9PN4LLBR8RCH/0010 sku_store_id="9PN4LLBR8RCH/0011"'
+        'INFO xstore: product_id: Some("9PLVSSH8849X") entitlement_token=SECRET_ENT_TOK_99'
+        'INFO xstore: entitlements = [ENT_A, ENT_B]'
+        'LARP_OWNED=9PN4LLBR8RCH,9PLVSSH8849X'
+        'INFO xstore: owned = true, owned = false, host owned=5, empty owned = []'
+    ) -join "`r`n"
+
+    $scSb87 = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Scrub-LogTextForPrivacy")
+    $prScSb87 = Get-FunctionsScriptBlock -ScriptPath (Join-Path $launcherBinDir "play-report.ps1") -FunctionNames @("Test-BcPrCmd", "Invoke-PlayReportScrub")
+    $bsScSb87 = Get-FunctionsScriptBlock -ScriptPath (Join-Path $launcherBinDir "bench-share.ps1") -FunctionNames @("Get-BenchShareScrubbedText")
+
+    $outLnSc87 = & { . $scSb87.Block; Scrub-LogTextForPrivacy $sampleStoreLog87 }
+    $outPrSc87 = & { function Test-BcPrCmd([string]$Name) { $false }; $s = [scriptblock]::Create(($prScSb87.Block.ToString() -replace 'function Test-BcPrCmd[\s\S]*?\r?\n\}\s*', '')); . $s; Invoke-PlayReportScrub $sampleStoreLog87 }
+    $outBsSc87 = & { function Get-Command { param($Name, $ErrorAction) if ($Name -eq 'Scrub-LogTextForPrivacy') { return $null }; return (Microsoft.PowerShell.Core\Get-Command @PSBoundParameters) }; . $bsScSb87.Block; Get-BenchShareScrubbedText $sampleStoreLog87 }
+
+    foreach ($scPair87 in @(@("Scrub-LogTextForPrivacy", $outLnSc87), @("Invoke-PlayReportScrub", $outPrSc87), @("Get-BenchShareScrubbedText", $outBsSc87))) {
+        $lbl87 = $scPair87[0]; $txt87 = $scPair87[1]
+        Assert-True ($txt87 -notmatch '9PN4LLBR8RCH|9PLVSSH8849X|SECRET_ENT_TOK_99|ENT_A|ENT_B') "$lbl87 redacts all store/product/entitlement tokens"
+        Assert-Match $txt87 '\[REDACTED_STORE_ID\]' "$lbl87 inserts [REDACTED_STORE_ID]"
+        Assert-Match $txt87 'owned = true, owned = false, host owned=5, empty owned = \[\]' "$lbl87 preserves owned=true/false/count/empty list"
+    }
+
+    # Verify BcBugReportPacker.ScrubLine end-to-end
+    $pkSrc87 = Join-Path $tmpRoot "pk87-store.log"
+    $pkZip87 = Join-Path $tmpRoot "pk87-store.zip"
+    [System.IO.File]::WriteAllText($pkSrc87, $sampleStoreLog87)
+    if ("BcBugReportPacker" -as [type]) {
+        $pk87 = New-Object BcBugReportPacker
+        $pk87.Run($pkZip87, "summary", @($pkSrc87), @("store.log"), "FakeUser87", "C:\Users\FakeUser87", $false)
+        Assert-True $pk87.Ok "BcBugReportPacker packs store-ID scrub test log"
+        $za87 = [System.IO.Compression.ZipFile]::OpenRead($pkZip87)
+        try {
+            $sr87 = New-Object System.IO.StreamReader($za87.GetEntry("store.log").Open(), [System.Text.Encoding]::UTF8)
+            try { $pkTxt87 = $sr87.ReadToEnd() } finally { $sr87.Dispose() }
+        } finally { $za87.Dispose() }
+        Assert-True ($pkTxt87 -notmatch '9PN4LLBR8RCH|9PLVSSH8849X|SECRET_ENT_TOK_99|ENT_A|ENT_B') "BcBugReportPacker.ScrubLine redacts all store/entitlement tokens"
+        Assert-Match $pkTxt87 '\[REDACTED_STORE_ID\]' "BcBugReportPacker.ScrubLine inserts [REDACTED_STORE_ID]"
+        Assert-Match $pkTxt87 'owned = true, owned = false, host owned=5, empty owned = \[\]' "BcBugReportPacker.ScrubLine preserves owned=true/false/count/empty list"
+    }
+
+    # (e) AMD DxcCache detector (UTF-16LE FNV-1a prefix, snapshot, missing/shrunk/slow_loads, cooldown, non-AMD gate)
+    $amdSb87 = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Get-AmdDxcCacheExePrefixHash", "Get-AmdDxcCacheSnapshot", "Find-SlowShaderLoadWindow", "Test-AmdDxcCacheLoss")
+    . $amdSb87.Block
+    $hLarpLo = Get-AmdDxcCacheExePrefixHash "larp.exe"
+    $hLarpUp = Get-AmdDxcCacheExePrefixHash "C:\Game\LARP.EXE"
+    Assert-Equal $hLarpLo $hLarpUp "AMD DxcCache FNV-1a hash is lowercase basename-normalized"
+    Assert-Match $hLarpLo '^[0-9a-f]{8}$' "AMD DxcCache FNV-1a hash is 8 lowercase hex digits"
+    # Verify exact UTF-16LE FNV-1a math independently
+    [uint64]$refH87 = 2166136261
+    foreach ($rb87 in [System.Text.Encoding]::Unicode.GetBytes("larp.exe")) {
+        $refH87 = (($refH87 -bxor [uint64]$rb87) * [uint64]16777619) -band [uint64]4294967295
+    }
+    Assert-Equal $hLarpLo ([uint32]$refH87).ToString("x8") "AMD DxcCache hash matches reference 32-bit UTF-16LE FNV-1a"
+
+    $fakeDxc87 = Join-Path $tmpRoot "amd-dxccache-87"
+    New-Item -ItemType Directory -Path $fakeDxc87 -Force | Out-Null
+    $pFile1 = Join-Path $fakeDxc87 ($hLarpLo + ".1.parc")
+    $pFile2 = Join-Path $fakeDxc87 ($hLarpLo.TrimStart('0') + ".2.parc")
+    $otherFile = Join-Path $fakeDxc87 "deadbeef.1.parc"
+    $nonParc = Join-Path $fakeDxc87 ($hLarpLo + ".1.tmp")
+    [System.IO.File]::WriteAllBytes($pFile1, (New-Object byte[] 3145728)) # 3 MiB
+    [System.IO.File]::WriteAllBytes($pFile2, (New-Object byte[] 3145728)) # 3 MiB
+    [System.IO.File]::WriteAllBytes($otherFile, (New-Object byte[] 1048576))
+    [System.IO.File]::WriteAllBytes($nonParc, (New-Object byte[] 1048576))
+    $snap87 = Get-AmdDxcCacheSnapshot -ExePathOrName "larp.exe" -DxcCacheDir $fakeDxc87
+    Assert-Equal $snap87.FileCount 2 "Get-AmdDxcCacheSnapshot counts only exe-owned .parc files"
+    Assert-Equal $snap87.TotalBytes ([int64]6291456) "Get-AmdDxcCacheSnapshot sums only exe-owned .parc bytes"
+
+    $now87 = [DateTimeOffset]::Parse("2026-12-28T20:00:00Z")
+    $snapObj87 = [PSCustomObject]@{ exeName = "larp.exe"; prefixHex = $hLarpLo; fileCount = 2; totalBytes = [int64]6291456; snapshotUtc = $now87.AddDays(-2).ToString("o"); lastWarnUtc = "" }
+    $emptyCur87 = [PSCustomObject]@{ ExeName = "larp.exe"; PrefixHex = $hLarpLo; FileCount = 0; TotalBytes = [int64]0 }
+    $shrunkCur87 = [PSCustomObject]@{ ExeName = "larp.exe"; PrefixHex = $hLarpLo; FileCount = 1; TotalBytes = [int64]1048576 }
+
+    Assert-True (-not (Test-AmdDxcCacheLoss -IsAmd $false -Snapshot $snapObj87 -Current $emptyCur87 -NowUtc $now87).ShouldWarn) "Non-AMD GPU never warns on DxcCache"
+    $missRes87 = Test-AmdDxcCacheLoss -IsAmd $true -Snapshot $snapObj87 -Current $emptyCur87 -NowUtc $now87
+    Assert-True ($missRes87.ShouldWarn -and $missRes87.Reason -eq "missing") "AMD DxcCache missing files triggers 'missing' warning"
+    $shrkRes87 = Test-AmdDxcCacheLoss -IsAmd $true -Snapshot $snapObj87 -Current $shrunkCur87 -NowUtc $now87
+    Assert-True ($shrkRes87.ShouldWarn -and $shrkRes87.Reason -eq "shrunk") "AMD DxcCache shrunk files triggers 'shrunk' warning"
+    $coolSnap87 = [PSCustomObject]@{ exeName = "larp.exe"; prefixHex = $hLarpLo; fileCount = 2; totalBytes = [int64]6291456; snapshotUtc = $now87.AddDays(-2).ToString("o"); lastWarnUtc = $now87.AddHours(-6).ToString("o") }
+    $coolRes87 = Test-AmdDxcCacheLoss -IsAmd $true -Snapshot $coolSnap87 -Current $emptyCur87 -NowUtc $now87
+    Assert-True (-not $coolRes87.ShouldWarn -and $coolRes87.SuppressedByCooldown) "AMD DxcCache warning suppressed within 24h cooldown"
+
+    $slowHit87 = @(
+        "2026-12-28T19:50:00Z INFO pipeline blobs: created psoA from its blob in 245.2 ms"
+        "2026-12-28T19:52:10Z INFO pipeline blobs: made psoB in 310.0 ms (blob)"
+        "2026-12-28T19:54:59Z INFO pipeline blobs: created psoC from its blob in 205.5 ms"
+    )
+    $slowMissSpread87 = @(
+        "2026-12-28T19:40:00Z INFO pipeline blobs: created psoA from its blob in 245.2 ms"
+        "2026-12-28T19:46:00Z INFO pipeline blobs: created psoB from its blob in 310.0 ms"
+        "2026-12-28T19:52:00Z INFO pipeline blobs: created psoC from its blob in 205.5 ms"
+    )
+    $slowMissFast87 = @(
+        "2026-12-28T19:50:00Z INFO pipeline blobs: created psoA from its blob in 199.9 ms"
+        "2026-12-28T19:51:00Z INFO pipeline blobs: created psoB from its blob in 245.0 ms"
+        "2026-12-28T19:52:00Z INFO pipeline blobs: created psoC from its blob in 260.0 ms"
+    )
+    $slResHit87 = Test-AmdDxcCacheLoss -IsAmd $true -Snapshot $snapObj87 -Current $snap87 -LogLines $slowHit87 -NowUtc $now87
+    Assert-True ($slResHit87.ShouldWarn -and $slResHit87.Reason -eq "slow_loads" -and $slResHit87.SlowLoadCount -eq 3) "3 slow shader loads >=200 ms within 5 min triggers warning"
+    Assert-True (-not (Test-AmdDxcCacheLoss -IsAmd $true -Snapshot $snapObj87 -Current $snap87 -LogLines $slowMissSpread87 -NowUtc $now87).ShouldWarn) "3 slow shader loads spread >5 min apart do not warn"
+    Assert-True (-not (Test-AmdDxcCacheLoss -IsAmd $true -Snapshot $snapObj87 -Current $snap87 -LogLines $slowMissFast87 -NowUtc $now87).ShouldWarn) "Only 2 loads >=200 ms within 5 min do not warn"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

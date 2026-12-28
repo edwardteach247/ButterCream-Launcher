@@ -34,6 +34,13 @@ function Invoke-PlayReportScrub([string]$Text) {
             $escP = [Regex]::Escape($uProf)
             $out = [Regex]::Replace($out, "(?i)$escP", "C:\Users\<USER>")
         }
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])(LARP_OWNED\s*[:=]\s*)([^\r\n]+)', '${1}[REDACTED_STORE_ID]')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])(owned\s*[:=]\s*)\[(?:\s*[^\s\]]+[^\r\n\]]*)\]', '${1}[REDACTED_STORE_ID]')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\s*[:=]\s*)\[(?:\s*[^\s\]]+[^\r\n\]]*)\]', '${1}${2}[REDACTED_STORE_ID]')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\s*[:=]\s*)Some\(\s*(?:"[^"\r\n]*"|''[^''\r\n]*''|[^\s\)\r\n]+)\s*\)', '${1}${2}Some([REDACTED_STORE_ID])')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\s*[:=]\s*)"[^"\r\n]+"', '${1}${2}"[REDACTED_STORE_ID]"')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\s*[:=]\s*)''[^''\r\n]+''', '${1}${2}''[REDACTED_STORE_ID]''')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\s*[:=]\s*)(?!\[REDACTED_STORE_ID\]|Some\(|"|''|\s)([^\s,;\]\)}]+)', '${1}${2}[REDACTED_STORE_ID]')
     } catch {}
     return $out
 }

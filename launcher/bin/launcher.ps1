@@ -830,6 +830,7 @@ function Load-Prefs {
         desktopShortcutAsked         = $false
         rebarWarningShown            = $false
         win10DevModeRebarWarningShown = $false
+        intelMicrocodeWarnedRev      = ""
         vramWarningDismissed         = $false
         precompileHandledBuild       = ""
         firstLaunchPrecompileInfoShown = $false
@@ -926,6 +927,7 @@ function Load-Prefs {
             if ($null -ne $parsed.desktopShortcutAsked) { $defaults.desktopShortcutAsked = [bool]$parsed.desktopShortcutAsked }
             if ($null -ne $parsed.rebarWarningShown) { $defaults.rebarWarningShown = [bool]$parsed.rebarWarningShown }
             if ($null -ne $parsed.win10DevModeRebarWarningShown) { $defaults.win10DevModeRebarWarningShown = [bool]$parsed.win10DevModeRebarWarningShown }
+            if ($parsed.PSObject.Properties['intelMicrocodeWarnedRev'] -and $null -ne $parsed.intelMicrocodeWarnedRev) { $defaults.intelMicrocodeWarnedRev = [string]$parsed.intelMicrocodeWarnedRev }
             if ($null -ne $parsed.vramWarningDismissed) { $defaults.vramWarningDismissed = [bool]$parsed.vramWarningDismissed }
             if ($null -ne $parsed.precompileHandledBuild) { $defaults.precompileHandledBuild = [string]$parsed.precompileHandledBuild }
             if ($null -ne $parsed.firstLaunchPrecompileInfoShown) { $defaults.firstLaunchPrecompileInfoShown = [bool]$parsed.firstLaunchPrecompileInfoShown }
@@ -996,6 +998,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curDeskAsked = if ($p.PSObject.Properties['desktopShortcutAsked']) { [bool]$p.desktopShortcutAsked } else { $false }
         $curRebarShown = if ($p.PSObject.Properties['rebarWarningShown']) { [bool]$p.rebarWarningShown } else { $false }
         $curWin10DmRebarShown = if ($p.PSObject.Properties['win10DevModeRebarWarningShown']) { [bool]$p.win10DevModeRebarWarningShown } else { $false }
+        $curIntelMcWarned = if ($p.PSObject.Properties['intelMicrocodeWarnedRev'] -and $null -ne $p.intelMicrocodeWarnedRev) { [string]$p.intelMicrocodeWarnedRev } else { "" }
         $curVramWarnDismissed = if ($p.PSObject.Properties['vramWarningDismissed']) { [bool]$p.vramWarningDismissed } else { $false }
         $curPcHandled = if ($p.PSObject.Properties['precompileHandledBuild']) { [string]$p.precompileHandledBuild } else { "" }
         $curFirstPcInfo = if ($p.PSObject.Properties['firstLaunchPrecompileInfoShown']) { [bool]$p.firstLaunchPrecompileInfoShown } else { $false }
@@ -1074,6 +1077,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             desktopShortcutAsked         = $curDeskAsked
             rebarWarningShown            = $curRebarShown
             win10DevModeRebarWarningShown = $curWin10DmRebarShown
+            intelMicrocodeWarnedRev      = $curIntelMcWarned
             vramWarningDismissed         = $curVramWarnDismissed
             precompileHandledBuild       = $curPcHandled
             firstLaunchPrecompileInfoShown = $curFirstPcInfo
@@ -6437,6 +6441,9 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
     $toolExe = Get-BcAnyToolExe $binDir
     if (-not $toolExe) { $toolExe = $null }
     if (-not $toolExe) { return $false }
+    if ($OwnerForm -and (Test-BcCmd "Show-IntelMicrocodeWarningIfNeeded")) {
+        [void](Show-IntelMicrocodeWarningIfNeeded -OwnerForm $OwnerForm)
+    }
     $cleanGame = Normalize-FolderPath $SelectedGameDir
     $preArgsList = if ($AllPipelines) { "'precompile', '--progress'" } else { "'precompile', '--used-only', '--progress'" }
     $modeLabel = if ($AllPipelines) { "All recorded pipelines (--progress)" } else { "Used graphics + all compute (--used-only --progress)" }
@@ -6552,6 +6559,12 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                             if ($abiNow.Ok) { [void](Write-ShaderAbiMarker -CacheDir $pcCache -AbiResult $abiNow) }
                         }
                     } catch {}
+                    try {
+                        $isAmdPc = ($script:gpuInfo -and (($script:gpuInfo.PSObject.Properties['VendorId'] -and [int]$script:gpuInfo.VendorId -eq 0x1002) -or ($script:gpuInfo.Name -match '(?i)\b(AMD|RADEON)\b')))
+                        if ($isAmdPc -and $pcCache -and (Test-BcCmd "Save-AmdDxcCacheSnapshot")) {
+                            [void](Save-AmdDxcCacheSnapshot -CacheDir $pcCache -ExePathOrName $(if ($pcExe) { $pcExe } else { "larp.exe" }))
+                        }
+                    } catch {}
                     $script:precompileCancelled = $false
                     $script:precompileJustCompleted = $true
                     $script:precompileLastSummary = if ($bvRes -and $bvRes.Summary) { [string]$bvRes.Summary } else { "" }
@@ -6602,6 +6615,12 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
                             if ($pcExe -and $pcCache) {
                                 $abiNow = Invoke-LarpShaderAbi -LarpExePath $pcExe -ShaderReplaceDir $pcSr -TimeoutMs 2500 -ApplyEngineSwitches
                                 if ($abiNow.Ok) { [void](Write-ShaderAbiMarker -CacheDir $pcCache -AbiResult $abiNow) }
+                            }
+                        } catch {}
+                        try {
+                            $isAmdPc = ($script:gpuInfo -and (($script:gpuInfo.PSObject.Properties['VendorId'] -and [int]$script:gpuInfo.VendorId -eq 0x1002) -or ($script:gpuInfo.Name -match '(?i)\b(AMD|RADEON)\b')))
+                            if ($isAmdPc -and $pcCache -and (Test-BcCmd "Save-AmdDxcCacheSnapshot")) {
+                                [void](Save-AmdDxcCacheSnapshot -CacheDir $pcCache -ExePathOrName $(if ($pcExe) { $pcExe } else { "larp.exe" }))
                             }
                         } catch {}
                         $script:precompileCancelled = $false
@@ -19716,6 +19735,14 @@ function Scrub-LogTextForPrivacy([string]$Text) {
             $escP = [Regex]::Escape($uProf)
             $out = [Regex]::Replace($out, "(?i)$escP", "C:\Users\<USER>")
         }
+        # Redact LARP_OWNED, xstore owned = [...], store_id, sku_store_id, product_id, and entitlement tokens
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])(LARP_OWNED\s*[:=]\s*)([^\r\n]+)', '${1}[REDACTED_STORE_ID]')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])(owned\s*[:=]\s*)\[(?:\s*[^\s\]]+[^\r\n\]]*)\]', '${1}[REDACTED_STORE_ID]')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\s*[:=]\s*)\[(?:\s*[^\s\]]+[^\r\n\]]*)\]', '${1}${2}[REDACTED_STORE_ID]')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\s*[:=]\s*)Some\(\s*(?:"[^"\r\n]*"|''[^''\r\n]*''|[^\s\)\r\n]+)\s*\)', '${1}${2}Some([REDACTED_STORE_ID])')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\s*[:=]\s*)"[^"\r\n]+"', '${1}${2}"[REDACTED_STORE_ID]"')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\s*[:=]\s*)''[^''\r\n]+''', '${1}${2}''[REDACTED_STORE_ID]''')
+        $out = [Regex]::Replace($out, '(?i)(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\s*[:=]\s*)(?!\[REDACTED_STORE_ID\]|Some\(|"|''|\s)([^\s,;\]\)}]+)', '${1}${2}[REDACTED_STORE_ID]')
     } catch {}
     return $out
 }
@@ -19838,6 +19865,14 @@ public sealed class BcBugReportPacker {
         Run(zipPath, summaryText, srcPaths, entryNames, userName, userProfile, holdForUserReport, DefaultMaxPartBytes);
     }
 
+    private static readonly Regex RxLarpOwned = new Regex(@"(?<![A-Za-z0-9_])(LARP_OWNED\s*[:=]\s*)([^\r\n]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxOwnedList = new Regex(@"(?<![A-Za-z0-9_])(owned\s*[:=]\s*)\[(?:\s*[^\s\]]+[^\r\n\]]*)\]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxStoreList = new Regex(@"(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\s*[:=]\s*)\[(?:\s*[^\s\]]+[^\r\n\]]*)\]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxStoreSome = new Regex("(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\\s*[:=]\\s*)Some\\(\\s*(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|[^\\s\\)\\r\\n]+)\\s*\\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxStoreDblQ = new Regex("(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\\s*[:=]\\s*)\"[^\"\\r\\n]+\"", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxStoreSglQ = new Regex("(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\\s*[:=]\\s*)'[^'\\r\\n]+'", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxStoreBare = new Regex("(?<![A-Za-z0-9_])((?:sku_)?store_id|product_id|entitlement(?:s|_id|_token)?)(\\s*[:=]\\s*)(?!\\[REDACTED_STORE_ID\\]|Some\\(|\"|'|\\s)([^\\s,;\\]\\)}]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     private static string ScrubLine(string line, string userName, string userProfile, Regex rxUserPath, Regex rxUserWord, Regex rxUserProf) {
         if (string.IsNullOrEmpty(line)) return line;
         bool maybeUser = !string.IsNullOrEmpty(userName) && line.IndexOf(userName, StringComparison.OrdinalIgnoreCase) >= 0;
@@ -19846,6 +19881,21 @@ public sealed class BcBugReportPacker {
             if (rxUserPath != null) line = rxUserPath.Replace(line, "${1}<USER>${2}");
             if (rxUserWord != null) line = rxUserWord.Replace(line, "<USER>");
             if (rxUserProf != null) line = rxUserProf.Replace(line, @"C:\Users\<USER>");
+        }
+        bool maybeOwned = line.IndexOf("owned", StringComparison.OrdinalIgnoreCase) >= 0;
+        bool maybeStore = line.IndexOf("store_id", StringComparison.OrdinalIgnoreCase) >= 0
+            || line.IndexOf("product_id", StringComparison.OrdinalIgnoreCase) >= 0
+            || line.IndexOf("entitlement", StringComparison.OrdinalIgnoreCase) >= 0;
+        if (maybeOwned) {
+            line = RxLarpOwned.Replace(line, "${1}[REDACTED_STORE_ID]");
+            line = RxOwnedList.Replace(line, "${1}[REDACTED_STORE_ID]");
+        }
+        if (maybeStore) {
+            line = RxStoreList.Replace(line, "${1}${2}[REDACTED_STORE_ID]");
+            line = RxStoreSome.Replace(line, "${1}${2}Some([REDACTED_STORE_ID])");
+            line = RxStoreDblQ.Replace(line, "${1}${2}\"[REDACTED_STORE_ID]\"");
+            line = RxStoreSglQ.Replace(line, "${1}${2}'[REDACTED_STORE_ID]'");
+            line = RxStoreBare.Replace(line, "${1}${2}[REDACTED_STORE_ID]");
         }
         return line;
     }
@@ -23583,6 +23633,630 @@ function Show-RebarWarningIfNeeded {
         }
     }
     return $true
+}
+
+function Test-IntelRaptorLakeMicrocode {
+    param(
+        [string]$ProcessorName = "",
+        [byte[]]$UpdateRevisionBytes = $null,
+        [uint32]$MinSafeRevision = 0x12B
+    )
+    $cleanName = ([string]$ProcessorName -replace '\s+', ' ').Trim()
+    $isRaptor = ($cleanName -match '(?i)\bintel\b.*\bi[579]-(?:13|14)\d{3}(?:KS|KF|K|F|T|HX)?(?:\b|$)')
+    [uint32]$rev = 0
+    if ($null -ne $UpdateRevisionBytes) {
+        if ($UpdateRevisionBytes.Length -eq 4) {
+            $rev = [BitConverter]::ToUInt32($UpdateRevisionBytes, 0)
+        } elseif ($UpdateRevisionBytes.Length -ge 8) {
+            $rev = [BitConverter]::ToUInt32($UpdateRevisionBytes, $UpdateRevisionBytes.Length - 4)
+        }
+    }
+    $revHex = if ($rev -gt 0) { "0x" + $rev.ToString("X", [System.Globalization.CultureInfo]::InvariantCulture) } else { "" }
+    $minHex = "0x" + $MinSafeRevision.ToString("X", [System.Globalization.CultureInfo]::InvariantCulture)
+    $shouldWarn = ($isRaptor -and $rev -gt 0 -and $rev -lt $MinSafeRevision)
+    $msg = ""
+    if ($shouldWarn) {
+        $msg = "Detected $cleanName running Intel microcode $revHex (older than $minHex). Intel 13th/14th-gen Raptor Lake desktop/HX CPUs on microcode below $minHex can suffer voltage instability and random crashes during heavy shader compilation. Please update your motherboard BIOS to microcode $minHex or newer."
+    }
+    return [PSCustomObject]@{
+        IsIntelRaptorLake = $isRaptor
+        ProcessorName     = $cleanName
+        Revision          = $rev
+        RevisionHex       = $revHex
+        MinSafeHex        = $minHex
+        ShouldWarn        = $shouldWarn
+        Message           = $msg
+    }
+}
+
+function Get-IntelMicrocodeCheck {
+    try {
+        $rk = Get-ItemProperty -LiteralPath "HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0" -ErrorAction Stop
+        $pName = if ($rk.PSObject.Properties['ProcessorNameString']) { [string]$rk.ProcessorNameString } else { "" }
+        [byte[]]$revBytes = $null
+        if ($rk.PSObject.Properties['Update Revision'] -and $rk.'Update Revision' -is [byte[]]) {
+            $revBytes = [byte[]]$rk.'Update Revision'
+        }
+        return (Test-IntelRaptorLakeMicrocode -ProcessorName $pName -UpdateRevisionBytes $revBytes)
+    } catch {
+        return (Test-IntelRaptorLakeMicrocode -ProcessorName "" -UpdateRevisionBytes $null)
+    }
+}
+
+function Show-IntelMicrocodeWarningDialog {
+    param(
+        $OwnerForm = $form,
+        $MicrocodeInfo = $null,
+        [string]$CaptureTo = ""
+    )
+    if ($null -eq $MicrocodeInfo) { $MicrocodeInfo = Get-IntelMicrocodeCheck }
+    $mdlg = New-Object System.Windows.Forms.Form
+    $mdlg.Text = "ButterCream - Intel CPU Microcode Update Recommended"
+    $mdlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $mdlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $mdlg.ClientSize = New-Object System.Drawing.Size(590, 344)
+    $mdlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $mdlg.MaximizeBox = $false
+    $mdlg.MinimizeBox = $false
+    $mdlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $mdlg.BackColor = $colBg
+    $mdlg.ForeColor = $colText
+    try { if ($form -and $form.Icon) { $mdlg.Icon = $form.Icon } } catch {}
+    Enable-DarkTitleBar $mdlg
+    Set-DoubleBuffered $mdlg
+
+    $mdlg.Add_Paint({
+        param($s, $ev)
+        $barRect = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $barBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            $barRect, $colAccent, $colAccent2, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal
+        )
+        try { $ev.Graphics.FillRectangle($barBrush, $barRect) } finally { $barBrush.Dispose() }
+    })
+
+    $mHdr = New-Object System.Windows.Forms.Panel
+    $mHdr.Location = New-Object System.Drawing.Point(20, 16)
+    $mHdr.Size = New-Object System.Drawing.Size(550, 62)
+    $mHdr.BackColor = $colWarnCard
+    $mHdr.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $mdlg.Controls.Add($mHdr)
+
+    $mTitle = New-Object System.Windows.Forms.Label
+    $mTitle.UseMnemonic = $false
+    $mTitle.Text = "BIOS Microcode Update Recommended (0x12B+)"
+    $mTitle.Font = $fontCardTit
+    $mTitle.ForeColor = $colWarnFg
+    $mTitle.Location = New-Object System.Drawing.Point(14, 9)
+    $mTitle.Size = New-Object System.Drawing.Size(522, 22)
+    $mHdr.Controls.Add($mTitle)
+
+    $mSub = New-Object System.Windows.Forms.Label
+    $mSub.UseMnemonic = $false
+    $mSub.AutoEllipsis = $true
+    $mSub.Text = "$($MicrocodeInfo.ProcessorName) - detected microcode $($MicrocodeInfo.RevisionHex) (< $($MicrocodeInfo.MinSafeHex))"
+    $mSub.Font = $fontSmall
+    $mSub.ForeColor = $colText
+    $mSub.Location = New-Object System.Drawing.Point(14, 34)
+    $mSub.Size = New-Object System.Drawing.Size(522, 18)
+    $mHdr.Controls.Add($mSub)
+
+    $mBodyCard = New-Object System.Windows.Forms.Panel
+    $mBodyCard.Location = New-Object System.Drawing.Point(20, 88)
+    $mBodyCard.Size = New-Object System.Drawing.Size(550, 162)
+    $mBodyCard.BackColor = $colCard
+    $mBodyCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $mdlg.Controls.Add($mBodyCard)
+
+    $mSec = New-Object System.Windows.Forms.Label
+    $mSec.UseMnemonic = $false
+    $mSec.Text = "STABILITY ADVISORY (NON-BLOCKING)"
+    $mSec.Font = $fontSecTitle
+    $mSec.ForeColor = $colWarnFg
+    $mSec.Location = New-Object System.Drawing.Point(14, 10)
+    $mSec.AutoSize = $true
+    $mBodyCard.Controls.Add($mSec)
+
+    $mBody = New-Object System.Windows.Forms.Label
+    $mBody.UseMnemonic = $false
+    $mBody.UseCompatibleTextRendering = $false
+    $mBody.Text = "Your Intel 13th/14th-gen CPU is running microcode $($MicrocodeInfo.RevisionHex), which is older than Intel's stability fix ($($MicrocodeInfo.MinSafeHex)+).`r`n`r`nHeavy multi-core shader compilation and long sessions can expose voltage-related crashes or instability on outdated microcode. Updating your motherboard (or laptop) BIOS to a release containing microcode $($MicrocodeInfo.MinSafeHex)+ is strongly recommended.`r`n`r`nYou can continue launching or precompiling safely right now."
+    $mBody.Font = $fontBody
+    $mBody.ForeColor = $colText
+    $mBody.Location = New-Object System.Drawing.Point(14, 34)
+    $mBody.Size = New-Object System.Drawing.Size(522, 118)
+    $mBodyCard.Controls.Add($mBody)
+
+    $chkMuteMc = New-Object System.Windows.Forms.CheckBox
+    $chkMuteMc.UseMnemonic = $false
+    $chkMuteMc.Text = "Don't remind me again for microcode $($MicrocodeInfo.RevisionHex)"
+    $chkMuteMc.Font = $fontSmall
+    $chkMuteMc.ForeColor = $colMuted
+    $chkMuteMc.BackColor = $colBg
+    $chkMuteMc.Location = New-Object System.Drawing.Point(22, 260)
+    $chkMuteMc.Size = New-Object System.Drawing.Size(420, 22)
+    $mdlg.Controls.Add($chkMuteMc)
+
+    $script:intelMcDlgChoice = "continue"
+    $btnMcCont = New-Object System.Windows.Forms.Button
+    $btnMcCont.UseMnemonic = $false
+    $btnMcCont.Text = "Continue Anyway"
+    $btnMcCont.Font = $fontBtn
+    $btnMcCont.Location = New-Object System.Drawing.Point(20, 294)
+    $btnMcCont.Size = New-Object System.Drawing.Size(184, 36)
+    $btnMcCont.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnMcCont.FlatAppearance.BorderSize = 0
+    $btnMcCont.BackColor = $colLaunch
+    $btnMcCont.ForeColor = $colAccentFg
+    $btnMcCont.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnMcCont.Add_Click({ $script:intelMcDlgChoice = "continue"; $mdlg.Close() })
+    $mdlg.Controls.Add($btnMcCont)
+
+    $mdlg.AcceptButton = $btnMcCont
+    $mdlg.CancelButton = $btnMcCont
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $mdlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($mdlg.Width, $mdlg.Height)
+            $mdlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $mdlg.Width, $mdlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $mdlg.Close()
+        })
+    }
+    [void]$mdlg.ShowDialog($OwnerForm)
+    $dismissed = [bool]$chkMuteMc.Checked
+    $mdlg.Dispose()
+    return [PSCustomObject]@{ Choice = $script:intelMcDlgChoice; DismissedForRev = $dismissed; RevisionHex = [string]$MicrocodeInfo.RevisionHex }
+}
+
+function Show-IntelMicrocodeWarningIfNeeded {
+    param($OwnerForm = $form)
+    if ($NoLaunch -or $SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { return $true }
+    if ($script:intelMicrocodeWarnShownSession) { return $true }
+    $mc = Get-IntelMicrocodeCheck
+    if (-not $mc.ShouldWarn) { return $true }
+    $warnedRev = if ($script:prefs -and $script:prefs.PSObject.Properties['intelMicrocodeWarnedRev']) { [string]$script:prefs.intelMicrocodeWarnedRev } else { "" }
+    if ($warnedRev -and $warnedRev.Equals($mc.RevisionHex, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    $script:intelMicrocodeWarnShownSession = $true
+    $ans = Show-IntelMicrocodeWarningDialog -OwnerForm $OwnerForm -MicrocodeInfo $mc
+    if ($ans.DismissedForRev -and $script:prefs) {
+        $script:prefs.intelMicrocodeWarnedRev = $mc.RevisionHex
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    }
+    return $true
+}
+
+function Get-AmdDxcCacheExePrefixHash([string]$ExePathOrName) {
+    $base = ""
+    if (-not [string]::IsNullOrWhiteSpace($ExePathOrName)) {
+        try { $base = [System.IO.Path]::GetFileName($ExePathOrName.Trim()) } catch { $base = $ExePathOrName.Trim() }
+    }
+    if ([string]::IsNullOrWhiteSpace($base)) { return "" }
+    $bytes = [System.Text.Encoding]::Unicode.GetBytes($base.ToLowerInvariant())
+    [uint64]$h = 2166136261
+    foreach ($b in $bytes) {
+        $h = (($h -bxor [uint64]$b) * [uint64]16777619) -band [uint64]4294967295
+    }
+    return ([uint32]$h).ToString("x8", [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Get-AmdDxcCacheSnapshot {
+    param(
+        [string]$ExePathOrName = "larp.exe",
+        [string]$DxcCacheDir = ""
+    )
+    $exeBase = ""
+    try { $exeBase = [System.IO.Path]::GetFileName($ExePathOrName.Trim()) } catch { $exeBase = "larp.exe" }
+    if ([string]::IsNullOrWhiteSpace($exeBase)) { $exeBase = "larp.exe" }
+    $prefix = Get-AmdDxcCacheExePrefixHash -ExePathOrName $exeBase
+    $unpadded = if ($prefix) { $prefix.TrimStart('0') } else { "" }
+    if ([string]::IsNullOrWhiteSpace($unpadded) -and $prefix) { $unpadded = "0" }
+    $dir = if (-not [string]::IsNullOrWhiteSpace($DxcCacheDir)) {
+        $DxcCacheDir
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        Join-Path $env:LOCALAPPDATA "AMD\DxcCache"
+    } else {
+        ""
+    }
+    [int]$count = 0
+    [int64]$totalBytes = 0
+    $dirExists = $false
+    if (-not [string]::IsNullOrWhiteSpace($dir) -and -not [string]::IsNullOrWhiteSpace($prefix) -and (Test-Path -LiteralPath $dir -PathType Container)) {
+        $dirExists = $true
+        $pDot = $prefix + "."
+        $uDot = $unpadded + "."
+        foreach ($fi in @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue)) {
+            $nl = $fi.Name.ToLowerInvariant()
+            if (-not $nl.EndsWith(".parc")) { continue }
+            if ($nl.StartsWith($pDot) -or $nl.StartsWith($uDot)) {
+                $count++
+                $totalBytes += [int64]$fi.Length
+            }
+        }
+    }
+    return [PSCustomObject]@{
+        ExeName     = $exeBase
+        PrefixHex   = $prefix
+        CacheDir    = $dir
+        DirExists   = $dirExists
+        FileCount   = $count
+        TotalBytes  = $totalBytes
+        SnapshotUtc = ([DateTime]::UtcNow.ToString("o"))
+    }
+}
+
+function Find-SlowShaderLoadWindow {
+    param(
+        [string[]]$LogLines = @(),
+        [double]$ThresholdMs = 200.0,
+        [int]$MinCount = 3,
+        [int]$WindowSeconds = 300
+    )
+    if (-not $LogLines -or $LogLines.Count -eq 0) {
+        return [PSCustomObject]@{ Count = 0; MaxInWindow = 0; Triggered = $false }
+    }
+    $timed = New-Object System.Collections.Generic.List[double]
+    $untimed = 0
+    $rxSlow = '(?i)(?:pipeline\s+blobs?:\s*(?:created|made)\b.*?\bin|from\s+its\s+blob\s+in|shader\b.*?(?:load(?:ed|ing)?|compil(?:e|ed|ing)|pipeline).*?\bin)\s+(\d+(?:\.\d+)?)\s*ms\b'
+    $rxIso = '(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)'
+    $rxHms = '(?<!\d)(\d{2}):(\d{2}):(\d{2})(?!\d)'
+    foreach ($ln in $LogLines) {
+        if ([string]::IsNullOrWhiteSpace($ln)) { continue }
+        $msMatch = [Regex]::Match($ln, $rxSlow)
+        if (-not $msMatch.Success) { continue }
+        $msVal = 0.0
+        if (-not [double]::TryParse($msMatch.Groups[1].Value, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$msVal)) { continue }
+        if ($msVal -lt $ThresholdMs) { continue }
+        $isoM = [Regex]::Match($ln, $rxIso)
+        if ($isoM.Success) {
+            $dt = [DateTimeOffset]::MinValue
+            if ([DateTimeOffset]::TryParse($isoM.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$dt)) {
+                $timed.Add($dt.ToUnixTimeMilliseconds() / 1000.0)
+                continue
+            }
+        }
+        $hmsM = [Regex]::Match($ln, $rxHms)
+        if ($hmsM.Success) {
+            $sec = ([int]$hmsM.Groups[1].Value * 3600) + ([int]$hmsM.Groups[2].Value * 60) + [int]$hmsM.Groups[3].Value
+            $timed.Add([double]$sec)
+            continue
+        }
+        $untimed++
+    }
+    $maxWin = 0
+    if ($timed.Count -gt 0) {
+        $sorted = @($timed.ToArray() | Sort-Object)
+        $left = 0
+        for ($right = 0; $right -lt $sorted.Count; $right++) {
+            while ($left -lt $right -and ($sorted[$right] - $sorted[$left]) -gt $WindowSeconds) {
+                $left++
+            }
+            $span = $right - $left + 1
+            if ($span -gt $maxWin) { $maxWin = $span }
+        }
+    }
+    if ($untimed -gt $maxWin) { $maxWin = $untimed }
+    $total = $timed.Count + $untimed
+    return [PSCustomObject]@{
+        Count       = $total
+        MaxInWindow = $maxWin
+        Triggered   = ($maxWin -ge $MinCount)
+    }
+}
+
+function Test-AmdDxcCacheLoss {
+    param(
+        [bool]$IsAmd = $false,
+        $Snapshot = $null,
+        $Current = $null,
+        [string[]]$LogLines = @(),
+        [DateTimeOffset]$NowUtc = ([DateTimeOffset]::UtcNow),
+        [int64]$MinWarmBytes = 2097152,
+        [int64]$MinShrinkDeltaBytes = 2097152,
+        [double]$CooldownHours = 24.0
+    )
+    $res = [PSCustomObject]@{
+        ShouldWarn           = $false
+        Reason               = ""
+        SuppressedByCooldown = $false
+        SnapshotFiles        = 0
+        SnapshotBytes        = [int64]0
+        CurrentFiles         = 0
+        CurrentBytes         = [int64]0
+        SlowLoadCount        = 0
+        PrefixHex            = ""
+        Message              = ""
+    }
+    if (-not $IsAmd) { return $res }
+    if ($null -ne $Current) {
+        $res.CurrentFiles = [int]$Current.FileCount
+        $res.CurrentBytes = [int64]$Current.TotalBytes
+        $res.PrefixHex = [string]$Current.PrefixHex
+    }
+    $reason = ""
+    if ($null -ne $Snapshot) {
+        $snapFiles = 0
+        if ($Snapshot.PSObject.Properties['fileCount'] -and $null -ne $Snapshot.fileCount) { $snapFiles = [int]$Snapshot.fileCount }
+        elseif ($Snapshot.PSObject.Properties['FileCount'] -and $null -ne $Snapshot.FileCount) { $snapFiles = [int]$Snapshot.FileCount }
+        $snapBytes = [int64]0
+        if ($Snapshot.PSObject.Properties['totalBytes'] -and $null -ne $Snapshot.totalBytes) { $snapBytes = [int64]$Snapshot.totalBytes }
+        elseif ($Snapshot.PSObject.Properties['TotalBytes'] -and $null -ne $Snapshot.TotalBytes) { $snapBytes = [int64]$Snapshot.TotalBytes }
+        $res.SnapshotFiles = $snapFiles
+        $res.SnapshotBytes = $snapBytes
+        if ([string]::IsNullOrWhiteSpace($res.PrefixHex) -and $Snapshot.PSObject.Properties['prefixHex']) {
+            $res.PrefixHex = [string]$Snapshot.prefixHex
+        }
+        if ($snapFiles -gt 0 -and $snapBytes -ge $MinWarmBytes -and $null -ne $Current) {
+            $curFiles = [int]$Current.FileCount
+            $curBytes = [int64]$Current.TotalBytes
+            if ($curFiles -eq 0 -or $curBytes -eq 0) {
+                $reason = "missing"
+            } elseif ($curBytes -lt $MinWarmBytes -or (($curBytes -lt ($snapBytes * 0.5)) -and (($snapBytes - $curBytes) -ge $MinShrinkDeltaBytes))) {
+                $reason = "shrunk"
+            }
+        }
+    }
+    $slow = Find-SlowShaderLoadWindow -LogLines $LogLines -ThresholdMs 200.0 -MinCount 3 -WindowSeconds 300
+    $res.SlowLoadCount = $slow.MaxInWindow
+    if ([string]::IsNullOrWhiteSpace($reason) -and $slow.Triggered) {
+        $reason = "slow_loads"
+    }
+    if ([string]::IsNullOrWhiteSpace($reason)) { return $res }
+
+    $lastWarnRaw = ""
+    if ($null -ne $Snapshot -and $Snapshot.PSObject.Properties['lastWarnUtc'] -and $null -ne $Snapshot.lastWarnUtc) {
+        $lastWarnRaw = [string]$Snapshot.lastWarnUtc
+    }
+    if (-not [string]::IsNullOrWhiteSpace($lastWarnRaw)) {
+        $lastDt = [DateTimeOffset]::MinValue
+        if ([DateTimeOffset]::TryParse($lastWarnRaw, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$lastDt)) {
+            if (($NowUtc - $lastDt).TotalHours -lt $CooldownHours) {
+                $res.Reason = $reason
+                $res.SuppressedByCooldown = $true
+                return $res
+            }
+        }
+    }
+
+    $res.ShouldWarn = $true
+    $res.Reason = $reason
+    $snapMb = [Math]::Round(($res.SnapshotBytes / 1048576.0), 1)
+    $curMb = [Math]::Round(($res.CurrentBytes / 1048576.0), 1)
+    $res.Message = switch ($reason) {
+        "missing" { "AMD DxcCache entries for this build disappeared (was $snapMb MiB across $($res.SnapshotFiles) file(s), now 0). A driver update or cache reset may have cleared it; re-prepare shaders to avoid stutter." }
+        "shrunk"  { "AMD DxcCache entries shrank unexpectedly (was $snapMb MiB across $($res.SnapshotFiles) file(s), now $curMb MiB across $($res.CurrentFiles) file(s)). Re-preparing shaders is recommended to avoid stutter." }
+        default   { "Detected $($res.SlowLoadCount) slow shader/pipeline loads (>=200 ms within 5 min) on AMD. Your driver shader cache may have been cleared; re-preparing shaders is recommended." }
+    }
+    return $res
+}
+
+function Save-AmdDxcCacheSnapshot {
+    param(
+        [string]$CacheDir,
+        [string]$ExePathOrName = "larp.exe",
+        [string]$DxcCacheDir = ""
+    )
+    if ([string]::IsNullOrWhiteSpace($CacheDir)) { return $null }
+    try {
+        $statePath = Join-Path $CacheDir "amd-dxccache-state.json"
+        $prevWarn = ""
+        if (Test-Path -LiteralPath $statePath -PathType Leaf) {
+            try {
+                $prevObj = (Get-Content -LiteralPath $statePath -Raw -ErrorAction Stop) | ConvertFrom-Json
+                if ($prevObj.PSObject.Properties['lastWarnUtc'] -and $prevObj.lastWarnUtc) { $prevWarn = [string]$prevObj.lastWarnUtc }
+            } catch {}
+        }
+        $snap = Get-AmdDxcCacheSnapshot -ExePathOrName $ExePathOrName -DxcCacheDir $DxcCacheDir
+        if (-not (Test-Path -LiteralPath $CacheDir -PathType Container)) {
+            New-Item -ItemType Directory -Path $CacheDir -Force | Out-Null
+        }
+        $obj = [PSCustomObject]@{
+            exeName     = $snap.ExeName
+            prefixHex   = $snap.PrefixHex
+            fileCount   = $snap.FileCount
+            totalBytes  = $snap.TotalBytes
+            snapshotUtc = $snap.SnapshotUtc
+            lastWarnUtc = $prevWarn
+        }
+        $utf8NoBomLocal = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($statePath, ($obj | ConvertTo-Json -Compress), $utf8NoBomLocal)
+        return $obj
+    } catch {
+        return $null
+    }
+}
+
+function Update-AmdDxcCacheLastWarn([string]$StatePath, $Snapshot, $Current, [DateTimeOffset]$NowUtc = ([DateTimeOffset]::UtcNow)) {
+    if ([string]::IsNullOrWhiteSpace($StatePath)) { return }
+    try {
+        $dir = Split-Path -Parent $StatePath
+        if ($dir -and -not (Test-Path -LiteralPath $dir -PathType Container)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+        $exeName = if ($Current -and $Current.ExeName) { [string]$Current.ExeName } elseif ($Snapshot -and $Snapshot.PSObject.Properties['exeName']) { [string]$Snapshot.exeName } else { "larp.exe" }
+        $prefixHex = if ($Current -and $Current.PrefixHex) { [string]$Current.PrefixHex } elseif ($Snapshot -and $Snapshot.PSObject.Properties['prefixHex']) { [string]$Snapshot.prefixHex } else { "" }
+        $fileCount = if ($Snapshot -and $Snapshot.PSObject.Properties['fileCount']) { [int]$Snapshot.fileCount } elseif ($Current) { [int]$Current.FileCount } else { 0 }
+        $totalBytes = if ($Snapshot -and $Snapshot.PSObject.Properties['totalBytes']) { [int64]$Snapshot.totalBytes } elseif ($Current) { [int64]$Current.TotalBytes } else { [int64]0 }
+        $snapUtc = if ($Snapshot -and $Snapshot.PSObject.Properties['snapshotUtc']) { [string]$Snapshot.snapshotUtc } elseif ($Current -and $Current.SnapshotUtc) { [string]$Current.SnapshotUtc } else { $NowUtc.ToString("o") }
+        $obj = [PSCustomObject]@{
+            exeName     = $exeName
+            prefixHex   = $prefixHex
+            fileCount   = $fileCount
+            totalBytes  = $totalBytes
+            snapshotUtc = $snapUtc
+            lastWarnUtc = $NowUtc.ToUniversalTime().ToString("o")
+        }
+        $utf8NoBomLocal = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($StatePath, ($obj | ConvertTo-Json -Compress), $utf8NoBomLocal)
+    } catch {}
+}
+
+function Show-AmdDxcCacheWarningDialog {
+    param(
+        $OwnerForm = $form,
+        $CheckResult = $null,
+        [string]$CaptureTo = ""
+    )
+    $adlg = New-Object System.Windows.Forms.Form
+    $adlg.Text = "ButterCream - AMD Shader Cache Reset Detected"
+    $adlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $adlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $adlg.ClientSize = New-Object System.Drawing.Size(590, 316)
+    $adlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $adlg.MaximizeBox = $false
+    $adlg.MinimizeBox = $false
+    $adlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $adlg.BackColor = $colBg
+    $adlg.ForeColor = $colText
+    try { if ($form -and $form.Icon) { $adlg.Icon = $form.Icon } } catch {}
+    Enable-DarkTitleBar $adlg
+    Set-DoubleBuffered $adlg
+
+    $adlg.Add_Paint({
+        param($s, $ev)
+        $barRect = New-Object System.Drawing.Rectangle(0, 0, $s.ClientSize.Width, 3)
+        $barBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            $barRect, $colAccent, $colAccent2, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal
+        )
+        try { $ev.Graphics.FillRectangle($barBrush, $barRect) } finally { $barBrush.Dispose() }
+    })
+
+    $aHdr = New-Object System.Windows.Forms.Panel
+    $aHdr.Location = New-Object System.Drawing.Point(20, 16)
+    $aHdr.Size = New-Object System.Drawing.Size(550, 62)
+    $aHdr.BackColor = $colWarnCard
+    $aHdr.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $adlg.Controls.Add($aHdr)
+
+    $aTitle = New-Object System.Windows.Forms.Label
+    $aTitle.UseMnemonic = $false
+    $aTitle.Text = "AMD Driver Shader Cache Needs Re-Preparation"
+    $aTitle.Font = $fontCardTit
+    $aTitle.ForeColor = $colWarnFg
+    $aTitle.Location = New-Object System.Drawing.Point(14, 9)
+    $aTitle.Size = New-Object System.Drawing.Size(522, 22)
+    $aHdr.Controls.Add($aTitle)
+
+    $aSub = New-Object System.Windows.Forms.Label
+    $aSub.UseMnemonic = $false
+    $aSub.AutoEllipsis = $true
+    $rLbl = if ($CheckResult) { [string]$CheckResult.Reason } else { "cache_loss" }
+    $aSub.Text = "AMD DxcCache check ($rLbl) - shown at most once per day"
+    $aSub.Font = $fontSmall
+    $aSub.ForeColor = $colText
+    $aSub.Location = New-Object System.Drawing.Point(14, 34)
+    $aSub.Size = New-Object System.Drawing.Size(522, 18)
+    $aHdr.Controls.Add($aSub)
+
+    $aBodyCard = New-Object System.Windows.Forms.Panel
+    $aBodyCard.Location = New-Object System.Drawing.Point(20, 88)
+    $aBodyCard.Size = New-Object System.Drawing.Size(550, 152)
+    $aBodyCard.BackColor = $colCard
+    $aBodyCard.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $adlg.Controls.Add($aBodyCard)
+
+    $aSec = New-Object System.Windows.Forms.Label
+    $aSec.UseMnemonic = $false
+    $aSec.Text = "WHAT HAPPENED"
+    $aSec.Font = $fontSecTitle
+    $aSec.ForeColor = $colWarnFg
+    $aSec.Location = New-Object System.Drawing.Point(14, 10)
+    $aSec.AutoSize = $true
+    $aBodyCard.Controls.Add($aSec)
+
+    $aBody = New-Object System.Windows.Forms.Label
+    $aBody.UseMnemonic = $false
+    $aBody.UseCompatibleTextRendering = $false
+    $aBody.Text = $(if ($CheckResult -and $CheckResult.Message) { [string]$CheckResult.Message } else { "Your AMD DxcCache shader entries appear missing or reduced. Re-preparing shaders avoids in-game stutter." }) + "`r`n`r`nYou can re-prepare shaders now, or continue launching immediately."
+    $aBody.Font = $fontBody
+    $aBody.ForeColor = $colText
+    $aBody.Location = New-Object System.Drawing.Point(14, 34)
+    $aBody.Size = New-Object System.Drawing.Size(522, 108)
+    $aBodyCard.Controls.Add($aBody)
+
+    $script:amdCacheDlgChoice = "continue"
+    $btnAmdPrep = New-Object System.Windows.Forms.Button
+    $btnAmdPrep.UseMnemonic = $false
+    $btnAmdPrep.Text = "Re-prepare Shaders"
+    $btnAmdPrep.Font = $fontBtn
+    $btnAmdPrep.Location = New-Object System.Drawing.Point(20, 258)
+    $btnAmdPrep.Size = New-Object System.Drawing.Size(200, 36)
+    $btnAmdPrep.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnAmdPrep.FlatAppearance.BorderSize = 0
+    $btnAmdPrep.BackColor = $colLaunch
+    $btnAmdPrep.ForeColor = $colAccentFg
+    $btnAmdPrep.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnAmdPrep.Add_Click({ $script:amdCacheDlgChoice = "precompile"; $adlg.Close() })
+    $adlg.Controls.Add($btnAmdPrep)
+
+    $btnAmdCont = New-Object System.Windows.Forms.Button
+    $btnAmdCont.UseMnemonic = $false
+    $btnAmdCont.Text = "Continue Launch"
+    $btnAmdCont.Font = $fontBtn
+    $btnAmdCont.Location = New-Object System.Drawing.Point(232, 258)
+    $btnAmdCont.Size = New-Object System.Drawing.Size(172, 36)
+    $btnAmdCont.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnAmdCont.FlatAppearance.BorderColor = $colBorder
+    $btnAmdCont.BackColor = $colBtnSec
+    $btnAmdCont.ForeColor = $colText
+    $btnAmdCont.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnAmdCont.Add_Click({ $script:amdCacheDlgChoice = "continue"; $adlg.Close() })
+    $adlg.Controls.Add($btnAmdCont)
+
+    $adlg.AcceptButton = $btnAmdPrep
+    $adlg.CancelButton = $btnAmdCont
+
+    if (-not [string]::IsNullOrWhiteSpace($CaptureTo)) {
+        $adlg.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+            $bmp = New-Object System.Drawing.Bitmap($adlg.Width, $adlg.Height)
+            $adlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $adlg.Width, $adlg.Height)))
+            $bmp.Save($CaptureTo, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            $adlg.Close()
+        })
+    }
+    [void]$adlg.ShowDialog($OwnerForm)
+    $adlg.Dispose()
+    return $script:amdCacheDlgChoice
+}
+
+function Show-AmdDxcCacheWarningIfNeeded {
+    param(
+        $OwnerForm = $form,
+        [string]$GamePath = ""
+    )
+    if ($NoLaunch -or $SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { return "continue" }
+    $isAmdNow = ($script:gpuInfo -and (($script:gpuInfo.PSObject.Properties['VendorId'] -and [int]$script:gpuInfo.VendorId -eq 0x1002) -or ($script:gpuInfo.Name -match '(?i)\b(AMD|RADEON)\b')))
+    if (-not $isAmdNow) { return "continue" }
+    try {
+        $cDir = Get-ActiveCacheDir
+        if ([string]::IsNullOrWhiteSpace($cDir)) { return "continue" }
+        $statePath = Join-Path $cDir "amd-dxccache-state.json"
+        $snap = $null
+        if (Test-Path -LiteralPath $statePath -PathType Leaf) {
+            try { $snap = (Get-Content -LiteralPath $statePath -Raw -ErrorAction Stop) | ConvertFrom-Json } catch { $snap = $null }
+        }
+        $cur = Get-AmdDxcCacheSnapshot -ExePathOrName "larp.exe"
+        $logTail = @()
+        $logsRoot = Join-Path $rootDir "logs"
+        if (Test-Path -LiteralPath $logsRoot -PathType Container) {
+            $latestLog = Get-ChildItem -LiteralPath $logsRoot -Filter "buttercre*.log" -File -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+            if ($latestLog) {
+                $logTail = @(Get-Content -LiteralPath $latestLog.FullName -Tail 4000 -ErrorAction SilentlyContinue)
+            }
+        }
+        $chk = Test-AmdDxcCacheLoss -IsAmd $true -Snapshot $snap -Current $cur -LogLines $logTail
+        if (-not $chk.ShouldWarn) { return "continue" }
+        Update-AmdDxcCacheLastWarn -StatePath $statePath -Snapshot $snap -Current $cur
+        return (Show-AmdDxcCacheWarningDialog -OwnerForm $OwnerForm -CheckResult $chk)
+    } catch {
+        return "continue"
+    }
 }
 
 function Test-ShouldShowBatteryWarning {
@@ -28616,6 +29290,7 @@ function Invoke-MainLaunchFlow {
 
     if (-not (Confirm-PreLaunchGpuWarning -OwnerForm $form -GpuInfo $script:gpuInfo)) { return }
     if (-not (Show-RebarWarningIfNeeded -OwnerForm $form -Context "launch")) { return }
+    [void](Show-IntelMicrocodeWarningIfNeeded -OwnerForm $form)
 
     $status = Update-GameFolderStatus
     if (-not $status.Valid) {
@@ -28658,6 +29333,15 @@ function Invoke-MainLaunchFlow {
     }
 
     if (-not (Confirm-PreLaunchGameChecks -OwnerForm $form -GamePath $status.Path)) { return }
+
+    if ($Mode -eq "normal" -and -not $NoLaunch -and -not $SelfTest) {
+        $amdCacheAction = Show-AmdDxcCacheWarningIfNeeded -OwnerForm $form -GamePath $status.Path
+        if ($amdCacheAction -eq "precompile") {
+            $effScopeAmd = if ($script:prefs.PSObject.Properties['precompileScope'] -and $script:prefs.precompileScope -eq "all") { "all" } else { "used" }
+            [void](Invoke-PrecompileShaders -SelectedGameDir $status.Path -AllPipelines:($effScopeAmd -eq "all") -OwnerForm $form)
+            return
+        }
+    }
 
     $dllStateNow = Update-DllStatus
     if (-not $dllStateNow.AllRequiredOk) {

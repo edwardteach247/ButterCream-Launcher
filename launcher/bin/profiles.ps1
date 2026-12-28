@@ -5,7 +5,7 @@
 $script:BcMaxProfiles = 24
 $script:BcGlobalPrefKeys = @(
     "localReleaseSource", "showPrereleases", "bypassSetupTab", "welcomeChosen", "uiMode", "easyLastStep", "easyMaxUnlockedIdx", "setupSeen",
-    "desktopShortcutAsked", "rebarWarningShown", "win10DevModeRebarWarningShown", "precompileHandledBuild",
+    "desktopShortcutAsked", "rebarWarningShown", "win10DevModeRebarWarningShown", "intelMicrocodeWarnedRev", "precompileHandledBuild",
     "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
     "ignoredDiagMismatchPair", "ignoredLauncherUpdateVersion", "ignoredViperUpdateKeys", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
     "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
