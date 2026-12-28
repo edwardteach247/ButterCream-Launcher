@@ -4486,6 +4486,89 @@ size = 14702080
     Assert-Equal (Test-ExeSupportsAutoPrecompile $oldExe77) $false "Test-ExeSupportsAutoPrecompile returns false for older builds"
     Assert-Equal (Test-ExeSupportsAutoPrecompile $newExe77) $true "Test-ExeSupportsAutoPrecompile returns true for capable builds"
 
+    # [78] GH #85 Launcher Audit: 3rd-party module probe filtering, shipped upscaler skips & settings.ini keys
+    Write-Host "`n[78] GH #85 Launcher Audit (launcher.ps1)" -ForegroundColor Cyan
+    $ln78Sb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @(
+        "Test-IsSystemOrOwnModule",
+        "Format-ThirdPartyModuleLeaf",
+        "Get-ThirdPartyModulesFromLines",
+        "Test-ForeignSettingsIniAudit"
+    )
+    & {
+        . $ln78Sb.Block
+
+        Assert-True (Test-IsSystemOrOwnModule "C:\Game\ButterCreme-Launcher\bin\dittosr\amd_fidelityfx_dx12.dll") "launcher.ps1 skips shipped amd_fidelityfx_dx12.dll"
+        Assert-True (Test-IsSystemOrOwnModule "C:\Game\ButterCreme-Launcher\bin\fsr\amd_fidelityfx_loader_dx12.dll") "launcher.ps1 skips shipped amd_fidelityfx_loader_dx12.dll"
+        Assert-True (Test-IsSystemOrOwnModule "C:\Game\ButterCreme-Launcher\bin\xess\libxess.dll") "launcher.ps1 skips shipped libxess.dll"
+        Assert-True (Test-IsSystemOrOwnModule "C:\Game\ButterCreme-Launcher\bin\dlss\sl.dlss_g.dll") "launcher.ps1 skips shipped sl.dlss_g.dll"
+        Assert-True (-not (Test-IsSystemOrOwnModule "C:\Game\ButterCreme-Launcher\mods\viper_asi.dll")) "launcher.ps1 still detects third-party viper_asi.dll"
+
+        $log78Mods = @(Get-ThirdPartyModulesFromLines @(
+            "2026-12-28T07:50:19.721036Z WARN larp_gpu::mfg_unlocker: MFG Unlocker: opted in, but MFGUnlocker.dll was not found (checked: C:\Game\ButterCreme-Launcher\bin\mfg\MFGUnlocker.dll, C:\Game\ButterCreme-Launcher\bin\bin\mfg\MFGUnlocker.dll, C:\Game\ButterCreme-Launcher\mfg\MFGUnlocker.dll); running without it",
+            "dlss           DittoSR not there: no C:\Game\ButterCreme-Launcher\bin\dittosr\amd_fidelityfx_dx12.dll",
+            "Mod probe_absent: expected_path=C:\Game\ButterCreme-Launcher\mods\AbsentProbe.dll",
+            "Mod search_miss: searched=C:\Game\ButterCreme-Launcher\mods\SearchedMiss.dll",
+            "Mod skip_me: skipped (disabled) path=C:\Game\ButterCreme-Launcher\mods\DisabledMod.dll",
+            "C:\Game\ButterCreme-Launcher\bin\dittosr\amd_fidelityfx_dx12.dll loaded",
+            "Mod viper_asi loaded (C:\Game\ButterCreme-Launcher\mods\viper_asi.dll).",
+            "2026-12-28T07:50:19.425323Z INFO larp::mods: mod loaded mod_name=viper_asi path=C:\Game\ButterCreme-Launcher\mods\viper_asi.dll"
+        ))
+        Assert-Equal $log78Mods.Count 1 "GH #85 line parser returns only actually loaded viper_asi.dll"
+        Assert-True ($log78Mods -contains "viper_asi.dll") "viper_asi.dll preserved from real mod-load lines"
+        Assert-True (-not ($log78Mods -contains "MFGUnlocker.dll")) "MFGUnlocker.dll missing/checked warning excluded"
+        Assert-True (-not ($log78Mods -contains "amd_fidelityfx_dx12.dll")) "Shipped amd_fidelityfx_dx12.dll excluded"
+        Assert-True (-not ($log78Mods -contains "AbsentProbe.dll")) "expected_path probe line excluded"
+        Assert-True (-not ($log78Mods -contains "SearchedMiss.dll")) "searched= probe line excluded"
+        Assert-True (-not ($log78Mods -contains "DisabledMod.dll")) "skipped line excluded"
+
+        # Exception stack frame still captured even if line mentions negative wording
+        $exc78Mods = @(Get-ThirdPartyModulesFromLines @(
+            "larp: unhandled exception 0xC0000005 at CrashMod.dll+0x1234 (not loaded elsewhere)"
+        ))
+        Assert-True ($exc78Mods -contains "CrashMod.dll") "Crash stack frame module+offset still captured"
+
+        $ini78Valid = Join-Path $tmpRoot "gh85-valid-26.ini"
+        $ini78ValidText = @(
+            "[picture]",
+            "resolution = 1920x1080",
+            "frame_rate = 120",
+            "upscaler = dlss",
+            "fsr_version = fsr4",
+            "upscaler_mode = ultra performance",
+            "upscaler_sharpening = off",
+            "exposure = -2.0",
+            "hdr_brightness = 20",
+            "hdr_max_nits = 400",
+            "hdr_peak_nits = 400",
+            "hdr_game_nits = 150",
+            "hdr_highlights = 1.5",
+            "hdr_shadows = 0.5",
+            "hdr_full_frame_nits = auto",
+            "hdr_min_nits = auto",
+            "frame_generation = 2x",
+            "frame_generator = dlss",
+            "mfg_unlocker = on",
+            "anti_lag2 = off",
+            "reflection_resolution = full",
+            "frame_cap = off",
+            "frame_pacing = smooth",
+            "taa = 2",
+            "gamma = 12",
+            "sync_interval = 1",
+            "[untested]",
+            "rt_directional_shadows = medium"
+        ) -join "`r`n"
+        [System.IO.File]::WriteAllText($ini78Valid, $ini78ValidText + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
+        $audit78Valid = Test-ForeignSettingsIniAudit -IniPath $ini78Valid -GpuVramGb 12.0
+        Assert-Equal @($audit78Valid.ForeignKeys).Count 0 "All 26 settings keys from 025018.log recognized with zero foreign keys"
+
+        $ini78Bogus = Join-Path $tmpRoot "gh85-bogus.ini"
+        [System.IO.File]::WriteAllText($ini78Bogus, ($ini78ValidText + "`r`nunknown_foreign_key = 1`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+        $audit78Bogus = Test-ForeignSettingsIniAudit -IniPath $ini78Bogus -GpuVramGb 12.0
+        Assert-True (@($audit78Bogus.ForeignKeys) -contains "unknown_foreign_key") "Truly bogus unknown_foreign_key still flagged"
+        Assert-Equal @($audit78Bogus.ForeignKeys).Count 1 "Only unknown_foreign_key flagged among the 27 keys"
+    }
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

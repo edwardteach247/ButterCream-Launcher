@@ -1492,8 +1492,9 @@ function Test-ForeignSettingsIniAudit([string]$IniPath = "", [double]$GpuVramGb 
     $knownKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($k in @(
         "resolution", "monitor", "hdr", "hdr_tonemap", "hdr_max_nits", "hdr_paper_white", "hdr_brightness", "hdr_black_level",
-        "upscaler", "upscaler_mode", "upscaler_sharpening", "frame_rate", "frame_cap", "frame_pacing", "frame_generation",
-        "frame_generator", "reflex", "anti_lag2", "ray_reconstruction", "neural_rendering", "frame_warp", "graphics",
+        "hdr_peak_nits", "hdr_game_nits", "hdr_highlights", "hdr_shadows", "hdr_full_frame_nits", "hdr_min_nits",
+        "upscaler", "fsr_version", "upscaler_mode", "upscaler_sharpening", "frame_rate", "frame_cap", "frame_pacing", "frame_generation",
+        "frame_generator", "mfg_unlocker", "reflex", "anti_lag2", "ray_reconstruction", "neural_rendering", "frame_warp", "graphics",
         "ray_tracing", "reflection_resolution", "distant_rt_shadows", "texture_detail", "texture_cache", "first_person",
         "motion_blur", "fov_third_on_foot", "fov_third_vehicle", "fov_first_on_foot", "fov_first_vehicle", "draw_scale",
         "crowd_density", "traffic_density", "hud_placement", "hud_scale", "scaling_mode", "taa", "gamma", "exposure",
@@ -20251,7 +20252,11 @@ function Test-IsSystemOrOwnModule([string]$ModulePathOrName) {
         "d3d12core.dll", "d3d12sdklayers.dll", "dxcompiler.dll", "dxil.dll", "d3dcompiler_47.dll",
         "dstorage.dll", "dstoragecore.dll", "sdl3.dll",
         "amd_fidelityfx_loader_xbox.dll", "amd_fidelityfx_upscaler_xbox.dll",
-        "bink2scarlett.dll", "libhttpclient.gdk.dll", "xboxbvhbuilder.dll", "xcurl.dll"
+        "bink2scarlett.dll", "libhttpclient.gdk.dll", "xboxbvhbuilder.dll", "xcurl.dll",
+        "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_d.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll",
+        "amd_fidelityfx_dx12.dll", "amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx_upscaler_dx12.dll",
+        "amd_fidelityfx_framegeneration_dx12.dll", "amd_fidelityfx_denoiser_dx12.dll",
+        "libxess.dll", "libxess_fg.dll", "libxell.dll"
     )
     if ($ownSkip -contains $leaf) { return $true }
     if ($norm -notmatch '\\') {
@@ -20338,11 +20343,15 @@ function Get-ThirdPartyModulesFromLines([string[]]$Lines, [int]$MaxModules = 30)
     if (-not $Lines) { return @() }
     foreach ($ln in $Lines) {
         if ([string]::IsNullOrWhiteSpace($ln)) { continue }
-        foreach ($pm in [Regex]::Matches($ln, '(?i)[A-Za-z]:[\\/][^\r\n\t"<>|?*()]+?\.(?:dll|asi)\b')) {
-            $cand = $pm.Value.Trim()
-            if (Test-IsSystemOrOwnModule $cand) { continue }
-            $label = Format-ThirdPartyModuleLeaf $cand
-            if ($label -and $seen.Add($label) -and $out.Count -lt $MaxModules) { $out.Add($label) }
+        # Skip negative/probe/missing log lines so absent optional DLLs are never reported as loaded
+        $isNegativePathLine = $ln -match '(?i)(?:\bwas\s+not\s+found\b|\bcould\s+not\s+be\s+found\b|\bnot\s+found\b|\bnot\s+loaded\b|\bdid\s+not\s+load\b|\bnot\s+there\b|\bchecked\s*:|\bexpected_path\b|\bsearched\s*=|\brunning\s+without\s+it\b|\bskipped\b|\bskipping\b)'
+        if (-not $isNegativePathLine) {
+            foreach ($pm in [Regex]::Matches($ln, '(?i)[A-Za-z]:[\\/][^\r\n\t"<>|?*()]+?\.(?:dll|asi)\b')) {
+                $cand = $pm.Value.Trim()
+                if (Test-IsSystemOrOwnModule $cand) { continue }
+                $label = Format-ThirdPartyModuleLeaf $cand
+                if ($label -and $seen.Add($label) -and $out.Count -lt $MaxModules) { $out.Add($label) }
+            }
         }
         foreach ($om in [Regex]::Matches($ln, '(?i)\bat\s+([A-Za-z0-9._-]+\.(?:dll|asi))\+0x[0-9a-f]+')) {
             $cand = $om.Groups[1].Value.Trim()
