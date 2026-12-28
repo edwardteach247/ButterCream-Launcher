@@ -2819,13 +2819,13 @@ function Get-WinDevModeStatus([int]$OsBuildNum = 0) {
     }
     $noteTxt = if ($enabled) {
         if ($pre24H2) {
-            "Enabled - lets ButterCream request D3D12 GPU_UPLOAD direct ReBAR heaps via Agility SDK 1.620 on pre-24H2 Windows (check play.log for GPUUploadHeapsOnUnsupportedOS) AND unlocks SetBackgroundProcessingMode (~3.3-4.2% CPU reclaimed; instant, no reboot). Click 'Disable Dev Mode' to revert anytime (Admin UAC)."
+            "Enabled - lets ButterCream request D3D12 GPU_UPLOAD direct ReBAR heaps via Agility SDK 1.621 on pre-24H2 Windows (check play.log for GPUUploadHeapsOnUnsupportedOS) AND unlocks SetBackgroundProcessingMode (~3.3-4.2% CPU reclaimed; instant, no reboot). Click 'Disable Dev Mode' to revert anytime (Admin UAC)."
         } else {
             "Enabled - unlocks D3D12 SetBackgroundProcessingMode (~3.3-4.2% CPU / ~0.94 core reclaimed from nvgpucomp64.dll background shader compiles; ~+2 to +4 FPS CPU-bound & smoother pacing; instant, no reboot). Click 'Disable Dev Mode' to revert anytime (Admin UAC)."
         }
     } else {
         if ($pre24H2) {
-            "MASSIVE PERFORMANCE BOOST on Windows 10 / pre-24H2: Developer Mode is REQUIRED so ButterCream can enable D3D12 GPU_UPLOAD direct ReBAR heaps via Agility SDK 1.620 (-87% GPU copy-queue stalls), PLUS ~3.3-4.2% CPU reclaimed from background shader compiles. Instant, no reboot - click 'Enable Dev Mode' (Admin UAC, reversible anytime)."
+            "MASSIVE PERFORMANCE BOOST on Windows 10 / pre-24H2: Developer Mode is REQUIRED so ButterCream can enable D3D12 GPU_UPLOAD direct ReBAR heaps via Agility SDK 1.621 (-87% GPU copy-queue stalls), PLUS ~3.3-4.2% CPU reclaimed from background shader compiles. Instant, no reboot - click 'Enable Dev Mode' (Admin UAC, reversible anytime)."
         } else {
             "Disabled - expected gain: ~3.3-4.2% CPU (~0.94 core) reclaimed from nvgpucomp64.dll background shader compiles (~+2 to +4 FPS CPU-bound & smoother pacing; instant, no reboot). Click 'Enable Dev Mode' (Admin UAC, reversible anytime)."
         }
@@ -6694,18 +6694,18 @@ function Resolve-RebarStatus {
         $note = if ($IsNvidia) {
             if ($pre24H2) {
                 if ($DevModeEnabled) {
-                    "Enabled in BIOS + Dev Mode ON! larp.exe requests D3D12 GPU_UPLOAD via Agility SDK 1.620 automatically (check play.log for GPUUploadHeapsOnUnsupportedOS), or use 'nvapi_cvv' in F10 (Win11 24H2+ needs no Dev Mode)."
+                    "Enabled in BIOS + Dev Mode ON! larp.exe requests D3D12 GPU_UPLOAD via Agility SDK 1.621 automatically (check play.log for GPUUploadHeapsOnUnsupportedOS), or use 'nvapi_cvv' in F10 (Win11 24H2+ needs no Dev Mode)."
                 } else {
-                    "MASSIVE PERFORMANCE BOOST: ReBAR is ON in BIOS, but Windows 10 / pre-24H2 NEEDS 'Windows Developer Mode' ON to unlock direct D3D12 GPU_UPLOAD heaps via Agility SDK 1.620 (-87% GPU copy-queue stalls), or enable 'nvapi_cvv' in F10. Click 'Enable Dev Mode' (Admin UAC, instant, no reboot)!"
+                    "MASSIVE PERFORMANCE BOOST: ReBAR is ON in BIOS, but Windows 10 / pre-24H2 NEEDS 'Windows Developer Mode' ON to unlock direct D3D12 GPU_UPLOAD heaps via Agility SDK 1.621 (-87% GPU copy-queue stalls), or enable 'nvapi_cvv' in F10. Click 'Enable Dev Mode' (Admin UAC, instant, no reboot)!"
                 }
             } else {
                 "Enabled in BIOS! D3D12 GPU_UPLOAD is unavailable on this OS/GPU ($optsTxt) - enable 'nvapi_cvv' in F10 (or upgrade to Win11 24H2+) for direct VRAM uploads."
             }
         } elseif ($pre24H2) {
             if ($DevModeEnabled) {
-                "Enabled in BIOS + Dev Mode ON! larp.exe requests D3D12 GPU_UPLOAD via Agility SDK 1.620 automatically (check play.log for GPUUploadHeapsOnUnsupportedOS). Win11 24H2+ enables it natively without Dev Mode."
+                "Enabled in BIOS + Dev Mode ON! larp.exe requests D3D12 GPU_UPLOAD via Agility SDK 1.621 automatically (check play.log for GPUUploadHeapsOnUnsupportedOS). Win11 24H2+ enables it natively without Dev Mode."
             } else {
-                "MASSIVE PERFORMANCE BOOST: ReBAR is ON in BIOS, but Windows 10 / pre-24H2 NEEDS 'Windows Developer Mode' ON to unlock direct D3D12 GPU_UPLOAD heaps via Agility SDK 1.620 (-87% GPU copy-queue stalls). Click 'Enable Dev Mode' (Admin UAC, instant, no reboot)!"
+                "MASSIVE PERFORMANCE BOOST: ReBAR is ON in BIOS, but Windows 10 / pre-24H2 NEEDS 'Windows Developer Mode' ON to unlock direct D3D12 GPU_UPLOAD heaps via Agility SDK 1.621 (-87% GPU copy-queue stalls). Click 'Enable Dev Mode' (Admin UAC, instant, no reboot)!"
             }
         } else {
             "Enabled in BIOS! D3D12 GPU_UPLOAD is unavailable on this OS/runtime ($optsTxt) - upgrade to Win11 24H2+ to unlock native D3D12 GPU_UPLOAD heaps."
@@ -6933,8 +6933,8 @@ function Resolve-D3D12FeatureAudit {
             }
             return [PSCustomObject]@{
                 Status = "WARN"
-                Value  = "Win10 system d3d12.dll caps at SM 6.5 (needs Agility SDK 1.620.2)$AmdVerTag"
-                Note   = "Your GPU and driver are NOT rejected! Windows 10's built-in System32\D3D12Core.dll caps at SM 6.5 and lacks Enhanced Barriers. Download D3D12 Agility SDK 1.620.2 in Step 3 so ButterCream uses SM 6.6+ (verified: Tier $($primary.ResourceBindingTier), Mesh Shaders, Barycentrics, DXR 1.1)."
+                Value  = "Win10 system d3d12.dll caps at SM 6.5 (needs Agility SDK 1.621.0)$AmdVerTag"
+                Note   = "Your GPU and driver are NOT rejected! Windows 10's built-in System32\D3D12Core.dll caps at SM 6.5 and lacks Enhanced Barriers. Download D3D12 Agility SDK 1.621.0 in Step 3 so ButterCream uses SM 6.6+ (verified: Tier $($primary.ResourceBindingTier), Mesh Shaders, Barycentrics, DXR 1.1)."
             }
         }
     }
@@ -7368,7 +7368,7 @@ function Get-SystemAudit($GpuInfo, [string]$GamePath = "") {
             Name   = "Windows 11 I/O & GPU_UPLOAD"
             Status = if ($buildNum -ge 26100) { "OK" } elseif ($buildNum -ge 22621) { "OK" } else { "TIP" }
             Value  = if ($buildNum -ge 26100) { "Win11 24H2+ (GPU_UPLOAD + IoRing v3)" } elseif ($buildNum -ge 22621) { "Win11 22H2+ (IoRing v3)" } else { "Windows 10 (Fallback I/O)" }
-            Note   = if ($buildNum -ge 26100) { "Unlocks both native D3D12 GPU_UPLOAD ReBAR heaps and kernel IoRing v3 DirectStorage." } elseif ($buildNum -ge 22621) { "Unlocks kernel IoRing v3 DirectStorage. Turn ON Windows Developer Mode above to unlock ReBAR D3D12 GPU_UPLOAD via Agility SDK 1.620 (Win11 24H2+ enables it natively)." } else { "Turn ON Windows Developer Mode above to unlock ReBAR D3D12 GPU_UPLOAD via Agility SDK 1.620 (massive performance boost). Win11 24H2+ adds native GPU_UPLOAD (no Dev Mode) + IoRing v3 streaming." }
+            Note   = if ($buildNum -ge 26100) { "Unlocks both native D3D12 GPU_UPLOAD ReBAR heaps and kernel IoRing v3 DirectStorage." } elseif ($buildNum -ge 22621) { "Unlocks kernel IoRing v3 DirectStorage. Turn ON Windows Developer Mode above to unlock ReBAR D3D12 GPU_UPLOAD via Agility SDK 1.621 (Win11 24H2+ enables it natively)." } else { "Turn ON Windows Developer Mode above to unlock ReBAR D3D12 GPU_UPLOAD via Agility SDK 1.621 (massive performance boost). Win11 24H2+ adds native GPU_UPLOAD (no Dev Mode) + IoRing v3 streaming." }
         },
         [PSCustomObject]@{
             Name   = "Power Source (AC / Battery)"
@@ -8389,7 +8389,7 @@ function Test-RuntimeDlls([bool]$IsNvidia, [bool]$IsNonRtxNvidia = $false) {
     $d3dCorePath = Join-Path $binDir "D3D12\D3D12Core.dll"
     $d3dMinor = Get-AgilitySdkMinor $d3dCorePath
     $d3dExists = (Test-Path -LiteralPath $d3dCorePath -PathType Leaf)
-    $d3dStale = ($d3dExists -and ($null -eq $d3dMinor -or $d3dMinor -lt 620))
+    $d3dStale = ($d3dExists -and ($null -eq $d3dMinor -or $d3dMinor -lt 621))
     $hasD3D12 = ($d3dExists -and -not $d3dStale)
     $hasDxc   = (Test-Path -LiteralPath (Join-Path $binDir "dxcompiler.dll") -PathType Leaf)
     $hasDlss  = (Test-Path -LiteralPath (Join-Path $binDir "dlss\nvngx_dlss.dll") -PathType Leaf) -and
@@ -8410,13 +8410,13 @@ function Test-RuntimeDlls([bool]$IsNvidia, [bool]$IsNonRtxNvidia = $false) {
     $hasSdl3  = (Test-Path -LiteralPath (Join-Path $binDir "SDL3.dll") -PathType Leaf)
 
     $d3dStaleMsg = if ($d3dStale) {
-        if ($null -ne $d3dMinor) { "STALE (1.$d3dMinor < 1.620)" } else { "STALE (< 1.620)" }
+        if ($null -ne $d3dMinor) { "STALE (1.$d3dMinor < 1.621)" } else { "STALE (< 1.621)" }
     } else { "" }
 
     $packs = @(
         [PSCustomObject]@{
             Id           = "d3d12"
-            Name         = if ($d3dStale) { "D3D12 Agility SDK 1.620.2 ($d3dStaleMsg)" } else { "D3D12 Agility SDK 1.620.2" }
+            Name         = if ($d3dStale) { "D3D12 Agility SDK 1.621.0 ($d3dStaleMsg)" } else { "D3D12 Agility SDK 1.621.0" }
             Files        = "bin\D3D12\D3D12Core.dll"
             Source       = "Official Microsoft NuGet (api.nuget.org)"
             SizeHint     = "~33 MB"
@@ -14388,7 +14388,7 @@ function Invoke-PromptToggleWinDevMode {
     } catch {}
     $msg = if ($wantEnable) {
         if ($osBuild -gt 0 -and $osBuild -lt 26100) {
-            "Enable Windows Developer Mode (requires Admin UAC)?`r`n`r`nMASSIVE BOOST ON WINDOWS 10 / PRE-24H2: Developer Mode is required for ButterCream to enable D3D12 GPU_UPLOAD direct ReBAR heaps via Agility SDK 1.620 (-87% GPU copy-queue stalls), PLUS ~3.3-4.2% CPU (~0.94 core) reclaimed from background shader compiles.`r`n`r`nTakes effect immediately (no reboot needed) and can be turned back off anytime with this same button."
+            "Enable Windows Developer Mode (requires Admin UAC)?`r`n`r`nMASSIVE BOOST ON WINDOWS 10 / PRE-24H2: Developer Mode is required for ButterCream to enable D3D12 GPU_UPLOAD direct ReBAR heaps via Agility SDK 1.621 (-87% GPU copy-queue stalls), PLUS ~3.3-4.2% CPU (~0.94 core) reclaimed from background shader compiles.`r`n`r`nTakes effect immediately (no reboot needed) and can be turned back off anytime with this same button."
         } else {
             "Enable Windows Developer Mode (requires Admin UAC)?`r`n`r`nExpected gain: ~3.3-4.2% CPU (~0.94 core) reclaimed from nvgpucomp64.dll background shader compiles (~+2 to +4 FPS CPU-bound & smoother pacing).`r`n`r`nTakes effect immediately (no reboot needed) and can be turned back off anytime with this same button."
         }
@@ -17418,7 +17418,7 @@ function Show-DiagnosticsHubDialog {
     $btnBsCopy = New-Object System.Windows.Forms.Button
     $btnBsCopy.UseMnemonic = $false; $btnBsCopy.Text = "Copy Scorecard"
     $btnBsCopy.Font = $fontSmall
-    $btnBsCopy.Location = New-Object System.Drawing.Point(16, 284); $btnBsCopy.Size = New-Object System.Drawing.Size(134, 32)
+    $btnBsCopy.Location = New-Object System.Drawing.Point(16, 284); $btnBsCopy.Size = New-Object System.Drawing.Size(116, 32)
     $btnBsCopy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnBsCopy.FlatAppearance.BorderColor = $colAccent
     $btnBsCopy.BackColor = $colBtnBlue; $btnBsCopy.ForeColor = $colText
     $btnBsCopy.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -17427,25 +17427,34 @@ function Show-DiagnosticsHubDialog {
     $btnBsPng = New-Object System.Windows.Forms.Button
     $btnBsPng.UseMnemonic = $false; $btnBsPng.Text = "Save PNG Card"
     $btnBsPng.Font = $fontSmall
-    $btnBsPng.Location = New-Object System.Drawing.Point(158, 284); $btnBsPng.Size = New-Object System.Drawing.Size(134, 32)
+    $btnBsPng.Location = New-Object System.Drawing.Point(139, 284); $btnBsPng.Size = New-Object System.Drawing.Size(112, 32)
     $btnBsPng.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnBsPng.FlatAppearance.BorderSize = 0
     $btnBsPng.BackColor = $colLaunch; $btnBsPng.ForeColor = $colAccentFg
     $btnBsPng.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pBsPrev.Controls.Add($btnBsPng)
 
+    $btnBsAbPng = New-Object System.Windows.Forms.Button
+    $btnBsAbPng.UseMnemonic = $false; $btnBsAbPng.Text = "Compare A/B..."
+    $btnBsAbPng.Font = $fontSmall
+    $btnBsAbPng.Location = New-Object System.Drawing.Point(258, 284); $btnBsAbPng.Size = New-Object System.Drawing.Size(120, 32)
+    $btnBsAbPng.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnBsAbPng.FlatAppearance.BorderColor = $colAccent2
+    $btnBsAbPng.BackColor = $colBtnBlue; $btnBsAbPng.ForeColor = $colText
+    $btnBsAbPng.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pBsPrev.Controls.Add($btnBsAbPng)
+
     $btnBsFluxer = New-Object System.Windows.Forms.Button
     $btnBsFluxer.UseMnemonic = $false; $btnBsFluxer.Text = "Share on Fluxer"
     $btnBsFluxer.Font = $fontSmall
-    $btnBsFluxer.Location = New-Object System.Drawing.Point(300, 284); $btnBsFluxer.Size = New-Object System.Drawing.Size(134, 32)
+    $btnBsFluxer.Location = New-Object System.Drawing.Point(385, 284); $btnBsFluxer.Size = New-Object System.Drawing.Size(116, 32)
     $btnBsFluxer.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnBsFluxer.FlatAppearance.BorderColor = $colAccent2
     $btnBsFluxer.BackColor = [System.Drawing.Color]::FromArgb(62, 26, 40); $btnBsFluxer.ForeColor = $colText
     $btnBsFluxer.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pBsPrev.Controls.Add($btnBsFluxer)
 
     $btnBsGitHub = New-Object System.Windows.Forms.Button
-    $btnBsGitHub.UseMnemonic = $false; $btnBsGitHub.Text = "Open GitHub Issues"
+    $btnBsGitHub.UseMnemonic = $false; $btnBsGitHub.Text = "GitHub Issues"
     $btnBsGitHub.Font = $fontSmall
-    $btnBsGitHub.Location = New-Object System.Drawing.Point(442, 284); $btnBsGitHub.Size = New-Object System.Drawing.Size(148, 32)
+    $btnBsGitHub.Location = New-Object System.Drawing.Point(508, 284); $btnBsGitHub.Size = New-Object System.Drawing.Size(112, 32)
     $btnBsGitHub.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnBsGitHub.FlatAppearance.BorderColor = $colBorder
     $btnBsGitHub.BackColor = $colBtnSec; $btnBsGitHub.ForeColor = $colText
     $btnBsGitHub.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -17454,7 +17463,7 @@ function Show-DiagnosticsHubDialog {
     $btnBsRefresh = New-Object System.Windows.Forms.Button
     $btnBsRefresh.UseMnemonic = $false; $btnBsRefresh.Text = "Refresh Preview"
     $btnBsRefresh.Font = $fontSmall
-    $btnBsRefresh.Location = New-Object System.Drawing.Point(598, 284); $btnBsRefresh.Size = New-Object System.Drawing.Size(146, 32)
+    $btnBsRefresh.Location = New-Object System.Drawing.Point(627, 284); $btnBsRefresh.Size = New-Object System.Drawing.Size(117, 32)
     $btnBsRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat; $btnBsRefresh.FlatAppearance.BorderColor = $colBorder
     $btnBsRefresh.BackColor = $colBtnSec; $btnBsRefresh.ForeColor = $colText
     $btnBsRefresh.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -17533,6 +17542,46 @@ function Show-DiagnosticsHubDialog {
             $lblBsStatus.ForeColor = $colErrFg
         }
     })
+    $btnBsAbPng.Add_Click({
+        if (-not (Test-BcCmd "Invoke-BenchAbCompareCard")) {
+            $lblBsStatus.Text = "Compare helper missing"
+            $lblBsStatus.ForeColor = $colErrFg
+            return
+        }
+        $initDir = Join-Path $rootDir "runs\bench-share"
+        New-Item -ItemType Directory -Path $initDir -Force | Out-Null
+        $dlgA = New-Object System.Windows.Forms.OpenFileDialog
+        $dlgA.Title = "Select Baseline Bench Summary / Share Zip (Run A)"
+        $dlgA.InitialDirectory = $initDir
+        $dlgA.Filter = "Bench Summary / Zip (*.json;*.zip)|*.json;*.zip|All files (*.*)|*.*"
+        try {
+            if ($dlgA.ShowDialog($hdlg) -ne [System.Windows.Forms.DialogResult]::OK) { return }
+            $dlgB = New-Object System.Windows.Forms.OpenFileDialog
+            $dlgB.Title = "Select Comparison Bench Summary / Share Zip (Run B)"
+            $dlgB.InitialDirectory = Split-Path -Parent $dlgA.FileName
+            $dlgB.Filter = "Bench Summary / Zip (*.json;*.zip)|*.json;*.zip|All files (*.*)|*.*"
+            try {
+                if ($dlgB.ShowDialog($hdlg) -ne [System.Windows.Forms.DialogResult]::OK) { return }
+                $abPath = Join-Path $initDir ("bc-bench-ab-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".png")
+                $abRes = Invoke-BenchAbCompareCard -PathA $dlgA.FileName -PathB $dlgB.FileName -OutPath $abPath -UserNote $txtBsNote.Text
+                if ($abRes -and $abRes.Ok) {
+                    $lblBsStatus.Text = "Saved A/B card: $(Split-Path -Leaf $abRes.Path)"
+                    $lblBsStatus.ForeColor = $colOkFg
+                    Show-InExplorer -SelectFiles @($abRes.Path)
+                } else {
+                    $lblBsStatus.Text = if ($abRes -and $abRes.Error) { "A/B failed: $($abRes.Error)" } else { "A/B compare failed" }
+                    $lblBsStatus.ForeColor = $colErrFg
+                }
+            } finally {
+                $dlgB.Dispose()
+            }
+        } catch {
+            $lblBsStatus.Text = "A/B card failed"
+            $lblBsStatus.ForeColor = $colErrFg
+        } finally {
+            $dlgA.Dispose()
+        }
+    })
     $btnBsFluxer.Add_Click({
         $fUrl = if ($script:fluxerInviteUrl) { [string]$script:fluxerInviteUrl } else { "https://fluxer.gg/umf5T7Qd" }
         try { Start-Process $fUrl } catch {}
@@ -17598,7 +17647,7 @@ function Show-DiagnosticsHubDialog {
         @{ Title = "Crash after title screen or Frame 0 assert (-2147483645 / +0x3e42541 / +0x247af2d)"; Desc = "Verify <game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf (34,411,776 bytes) exists for +0x3e42541, or reset custom resolution for +0x247af2d."; Btn = "Verify Game Folder"; Action = "verify_game"; Style = "gold" },
         @{ Title = "Keyboard, Mouse, or Controller doesn't respond at startup"; Desc = "Wait for the top shader compilation bar to reach 100% before pressing inputs! For DualSense/controllers, close Steam, DS4Windows, and reWASD."; Btn = "Scan Conflicts"; Action = "check_conflicts"; Style = "sec" },
         @{ Title = "Visual glitches / Broken shadows / 'no replacement shaders' error"; Desc = "Remove unrecognized foreign shaders in bin\shader-replace\ (or re-download the Normal build if shader-replace\ is missing)."; Btn = "Audit & Clean Shaders"; Action = "clean_shaders"; Style = "gold" },
-        @{ Title = "Won't start / Missing DLLs / Agility SDK mismatch (0xC0000135 / 0x887E0003)"; Desc = "Verify or re-download required SDK DLLs (D3D12 Agility 1.620+, DXC, DLSS/FSR) or install Visual C++ 2015-2022 x64 Redistributable."; Btn = "Check Runtime DLLs"; Action = "dlls"; Style = "gold" },
+        @{ Title = "Won't start / Missing DLLs / Agility SDK mismatch (0xC0000135 / 0x887E0003)"; Desc = "Verify or re-download required SDK DLLs (D3D12 Agility 1.621+, DXC, DLSS/FSR) or install Visual C++ 2015-2022 x64 Redistributable."; Btn = "Check Runtime DLLs"; Action = "dlls"; Style = "gold" },
         @{ Title = "Transferring saves from Darner / Victory / LARP or missing phone audio"; Desc = "Use the built-in Save Importer (copies both saves\ and storage\ safely) and update to the latest ButterCream release for fixed phone-call voice audio."; Btn = "Import Saves..."; Action = "import_saves"; Style = "sec" },
         @{ Title = "Want to undo ButterCream's Windows & GPU performance tweaks?"; Desc = "Restore Dev Mode, HAGS, 2 MiB Huge Pages, HVCI, TDR, NVIDIA profile, saved pagefile, and per-exe GPU pin back to your saved originals (or Windows defaults) in 1 UAC prompt."; Btn = "Restore PC Defaults..."; Action = "restore_pc_defaults"; Style = "berry" }
     )
@@ -23217,7 +23266,7 @@ function Show-RebarWarningDialog {
     $rBody.Text = if ($isDevModeMode) {
         "Your Resizable BAR / AMD SAM is ON in BIOS, which is great - but on Windows 10 (and Windows 11 before 24H2), Microsoft blocks D3D12 GPU_UPLOAD direct ReBAR heaps unless Windows Developer Mode is turned ON.`r`n`r`n" +
         "Turning Developer Mode ON gives a massive performance boost:`r`n" +
-        "  - Unlocks direct ReBAR GPU_UPLOAD heaps via Agility SDK 1.620 (-87% copy stalls)`r`n" +
+        "  - Unlocks direct ReBAR GPU_UPLOAD heaps via Agility SDK 1.621 (-87% copy stalls)`r`n" +
         "  - Reclaims ~3.3-4.2% CPU from background shader compiles`r`n" +
         "  - Takes effect instantly (no reboot; reversible anytime in System Check)`r`n`r`n" +
         "You can still play with it off. This notice is shown only once."
@@ -29166,7 +29215,7 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
                         BadgeText   = "[DEV!]"
                         Highlight   = ""
                         Value       = "Enabled (12 GB BAR1) [Dev Mode needed for GPU_UPLOAD!]"
-                        Note        = "MASSIVE PERFORMANCE BOOST: ReBAR is ON in BIOS, but Windows 10 / pre-24H2 NEEDS 'Windows Developer Mode' ON to unlock direct D3D12 GPU_UPLOAD heaps via Agility SDK 1.620 (-87% GPU copy-queue stalls). Click 'Enable Dev Mode' (Admin UAC, instant, no reboot)!"
+                        Note        = "MASSIVE PERFORMANCE BOOST: ReBAR is ON in BIOS, but Windows 10 / pre-24H2 NEEDS 'Windows Developer Mode' ON to unlock direct D3D12 GPU_UPLOAD heaps via Agility SDK 1.621 (-87% GPU copy-queue stalls). Click 'Enable Dev Mode' (Admin UAC, instant, no reboot)!"
                         ActionId    = "devmode"
                         ActionLabel = "Enable Dev Mode"
                         ActionStyle = "enable"

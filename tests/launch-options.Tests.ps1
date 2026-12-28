@@ -1385,12 +1385,12 @@ size = 14702080
     $win10AgOk = [PSCustomObject]@{
         Name = "AMD Radeon RX 6700 XT"; DeviceOk = $true; DedicatedVramBytes = [uint64]12GB
         ShaderModel = 0x68; ResourceBindingTier = 3; MeshShaderTier = 10; Barycentrics = $true
-        RaytracingTier = 11; EnhancedBarriers = $true; UsedAgilitySdk = $true; AgilitySdkVersion = 620
+        RaytracingTier = 11; EnhancedBarriers = $true; UsedAgilitySdk = $true; AgilitySdkVersion = 621
         FullyCapable = $true; MissingFeatures = ""
     }
     $audAgOk = Resolve-D3D12FeatureAudit -Adapters @($win10AgOk) -OsBuildNum 19045 -HasAgilityDll $true
     Assert-Equal $audAgOk.Status "PASS" "Win10 Agility-probed RX 6700 XT reports PASS"
-    Assert-Match $audAgOk.Value '\[Agility 1\.620\]' "Agility-probed value tags [Agility 1.620]"
+    Assert-Match $audAgOk.Value '\[Agility 1\.621\]' "Agility-probed value tags [Agility 1.621]"
 
     # Resolve-RebarStatus: Truly disabled (256 MiB BAR1)
     $rbOff256 = Resolve-RebarStatus -DeviceOk $true -Options16Ok $false -GpuUploadHeapSupported $false -BarBytes ([uint64]256MB) -BarSource "PCI BAR1" -IsNvidia $false -OsBuildNum 19045
@@ -3237,7 +3237,7 @@ size = 14702080
     Assert-True $mWbHelpers.Success "Extracted Workbench schema, default helpers & search index"
     $script:BcRes24Opts = @("default", "1920x1080", "2560x1440")
     Invoke-Expression $mWbHelpers.Groups[1].Value
-    Assert-Equal $script:BcWorkbenchSettingsSchema.Count 246 "Workbench schema contains 246 options"
+    Assert-Equal $script:BcWorkbenchSettingsSchema.Count 248 "Workbench schema contains 248 options"
     $seenWbKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     $badDefaults = New-Object System.Collections.Generic.List[string]
     $dupWbKeys = New-Object System.Collections.Generic.List[string]
@@ -4577,6 +4577,70 @@ size = 14702080
         Assert-True (@($audit78Bogus.ForeignKeys) -contains "unknown_foreign_key") "Truly bogus unknown_foreign_key still flagged"
         Assert-Equal @($audit78Bogus.ForeignKeys).Count 1 "Only unknown_foreign_key flagged among the 27 keys"
     }
+
+    # [79] Wave 8.2-C: Agility SDK 1.621.0, Schema Parity (uw_cutscenes, ds_hid), NVIDIA 621.47 Offsets & A/B Compare Card
+    Write-Host "`n[79] Wave 8.2-C Agility 1.621.0, Schema Parity, NVIDIA 621.47 Signatures & A/B Compare Card" -ForegroundColor Cyan
+    $gd78 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "get-dlls.ps1"))
+    Assert-Match $gd78 'microsoft\.direct3d\.d3d12/1\.621\.0/microsoft\.direct3d\.d3d12\.1\.621\.0\.nupkg' "get-dlls.ps1 points at NuGet Agility SDK 1.621.0"
+    Assert-Match $gd78 '\$minor -ge 621' "get-dlls.ps1 skips only Agility >= 1.621"
+    Assert-Match $gd78 '\$newMinor -lt 621 -or -not \(Test-AuthenticodeSigned \$coreOut ''O=Microsoft Corporation''\)' "get-dlls.ps1 enforces >= 1.621 & Microsoft signature after extraction"
+    Assert-Match $ln77 'D3D12 Agility SDK 1\.621\.0' "launcher.ps1 displays D3D12 Agility SDK 1.621.0"
+    Assert-Match $ln77 'STALE \(1\.\$d3dMinor < 1\.621\)' "launcher.ps1 flags < 1.621 as stale"
+    Assert-Match $rg77 'Agility SDK 1\.621\+' "run-game.ps1 warns for D3D12Core.dll < 1.621"
+
+    foreach ($k78 in @("uw_cutscenes", "ds_hid")) {
+        Assert-True ($null -ne (Get-WbDefByKey $k78)) "presets-ui.ps1 exposes '$k78'"
+        Assert-True (Test-AllowedPresetOverrideKey $k78) "profiles.ps1 allowlists '$k78'"
+    }
+    $langDef78 = Get-WbDefByKey "language"
+    foreach ($lc78 in @("it", "ja", "ko", "ru")) {
+        Assert-True ($langDef78.Opts -contains $lc78) "language includes '$lc78'"
+    }
+    Assert-True ($prUi77 -notmatch 'kgnr|SettingStore::NrIni|\bnr_ini\b') "presets-ui.ps1 has zero dead kgnr/nr_ini references"
+    Assert-True ($rg77 -notmatch 'kgnr|SettingStore::NrIni|\bnr_ini\b') "run-game.ps1 has zero dead kgnr/nr_ini references"
+    $ov78File = Join-Path $tmpRoot "ov78.json"
+    [System.IO.File]::WriteAllText($ov78File, '{"uw_cutscenes":"fill","ds_hid":"0"}')
+    $dr78 = Invoke-RunGameDryRun @("-Preset", "balanced", "-PresetOverridesFile", $ov78File)
+    Assert-Equal $dr78.ExitCode 0 "run-game.ps1 -NoLaunch handles Wave 8.2-C overrides"
+    Assert-Match $dr78.Text 'LARP_UW_CUTSCENES=fill' "run-game.ps1 forwards uw_cutscenes=fill"
+    Assert-Match $dr78.Text 'LARP_DS_HID=0' "run-game.ps1 forwards ds_hid=0"
+
+    foreach ($off78 in @("0x7c9c79", "0x528d58", "0x460b97", "0xfd8ab9", "0xb1722c", "0xb17200")) {
+        $d78 = Get-CrashDiagnosis -Code (-1073741819) -RawLogLines @("larp: unhandled exception 0xc0000005 at nvwgf2umx.dll+$off78") -DataDirPath (Join-Path $tmpRoot "empty-d78")
+        Assert-Match ($d78.hints -join " ") ([regex]::Escape($off78)) "Get-CrashDiagnosis recognizes verified NVIDIA 621.47 offset $off78"
+    }
+    $d78Ff = Get-CrashDiagnosis -Code (-1073740791) -RawLogLines @("larp: unhandled exception 0xc0000409 at nvwgf2umx.dll+0xfd8ab9") -DataDirPath (Join-Path $tmpRoot "empty-d78")
+    Assert-Match ($d78Ff.hints -join " ") '0xfd8ab9' "Get-CrashDiagnosis recognizes nvwgf2umx+0xfd8ab9 on 0xC0000409 fail-fast"
+
+    $abJsonA = Join-Path $tmpRoot "run-a.json"
+    $abJsonB = Join-Path $tmpRoot "run-b.json"
+    $abZipB  = Join-Path $tmpRoot "run-b.zip"
+    $abOut1  = Join-Path $tmpRoot "ab-json.png"
+    $abOut2  = Join-Path $tmpRoot "ab-zip.png"
+    $singleSnakeOut = Join-Path $tmpRoot "single-snake.png"
+    [System.IO.File]::WriteAllText($abJsonA, '{"system_info":{"gpu_model":"RTX 3080 Ti","cpu_model":"Ryzen 7 7700X","preset":"Balanced","resolution":"2560x1440","build_tag":"v8.1.0","launcher_version":"2.67.1"},"metrics":{"avg_fps":70.0,"low1_fps":50.0,"low01_fps":38.0,"p99_ms":20.00,"frames":3600}}')
+    [System.IO.File]::WriteAllText($abJsonB, '{"avgFps":82.5,"low1Fps":58.5,"low01Fps":44.0,"p99Ms":16.25,"frames":3600}')
+    $abRes1 = Invoke-BenchAbCompareCard -PathA $abJsonA -PathB $abJsonB -OutPath $abOut1 -LabelA "Before" -LabelB "After" -UserNote "Wave 8.2-C A/B"
+    Assert-True ($abRes1.Ok -and (Test-Path -LiteralPath $abOut1 -PathType Leaf) -and (Get-Item -LiteralPath $abOut1).Length -gt 2000) "Invoke-BenchAbCompareCard renders valid A/B PNG from JSON pair"
+    Assert-Equal $abRes1.DeltaAvgFps 12.5 "Invoke-BenchAbCompareCard computes DeltaAvgFps"
+    Assert-Equal $abRes1.DeltaP99Ms (-3.75) "Invoke-BenchAbCompareCard computes DeltaP99Ms"
+
+    # Also test reading snake_case result.json + system_info.json directly from a .zip bundle
+    $abStageDir = Join-Path $tmpRoot "ab-stage"
+    New-Item -ItemType Directory -Path $abStageDir -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $abStageDir "system_info.json"), '{"gpu_model":"RTX 3080 Ti","cpu_model":"Ryzen 7 7700X","preset":"Balanced","resolution":"2560x1440","build_tag":"v8.2.0","launcher_version":"2.67.2"}')
+    [System.IO.File]::WriteAllText((Join-Path $abStageDir "result.json"), '{"metrics":{"avg_fps":85.0,"low1_fps":61.0,"low01_fps":46.0,"p99_ms":15.50,"frames":3600}}')
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($abStageDir, $abZipB)
+    $abRes2 = Invoke-BenchAbCompareCard -PathA $abJsonA -PathB $abZipB -OutPath $abOut2
+    Assert-True ($abRes2.Ok -and (Test-Path -LiteralPath $abOut2 -PathType Leaf) -and (Get-Item -LiteralPath $abOut2).Length -gt 2000) "Invoke-BenchAbCompareCard renders valid A/B PNG from .zip bundle"
+    Assert-Equal $abRes2.DeltaAvgFps 15.0 "Invoke-BenchAbCompareCard reads snake_case zip bundle metrics"
+    $badAb = Invoke-BenchAbCompareCard -PathA (Join-Path $tmpRoot "does-not-exist.json") -PathB $abJsonB -OutPath (Join-Path $tmpRoot "ab-bad.png")
+    Assert-True (-not $badAb.Ok) "Invoke-BenchAbCompareCard fails cleanly on missing file"
+
+    $snkRes = New-BenchShareCardPng -OutPath $singleSnakeOut -SysInfo ([PSCustomObject]@{ gpu_model = "RTX 3080 Ti"; cpu_model = "Ryzen 7"; preset = "Balanced"; resolution = "2560x1440"; build_tag = "v8.2.0"; launcher_version = "2.67.2" }) -Metrics ([PSCustomObject]@{ avg_fps = 91.2; low1_fps = 64.0; low01_fps = 51.0; p99_ms = 14.20; frames = 4000 })
+    Assert-True ($snkRes.Ok -and (Test-Path -LiteralPath $singleSnakeOut -PathType Leaf) -and (Get-Item -LiteralPath $singleSnakeOut).Length -gt 2000) "New-BenchShareCardPng accepts snake_case Get-BenchShareMetrics objects"
+    Assert-Match $ln77 '\$btnBsAbPng' "launcher.ps1 wires Compare A/B button in Bench & Share"
+    Assert-Match $ln77 'Invoke-BenchAbCompareCard' "launcher.ps1 invokes Invoke-BenchAbCompareCard"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {

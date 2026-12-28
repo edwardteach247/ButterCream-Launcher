@@ -786,17 +786,39 @@ function New-BenchShareCardPng {
             $sfCenter.LineAlignment = [System.Drawing.StringAlignment]::Center
             $g.DrawString($pillText, $fPill, $bOnGold, (New-Object System.Drawing.RectangleF(788, 30, 138, 30)), $sfCenter)
 
-            $gpuLine = if ($SysInfo.PSObject.Properties['gpu'] -and $SysInfo.gpu) { [string]$SysInfo.gpu } elseif ($SysInfo.PSObject.Properties['GpuName']) { [string]$SysInfo.GpuName } else { "GPU" }
-            $cpuLine = if ($SysInfo.PSObject.Properties['cpu'] -and $SysInfo.cpu) { [string]$SysInfo.cpu } elseif ($SysInfo.PSObject.Properties['CpuModel']) { [string]$SysInfo.CpuModel } else { "CPU" }
-            $presetLine = if ($SysInfo.PSObject.Properties['preset'] -and $SysInfo.preset) { [string]$SysInfo.preset } else { "preset" }
-            $resLine = if ($SysInfo.PSObject.Properties['resolution'] -and $SysInfo.resolution) { [string]$SysInfo.resolution } else { "" }
+            $getPropStr = {
+                param($Obj, [string[]]$Names, [string]$Def = "")
+                if ($null -eq $Obj) { return $Def }
+                foreach ($nm in $Names) {
+                    if ($Obj.PSObject.Properties[$nm] -and $null -ne $Obj.$nm -and ([string]$Obj.$nm) -ne "") {
+                        return [string]$Obj.$nm
+                    }
+                }
+                return $Def
+            }
+            $gpuLine    = & $getPropStr $SysInfo @("gpu", "gpu_model", "GpuName") "GPU"
+            $cpuLine    = & $getPropStr $SysInfo @("cpu", "cpu_model", "CpuModel") "CPU"
+            $presetLine = & $getPropStr $SysInfo @("preset") "preset"
+            $resLine    = & $getPropStr $SysInfo @("resolution") ""
             $metaStr = Get-BenchShareScrubbedText ("$gpuLine  |  $cpuLine  |  $presetLine" + $(if ($resLine) { " @ $resLine" } else { "" }))
             $g.DrawString($metaStr, $fSub, $bMuted, (New-Object System.Drawing.RectangleF(36, 70, 890, 26)))
 
             $getMetric = {
                 param($M, [string]$Key, [double]$Def = 0.0)
                 if ($null -eq $M) { return $Def }
-                if ($M.PSObject.Properties[$Key] -and $null -ne $M.$Key) { return [double]$M.$Key }
+                $aliases = switch ($Key) {
+                    "avgFps"   { @("avgFps", "avg_fps") }
+                    "low1Fps"  { @("low1Fps", "low1_fps") }
+                    "low01Fps" { @("low01Fps", "low01_fps") }
+                    "p99Ms"    { @("p99Ms", "p99_ms") }
+                    "frames"   { @("frames") }
+                    default    { @($Key) }
+                }
+                foreach ($al in $aliases) {
+                    if ($M.PSObject.Properties[$al] -and $null -ne $M.$al) {
+                        return [double]$M.$al
+                    }
+                }
                 return $Def
             }
             $avgA = & $getMetric $Metrics "avgFps"
@@ -844,8 +866,8 @@ function New-BenchShareCardPng {
             $g.FillRectangle($bCard, 34, 290, 892, 168)
             $g.DrawRectangle($pBorder, 34, 290, 892, 168)
             $g.DrawString("SESSION DETAILS", $fSec, $bGold, 52, 306)
-            $bTag = if ($SysInfo.PSObject.Properties['buildTag']) { [string]$SysInfo.buildTag } else { "" }
-            $lVer = if ($SysInfo.PSObject.Properties['launcherVersion']) { [string]$SysInfo.launcherVersion } else { "" }
+            $bTag = & $getPropStr $SysInfo @("buildTag", "build_tag") ""
+            $lVer = & $getPropStr $SysInfo @("launcherVersion", "launcher_version") ""
             $det1 = "Build: $(if ($bTag) { $bTag } else { 'local' })   |   Launcher: v$lVer   |   Variant A: $LabelA ($frmA frames)"
             $det2 = if ($hasAb) { "Variant B: $LabelB ($([int](& $getMetric $CompareMetrics 'frames')) frames)" } else { "Tip: Privacy-scrubbed locally - zero usernames, paths, or save data included." }
             $noteClean = if ([string]::IsNullOrWhiteSpace($UserNote)) { "Whipped ButterCream & Berry Espresso Scorecard" } else { Get-BenchShareScrubbedText $UserNote.Trim() }
@@ -870,4 +892,110 @@ function New-BenchShareCardPng {
         $bmp.Dispose()
     }
     return [PSCustomObject]@{ Ok = $true; Path = $OutPath; Width = $w; Height = $h }
+}
+
+function Read-BenchShareSummaryFile {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return [PSCustomObject]@{ Ok = $false; Path = $Path; Label = ""; SysInfo = $null; Metrics = $null; Error = "File not found." }
+    }
+    try {
+        $ext = [System.IO.Path]::GetExtension($Path).ToLowerInvariant()
+        $label = [System.IO.Path]::GetFileNameWithoutExtension($Path)
+        $sysObj = $null
+        $metObj = $null
+        if ($ext -eq ".zip") {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+            $za = [System.IO.Compression.ZipFile]::OpenRead($Path)
+            try {
+                $resEnt = $za.GetEntry("result.json")
+                if (-not $resEnt) {
+                    return [PSCustomObject]@{ Ok = $false; Path = $Path; Label = $label; SysInfo = $null; Metrics = $null; Error = "Zip bundle is missing result.json." }
+                }
+                $srR = New-Object System.IO.StreamReader($resEnt.Open(), [System.Text.Encoding]::UTF8)
+                try { $resJson = $srR.ReadToEnd() | ConvertFrom-Json -ErrorAction Stop } finally { $srR.Dispose() }
+                $metObj = if ($resJson.PSObject.Properties['metrics'] -and $resJson.metrics) { $resJson.metrics } else { $resJson }
+                $sysEnt = $za.GetEntry("system_info.json")
+                if ($sysEnt) {
+                    $srS = New-Object System.IO.StreamReader($sysEnt.Open(), [System.Text.Encoding]::UTF8)
+                    try { $sysObj = $srS.ReadToEnd() | ConvertFrom-Json -ErrorAction Stop } finally { $srS.Dispose() }
+                }
+            } finally {
+                $za.Dispose()
+            }
+        } else {
+            $raw = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop
+            if ($raw.PSObject.Properties['metrics'] -and $raw.metrics) {
+                $metObj = $raw.metrics
+            } elseif ($raw.PSObject.Properties['avgFps'] -or $raw.PSObject.Properties['avg_fps']) {
+                $metObj = $raw
+            } else {
+                return [PSCustomObject]@{ Ok = $false; Path = $Path; Label = $label; SysInfo = $null; Metrics = $null; Error = "JSON does not contain bench metrics (avgFps / avg_fps)." }
+            }
+            if ($raw.PSObject.Properties['system_info'] -and $raw.system_info) {
+                $sysObj = $raw.system_info
+            } elseif ($raw.PSObject.Properties['sysInfo'] -and $raw.sysInfo) {
+                $sysObj = $raw.sysInfo
+            } else {
+                $sibSys = Join-Path (Split-Path -Parent $Path) "system_info.json"
+                if (Test-Path -LiteralPath $sibSys -PathType Leaf) {
+                    try { $sysObj = [System.IO.File]::ReadAllText($sibSys, [System.Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop } catch {}
+                }
+            }
+            if ($raw.PSObject.Properties['label'] -and $raw.label) {
+                $label = [string]$raw.label
+            }
+        }
+        if ($null -eq $sysObj) {
+            $sysObj = [PSCustomObject]@{ gpu = "GPU"; cpu = "CPU"; preset = "saved"; resolution = ""; buildTag = ""; launcherVersion = "" }
+        }
+        if ($label.Length -gt 24) { $label = $label.Substring(0, 24) }
+        return [PSCustomObject]@{ Ok = $true; Path = $Path; Label = $label; SysInfo = $sysObj; Metrics = $metObj; Error = "" }
+    } catch {
+        return [PSCustomObject]@{ Ok = $false; Path = $Path; Label = ""; SysInfo = $null; Metrics = $null; Error = $_.Exception.Message }
+    }
+}
+
+function Invoke-BenchAbCompareCard {
+    param(
+        [Parameter(Mandatory = $true)][string]$PathA,
+        [Parameter(Mandatory = $true)][string]$PathB,
+        [Parameter(Mandatory = $true)][string]$OutPath,
+        [string]$LabelA = "",
+        [string]$LabelB = "",
+        [string]$UserNote = ""
+    )
+    $a = Read-BenchShareSummaryFile -Path $PathA
+    if (-not $a.Ok) {
+        return [PSCustomObject]@{ Ok = $false; Path = ""; Width = 0; Height = 0; LabelA = ""; LabelB = ""; Error = "Run A invalid: $($a.Error)" }
+    }
+    $b = Read-BenchShareSummaryFile -Path $PathB
+    if (-not $b.Ok) {
+        return [PSCustomObject]@{ Ok = $false; Path = ""; Width = 0; Height = 0; LabelA = ""; LabelB = ""; Error = "Run B invalid: $($b.Error)" }
+    }
+    $effA = if (-not [string]::IsNullOrWhiteSpace($LabelA)) { $LabelA.Trim() } else { $a.Label }
+    $effB = if (-not [string]::IsNullOrWhiteSpace($LabelB)) { $LabelB.Trim() } else { $b.Label }
+    if ($effA.Length -gt 24) { $effA = $effA.Substring(0, 24) }
+    if ($effB.Length -gt 24) { $effB = $effB.Substring(0, 24) }
+    $getNum = {
+        param($M, [string[]]$Keys)
+        foreach ($k in $Keys) {
+            if ($M -and $M.PSObject.Properties[$k] -and $null -ne $M.$k) { return [double]$M.$k }
+        }
+        return 0.0
+    }
+    $res = New-BenchShareCardPng -OutPath $OutPath -SysInfo $a.SysInfo -Metrics $a.Metrics -CompareSysInfo $b.SysInfo -CompareMetrics $b.Metrics -LabelA $effA -LabelB $effB -UserNote $UserNote
+    return [PSCustomObject]@{
+        Ok            = [bool]$res.Ok
+        Path          = [string]$res.Path
+        Width         = [int]$res.Width
+        Height        = [int]$res.Height
+        LabelA        = $effA
+        LabelB        = $effB
+        DeltaAvgFps   = [Math]::Round(((& $getNum $b.Metrics @("avgFps", "avg_fps")) - (& $getNum $a.Metrics @("avgFps", "avg_fps"))), 2)
+        DeltaLow1Fps  = [Math]::Round(((& $getNum $b.Metrics @("low1Fps", "low1_fps")) - (& $getNum $a.Metrics @("low1Fps", "low1_fps"))), 2)
+        DeltaLow01Fps = [Math]::Round(((& $getNum $b.Metrics @("low01Fps", "low01_fps")) - (& $getNum $a.Metrics @("low01Fps", "low01_fps"))), 2)
+        DeltaP99Ms    = [Math]::Round(((& $getNum $b.Metrics @("p99Ms", "p99_ms")) - (& $getNum $a.Metrics @("p99Ms", "p99_ms"))), 2)
+        Error         = ""
+    }
 }

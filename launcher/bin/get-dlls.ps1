@@ -454,22 +454,22 @@ try {
             "d3d12" {
                 $coreOut = Join-Path $d3d12Dir "D3D12Core.dll"
                 $minor = Get-AgilitySdkMinor $coreOut
-                if (-not $Force -and $null -ne $minor -and $minor -ge 620 -and (Test-AuthenticodeSigned $coreOut 'O=Microsoft Corporation')) {
+                if (-not $Force -and $null -ne $minor -and $minor -ge 621 -and (Test-AuthenticodeSigned $coreOut 'O=Microsoft Corporation')) {
                     Write-Host ("[SKIP] D3D12 Agility SDK 1.{0} already present & Microsoft-signed." -f $minor) -ForegroundColor DarkGray
                     continue
                 }
                 if (Test-Path -LiteralPath $coreOut -PathType Leaf) {
                     $staleTag = if ($null -ne $minor) { "1.$minor" } else { "stale" }
-                    Write-Host ("  [!] Existing D3D12Core.dll ({0}) is below 1.620 or unsigned; moving aside..." -f $staleTag) -ForegroundColor Yellow
+                    Write-Host ("  [!] Existing D3D12Core.dll ({0}) is below 1.621 or unsigned; moving aside..." -f $staleTag) -ForegroundColor Yellow
                     Move-AsideStaleAgility -Dir $d3d12Dir -Tag $staleTag
                 }
-                Write-Host "[1] Microsoft D3D12 Agility SDK 1.620.2 (Official NuGet.org)" -ForegroundColor Yellow
+                Write-Host "[1] Microsoft D3D12 Agility SDK 1.621.0 (Official NuGet.org)" -ForegroundColor Yellow
                 try {
-                    $nupkg = Join-Path $tempDir "microsoft.direct3d.d3d12.1.620.2.nupkg"
+                    $nupkg = Join-Path $tempDir "microsoft.direct3d.d3d12.1.621.0.nupkg"
                     Invoke-StreamDownload `
-                        -Url "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg" `
+                        -Url "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.621.0/microsoft.direct3d.d3d12.1.621.0.nupkg" `
                         -DestPath $nupkg `
-                        -Label "Microsoft.Direct3D.D3D12 1.620.2 (.nupkg)" `
+                        -Label "Microsoft.Direct3D.D3D12 1.621.0 (.nupkg)" `
                         -ExpectedMagic "PK"
                     Extract-ZipEntries -ZipPath $nupkg -DllPublisherPattern 'O=Microsoft Corporation' -FileMap @{
                         "build/native/bin/x64/D3D12Core.dll"      = (Join-Path $d3d12Dir "D3D12Core.dll")
@@ -477,8 +477,8 @@ try {
                         "LICENSE.txt"                             = (Join-Path $d3d12Dir "microsoft-d3d12-license.txt")
                     }
                     $newMinor = Get-AgilitySdkMinor $coreOut
-                    if ($null -eq $newMinor -or $newMinor -lt 620) {
-                        throw "D3D12Core.dll was not extracted cleanly (expected >= 1.620)."
+                    if ($null -eq $newMinor -or $newMinor -lt 621 -or -not (Test-AuthenticodeSigned $coreOut 'O=Microsoft Corporation')) {
+                        throw "D3D12Core.dll was not extracted cleanly (expected >= 1.621 & Microsoft-signed)."
                     }
                 } catch {
                     $errors.Add("D3D12 Agility SDK: $($_.Exception.Message)")

@@ -165,8 +165,8 @@ $startupWarnings = New-Object System.Collections.Generic.List[string]
 if (Test-Path -LiteralPath $d3d12Core -PathType Leaf) {
     try {
         $d3dVi = (Get-Item -LiteralPath $d3d12Core -ErrorAction Stop).VersionInfo
-        if ($d3dVi.FileMajorPart -ne 1 -or $d3dVi.FileMinorPart -lt 620) {
-            $startupWarnings.Add(("Stale D3D12Core.dll ({0}.{1}) detected - Agility SDK 1.620+ is recommended! Use 'Download DLLs...' to upgrade." -f $d3dVi.FileMajorPart, $d3dVi.FileMinorPart))
+        if ($d3dVi.FileMajorPart -ne 1 -or $d3dVi.FileMinorPart -lt 621) {
+            $startupWarnings.Add(("Stale D3D12Core.dll ({0}.{1}) detected - Agility SDK 1.621+ is recommended! Use 'Download DLLs...' to upgrade." -f $d3dVi.FileMajorPart, $d3dVi.FileMinorPart))
         }
     } catch {}
 }
@@ -1532,6 +1532,7 @@ if ($Preset -ne "ingame") {
                 "vsync"                = "LARP_VSYNC"
                 "present_vsync"        = "LARP_PRESENT_VSYNC"
                 "no_tearing"           = "LARP_NO_TEARING"
+                "ds_hid"               = "LARP_DS_HID"
                 "ds_speaker"           = "LARP_DS_SPEAKER"
                 "ds_haptics"           = "LARP_DS_HAPTICS"
                 "ds_bt_haptics"        = "LARP_DS_BT_HAPTICS"
@@ -1715,6 +1716,9 @@ if ($Preset -ne "ingame") {
                 }
                 elseif ($k -eq "vibrance" -and $vl -in @("-0.5", "-0.25", "0", "0.15", "0.25", "0.5", "0.75", "1")) {
                     $env:LARP_VIBRANCE = $vl; $ovApplied++
+                }
+                elseif ($k -eq "uw_cutscenes" -and $vl -in @("original", "fill")) {
+                    $env:LARP_UW_CUTSCENES = $vl; $ovApplied++
                 }
                 elseif ($k -eq "ds_speaker_route" -and $vl -in @("both", "pad_only", "main_only")) {
                     $env:LARP_DS_SPEAKER_ROUTE = $vl; $ovApplied++
@@ -3573,7 +3577,7 @@ function Get-CrashDiagnosis(
             $hints.Add("GPU Device Removed (0x887A0005): Apply NVIDIA Shader Heap fix, try textures 1 level lower, and update GPU driver. (A longer TDR timeout only helps slow shaders, not a stopped card.)")
             $fixes.Add("gpu_heap"); $fixes.Add("lower_preset")
         } elseif ($combined -match '(?i)887e0003') {
-            $hints.Add("D3D12 Agility SDK mismatch (0x887E0003): Run 'Check Runtime DLLs' to refresh D3D12Core.dll 1.620+.")
+            $hints.Add("D3D12 Agility SDK mismatch (0x887E0003): Run 'Check Runtime DLLs' to refresh D3D12Core.dll 1.621+.")
             $fixes.Add("dlls")
         } elseif ($combined -match '(?i)8007000e') {
             $hints.Add("Out of memory / VRAM (0x8007000E): Set pagefile to System Managed and try Max FPS or lower RT.")
@@ -3603,8 +3607,13 @@ function Get-CrashDiagnosis(
                     $fixes.Add("clear_cache"); $fixes.Add("update_build")
                 }
                 if ($faultingModule -match '(?i)nvwgf2umx\.dll' -or $combined -match '(?i)nvwgf2umx\.dll') {
-                    if ($combined -match '(?i)nvwgf2umx\.dll\+0x7c9c79') {
-                        $hints.Add("Known NVIDIA driver crash signature (nvwgf2umx.dll+0x7c9c79 - command-list queue mismatch / driver 621.47 era): update ButterCream & NVIDIA driver, and clear shader cache.")
+                    if ($combined -match '(?i)nvwgf2umx\.dll\+(0x(?:7c9c79|528d58|460b97|fd8ab9|b1722c|b17200))\b') {
+                        $nvOff = $Matches[1].ToLowerInvariant()
+                        if ($nvOff -eq '0x7c9c79') {
+                            $hints.Add("Known NVIDIA driver crash signature (nvwgf2umx.dll+0x7c9c79 - command-list queue mismatch / driver 621.47 era): update ButterCream & NVIDIA driver, and clear shader cache.")
+                        } else {
+                            $hints.Add("Known NVIDIA 621.47 driver crash signature (nvwgf2umx.dll+$nvOff - shader compiler / SetPipelineState fault): update ButterCream & try another NVIDIA driver version, and clear shader cache.")
+                        }
                         $fixes.Add("update_build"); $fixes.Add("clear_cache")
                     }
                     $hints.Add("NVIDIA driver crash (nvwgf2umx.dll): Apply NVIDIA Shader Heap + DXCache Isolation, update your NVIDIA driver, and close overlays (RTSS / Afterburner / OBS).")
@@ -3646,6 +3655,10 @@ function Get-CrashDiagnosis(
             }
             -1073740791 {
                 $title = "Fail-Fast / Fatal Error (0xC0000409)$siteSuffix"
+                if ($combined -match '(?i)nvwgf2umx\.dll\+0xfd8ab9\b') {
+                    $hints.Add("Known NVIDIA 621.47 driver crash signature (nvwgf2umx.dll+0xfd8ab9 - SetPipelineState abort): update ButterCream & try another NVIDIA driver version, and clear shader cache.")
+                    $fixes.Add("update_build"); $fixes.Add("clear_cache")
+                }
                 $hints.Add("Process terminated with fail-fast (0xC0000409). Common causes: running on integrated graphics (laptops), out of VRAM/pagefile, or an unlogged driver/runtime abort.")
                 $hints.Add("Click 'Fix High-Perf GPU' to force your dedicated GPU, ensure Pagefile is System Managed, and try Max FPS / Series S on 8-12 GB GPUs.")
                 $fixes.Add("highperf_dev"); $fixes.Add("lower_preset"); $fixes.Add("pagefile")
