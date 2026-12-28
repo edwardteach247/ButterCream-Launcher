@@ -4487,45 +4487,54 @@ size = 14702080
     Assert-Equal (Test-ExeSupportsAutoPrecompile $newExe77) $true "Test-ExeSupportsAutoPrecompile returns true for capable builds"
 
     # [78] GH #85 Launcher Audit: 3rd-party module probe filtering, shipped upscaler skips & settings.ini keys
-    Write-Host "`n[78] GH #85 Launcher Audit (launcher.ps1)" -ForegroundColor Cyan
-    $ln78Sb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @(
-        "Test-IsSystemOrOwnModule",
-        "Format-ThirdPartyModuleLeaf",
-        "Get-ThirdPartyModulesFromLines",
-        "Test-ForeignSettingsIniAudit"
-    )
+    Write-Host "`n[78] GH #85 Launcher Audit (launcher.ps1 + run-game.ps1)" -ForegroundColor Cyan
+    foreach ($srcPair in @(
+        @{ Name = "launcher.ps1"; Path = $launcherPath },
+        @{ Name = "run-game.ps1"; Path = $runGamePath }
+    )) {
+        $srcName = $srcPair.Name
+        $mod78Sb = Get-FunctionsScriptBlock -ScriptPath $srcPair.Path -FunctionNames @(
+            "Test-IsSystemOrOwnModule",
+            "Format-ThirdPartyModuleLeaf",
+            "Get-ThirdPartyModulesFromLines"
+        )
+        & {
+            . $mod78Sb.Block
+
+            Assert-True (Test-IsSystemOrOwnModule "C:\Game\ButterCreme-Launcher\bin\dittosr\amd_fidelityfx_dx12.dll") "$srcName skips shipped amd_fidelityfx_dx12.dll"
+            Assert-True (Test-IsSystemOrOwnModule "C:\Game\ButterCreme-Launcher\bin\fsr\amd_fidelityfx_loader_dx12.dll") "$srcName skips shipped amd_fidelityfx_loader_dx12.dll"
+            Assert-True (Test-IsSystemOrOwnModule "C:\Game\ButterCreme-Launcher\bin\xess\libxess.dll") "$srcName skips shipped libxess.dll"
+            Assert-True (Test-IsSystemOrOwnModule "C:\Game\ButterCreme-Launcher\bin\dlss\sl.dlss_g.dll") "$srcName skips shipped sl.dlss_g.dll"
+            Assert-True (-not (Test-IsSystemOrOwnModule "C:\Game\ButterCreme-Launcher\mods\viper_asi.dll")) "$srcName still detects third-party viper_asi.dll"
+
+            $log78Mods = @(Get-ThirdPartyModulesFromLines @(
+                "2026-12-28T07:50:19.721036Z WARN larp_gpu::mfg_unlocker: MFG Unlocker: opted in, but MFGUnlocker.dll was not found (checked: C:\Game\ButterCreme-Launcher\bin\mfg\MFGUnlocker.dll, C:\Game\ButterCreme-Launcher\bin\bin\mfg\MFGUnlocker.dll, C:\Game\ButterCreme-Launcher\mfg\MFGUnlocker.dll); running without it",
+                "dlss           DittoSR not there: no C:\Game\ButterCreme-Launcher\bin\dittosr\amd_fidelityfx_dx12.dll",
+                "Mod probe_absent: expected_path=C:\Game\ButterCreme-Launcher\mods\AbsentProbe.dll",
+                "Mod search_miss: searched=C:\Game\ButterCreme-Launcher\mods\SearchedMiss.dll",
+                "Mod skip_me: skipped (disabled) path=C:\Game\ButterCreme-Launcher\mods\DisabledMod.dll",
+                "C:\Game\ButterCreme-Launcher\bin\dittosr\amd_fidelityfx_dx12.dll loaded",
+                "Mod viper_asi loaded (C:\Game\ButterCreme-Launcher\mods\viper_asi.dll).",
+                "2026-12-28T07:50:19.425323Z INFO larp::mods: mod loaded mod_name=viper_asi path=C:\Game\ButterCreme-Launcher\mods\viper_asi.dll"
+            ))
+            Assert-Equal $log78Mods.Count 1 "$srcName line parser returns only actually loaded viper_asi.dll"
+            Assert-True ($log78Mods -contains "viper_asi.dll") "$srcName preserves viper_asi.dll from real mod-load lines"
+            Assert-True (-not ($log78Mods -contains "MFGUnlocker.dll")) "$srcName excludes MFGUnlocker.dll missing/checked warning"
+            Assert-True (-not ($log78Mods -contains "amd_fidelityfx_dx12.dll")) "$srcName excludes shipped amd_fidelityfx_dx12.dll"
+            Assert-True (-not ($log78Mods -contains "AbsentProbe.dll")) "$srcName excludes expected_path probe line"
+            Assert-True (-not ($log78Mods -contains "SearchedMiss.dll")) "$srcName excludes searched= probe line"
+            Assert-True (-not ($log78Mods -contains "DisabledMod.dll")) "$srcName excludes skipped line"
+
+            # Exception stack frame still captured even if line mentions negative wording
+            $exc78Mods = @(Get-ThirdPartyModulesFromLines @(
+                "larp: unhandled exception 0xC0000005 at CrashMod.dll+0x1234 (not loaded elsewhere)"
+            ))
+            Assert-True ($exc78Mods -contains "CrashMod.dll") "$srcName still captures crash stack frame module+offset"
+        }
+    }
+    $ini78Sb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("Test-ForeignSettingsIniAudit")
     & {
-        . $ln78Sb.Block
-
-        Assert-True (Test-IsSystemOrOwnModule "C:\Game\ButterCreme-Launcher\bin\dittosr\amd_fidelityfx_dx12.dll") "launcher.ps1 skips shipped amd_fidelityfx_dx12.dll"
-        Assert-True (Test-IsSystemOrOwnModule "C:\Game\ButterCreme-Launcher\bin\fsr\amd_fidelityfx_loader_dx12.dll") "launcher.ps1 skips shipped amd_fidelityfx_loader_dx12.dll"
-        Assert-True (Test-IsSystemOrOwnModule "C:\Game\ButterCreme-Launcher\bin\xess\libxess.dll") "launcher.ps1 skips shipped libxess.dll"
-        Assert-True (Test-IsSystemOrOwnModule "C:\Game\ButterCreme-Launcher\bin\dlss\sl.dlss_g.dll") "launcher.ps1 skips shipped sl.dlss_g.dll"
-        Assert-True (-not (Test-IsSystemOrOwnModule "C:\Game\ButterCreme-Launcher\mods\viper_asi.dll")) "launcher.ps1 still detects third-party viper_asi.dll"
-
-        $log78Mods = @(Get-ThirdPartyModulesFromLines @(
-            "2026-12-28T07:50:19.721036Z WARN larp_gpu::mfg_unlocker: MFG Unlocker: opted in, but MFGUnlocker.dll was not found (checked: C:\Game\ButterCreme-Launcher\bin\mfg\MFGUnlocker.dll, C:\Game\ButterCreme-Launcher\bin\bin\mfg\MFGUnlocker.dll, C:\Game\ButterCreme-Launcher\mfg\MFGUnlocker.dll); running without it",
-            "dlss           DittoSR not there: no C:\Game\ButterCreme-Launcher\bin\dittosr\amd_fidelityfx_dx12.dll",
-            "Mod probe_absent: expected_path=C:\Game\ButterCreme-Launcher\mods\AbsentProbe.dll",
-            "Mod search_miss: searched=C:\Game\ButterCreme-Launcher\mods\SearchedMiss.dll",
-            "Mod skip_me: skipped (disabled) path=C:\Game\ButterCreme-Launcher\mods\DisabledMod.dll",
-            "C:\Game\ButterCreme-Launcher\bin\dittosr\amd_fidelityfx_dx12.dll loaded",
-            "Mod viper_asi loaded (C:\Game\ButterCreme-Launcher\mods\viper_asi.dll).",
-            "2026-12-28T07:50:19.425323Z INFO larp::mods: mod loaded mod_name=viper_asi path=C:\Game\ButterCreme-Launcher\mods\viper_asi.dll"
-        ))
-        Assert-Equal $log78Mods.Count 1 "GH #85 line parser returns only actually loaded viper_asi.dll"
-        Assert-True ($log78Mods -contains "viper_asi.dll") "viper_asi.dll preserved from real mod-load lines"
-        Assert-True (-not ($log78Mods -contains "MFGUnlocker.dll")) "MFGUnlocker.dll missing/checked warning excluded"
-        Assert-True (-not ($log78Mods -contains "amd_fidelityfx_dx12.dll")) "Shipped amd_fidelityfx_dx12.dll excluded"
-        Assert-True (-not ($log78Mods -contains "AbsentProbe.dll")) "expected_path probe line excluded"
-        Assert-True (-not ($log78Mods -contains "SearchedMiss.dll")) "searched= probe line excluded"
-        Assert-True (-not ($log78Mods -contains "DisabledMod.dll")) "skipped line excluded"
-
-        # Exception stack frame still captured even if line mentions negative wording
-        $exc78Mods = @(Get-ThirdPartyModulesFromLines @(
-            "larp: unhandled exception 0xC0000005 at CrashMod.dll+0x1234 (not loaded elsewhere)"
-        ))
-        Assert-True ($exc78Mods -contains "CrashMod.dll") "Crash stack frame module+offset still captured"
+        . $ini78Sb.Block
 
         $ini78Valid = Join-Path $tmpRoot "gh85-valid-26.ini"
         $ini78ValidText = @(

@@ -2943,7 +2943,11 @@ function Test-IsSystemOrOwnModule([string]$ModulePathOrName) {
         "d3d12core.dll", "d3d12sdklayers.dll", "dxcompiler.dll", "dxil.dll", "d3dcompiler_47.dll",
         "dstorage.dll", "dstoragecore.dll", "sdl3.dll",
         "amd_fidelityfx_loader_xbox.dll", "amd_fidelityfx_upscaler_xbox.dll",
-        "bink2scarlett.dll", "libhttpclient.gdk.dll", "xboxbvhbuilder.dll", "xcurl.dll"
+        "bink2scarlett.dll", "libhttpclient.gdk.dll", "xboxbvhbuilder.dll", "xcurl.dll",
+        "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_d.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll",
+        "amd_fidelityfx_dx12.dll", "amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx_upscaler_dx12.dll",
+        "amd_fidelityfx_framegeneration_dx12.dll", "amd_fidelityfx_denoiser_dx12.dll",
+        "libxess.dll", "libxess_fg.dll", "libxell.dll"
     )
     if ($ownSkip -contains $leaf) { return $true }
     # Bare leaf names (no path) that are known Windows OS or stock GPU driver modules
@@ -3042,13 +3046,17 @@ function Get-ThirdPartyModulesFromLines([string[]]$Lines, [int]$MaxModules = 30)
     if (-not $Lines) { return @() }
     foreach ($ln in $Lines) {
         if ([string]::IsNullOrWhiteSpace($ln)) { continue }
-        # Full Windows paths to DLL/ASI modules in log output (emit leaf name only - zero PII/path leak!)
-        $pathMatches = [Regex]::Matches($ln, '(?i)[A-Za-z]:[\\/][^\r\n\t"<>|?*()]+?\.(?:dll|asi)\b')
-        foreach ($pm in $pathMatches) {
-            $cand = $pm.Value.Trim()
-            if (Test-IsSystemOrOwnModule $cand) { continue }
-            $label = Format-ThirdPartyModuleLeaf $cand
-            if ($label -and $seen.Add($label) -and $out.Count -lt $MaxModules) { $out.Add($label) }
+        # Skip negative/probe/missing log lines so absent optional DLLs are never reported as loaded
+        $isNegativePathLine = $ln -match '(?i)(?:\bwas\s+not\s+found\b|\bcould\s+not\s+be\s+found\b|\bnot\s+found\b|\bnot\s+loaded\b|\bdid\s+not\s+load\b|\bnot\s+there\b|\bchecked\s*:|\bexpected_path\b|\bsearched\s*=|\brunning\s+without\s+it\b|\bskipped\b|\bskipping\b)'
+        if (-not $isNegativePathLine) {
+            # Full Windows paths to DLL/ASI modules in log output (emit leaf name only - zero PII/path leak!)
+            $pathMatches = [Regex]::Matches($ln, '(?i)[A-Za-z]:[\\/][^\r\n\t"<>|?*()]+?\.(?:dll|asi)\b')
+            foreach ($pm in $pathMatches) {
+                $cand = $pm.Value.Trim()
+                if (Test-IsSystemOrOwnModule $cand) { continue }
+                $label = Format-ThirdPartyModuleLeaf $cand
+                if ($label -and $seen.Add($label) -and $out.Count -lt $MaxModules) { $out.Add($label) }
+            }
         }
         # Module+offset crash references (e.g. `at DiscordHook64.dll+0x1234`)
         $offMatches = [Regex]::Matches($ln, '(?i)\bat\s+([A-Za-z0-9._-]+\.(?:dll|asi))\+0x[0-9a-f]+')
