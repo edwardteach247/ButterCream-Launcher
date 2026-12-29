@@ -48,7 +48,7 @@ import {
 } from "./bridge";
 import { ModsView } from "./components/ModsView";
 import { PresetWorkbench } from "./components/PresetWorkbench";
-import { SetupView } from "./components/SetupView";
+import { SetupFocusStep, SetupView } from "./components/SetupView";
 import { ThemePicker } from "./components/ThemePicker";
 import { ToolsView } from "./components/ToolsView";
 import {
@@ -100,6 +100,8 @@ export function App() {
   const [feedbackMsg, setFeedbackMsg] = useState("");
   const [sendingFeedback, setSendingFeedback] = useState(false);
   const [livePlayVram, setLivePlayVram] = useState<PresetVramEstimate | null>(null);
+  const [showFirstBootThemes, setShowFirstBootThemes] = useState(true);
+  const [setupFocusStep, setSetupFocusStep] = useState<SetupFocusStep>(null);
 
   const refreshSnapshot = () => {
     fetchSystemSnapshot().then(setSnapshot).catch(() => {});
@@ -148,6 +150,7 @@ export function App() {
         backdropMode: prefersReduced ? "lite" : loadedCfg.backdropMode,
       };
       setCfg(nextCfg);
+      setShowFirstBootThemes(!nextCfg.themePicked);
       setEffectiveSurface(
         prefersReduced ? "lite" : snap.recommendedBackdrop
       );
@@ -215,9 +218,30 @@ export function App() {
     if (toast) flashToast(toast);
   };
 
+  const switchTab = (next: NavTabId) => {
+    if (activeTab === "play" && next !== "play" && cfg.themePicked) {
+      setShowFirstBootThemes(false);
+    }
+    setActiveTab(next);
+  };
+
   const handleSelectTheme = (id: ThemeId) => {
     const def = THEMES.find((t) => t.id === id);
-    void updateCfg({ theme: id }, def ? `Theme: ${def.label}` : undefined);
+    void updateCfg({ theme: id, themePicked: true }, def ? `Theme: ${def.label}` : undefined);
+  };
+
+  const goToNextIncompleteSetup = () => {
+    const nextStep: SetupFocusStep = !readiness.gameDirValid
+      ? "folder"
+      : !readiness.gameExeInstalled
+      ? "build"
+      : !readiness.coreDllsReady
+      ? "dlls"
+      : !cfg.savesPromptSeen
+      ? "saves"
+      : "folder";
+    setSetupFocusStep(nextStep);
+    switchTab("setup");
   };
 
   const handleSelectPreset = (id: string, isCustom: boolean) => {
@@ -474,7 +498,7 @@ export function App() {
               return (
                 <button
                   key={item.id}
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => switchTab(item.id)}
                   className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-xs font-semibold cursor-pointer transition border ${
                     selected
                       ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent shadow-sm"
@@ -588,29 +612,36 @@ export function App() {
                     Whipped <span className="text-[var(--accent)]">ButterCream</span>{" "}
                     for <span className="text-[var(--accent-2)]">Vice City</span>
                   </h1>
-                  {!canLaunch && (
-                    <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
+                  {(!canLaunch || !cfg.savesPromptSeen) && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+                      <span className="font-mono font-extrabold text-[12px] tracking-wide text-[var(--danger)] mr-0.5">
+                        START HERE →
+                      </span>
                       {[
-                        { label: "1. Game Folder", ok: readiness.gameDirValid },
-                        { label: "2. Release Build", ok: readiness.gameExeInstalled },
-                        { label: "3. Core DLLs", ok: readiness.coreDllsReady },
+                        { label: "1. Game Folder", ok: readiness.gameDirValid, step: "folder" as SetupFocusStep },
+                        { label: "2. Release Build", ok: readiness.gameExeInstalled, step: "build" as SetupFocusStep },
+                        { label: "3. Core DLLs", ok: readiness.coreDllsReady, step: "dlls" as SetupFocusStep },
+                        { label: "4. Saves (or Skip)", ok: cfg.savesPromptSeen, step: "saves" as SetupFocusStep },
                       ].map((step) => (
                         <button
                           key={step.label}
-                          onClick={() => setActiveTab("setup")}
-                          className={`px-2.5 py-1 rounded-lg font-semibold border cursor-pointer flex items-center gap-1.5 ${
+                          onClick={() => {
+                            setSetupFocusStep(step.step);
+                            switchTab("setup");
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg font-extrabold border cursor-pointer flex items-center gap-1.5 transition ${
                             step.ok
-                              ? "bg-[var(--ok)]/12 text-[var(--ok)] border-[var(--ok)]/35"
-                              : "bg-[var(--warn)]/12 text-[var(--warn)] border-[var(--warn)]/35"
+                              ? "bg-[var(--ok)]/16 text-[var(--ok)] border-[var(--ok)]/50"
+                              : "bg-[var(--danger)]/20 text-[var(--danger)] border-[var(--danger)]/75 hover:bg-[var(--danger)]/30"
                           }`}
                         >
-                          {step.ok && <CheckCircle2 className="w-3 h-3" />}
+                          {step.ok && <CheckCircle2 className="w-3.5 h-3.5" />}
                           {step.label}
                         </button>
                       ))}
                     </div>
                   )}
-                  {cfg.advancedMode && (
+                  {(cfg.advancedMode || showFirstBootThemes) && (
                     <div className="flex flex-wrap gap-1.5 pt-0.5">
                       {THEMES.map((t) => (
                         <button
@@ -712,7 +743,7 @@ export function App() {
                     </span>
                   </div>
                   <button
-                    onClick={() => setActiveTab("tools")}
+                    onClick={() => switchTab("tools")}
                     className="h-7 px-2.5 shrink-0 rounded-lg bc-btn-soft text-[10.5px] font-bold cursor-pointer"
                   >
                     Review in PC Fixes →
@@ -760,7 +791,7 @@ export function App() {
                       </button>
                     )}
                     <button
-                      onClick={() => setActiveTab("presets")}
+                      onClick={() => switchTab("presets")}
                       className="font-mono text-[10.5px] font-bold text-[var(--accent)] hover:underline cursor-pointer"
                     >
                       Customize Active Preset →
@@ -857,6 +888,8 @@ export function App() {
               cfg={cfg}
               readiness={readiness}
               advancedMode={cfg.advancedMode}
+              focusStep={setupFocusStep}
+              onFocusHandled={() => setSetupFocusStep(null)}
               onConfigChange={setCfg}
               onRefreshReadiness={refreshReadiness}
               onToast={flashToast}
@@ -926,7 +959,7 @@ export function App() {
           ) : (
             <>
               <button
-                onClick={() => void (canLaunch ? handleLaunch("precompile") : setActiveTab("setup"))}
+                onClick={() => void (canLaunch ? handleLaunch("precompile") : goToNextIncompleteSetup())}
                 className="h-11 px-4 rounded-xl bc-btn-soft font-bold text-xs flex items-center gap-1.5 cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -935,7 +968,7 @@ export function App() {
               <div className="relative">
                 <div className="flex items-stretch">
                   <button
-                    onClick={() => void (canLaunch ? handleLaunch("game") : setActiveTab("setup"))}
+                    onClick={() => void (canLaunch ? handleLaunch("game") : goToNextIncompleteSetup())}
                     className="bc-cta pl-5 pr-4 h-11 rounded-l-xl font-extrabold text-xs tracking-wide flex items-center gap-2 cursor-pointer"
                   >
                     <Play className="w-4 h-4 fill-current" />
@@ -957,7 +990,7 @@ export function App() {
                 {showLaunchMenu && (
                   <div className="absolute right-0 bottom-13 w-80 bc-glass rounded-2xl p-3 space-y-2 z-50 shadow-2xl border border-[rgba(var(--accent-rgb),0.45)]">
                     <button
-                      onClick={() => void (canLaunch ? handleLaunch("game") : setActiveTab("setup"))}
+                      onClick={() => void (canLaunch ? handleLaunch("game") : goToNextIncompleteSetup())}
                       className="w-full px-3 py-2 rounded-xl text-left text-xs font-bold hover:bg-[var(--surface)] cursor-pointer flex items-center justify-between"
                     >
                       <span>Launch ButterCream</span>
@@ -982,7 +1015,7 @@ export function App() {
                       </button>
                     )}
                     <button
-                      onClick={() => void (canLaunch ? handleLaunch("diag") : setActiveTab("setup"))}
+                      onClick={() => void (canLaunch ? handleLaunch("diag") : goToNextIncompleteSetup())}
                       className="w-full px-3 py-2 rounded-xl text-left text-xs font-bold bg-[rgba(var(--accent-2-rgb),0.15)] hover:bg-[rgba(var(--accent-2-rgb),0.24)] border border-[rgba(var(--accent-2-rgb),0.35)] cursor-pointer flex items-center justify-between"
                     >
                       <span className="flex items-center gap-1.5">

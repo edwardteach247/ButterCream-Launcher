@@ -771,6 +771,17 @@ pub fn run() {
         .manage(RunningProcessState::default())
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
+                if let Ok(Some(mon)) = window.current_monitor() {
+                    let scale = mon.scale_factor();
+                    let log_w = (mon.size().width as f64 / scale).round();
+                    let log_h = (mon.size().height as f64 / scale).round();
+                    if log_w > 0.0 && log_h > 0.0 && (log_w < 1480.0 || log_h < 960.0) {
+                        let cw = (log_w - 32.0).clamp(960.0, 1440.0);
+                        let ch = (log_h - 64.0).clamp(600.0, 920.0);
+                        let _ = window.set_size(tauri::LogicalSize::new(cw, ch));
+                        let _ = window.center();
+                    }
+                }
                 let _ = platform::apply_window_surface(&window, BackdropMode::Auto, true);
             }
             Ok(())

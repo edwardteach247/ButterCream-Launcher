@@ -65,6 +65,10 @@ pub struct LauncherNextConfig {
     pub lite_diag_heavy_d3d12: bool,
     #[serde(default)]
     pub advanced_mode: bool,
+    #[serde(default)]
+    pub theme_picked: bool,
+    #[serde(default)]
+    pub saves_prompt_seen: bool,
 }
 
 fn default_true() -> bool {
@@ -102,6 +106,8 @@ impl Default for LauncherNextConfig {
             lite_diag_card_times_all: false,
             lite_diag_heavy_d3d12: false,
             advanced_mode: false,
+            theme_picked: false,
+            saves_prompt_seen: false,
         }
     }
 }

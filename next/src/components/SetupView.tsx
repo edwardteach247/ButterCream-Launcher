@@ -7,6 +7,7 @@ import {
   PackageCheck,
   RefreshCw,
   ShieldCheck,
+  Upload,
 } from "lucide-react";
 import {
   applyNextUpdate,
@@ -15,6 +16,7 @@ import {
   checkShaderAbi,
   fetchDllPacks,
   importDlssNr,
+  importSavesFolder,
   installDllPack,
   installGameRelease,
   isTauriRuntime,
@@ -39,10 +41,14 @@ import {
   ShaderAbiInfo,
 } from "../types";
 
+export type SetupFocusStep = "folder" | "saves" | "build" | "dlls" | null;
+
 interface SetupViewProps {
   cfg: LauncherNextConfig;
   readiness: RuntimeReadiness;
   advancedMode: boolean;
+  focusStep: SetupFocusStep;
+  onFocusHandled: () => void;
   onConfigChange: (next: LauncherNextConfig) => void;
   onRefreshReadiness: () => void;
   onToast: (msg: string) => void;
@@ -52,6 +58,8 @@ export function SetupView({
   cfg,
   readiness,
   advancedMode,
+  focusStep,
+  onFocusHandled,
   onConfigChange,
   onRefreshReadiness,
   onToast,
@@ -69,6 +77,26 @@ export function SetupView({
   const [nextUpd, setNextUpd] = useState<NextReleaseCheck | null>(null);
   const [dlss5, setDlss5] = useState<DlssNrStatus | null>(null);
   const manifestReqRef = useRef(0);
+  const buildRef = useRef<HTMLElement>(null);
+  const folderRef = useRef<HTMLElement>(null);
+  const savesRef = useRef<HTMLDivElement>(null);
+  const dllsRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!focusStep) return;
+    const target =
+      focusStep === "folder"
+        ? folderRef.current
+        : focusStep === "saves"
+        ? savesRef.current
+        : focusStep === "build"
+        ? buildRef.current
+        : dllsRef.current;
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    onFocusHandled();
+  }, [focusStep]);
 
   const visibleReleases = useMemo(
     () => (cfg.showPrereleases ? releases : releases.filter((r) => !r.isPrerelease)),
@@ -182,6 +210,35 @@ export function SetupView({
     void resolveReleaseManifest(selectedTag, false);
   }, [selectedTag]);
 
+  const markSavesPromptSeen = async (msg?: string) => {
+    if (!cfg.savesPromptSeen) {
+      const next = { ...cfg, savesPromptSeen: true };
+      onConfigChange(next);
+      if (isTauriRuntime()) {
+        try {
+          const saved = await persistConfig(next);
+          onConfigChange(saved);
+        } catch {}
+      }
+    }
+    if (msg) onToast(msg);
+  };
+
+  const handleImportSavesClick = async () => {
+    await markSavesPromptSeen();
+    const src = await pickFolder("Import saves from LARP, VODKA, or LMB (cancel to skip)");
+    if (!src) {
+      onToast("Skipped save import — step marked complete.");
+      return;
+    }
+    try {
+      const msg = await importSavesFolder(src);
+      onToast(msg);
+    } catch (e) {
+      onToast(`Import failed: ${String(e)}`);
+    }
+  };
+
   const handleBrowse = async (field: "gameDir" | "savesDir" | "cacheDir", title: string) => {
     const picked = await pickFolder(title);
     if (!picked) return;
@@ -281,7 +338,12 @@ export function SetupView({
 
       {/* Game Release & Paths */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section className="bc-glass rounded-2xl p-5 space-y-3.5">
+        <section
+          ref={buildRef}
+          className={`bc-glass rounded-2xl p-5 space-y-3.5 transition ${
+            !readiness.gameExeInstalled ? "border-[var(--danger)]/75 bg-[var(--danger)]/8" : ""
+          }`}
+        >
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-extrabold">ButterCream Release Build</h2>
@@ -480,7 +542,11 @@ export function SetupView({
               <button
                 disabled={!!busyId}
                 onClick={() => void handleInstallRelease()}
-                className="w-full h-9 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                className={`w-full h-9 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 ${
+                  !readiness.gameExeInstalled
+                    ? "bg-[var(--danger)] text-[#1a110c] hover:brightness-105"
+                    : "bg-[var(--accent)] text-[var(--accent-fg)]"
+                }`}
               >
                 <Download className="w-4 h-4" />
                 {busyId === "game-build"
@@ -492,7 +558,14 @@ export function SetupView({
         </section>
 
         {/* Portable Folders */}
-        <section className="bc-glass rounded-2xl p-5 space-y-3">
+        <section
+          ref={folderRef}
+          className={`bc-glass rounded-2xl p-5 space-y-3 transition ${
+            !readiness.gameDirValid || !cfg.savesPromptSeen
+              ? "border-[var(--danger)]/75 bg-[var(--danger)]/8"
+              : ""
+          }`}
+        >
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-base font-extrabold">Folders (Portable Relative Paths)</h2>
@@ -533,35 +606,102 @@ export function SetupView({
               ok: true,
               req: false,
             },
-          ].filter((r) => advancedMode || r.req).map((row) => (
-            <div
-              key={row.field}
-              className="rounded-xl p-2.5 bg-[var(--surface)]/70 border border-[var(--glass-edge)] flex items-center justify-between gap-2"
-            >
-              <div className="min-w-0">
-                <div className="text-[10.5px] font-semibold text-[var(--fg-muted)] flex items-center gap-1.5">
-                  {row.ok && row.field === "gameDir" && (
-                    <CheckCircle2 className="w-3 h-3 text-[var(--ok)]" />
-                  )}
-                  {row.label}
-                </div>
-                <div className="font-mono text-[10.5px] text-[var(--fg)] truncate" title={row.val}>
-                  {row.val || "Not set"}
-                </div>
-              </div>
-              <button
-                onClick={() => void handleBrowse(row.field, `Choose ${row.label}`)}
-                className="h-7 px-2.5 shrink-0 rounded-lg bc-btn-soft text-[10.5px] font-semibold cursor-pointer"
+          ].filter((r) => advancedMode || r.req).map((row) => {
+            const needsGame = row.field === "gameDir" && !readiness.gameDirValid;
+            return (
+              <div
+                key={row.field}
+                className={`rounded-xl p-2.5 border flex items-center justify-between gap-2 transition ${
+                  needsGame
+                    ? "bg-[var(--danger)]/14 border-[var(--danger)]/70"
+                    : "bg-[var(--surface)]/70 border-[var(--glass-edge)]"
+                }`}
               >
-                Browse
-              </button>
+                <div className="min-w-0">
+                  <div className="text-[10.5px] font-semibold text-[var(--fg-muted)] flex items-center gap-1.5">
+                    {row.ok && row.field === "gameDir" && (
+                      <CheckCircle2 className="w-3 h-3 text-[var(--ok)]" />
+                    )}
+                    {row.label}
+                    {needsGame && (
+                      <span className="font-mono text-[8.5px] font-extrabold px-1.5 py-0.5 rounded bg-[var(--danger)] text-[#1a110c]">
+                        REQUIRED
+                      </span>
+                    )}
+                  </div>
+                  <div className="font-mono text-[10.5px] text-[var(--fg)] truncate" title={row.val}>
+                    {row.val || "Not set"}
+                  </div>
+                </div>
+                <button
+                  onClick={() => void handleBrowse(row.field, `Choose ${row.label}`)}
+                  className={`h-7 px-3 shrink-0 rounded-lg text-[10.5px] font-extrabold cursor-pointer ${
+                    needsGame
+                      ? "bg-[var(--danger)] text-[#1a110c] hover:brightness-105"
+                      : "bc-btn-soft font-semibold"
+                  }`}
+                >
+                  Browse
+                </button>
+              </div>
+            );
+          })}
+
+          {/* Save Import / Skip Prompt right near Game Folder */}
+          <div
+            ref={savesRef}
+            className={`rounded-xl p-2.5 border flex flex-wrap items-center justify-between gap-2 transition ${
+              !cfg.savesPromptSeen
+                ? "bg-[var(--danger)]/14 border-[var(--danger)]/70"
+                : "bg-[var(--surface)]/70 border-[var(--glass-edge)]"
+            }`}
+          >
+            <div className="min-w-0">
+              <div className="text-[10.5px] font-semibold text-[var(--fg-muted)] flex items-center gap-1.5">
+                {cfg.savesPromptSeen && <CheckCircle2 className="w-3 h-3 text-[var(--ok)]" />}
+                Import Existing Saves (LARP / VODKA / LMB)
+                {!cfg.savesPromptSeen && (
+                  <span className="font-mono text-[8.5px] font-extrabold px-1.5 py-0.5 rounded bg-[var(--danger)] text-[#1a110c]">
+                    CLICK OR SKIP
+                  </span>
+                )}
+              </div>
+              <div className="text-[10px] text-[var(--fg-subtle)]">
+                Optional — import saves now or click Skip to start fresh.
+              </div>
             </div>
-          ))}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                onClick={() => void handleImportSavesClick()}
+                className={`h-7 px-2.5 rounded-lg text-[10.5px] font-extrabold flex items-center gap-1 cursor-pointer ${
+                  !cfg.savesPromptSeen
+                    ? "bg-[var(--danger)] text-[#1a110c] hover:brightness-105"
+                    : "bc-btn-soft font-semibold"
+                }`}
+              >
+                <Upload className="w-3 h-3" />
+                Import Saves
+              </button>
+              {!cfg.savesPromptSeen && (
+                <button
+                  onClick={() => void markSavesPromptSeen("Skipped save import — ready to continue.")}
+                  className="h-7 px-2.5 rounded-lg bc-btn-soft text-[10.5px] font-semibold cursor-pointer"
+                >
+                  Skip
+                </button>
+              )}
+            </div>
+          </div>
         </section>
       </div>
 
       {/* DLL Pack Manager */}
-      <section className="bc-glass rounded-2xl p-5 space-y-3">
+      <section
+        ref={dllsRef}
+        className={`bc-glass rounded-2xl p-5 space-y-3 transition ${
+          !readiness.coreDllsReady ? "border-[var(--danger)]/75 bg-[var(--danger)]/8" : ""
+        }`}
+      >
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-base font-extrabold flex items-center gap-2">
@@ -579,45 +719,54 @@ export function SetupView({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-          {dlls.filter((d) => advancedMode || d.required).map((d) => (
-            <div
-              key={d.id}
-              className="rounded-xl p-3 bg-[var(--surface)]/65 border border-[var(--glass-edge)] flex flex-col justify-between gap-2.5"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-xs truncate">{d.name}</span>
-                  <span
-                    className={`font-mono text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
-                      d.installed
-                        ? "bg-[var(--ok)]/15 text-[var(--ok)]"
-                        : d.required
-                        ? "bg-[var(--danger)]/15 text-[var(--danger)]"
-                        : "bg-[var(--surface)] text-[var(--fg-subtle)] border border-[var(--border)]"
-                    }`}
-                  >
-                    {d.installed ? "OK" : d.required ? "REQ" : "OPT"}
-                  </span>
-                </div>
-                <p className="text-[10.5px] text-[var(--fg-muted)] mt-1">{d.description}</p>
-              </div>
-              <button
-                disabled={!!busyId}
-                onClick={() => void handleInstallDll(d.id)}
-                className={`h-8 rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-50 ${
-                  d.installed
-                    ? "bc-btn-soft"
-                    : "bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-105"
+          {dlls.filter((d) => advancedMode || d.required).map((d) => {
+            const needReq = d.required && !d.installed;
+            return (
+              <div
+                key={d.id}
+                className={`rounded-xl p-3 border flex flex-col justify-between gap-2.5 transition ${
+                  needReq
+                    ? "bg-[var(--danger)]/14 border-[var(--danger)]/70"
+                    : "bg-[var(--surface)]/65 border-[var(--glass-edge)]"
                 }`}
               >
-                {busyId === d.id
-                  ? "Downloading..."
-                  : d.installed
-                  ? "Re-download / Repair"
-                  : "Download"}
-              </button>
-            </div>
-          ))}
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-xs truncate">{d.name}</span>
+                    <span
+                      className={`font-mono text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
+                        d.installed
+                          ? "bg-[var(--ok)]/15 text-[var(--ok)]"
+                          : d.required
+                          ? "bg-[var(--danger)] text-[#1a110c]"
+                          : "bg-[var(--surface)] text-[var(--fg-subtle)] border border-[var(--border)]"
+                      }`}
+                    >
+                      {d.installed ? "OK" : d.required ? "REQ" : "OPT"}
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] text-[var(--fg-muted)] mt-1">{d.description}</p>
+                </div>
+                <button
+                  disabled={!!busyId}
+                  onClick={() => void handleInstallDll(d.id)}
+                  className={`h-8 rounded-lg text-[11px] font-extrabold cursor-pointer disabled:opacity-50 ${
+                    d.installed
+                      ? "bc-btn-soft font-bold"
+                      : needReq
+                      ? "bg-[var(--danger)] text-[#1a110c] hover:brightness-105"
+                      : "bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-105"
+                  }`}
+                >
+                  {busyId === d.id
+                    ? "Downloading..."
+                    : d.installed
+                    ? "Re-download / Repair"
+                    : "Download"}
+                </button>
+              </div>
+            );
+          })}
         </div>
         {!advancedMode && dlls.some((d) => !d.required) && (
           <p className="text-[11px] text-[var(--fg-subtle)]">

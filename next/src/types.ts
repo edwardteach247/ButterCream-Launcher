@@ -195,6 +195,8 @@ export interface LauncherNextConfig {
   liteDiagCardTimesAll: boolean;
   liteDiagHeavyD3d12: boolean;
   advancedMode: boolean;
+  themePicked: boolean;
+  savesPromptSeen: boolean;
 }
 
 export interface RuntimeReadiness {
@@ -480,6 +482,8 @@ export const DEFAULT_CONFIG: LauncherNextConfig = {
   liteDiagCardTimesAll: false,
   liteDiagHeavyD3d12: false,
   advancedMode: false,
+  themePicked: false,
+  savesPromptSeen: false,
 };
 
 export const FALLBACK_PRESETS: PresetDefinition[] = [
@@ -498,7 +502,7 @@ export const FALLBACK_PRESETS: PresetDefinition[] = [
 ];
 
 export const FALLBACK_SNAPSHOT: SystemSnapshot = {
-  launcherVersion: "3.0.0-alpha.7",
+  launcherVersion: "3.0.0-alpha.8",
   osFamily: "web-preview",
   osLabel: "Browser Preview (non-Tauri)",
   osBuild: 0,
