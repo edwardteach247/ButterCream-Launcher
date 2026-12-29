@@ -8,12 +8,23 @@ release-out/
 # Runtime launcher state & user data
 game-dir.txt
 launcher-prefs.json
+custom-presets.json
+installed-builds.json
+engine-switches.txt
+last-session.json
+pc-defaults-snapshot.json
 user.env
 user.ps1
 data/
 cache/
 logs/
 mods/
+profiles/
+viper/
 runs/
 *.log
+*.dmp
 *.etl
+*.tmp
+*.bak
+*.lnk

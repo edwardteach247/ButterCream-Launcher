@@ -186,6 +186,39 @@ function Get-PePdbSignature([string]$ExePath) {
     return $res
 }
 
+function Test-ForbiddenLauncherRelPath([string]$RelPath) {
+    if ([string]::IsNullOrWhiteSpace($RelPath)) { return $false }
+    $norm = $RelPath.Replace('\', '/').TrimStart('/')
+    if ($norm -match '(?i)(?:^|/)(?:profiles|logs|data|cache|mods|viper|runs)(?:/|$)') { return $true }
+    $leaf = [System.IO.Path]::GetFileName($norm)
+    if ($leaf -match '(?i)^(?:launcher-prefs\.json|game-dir\.txt|custom-presets\.json|installed-builds\.json|engine-switches\.txt|last-session\.json|pc-defaults-snapshot\.json|user\.env|user\.ps1|settings\.ini|menu_style\.ini|controls\.ini|f10-sync\.json)$') {
+        return $true
+    }
+    if ($leaf -match '(?i)\.(?:log|dmp|etl|tmp|bak|lnk)$') { return $true }
+    return $false
+}
+
+function Assert-LauncherZipClean([string]$ZipPath) {
+    if (-not (Test-Path -LiteralPath $ZipPath -PathType Leaf)) {
+        throw "Missing launcher zip for clean-package verification: $ZipPath"
+    }
+    $z = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try {
+        $leaks = New-Object System.Collections.Generic.List[string]
+        foreach ($entry in $z.Entries) {
+            $ef = $entry.FullName.Replace('\', '/')
+            if (Test-ForbiddenLauncherRelPath $ef) {
+                $leaks.Add($ef)
+            }
+        }
+        if ($leaks.Count -gt 0) {
+            throw ("Clean launcher zip audit FAILED for $ZipPath - forbidden runtime/user-state entry(ies) found: " + ($leaks -join ", "))
+        }
+    } finally {
+        $z.Dispose()
+    }
+}
+
 function Assert-PortabilityClean([string]$StageDir, [string]$PackageName) {
     $leaks = New-Object System.Collections.Generic.List[string]
     Get-ChildItem -LiteralPath $StageDir -Recurse -Filter "*.lnk" -File -ErrorAction SilentlyContinue | ForEach-Object {
@@ -463,7 +496,24 @@ try {
     Write-Host "[2/6] Packaging ButterCreme-Launcher.zip (tiny standalone launcher)..." -ForegroundColor Cyan
     $stLauncher = Join-Path $stageBase "launcher"
     New-Item -ItemType Directory -Path $stLauncher -Force | Out-Null
-    Copy-Item -Path (Join-Path $launcherSrcDir "*") -Destination $stLauncher -Recurse -Force
+    $launcherSrcFull = (Get-Item -LiteralPath $launcherSrcDir).FullName.TrimEnd('\', '/')
+    $skippedLauncherFiles = New-Object System.Collections.Generic.List[string]
+    foreach ($srcFile in (Get-ChildItem -LiteralPath $launcherSrcFull -Recurse -File -Force)) {
+        $relPath = $srcFile.FullName.Substring($launcherSrcFull.Length + 1)
+        if (Test-ForbiddenLauncherRelPath $relPath) {
+            $skippedLauncherFiles.Add($relPath.Replace('\', '/'))
+            continue
+        }
+        $dstFile = Join-Path $stLauncher $relPath
+        $dstParent = Split-Path -Parent $dstFile
+        if ($dstParent -and -not (Test-Path -LiteralPath $dstParent -PathType Container)) {
+            New-Item -ItemType Directory -Path $dstParent -Force | Out-Null
+        }
+        Copy-Item -LiteralPath $srcFile.FullName -Destination $dstFile -Force
+    }
+    if ($skippedLauncherFiles.Count -gt 0) {
+        Write-Warning ("Excluded $($skippedLauncherFiles.Count) runtime/user-state file(s) from ButterCreme-Launcher.zip: " + ($skippedLauncherFiles -join ", "))
+    }
 
     # Inject clean launcher-config.json with requested GameRepo / LauncherRepo / Fallback Mirrors / LauncherVersion / manifestPublicKey
     $outCfg = [ordered]@{
@@ -488,6 +538,7 @@ try {
 
     $launcherZipPath = Join-Path $releaseOutDir "ButterCreme-Launcher.zip"
     $launcherAsset = New-CleanZip -SourceDir $stLauncher -DestZip $launcherZipPath
+    Assert-LauncherZipClean -ZipPath $launcherZipPath
     $launcherAsset | Add-Member -NotePropertyName "launcherVersion" -NotePropertyValue $LauncherVersion
 
     # Also drop a ready-to-run unpacked launcher copy for immediate local testing

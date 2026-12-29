@@ -5066,6 +5066,74 @@ size = 14702080
     Assert-True (-not (Test-AmdDxcCacheLoss -IsAmd $true -Snapshot $snapObj87 -Current $snap87 -LogLines $slowMissSpread87 -NowUtc $now87).ShouldWarn) "3 slow shader loads spread >5 min apart do not warn"
     Assert-True (-not (Test-AmdDxcCacheLoss -IsAmd $true -Snapshot $snapObj87 -Current $snap87 -LogLines $slowMissFast87 -NowUtc $now87).ShouldWarn) "Only 2 loads >=200 ms within 5 min do not warn"
 
+    Write-Host "`n[88] Fresh-Install Easy Mode Welcome Defaults & Clean Launcher Zip Guard" -ForegroundColor Cyan
+    $launcherRoot88 = Split-Path -Parent $launcherBinDir
+    $repoRoot88 = Split-Path -Parent $launcherRoot88
+    $pkgPath88 = Join-Path $repoRoot88 "Package-ButterCream-Release.ps1"
+    $relLauncherPath88 = Join-Path $repoRoot88 "Release-Launcher.ps1"
+    $pkgText88 = [System.IO.File]::ReadAllText($pkgPath88)
+    $relText88 = [System.IO.File]::ReadAllText($relLauncherPath88)
+    $lText88 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "launcher.ps1"))
+
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $launcherRoot88 "launcher-prefs.json"))) "Repo launcher\launcher-prefs.json must not exist on disk"
+    Assert-Match $pkgText88 'Assert-LauncherZipClean\s+-ZipPath' "Package-ButterCream-Release.ps1 calls Assert-LauncherZipClean"
+    Assert-True ($pkgText88 -notmatch 'Copy-Item\s+-Path\s+\(Join-Path\s+\$launcherSrcDir\s+"\*"\)') "Package-ButterCream-Release.ps1 no longer copies unfiltered launcher\*"
+    Assert-Match $relText88 'Clean launcher zip gate FAILED' "Release-Launcher.ps1 verifies clean launcher zip in [4b/6]"
+
+    # AST-extract Test-ForbiddenLauncherRelPath from Package-ButterCream-Release.ps1
+    $pkgTok88 = $null; $pkgErr88 = $null
+    $pkgAst88 = [System.Management.Automation.Language.Parser]::ParseFile($pkgPath88, [ref]$pkgTok88, [ref]$pkgErr88)
+    Assert-Equal $pkgErr88.Count 0 "Package-ButterCream-Release.ps1 parses with 0 AST errors"
+    $forbFnAst88 = $pkgAst88.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Test-ForbiddenLauncherRelPath" }, $true)
+    Assert-True ($null -ne $forbFnAst88) "Found Test-ForbiddenLauncherRelPath function in Package-ButterCream-Release.ps1"
+    . ([scriptblock]::Create($forbFnAst88.Extent.Text))
+
+    foreach ($badRel88 in @(
+        "launcher-prefs.json", "game-dir.txt", "bin/custom-presets.json", "bin/installed-builds.json",
+        "bin/engine-switches.txt", "last-session.json", "pc-defaults-snapshot.json", "user.env", "user.ps1",
+        "data/7952987A/settings.ini", "profiles/p1/launcher-prefs.json", "logs/launcher.log",
+        "cache/pipelines/foo.bin", "mods/example.dll", "viper/viper.toml", "runs/tmp.txt",
+        "crash.dmp", "note.tmp", "prefs.bak", "shortcut.lnk"
+    )) {
+        Assert-True (Test-ForbiddenLauncherRelPath $badRel88) "Forbidden runtime path rejected: $badRel88"
+    }
+    foreach ($goodRel88 in @(
+        "ButterCream-Launcher.bat", "README-QUICKSTART.txt", "bin/launcher.ps1", "bin/launcher-config.json",
+        "bin/easy-mode.ps1", "bin/profiles.ps1", "bin/mods.ps1", "bin/saves.ps1", "bin/viper-keys.json",
+        "bin/vram-estimates.json", "bin/buttercreme.ico"
+    )) {
+        Assert-True (-not (Test-ForbiddenLauncherRelPath $goodRel88)) "Legitimate shipped file allowed: $goodRel88"
+    }
+    $onDiskLeaks88 = @(
+        Get-ChildItem -LiteralPath $launcherRoot88 -Recurse -File -Force |
+            ForEach-Object { $_.FullName.Substring($launcherRoot88.Length + 1).Replace('\', '/') } |
+            Where-Object { Test-ForbiddenLauncherRelPath $_ }
+    )
+    Assert-Equal $onDiskLeaks88.Count 0 ("Zero runtime/user-state files in repo launcher\ (" + ($onDiskLeaks88 -join ", ") + ")")
+
+    # AST-extract Load-Prefs from launcher.ps1 and run against an empty fresh install folder
+    $lTok88 = $null; $lErr88 = $null
+    $lAst88 = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $launcherBinDir "launcher.ps1"), [ref]$lTok88, [ref]$lErr88)
+    Assert-Equal $lErr88.Count 0 "launcher.ps1 parses with 0 AST errors"
+    $loadPrefsAst88 = $lAst88.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Load-Prefs" }, $true)
+    Assert-True ($null -ne $loadPrefsAst88) "Found Load-Prefs function in launcher.ps1"
+    $freshDir88 = Join-Path $tmpRoot "fresh-install-88"
+    New-Item -ItemType Directory -Path $freshDir88 -Force | Out-Null
+    $freshPrefs88 = & ([scriptblock]::Create(@"
+`$prefsFile = '$($freshDir88.Replace("'", "''"))\launcher-prefs.json'
+`$script:BcGlobalPrefKeys = @()
+function Get-ActiveProfilePaths { [PSCustomObject]@{ Id = 'default'; IsDefault = `$true; PrefsFile = `$prefsFile } }
+$($loadPrefsAst88.Extent.Text)
+Load-Prefs
+"@))
+    Assert-Equal $freshPrefs88.welcomeChosen $false "Fresh install defaults welcomeChosen = false"
+    Assert-Equal $freshPrefs88.uiMode "easy" "Fresh install defaults uiMode = easy"
+    Assert-Equal $freshPrefs88.easyLastStep "welcome" "Fresh install defaults easyLastStep = welcome"
+    Assert-Equal $freshPrefs88.easyMaxUnlockedIdx 0 "Fresh install defaults easyMaxUnlockedIdx = 0"
+    Assert-Equal $freshPrefs88.setupSeen $false "Fresh install defaults setupSeen = false"
+    Assert-Equal $freshPrefs88.overlayTheme "buttercream" "Fresh install defaults overlayTheme = buttercream"
+    Assert-Match $lText88 '\$bootEasyStep\s*=\s*if\s*\(-not\s+\$script:prefs\.welcomeChosen\)\s*\{\s*"welcome"' "Boot routes !welcomeChosen straight to welcome theme-selector screen"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

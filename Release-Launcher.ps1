@@ -545,7 +545,32 @@ try {
         throw "Package-ButterCream-Release.ps1 -LauncherOnly failed (exit $LASTEXITCODE)."
     }
 
-    Write-Host "[4b/6] Verifying packaged manifest & unpacked launcher SelfTest..." -ForegroundColor Cyan
+    Write-Host "[4b/6] Verifying clean launcher zip, manifest & unpacked launcher SelfTest..." -ForegroundColor Cyan
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+    $launcherZipChk = Join-Path $releaseOutDir "ButterCreme-Launcher.zip"
+    if (-not (Test-Path -LiteralPath $launcherZipChk -PathType Leaf)) {
+        throw "Missing packaged launcher zip: $launcherZipChk"
+    }
+    $zipObj = [System.IO.Compression.ZipFile]::OpenRead($launcherZipChk)
+    try {
+        $zipEntryCount = $zipObj.Entries.Count
+        $zipLeaks = New-Object System.Collections.Generic.List[string]
+        foreach ($ze in $zipObj.Entries) {
+            $zf = $ze.FullName.Replace('\', '/').TrimStart('/')
+            $zLeaf = [System.IO.Path]::GetFileName($zf)
+            if (($zf -match '(?i)(?:^|/)(?:profiles|logs|data|cache|mods|viper|runs)(?:/|$)') -or
+                ($zLeaf -match '(?i)^(?:launcher-prefs\.json|game-dir\.txt|custom-presets\.json|installed-builds\.json|engine-switches\.txt|last-session\.json|pc-defaults-snapshot\.json|user\.env|user\.ps1|settings\.ini|menu_style\.ini|controls\.ini|f10-sync\.json)$') -or
+                ($zLeaf -match '(?i)\.(?:log|dmp|etl|tmp|bak|lnk)$')) {
+                $zipLeaks.Add($zf)
+            }
+        }
+        if ($zipLeaks.Count -gt 0) {
+            throw ("Clean launcher zip gate FAILED - runtime/user-state entry(ies) found inside ButterCreme-Launcher.zip: " + ($zipLeaks -join ", "))
+        }
+    } finally {
+        $zipObj.Dispose()
+    }
+    Write-Host "  [OK] Clean launcher zip verified (0 runtime/user-state entries, $zipEntryCount files)." -ForegroundColor Green
     $chkRaw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $getBuildPs1 -Action check-launcher-update -LocalSource $releaseOutDir 2>&1
     if ($LASTEXITCODE -ne 0) {
         throw "Local check-launcher-update verification failed: $chkRaw"
