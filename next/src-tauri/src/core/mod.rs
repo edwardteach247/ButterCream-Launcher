@@ -1,6 +1,14 @@
 pub mod diagnostics;
+pub mod downloader;
 pub mod folder_guard;
+pub mod ini;
+pub mod launcher;
+pub mod mods;
 pub mod portable;
+pub mod presets;
+pub mod saves;
 pub mod schema;
+pub mod state;
 pub mod themes;
+pub mod tools;
 pub mod vram;

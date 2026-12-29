@@ -16,6 +16,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  StopCircle,
   Wrench,
   X,
   Zap,
@@ -23,130 +24,135 @@ import {
 import cupcakeSvg from "./assets/buttercream-cupcake.svg";
 import {
   applyBackdropMode,
+  dismissFolderWarning,
+  fetchConfig,
+  fetchPresets,
+  fetchReadiness,
   fetchSystemSnapshot,
+  isTauriRuntime,
+  launchGameOrPrecompile,
+  listenProcessLog,
+  openFolderNative,
   openSafeExternal,
+  persistConfig,
+  stopRunningProcess,
   windowClose,
   windowMinimize,
   windowToggleMaximize,
 } from "./bridge";
-import { SchemaBrowser } from "./components/SchemaBrowser";
+import { EasyModeView } from "./components/EasyModeView";
+import { ModsView } from "./components/ModsView";
+import { PresetWorkbench } from "./components/PresetWorkbench";
+import { SetupView } from "./components/SetupView";
 import { ThemePicker } from "./components/ThemePicker";
+import { ToolsView } from "./components/ToolsView";
 import {
   BackdropMode,
+  DEFAULT_CONFIG,
+  FALLBACK_PRESETS,
   FALLBACK_SNAPSHOT,
+  LauncherNextConfig,
   NavTabId,
-  PRESET_CARDS,
+  PresetDefinition,
+  RuntimeReadiness,
   SystemSnapshot,
   THEMES,
   ThemeId,
 } from "./types";
 
-const NAV_ITEMS: { id: NavTabId; label: string; icon: typeof Play; phase?: string }[] = [
+const NAV_ITEMS: { id: NavTabId; label: string; icon: typeof Play }[] = [
   { id: "play", label: "Play", icon: Play },
-  { id: "presets", label: "Presets", icon: SlidersHorizontal, phase: "Live" },
-  { id: "mods", label: "Mods", icon: Puzzle, phase: "P4" },
-  { id: "setup", label: "Setup", icon: Download, phase: "P2" },
-  { id: "tools", label: "Tools", icon: Wrench, phase: "P4" },
-  { id: "easymode", label: "Easy Mode", icon: Sparkles, phase: "P2" },
+  { id: "presets", label: "Presets", icon: SlidersHorizontal },
+  { id: "setup", label: "Setup", icon: Download },
+  { id: "mods", label: "Mods", icon: Puzzle },
+  { id: "tools", label: "Tools", icon: Wrench },
+  { id: "easymode", label: "Easy Mode", icon: Sparkles },
 ];
-
-const ROADMAP_BY_TAB: Record<
-  Exclude<NavTabId, "play" | "presets">,
-  { title: string; subtitle: string; phase: string; bullets: string[] }
-> = {
-  mods: {
-    title: "VIper / VISE Mod Manager",
-    subtitle: "Native Rust PE export scanning and contained mod profiles",
-    phase: "Phase 4",
-    bullets: [
-      "Native PE export scanner replaces PowerShell Add-Type C# compilation.",
-      "Automated VIper freshness gate checking VIPER_HOME_DIR & legacy pad_host traps.",
-      "Drag-and-drop mod install, profile switching, and conflict indicators.",
-      "Zero execution of untrusted scripts during inspection.",
-    ],
-  },
-  setup: {
-    title: "Setup, Builds & DLLs",
-    subtitle: "Failover downloader across GitHub and git.gtahub.st with ECDSA checks",
-    phase: "Phase 2",
-    bullets: [
-      "Native reqwest + rustls streaming downloads with progress bars & SHA-256 verification.",
-      "Pinned CNG ECDSA manifest signature verification + zip-slip protection.",
-      "DLSS / FSR / Agility SDK DLL manager with clean side-by-side install state.",
-      "Portable relative paths (game-dir, saves, cache) compatible with v2.70.x folders.",
-    ],
-  },
-  tools: {
-    title: "Diagnostics & Native Tools",
-    subtitle: "Zero PowerShell, zero -EncodedCommand, zero flashing consoles",
-    phase: "Phase 4",
-    bullets: [
-      "Native Win32 Job Object containment for game and offline shader precompiler.",
-      "WebGL2/Canvas2D offline HDR (.lhdr) calibrator & interactive Controls Editor.",
-      "Compare A/B benchmark PNG card generator & privacy-scrubbed Bug Report bundler.",
-      "Single-UAC self-elevation (--admin-task) for pagefile, TDR, Huge Pages, NVDRS & Restore.",
-    ],
-  },
-  easymode: {
-    title: "Guided Easy Mode",
-    subtitle: "Glossy first-run wizard for fresh PCs & newcomers",
-    phase: "Phase 2",
-    bullets: [
-      "Step 1: Live theme preview across all 10 current & classic ButterCream palettes.",
-      "Step 2: Safe portable folder guard (blocks Program Files / Temp / zip previews).",
-      "Step 3: Game files + DLLs + GPU-matched preset + optional VIper mods.",
-      "Step 4: Streaming shader precompile right into a warm, hitch-free first launch.",
-    ],
-  },
-};
 
 export function App() {
   const [snapshot, setSnapshot] = useState<SystemSnapshot>(FALLBACK_SNAPSHOT);
+  const [cfg, setCfg] = useState<LauncherNextConfig>(DEFAULT_CONFIG);
+  const [presets, setPresets] = useState<PresetDefinition[]>(FALLBACK_PRESETS);
+  const [readiness, setReadiness] = useState<RuntimeReadiness>({
+    portableRoot: "",
+    gameDirValid: false,
+    gameExeInstalled: false,
+    installedExeName: "",
+    installedTag: "",
+    coreDllsReady: false,
+    runningPid: null,
+    runningMode: null,
+  });
   const [activeTab, setActiveTab] = useState<NavTabId>("play");
-  const [themeId, setThemeId] = useState<ThemeId>("buttercream");
-  const [selectedPreset, setSelectedPreset] = useState<string>("seriesx");
-  const [requestedSurface, setRequestedSurface] = useState<BackdropMode>("auto");
   const [effectiveSurface, setEffectiveSurface] = useState<BackdropMode>("frosted");
   const [isIdle, setIsIdle] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
+  const [liveLines, setLiveLines] = useState<string[]>([]);
+  const [showLiveDrawer, setShowLiveDrawer] = useState(false);
 
   const activeTheme = useMemo(
-    () => THEMES.find((t) => t.id === themeId) ?? THEMES[0],
-    [themeId]
+    () => THEMES.find((t) => t.id === cfg.theme) ?? THEMES[0],
+    [cfg.theme]
   );
 
+  const refreshReadiness = () => {
+    fetchReadiness().then(setReadiness).catch(() => {});
+  };
+
   useEffect(() => {
-    document.documentElement.dataset.theme = themeId;
-  }, [themeId]);
+    document.documentElement.dataset.theme = cfg.theme;
+  }, [cfg.theme]);
 
   useEffect(() => {
     const prefersReduced =
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (prefersReduced) {
-      setRequestedSurface("lite");
-    }
 
-    fetchSystemSnapshot().then((snap) => {
+    Promise.all([
+      fetchSystemSnapshot(),
+      fetchConfig(),
+      fetchPresets(),
+      fetchReadiness(),
+    ]).then(([snap, loadedCfg, loadedPresets, ready]) => {
       setSnapshot(snap);
-      if (snap.prefs.found && snap.prefs.overlayTheme) {
-        setThemeId(snap.prefs.overlayTheme);
+      setPresets(loadedPresets);
+      setReadiness(ready);
+      const nextCfg: LauncherNextConfig = {
+        ...loadedCfg,
+        backdropMode: prefersReduced ? "lite" : loadedCfg.backdropMode,
+      };
+      setCfg(nextCfg);
+      setEffectiveSurface(
+        prefersReduced ? "lite" : snap.recommendedBackdrop
+      );
+      if (isTauriRuntime() && !loadedCfg.easyModeDone && (!ready.gameDirValid || !ready.gameExeInstalled)) {
+        setActiveTab("easymode");
       }
-      if (snap.prefs.found && snap.prefs.preset) {
-        setSelectedPreset(snap.prefs.preset);
-      } else if (snap.recommendedPreset) {
-        setSelectedPreset(snap.recommendedPreset);
-      }
-      setEffectiveSurface(prefersReduced ? "lite" : snap.recommendedBackdrop);
     });
+
+    let unsub: (() => void) | undefined;
+    listenProcessLog((ev) => {
+      setLiveLines((prev) => [...prev.slice(-149), ev.line]);
+      if (ev.done) {
+        refreshReadiness();
+        flashToast(
+          `${ev.mode === "precompile" ? "Precompile" : "Game"} exited (code ${ev.exitCode ?? "?"}).`
+        );
+      }
+    }).then((fn) => {
+      unsub = fn;
+    });
+    return () => {
+      if (unsub) unsub();
+    };
   }, []);
 
   useEffect(() => {
-    applyBackdropMode(requestedSurface, activeTheme.dark).then((applied) => {
+    applyBackdropMode(cfg.backdropMode, activeTheme.dark).then((applied) => {
       setEffectiveSurface(applied);
     });
-  }, [requestedSurface, activeTheme.dark]);
+  }, [cfg.backdropMode, activeTheme.dark]);
 
   useEffect(() => {
     const syncIdle = () => {
@@ -167,19 +173,79 @@ export function App() {
     setStatusToast(msg);
     window.setTimeout(() => {
       setStatusToast((cur) => (cur === msg ? null : cur));
-    }, 3200);
+    }, 3600);
+  };
+
+  const updateCfg = async (patch: Partial<LauncherNextConfig>, toast?: string) => {
+    const optimistic = { ...cfg, ...patch };
+    setCfg(optimistic);
+    if (isTauriRuntime()) {
+      try {
+        const saved = await persistConfig(optimistic);
+        setCfg(saved);
+      } catch (e) {
+        flashToast(`Save failed: ${String(e)}`);
+      }
+    }
+    if (toast) flashToast(toast);
   };
 
   const handleSelectTheme = (id: ThemeId) => {
     const def = THEMES.find((t) => t.id === id);
-    setThemeId(id);
-    if (def) flashToast(`Theme: ${def.label}`);
+    void updateCfg({ theme: id }, def ? `Theme: ${def.label}` : undefined);
   };
 
-  const gpuVramGb = snapshot.gpu.dedicatedVramMb / 1024;
-  const activePresetObj =
-    PRESET_CARDS.find((p) => p.id === selectedPreset) ?? PRESET_CARDS[4];
+  const handleSelectPreset = (id: string, isCustom: boolean) => {
+    if (isCustom) {
+      void updateCfg({ activeCustomPresetId: id }, "Selected custom preset.");
+    } else {
+      void updateCfg(
+        { activePreset: id, activeCustomPresetId: "" },
+        `Preset: ${presets.find((p) => p.id === id)?.name ?? id}`
+      );
+    }
+  };
 
+  const handleLaunch = async (mode: "game" | "precompile") => {
+    if (!isTauriRuntime()) {
+      flashToast("Run ButterCream-Launcher-Next.exe to launch or precompile.");
+      return;
+    }
+    try {
+      setLiveLines([]);
+      setShowLiveDrawer(true);
+      const pid = await launchGameOrPrecompile(mode);
+      refreshReadiness();
+      flashToast(`Started ${mode} (PID ${pid}).`);
+    } catch (e) {
+      flashToast(String(e));
+    }
+  };
+
+  const handleStop = async () => {
+    try {
+      await stopRunningProcess();
+      refreshReadiness();
+      flashToast("Stopped running process.");
+    } catch (e) {
+      flashToast(String(e));
+    }
+  };
+
+  const activeCustom = cfg.customPresets.find(
+    (c) => c.id === cfg.activeCustomPresetId
+  );
+  const activePresetObj =
+    presets.find((p) => p.id === (activeCustom ? activeCustom.basePreset : cfg.activePreset)) ??
+    presets[5] ??
+    presets[0];
+  const activeOvCount = Object.keys(
+    activeCustom
+      ? activeCustom.overrides
+      : cfg.presetOverrides[cfg.activePreset] || {}
+  ).length;
+
+  const gpuVramGb = snapshot.gpu.dedicatedVramMb / 1024;
   const vramByPreset = useMemo(() => {
     const m = new Map<string, number>();
     for (const est of snapshot.vramEstimates) {
@@ -192,9 +258,7 @@ export function App() {
     (e) => e.presetId === activePresetObj.id
   );
   const activeEstGb =
-    activePresetObj.id === "ingame"
-      ? 0
-      : vramByPreset.get(activePresetObj.id) ?? activePresetObj.fallbackVramGb;
+    activePresetObj.id === "ingame" ? 0 : vramByPreset.get(activePresetObj.id) ?? 8.1;
   const vramRatio =
     activeEstGb > 0 && gpuVramGb > 0 ? Math.min(1.25, activeEstGb / gpuVramGb) : 0;
   const vramTone =
@@ -207,25 +271,10 @@ export function App() {
       : "var(--danger)";
   const vramStatusLabel =
     activePresetObj.id === "ingame"
-      ? "In-game F10 controls VRAM budget"
+      ? "F10 owns VRAM"
       : gpuVramGb <= 0
       ? `Est. ${activeEstGb.toFixed(1)} GB`
       : `${activeEstGb.toFixed(1)} / ${gpuVramGb.toFixed(1)} GB`;
-
-  const toggleLiteSurface = () => {
-    const next: BackdropMode = requestedSurface === "lite" ? "auto" : "lite";
-    setRequestedSurface(next);
-    flashToast(
-      next === "lite"
-        ? "Lite Surface enabled (blur & ambient animations off)"
-        : "Glossy surface enabled (auto Win10/11 backdrop)"
-    );
-  };
-
-  const handleMaximize = async () => {
-    const maxed = await windowToggleMaximize();
-    setIsMaximized(maxed);
-  };
 
   const surfaceBadgeText =
     effectiveSurface === "mica"
@@ -235,6 +284,8 @@ export function App() {
       : effectiveSurface === "lite"
       ? "Lite Surface"
       : "Frosted Espresso";
+
+  const canLaunch = readiness.gameDirValid && readiness.gameExeInstalled;
 
   return (
     <div
@@ -258,7 +309,7 @@ export function App() {
             ButterCream <span className="text-[var(--accent)]">Launcher Next</span>
           </span>
           <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[rgba(var(--accent-2-rgb),0.18)] text-[var(--accent-2)] border border-[rgba(var(--accent-2-rgb),0.34)] pointer-events-none">
-            v{snapshot.launcherVersion} · P1
+            v{snapshot.launcherVersion}
           </span>
           <span className="hidden md:inline-flex items-center gap-1 font-mono text-[10px] px-2 py-0.5 rounded-full bg-[var(--surface)] text-[var(--fg-muted)] border border-[var(--border)] pointer-events-none">
             <Layers className="w-3 h-3 text-[var(--accent)]" />
@@ -268,19 +319,25 @@ export function App() {
 
         <div className="flex items-center gap-1.5">
           <button
-            onClick={toggleLiteSurface}
-            title="Toggle Lite Surface (disables blur & ambient animation for older GPUs)"
+            onClick={() =>
+              void updateCfg(
+                { backdropMode: cfg.backdropMode === "lite" ? "auto" : "lite" },
+                cfg.backdropMode === "lite"
+                  ? "Glossy surface enabled."
+                  : "Lite Surface enabled (blur & ambient animations off)."
+              )
+            }
             className={`px-2.5 h-7 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border cursor-pointer transition ${
-              requestedSurface === "lite"
+              cfg.backdropMode === "lite"
                 ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent"
                 : "bg-[var(--surface)] text-[var(--fg-muted)] border-[var(--border)] hover:border-[rgba(var(--accent-rgb),0.55)] hover:text-[var(--fg)]"
             }`}
           >
             <Zap className="w-3.5 h-3.5" />
-            {requestedSurface === "lite" ? "Lite ON" : "Gloss"}
+            {cfg.backdropMode === "lite" ? "Lite ON" : "Gloss"}
           </button>
 
-          <ThemePicker themeId={themeId} onSelect={handleSelectTheme} />
+          <ThemePicker themeId={cfg.theme} onSelect={handleSelectTheme} />
 
           <div className="w-px h-4 bg-[var(--border)] mx-1" />
 
@@ -293,7 +350,7 @@ export function App() {
           </button>
           <button
             aria-label={isMaximized ? "Restore" : "Maximize"}
-            onClick={() => void handleMaximize()}
+            onClick={() => void windowToggleMaximize().then(setIsMaximized)}
             className="w-8 h-7 rounded-lg flex items-center justify-center text-[var(--fg-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--fg)] cursor-pointer transition"
           >
             <Square className="w-3 h-3" />
@@ -309,7 +366,7 @@ export function App() {
       </header>
 
       <div className="flex flex-1 min-h-0">
-        <aside className="w-[184px] shrink-0 p-3 flex flex-col justify-between border-r border-[var(--glass-edge)]">
+        <aside className="w-[180px] shrink-0 p-3 flex flex-col justify-between border-r border-[var(--glass-edge)]">
           <nav className="flex flex-col gap-1">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
@@ -318,27 +375,14 @@ export function App() {
                 <button
                   key={item.id}
                   onClick={() => setActiveTab(item.id)}
-                  className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between text-xs font-semibold cursor-pointer transition border ${
+                  className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-xs font-semibold cursor-pointer transition border ${
                     selected
                       ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent shadow-sm"
                       : "bg-transparent text-[var(--fg-muted)] border-transparent hover:bg-[var(--surface)] hover:text-[var(--fg)]"
                   }`}
                 >
-                  <span className="flex items-center gap-2.5">
-                    <Icon className="w-4 h-4" />
-                    {item.label}
-                  </span>
-                  {item.phase && !selected && (
-                    <span
-                      className={`font-mono text-[9px] px-1.5 py-0.5 rounded border ${
-                        item.phase === "Live"
-                          ? "bg-[var(--ok)]/12 text-[var(--ok)] border-[var(--ok)]/30"
-                          : "bg-[var(--surface)] text-[var(--fg-subtle)] border-[var(--border)]"
-                      }`}
-                    >
-                      {item.phase}
-                    </span>
-                  )}
+                  <Icon className="w-4 h-4" />
+                  {item.label}
                 </button>
               );
             })}
@@ -350,8 +394,9 @@ export function App() {
               Native Rust · 0 PS1
             </div>
             <p className="text-[10.5px] leading-relaxed text-[var(--fg-muted)]">
-              Read-only beside <span className="font-mono text-[var(--fg)]">v2.70.2</span>
-              {" "}— never clobbers your existing prefs.
+              Game: <span className={readiness.gameDirValid ? "text-[var(--ok)]" : "text-[var(--warn)]"}>{readiness.gameDirValid ? "OK" : "Set"}</span>{" "}
+              · Build: <span className={readiness.gameExeInstalled ? "text-[var(--ok)]" : "text-[var(--warn)]"}>{readiness.gameExeInstalled ? "OK" : "Get"}</span>{" "}
+              · DLLs: <span className={readiness.coreDllsReady ? "text-[var(--ok)]" : "text-[var(--warn)]"}>{readiness.coreDllsReady ? "OK" : "Get"}</span>
             </p>
             <button
               onClick={() =>
@@ -366,16 +411,15 @@ export function App() {
           </div>
         </aside>
 
-        <main className="flex-1 min-w-0 overflow-y-auto bc-scroll p-6">
-          {activeTab === "play" ? (
+        <main className="flex-1 min-w-0 overflow-y-auto bc-scroll p-5">
+          {activeTab === "play" && (
             <div className="space-y-4 bc-view-enter">
-              {/* Conditional Real Safety Alerts */}
               {snapshot.folderIssue && (
                 <div
                   className={`rounded-xl px-4 py-3 flex items-start gap-3 border text-xs ${
                     snapshot.folderIssue.severity === "block"
-                      ? "bg-[var(--danger)]/15 border-[var(--danger)]/45 text-[var(--fg)]"
-                      : "bg-[var(--warn)]/12 border-[var(--warn)]/40 text-[var(--fg)]"
+                      ? "bg-[var(--danger)]/15 border-[var(--danger)]/45"
+                      : "bg-[var(--warn)]/12 border-[var(--warn)]/40"
                   }`}
                 >
                   <AlertTriangle
@@ -385,10 +429,30 @@ export function App() {
                         : "text-[var(--warn)]"
                     }`}
                   />
-                  <div>
+                  <div className="flex-1">
                     <div className="font-bold">{snapshot.folderIssue.title}</div>
-                    <div className="text-[var(--fg-muted)] mt-0.5">
-                      {snapshot.folderIssue.message}
+                    <div className="text-[var(--fg-muted)] mt-0.5">{snapshot.folderIssue.message}</div>
+                    <div className="flex flex-wrap gap-2 mt-2">
+                      <button
+                        onClick={() => void openFolderNative(snapshot.folderIssue!.path)}
+                        className="h-7 px-2.5 rounded-lg bc-btn-soft text-[10.5px] font-semibold cursor-pointer"
+                      >
+                        Open Folder
+                      </button>
+                      {snapshot.folderIssue.severity === "warn" && (
+                        <button
+                          onClick={() =>
+                            void dismissFolderWarning(snapshot.folderIssue!.path).then((next) => {
+                              setCfg(next);
+                              setSnapshot((s) => ({ ...s, folderIssue: null }));
+                              flashToast("Dismissed folder warning for this path.");
+                            })
+                          }
+                          className="h-7 px-2.5 rounded-lg bc-btn-soft text-[10.5px] font-semibold cursor-pointer"
+                        >
+                          Don't warn again for this folder
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -401,221 +465,173 @@ export function App() {
                     <div className="font-bold">
                       Intel Microcode Update Recommended ({snapshot.intelMicrocode.minSafeHex}+)
                     </div>
-                    <div className="text-[var(--fg-muted)] mt-0.5">
-                      {snapshot.intelMicrocode.message}
-                    </div>
+                    <div className="text-[var(--fg-muted)] mt-0.5">{snapshot.intelMicrocode.message}</div>
                   </div>
                 </div>
               )}
 
-              {/* Hero Stage */}
-              <section className="bc-glass rounded-2xl p-5 relative overflow-hidden">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-                  <div className="space-y-3 max-w-2xl">
-                    <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[rgba(var(--accent-rgb),0.14)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.3)]">
-                      <Sparkles className="w-3.5 h-3.5" />
-                      Phase 1 Core Live · All 10 Themes · 235-Key Schema Parity
-                    </div>
-                    <h1 className="text-3xl font-extrabold tracking-tight leading-tight">
-                      Whipped{" "}
-                      <span className="text-[var(--accent)]">ButterCream</span>{" "}
-                      for{" "}
-                      <span className="text-[var(--accent-2)]">Vice City</span>
-                    </h1>
-                    <p className="text-xs sm:text-sm text-[var(--fg-muted)] leading-relaxed">
-                      Full native Rust probes, calibrated VRAM model, portable
-                      folder guard, and read-only <span className="font-mono">v2.70.x</span>{" "}
-                      config compatibility — zero PowerShell, zero batch files.
-                    </p>
-                    <div className="flex flex-wrap gap-1.5 pt-0.5">
-                      {THEMES.map((t) => (
-                        <button
-                          key={t.id}
-                          onClick={() => handleSelectTheme(t.id)}
-                          className={`px-2 py-1 rounded-full text-[10.5px] font-semibold flex items-center gap-1.5 border cursor-pointer transition ${
-                            t.id === themeId
-                              ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent"
-                              : "bg-[var(--surface)] text-[var(--fg-muted)] border-[var(--border)] hover:border-[rgba(var(--accent-rgb),0.5)]"
-                          }`}
-                        >
-                          <span
-                            className="w-2 h-2 rounded-full border border-black/30"
-                            style={{ backgroundColor: t.accent }}
-                          />
-                          {t.label}
-                        </button>
-                      ))}
-                    </div>
+              {/* Hero */}
+              <section className="bc-glass rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                <div className="space-y-2.5 max-w-2xl">
+                  <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[rgba(var(--accent-rgb),0.14)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.3)]">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Full Parity Preview · All 10 Themes · Editable Presets
                   </div>
+                  <h1 className="text-3xl font-extrabold tracking-tight leading-tight">
+                    Whipped <span className="text-[var(--accent)]">ButterCream</span>{" "}
+                    for <span className="text-[var(--accent-2)]">Vice City</span>
+                  </h1>
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {THEMES.map((t) => (
+                      <button
+                        key={t.id}
+                        onClick={() => handleSelectTheme(t.id)}
+                        className={`px-2 py-1 rounded-full text-[10.5px] font-semibold flex items-center gap-1.5 border cursor-pointer transition ${
+                          t.id === cfg.theme
+                            ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent"
+                            : "bg-[var(--surface)] text-[var(--fg-muted)] border-[var(--border)] hover:border-[rgba(var(--accent-rgb),0.5)]"
+                        }`}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full border border-black/30"
+                          style={{ backgroundColor: t.accent }}
+                        />
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-                  <div className="flex flex-col items-center shrink-0">
-                    <div className="bc-mascot-halo">
-                      <img
-                        src={cupcakeSvg}
-                        alt="ButterCream Cupcake Emblem"
-                        className="relative z-10 w-32 h-32 transition-transform duration-300 hover:scale-105"
-                      />
-                    </div>
-                    <span className="mt-1.5 font-mono text-[10px] text-[var(--fg-subtle)]">
-                      unsigned preview · signpath in P5
-                    </span>
+                <div className="flex flex-col items-center shrink-0">
+                  <div className="bc-mascot-halo">
+                    <img
+                      src={cupcakeSvg}
+                      alt="ButterCream Cupcake Emblem"
+                      className="relative z-10 w-28 h-28 transition-transform duration-300 hover:scale-105"
+                    />
                   </div>
                 </div>
               </section>
 
-              {/* Enriched Live Hardware & Readiness Readouts */}
-              <section className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-                <div className="bc-glass rounded-xl p-4 space-y-1.5">
+              {/* Hardware Cards */}
+              <section className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="bc-glass rounded-xl p-3.5 space-y-1">
                   <div className="flex items-center justify-between text-xs font-semibold text-[var(--fg-muted)]">
-                    <span className="flex items-center gap-1.5">
-                      <Cpu className="w-4 h-4 text-[var(--accent)]" />
-                      GPU &amp; CPU
-                    </span>
-                    <span className="font-mono text-[10px] text-[var(--ok)]">
-                      {gpuVramGb > 0 ? `${gpuVramGb.toFixed(1)} GB VRAM` : "N/A"}
-                    </span>
+                    <span className="flex items-center gap-1.5"><Cpu className="w-4 h-4 text-[var(--accent)]" /> GPU &amp; CPU</span>
+                    <span className="font-mono text-[10px] text-[var(--ok)]">{gpuVramGb > 0 ? `${gpuVramGb.toFixed(1)} GB` : "N/A"}</span>
                   </div>
-                  <div className="font-bold text-xs truncate" title={snapshot.gpu.name}>
-                    {snapshot.gpu.name}
-                  </div>
-                  <div
-                    className="text-[10.5px] font-mono text-[var(--fg-subtle)] truncate"
-                    title={snapshot.cpuName}
-                  >
-                    {snapshot.cpuName}
-                    {snapshot.logicalThreads > 0 ? ` · ${snapshot.logicalThreads}T` : ""}
-                    {snapshot.ramTotalGb > 0 ? ` · ${snapshot.ramTotalGb.toFixed(0)} GB` : ""}
+                  <div className="font-bold text-xs truncate">{snapshot.gpu.name}</div>
+                  <div className="text-[10.5px] font-mono text-[var(--fg-subtle)] truncate">
+                    {snapshot.cpuName}{snapshot.logicalThreads > 0 ? ` · ${snapshot.logicalThreads}T` : ""}{snapshot.ramTotalGb > 0 ? ` · ${snapshot.ramTotalGb.toFixed(0)} GB` : ""}
                   </div>
                 </div>
 
-                <div className="bc-glass rounded-xl p-4 space-y-1.5">
+                <div className="bc-glass rounded-xl p-3.5 space-y-1">
                   <div className="flex items-center justify-between text-xs font-semibold text-[var(--fg-muted)]">
-                    <span className="flex items-center gap-1.5">
-                      <Monitor className="w-4 h-4 text-[var(--accent-2)]" />
-                      Platform &amp; Health
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-1 font-mono text-[10px] ${
-                        snapshot.folderIssue ? "text-[var(--warn)]" : "text-[var(--ok)]"
-                      }`}
-                    >
-                      {snapshot.folderIssue ? (
-                        <AlertTriangle className="w-3 h-3" />
-                      ) : (
-                        <FolderCheck className="w-3 h-3" />
-                      )}
+                    <span className="flex items-center gap-1.5"><Monitor className="w-4 h-4 text-[var(--accent-2)]" /> Platform</span>
+                    <span className={`inline-flex items-center gap-1 font-mono text-[10px] ${snapshot.folderIssue ? "text-[var(--warn)]" : "text-[var(--ok)]"}`}>
+                      {snapshot.folderIssue ? <AlertTriangle className="w-3 h-3" /> : <FolderCheck className="w-3 h-3" />}
                       {snapshot.folderIssue ? snapshot.folderIssue.code : "Folder OK"}
                     </span>
                   </div>
                   <div className="font-bold text-xs truncate">{snapshot.osLabel}</div>
                   <div className="flex items-center justify-between text-[10.5px] font-mono text-[var(--fg-subtle)]">
                     <span className="inline-flex items-center gap-1">
-                      <CheckCircle2
-                        className={`w-3 h-3 ${
-                          snapshot.devModeEnabled ? "text-[var(--ok)]" : "text-[var(--fg-subtle)]"
-                        }`}
-                      />
+                      <CheckCircle2 className={`w-3 h-3 ${snapshot.devModeEnabled ? "text-[var(--ok)]" : "text-[var(--fg-subtle)]"}`} />
                       Dev Mode {snapshot.devModeEnabled ? "ON" : "OFF"}
                     </span>
                     <span className="text-[var(--accent)]">
-                      {snapshot.amdDxcCache
-                        ? `DxcCache ${snapshot.amdDxcCache.fileCount} .parc`
-                        : surfaceBadgeText}
+                      {snapshot.amdDxcCache ? `DxcCache ${snapshot.amdDxcCache.fileCount}` : surfaceBadgeText}
                     </span>
                   </div>
                 </div>
 
-                <div className="bc-glass rounded-xl p-4 space-y-2">
+                <div className="bc-glass rounded-xl p-3.5 space-y-1.5">
                   <div className="flex items-center justify-between text-xs font-semibold text-[var(--fg-muted)]">
-                    <span className="flex items-center gap-1.5">
-                      <Flame className="w-4 h-4 text-[var(--accent)]" />
-                      Preset VRAM Budget
-                    </span>
-                    <span className="font-mono text-[10.5px]" style={{ color: vramTone }}>
-                      {vramStatusLabel}
-                    </span>
+                    <span className="flex items-center gap-1.5"><Flame className="w-4 h-4 text-[var(--accent)]" /> VRAM Budget</span>
+                    <span className="font-mono text-[10.5px]" style={{ color: vramTone }}>{vramStatusLabel}</span>
                   </div>
-                  <div className="h-2.5 w-full rounded-full bg-[var(--surface)] border border-[var(--border)] overflow-hidden">
+                  <div className="h-2 w-full rounded-full bg-[var(--surface)] border border-[var(--border)] overflow-hidden">
                     <div
                       className="h-full rounded-full transition-all duration-300"
                       style={{
-                        width:
-                          activePresetObj.id === "ingame"
-                            ? "100%"
-                            : `${Math.min(100, Math.max(8, vramRatio * 100))}%`,
-                        background:
-                          activePresetObj.id === "ingame"
-                            ? "linear-gradient(90deg, var(--accent), var(--ok))"
-                            : vramTone,
+                        width: activePresetObj.id === "ingame" ? "100%" : `${Math.min(100, Math.max(8, vramRatio * 100))}%`,
+                        background: activePresetObj.id === "ingame" ? "linear-gradient(90deg, var(--accent), var(--ok))" : vramTone,
                       }}
                     />
                   </div>
-                  <div className="flex items-center justify-between text-[10.5px] text-[var(--fg-subtle)] font-mono">
-                    <span>
-                      Rec: <span className="text-[var(--fg)]">{snapshot.recommendedPreset}</span>
-                    </span>
-                    <span>
-                      {snapshot.prefs.found ? "v2.70 prefs synced" : "clean preview"}
-                    </span>
+                  <div className="flex items-center justify-between text-[10px] font-mono text-[var(--fg-subtle)]">
+                    <button onClick={() => void updateCfg({ perfOverlay: !cfg.perfOverlay })} className="cursor-pointer hover:text-[var(--fg)]">
+                      Overlay: <span className={cfg.perfOverlay ? "text-[var(--ok)]" : ""}>{cfg.perfOverlay ? "ON" : "OFF"}</span>
+                    </button>
+                    <button onClick={() => void updateCfg({ precompileScope: cfg.precompileScope === "all" ? "used" : "all" })} className="cursor-pointer hover:text-[var(--fg)]">
+                      Scope: <span className="text-[var(--accent)]">{cfg.precompileScope}</span>
+                    </button>
                   </div>
                 </div>
               </section>
 
-              {/* Balanced 4+4 Preset Grid (wide unlocked F10 card fills row 2 cleanly) */}
+              {/* All 10 Presets + Quick Customize */}
               <section className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-bold tracking-tight">
                     Graphics Presets{" "}
                     <span className="font-normal text-xs text-[var(--fg-muted)]">
-                      (calibrated vram-estimates.json model · includes unlocked F10 mode)
+                      ({presets.length} built-in · {cfg.customPresets.length} custom)
                     </span>
                   </h2>
                   <button
                     onClick={() => setActiveTab("presets")}
-                    className="font-mono text-[10px] text-[var(--accent)] hover:underline cursor-pointer"
+                    className="font-mono text-[10.5px] font-bold text-[var(--accent)] hover:underline cursor-pointer"
                   >
-                    Inspect 235 schema keys →
+                    Customize Active Preset →
                   </button>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {PRESET_CARDS.map((preset) => {
-                    const isSelected = preset.id === selectedPreset;
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {presets.map((preset) => {
+                    const isSel = !activeCustom && cfg.activePreset === preset.id;
                     const isRec = preset.id === snapshot.recommendedPreset;
-                    const estGb =
-                      preset.id === "ingame"
-                        ? 0
-                        : vramByPreset.get(preset.id) ?? preset.fallbackVramGb;
+                    const estGb = preset.id === "ingame" ? 0 : vramByPreset.get(preset.id) ?? 0;
+                    const ov = Object.keys(cfg.presetOverrides[preset.id] || {}).length;
                     return (
                       <button
                         key={preset.id}
-                        onClick={() => setSelectedPreset(preset.id)}
-                        className={`text-left rounded-xl p-3.5 bc-glass bc-glass-interactive cursor-pointer flex flex-col justify-between gap-2 ${
-                          preset.spanWide ? "sm:col-span-2 lg:col-span-2" : ""
-                        } ${isSelected ? "bc-preset-selected" : ""}`}
+                        onClick={() => handleSelectPreset(preset.id, false)}
+                        className={`text-left rounded-xl p-3 bc-glass bc-glass-interactive cursor-pointer flex flex-col justify-between gap-1.5 ${
+                          preset.spanWide ? "sm:col-span-2 lg:col-span-3" : ""
+                        } ${isSel ? "bc-preset-selected" : ""}`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <span className="font-bold text-xs leading-snug">
-                            {preset.name}
-                          </span>
-                          {(preset.badge || isRec) && (
-                            <span
-                              className={`shrink-0 font-mono text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
-                                isRec
-                                  ? "bg-[var(--accent)] text-[var(--accent-fg)]"
-                                  : "bg-[rgba(var(--accent-2-rgb),0.18)] text-[var(--accent-2)] border border-[rgba(var(--accent-2-rgb),0.3)]"
-                              }`}
-                            >
-                              {isRec ? "REC" : preset.badge}
-                            </span>
-                          )}
+                          <span className="font-bold text-xs leading-snug">{preset.name}</span>
+                          <div className="flex gap-1 shrink-0">
+                            {ov > 0 && (
+                              <span className="font-mono text-[8.5px] font-bold px-1.5 py-0.5 rounded-full bg-[rgba(var(--accent-2-rgb),0.22)] text-[var(--accent-2)]">
+                                +{ov}
+                              </span>
+                            )}
+                            {(preset.badge || isRec) && (
+                              <span
+                                className={`font-mono text-[8.5px] font-bold px-1.5 py-0.5 rounded-full ${
+                                  isRec
+                                    ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                                    : "bg-[rgba(var(--accent-2-rgb),0.18)] text-[var(--accent-2)] border border-[rgba(var(--accent-2-rgb),0.3)]"
+                                }`}
+                              >
+                                {isRec ? "REC" : preset.badge}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <p className="text-[11px] text-[var(--fg-muted)] leading-snug">
-                          {preset.tagline}
-                        </p>
+                        <p className="text-[10.5px] text-[var(--fg-muted)] leading-snug">{preset.tagline}</p>
                         <div className="flex items-center justify-between pt-1 border-t border-[var(--glass-edge)] font-mono text-[10px]">
                           <span className="text-[var(--accent)]">{preset.target}</span>
                           <span className="text-[var(--fg-subtle)]">
-                            {estGb > 0 ? `~${estGb.toFixed(1)} GB total` : "F10 Free"}
+                            {preset.id === "ingame"
+                              ? "F10 Free"
+                              : estGb > 0
+                              ? `~${estGb.toFixed(1)} GB`
+                              : "Auto VRAM"}
                           </span>
                         </div>
                       </button>
@@ -623,71 +639,96 @@ export function App() {
                   })}
                 </div>
               </section>
+
+              {/* Live Console Output Drawer (when running precompile / game) */}
+              {showLiveDrawer && liveLines.length > 0 && (
+                <section className="bc-glass rounded-xl p-3 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span>Live Output ({readiness.runningMode || "finished"})</span>
+                    <button
+                      onClick={() => setShowLiveDrawer(false)}
+                      className="text-[10px] text-[var(--fg-subtle)] hover:text-[var(--fg)] cursor-pointer"
+                    >
+                      Hide
+                    </button>
+                  </div>
+                  <pre className="p-2.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] font-mono text-[10px] text-[var(--fg-muted)] max-h-40 overflow-auto bc-scroll whitespace-pre-wrap">
+                    {liveLines.join("\n")}
+                  </pre>
+                </section>
+              )}
             </div>
-          ) : activeTab === "presets" ? (
-            <SchemaBrowser />
-          ) : (
-            <section className="bc-glass rounded-2xl p-6 space-y-5 bc-view-enter max-w-3xl">
-              <div>
-                <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-[rgba(var(--accent-2-rgb),0.18)] text-[var(--accent-2)] border border-[rgba(var(--accent-2-rgb),0.34)]">
-                  {ROADMAP_BY_TAB[activeTab].phase}
-                </span>
-                <h2 className="mt-2 text-2xl font-extrabold tracking-tight">
-                  {ROADMAP_BY_TAB[activeTab].title}
-                </h2>
-                <p className="text-sm text-[var(--fg-muted)] mt-1">
-                  {ROADMAP_BY_TAB[activeTab].subtitle}
-                </p>
-              </div>
-              <ul className="space-y-2.5">
-                {ROADMAP_BY_TAB[activeTab].bullets.map((line) => (
-                  <li
-                    key={line}
-                    className="flex items-start gap-2.5 text-sm text-[var(--fg)] bg-[var(--surface)]/60 border border-[var(--glass-edge)] rounded-xl px-4 py-3"
-                  >
-                    <span className="w-2 h-2 rounded-full bg-[var(--accent)] mt-1.5 shrink-0" />
-                    <span>{line}</span>
-                  </li>
-                ))}
-              </ul>
-              <p className="text-xs text-[var(--fg-subtle)]">
-                Unimplemented tabs remain explicitly labeled until their phase
-                lands. Use <strong className="text-[var(--fg)]">ButterCream Launcher v2.70.2</strong>{" "}
-                side-by-side for gameplay until Phase 2.
-              </p>
-            </section>
+          )}
+
+          {activeTab === "presets" && (
+            <PresetWorkbench
+              presets={presets}
+              cfg={cfg}
+              onConfigChange={setCfg}
+              onSelectPreset={handleSelectPreset}
+              onToast={flashToast}
+            />
+          )}
+
+          {activeTab === "setup" && (
+            <SetupView
+              cfg={cfg}
+              readiness={readiness}
+              onConfigChange={setCfg}
+              onRefreshReadiness={refreshReadiness}
+              onToast={flashToast}
+            />
+          )}
+
+          {activeTab === "mods" && <ModsView onToast={flashToast} />}
+
+          {activeTab === "tools" && (
+            <ToolsView cfg={cfg} onConfigChange={setCfg} onToast={flashToast} />
+          )}
+
+          {activeTab === "easymode" && (
+            <EasyModeView
+              cfg={cfg}
+              snapshot={snapshot}
+              readiness={readiness}
+              onThemeSelect={handleSelectTheme}
+              onConfigChange={setCfg}
+              onNavigate={setActiveTab}
+              onLaunch={(m) => void handleLaunch(m)}
+              onToast={flashToast}
+            />
           )}
         </main>
       </div>
 
-      <footer className="h-[72px] shrink-0 px-5 flex items-center justify-between gap-4 border-t border-[var(--glass-edge)] bg-[rgba(var(--bg-elevated-rgb),0.74)]">
+      {/* Sticky Bottom Launch Dock */}
+      <footer className="h-[72px] shrink-0 px-5 flex items-center justify-between gap-4 border-t border-[var(--glass-edge)] bg-[rgba(var(--bg-elevated-rgb),0.78)]">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-2.5 h-2.5 rounded-full bg-[var(--accent)] shrink-0" />
+          <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${canLaunch ? "bg-[var(--ok)]" : "bg-[var(--accent)]"}`} />
           <div className="min-w-0">
             <div className="text-xs font-bold truncate">
-              {activePresetObj.name}{" "}
+              {activeCustom ? activeCustom.name : activePresetObj.name}{" "}
               <span className="font-mono text-[10px] font-normal text-[var(--fg-muted)]">
-                · {activePresetObj.target}
+                · {activePresetObj.target}{activeOvCount > 0 ? ` · +${activeOvCount} edits` : ""}
               </span>
             </div>
             <div className="text-[11px] text-[var(--fg-subtle)] truncate">
               {statusToast ??
-                `${snapshot.osLabel} · Backdrop: ${surfaceBadgeText} · ${THEMES.length} themes loaded`}
+                (canLaunch
+                  ? `${readiness.installedTag || "Ready"} · ${snapshot.osLabel}`
+                  : "Finish game path + build in Setup (or Easy Mode) to launch")}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
-          <div className="hidden sm:flex items-center rounded-xl p-0.5 bg-[var(--surface)] border border-[var(--border)] text-[10px] font-semibold">
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden md:flex items-center rounded-xl p-0.5 bg-[var(--surface)] border border-[var(--border)] text-[10px] font-semibold">
             {(["auto", "frosted", "lite"] as BackdropMode[]).map((m) => (
               <button
                 key={m}
-                onClick={() => {
-                  setRequestedSurface(m);
-                  flashToast(`Surface mode: ${m}`);
-                }}
-                className={`px-2.5 py-1 rounded-lg capitalize cursor-pointer transition ${
-                  requestedSurface === m
+                onClick={() => void updateCfg({ backdropMode: m }, `Surface: ${m}`)}
+                className={`px-2 py-1 rounded-lg capitalize cursor-pointer transition ${
+                  cfg.backdropMode === m
                     ? "bg-[var(--accent)] text-[var(--accent-fg)]"
                     : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
                 }`}
@@ -697,17 +738,32 @@ export function App() {
             ))}
           </div>
 
-          <button
-            onClick={() =>
-              flashToast(
-                "Phase 1 preview — game launch & failover downloads wire up in Phase 2!"
-              )
-            }
-            className="bc-cta px-6 h-11 rounded-xl font-extrabold text-xs tracking-wide flex items-center gap-2 cursor-pointer"
-          >
-            <Play className="w-4 h-4 fill-current" />
-            PREVIEW LAUNCH (P2)
-          </button>
+          {readiness.runningPid ? (
+            <button
+              onClick={() => void handleStop()}
+              className="px-5 h-11 rounded-xl bg-[var(--danger)] text-[#1a110c] font-extrabold text-xs flex items-center gap-2 cursor-pointer"
+            >
+              <StopCircle className="w-4 h-4" />
+              STOP ({readiness.runningMode})
+            </button>
+          ) : (
+            <>
+              <button
+                onClick={() => void (canLaunch ? handleLaunch("precompile") : setActiveTab("setup"))}
+                className="h-11 px-4 rounded-xl bc-btn-soft font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Precompile
+              </button>
+              <button
+                onClick={() => void (canLaunch ? handleLaunch("game") : setActiveTab("setup"))}
+                className="bc-cta px-6 h-11 rounded-xl font-extrabold text-xs tracking-wide flex items-center gap-2 cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                {canLaunch ? "LAUNCH BUTTERCREAM" : "FINISH SETUP"}
+              </button>
+            </>
+          )}
         </div>
       </footer>
     </div>

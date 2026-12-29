@@ -1,18 +1,78 @@
 mod core;
 mod platform;
 
+use core::downloader::{
+    check_dll_packs, check_latest_game_release, check_launcher_update as dl_check_launcher_update,
+    check_shader_abi as dl_check_shader_abi, install_dll_pack as dl_install_pack,
+    install_game_release as dl_install_game, installed_build_tag, installed_game_exe,
+    DllPackStatus, GameReleaseInfo, LauncherUpdateInfo, ShaderAbiInfo,
+};
 use core::folder_guard::{check_portable_folder, FolderIssue};
+use core::launcher::{
+    prepare_ini_and_env, spawn_managed_process, stop_managed_process, RunningProcessState,
+};
+use core::mods::{
+    check_viper_latest_tag, import_mod_file, install_viper_framework as core_install_viper,
+    list_mods as core_list_mods, read_viper_state, remove_mod as core_remove_mod,
+    toggle_mod as core_toggle_mod, write_viper_state, ModsOverview, ModItemInfo,
+};
+use core::presets::{builtin_presets, PresetDefinition};
+use core::saves::{
+    create_backup, export_saves_zip as core_export_saves, import_saves_zip as core_import_saves,
+    list_saves as core_list_saves, restore_backup, SavesOverview,
+};
 use core::schema::{load_settings_schema, SettingsSchemaPayload};
+use core::state::{
+    decode_bc1, decode_bc2, encode_bc1, encode_bc2, load_config as core_load_config,
+    save_config as core_save_config, CustomPreset, LauncherNextConfig, PlayerProfile,
+};
+use core::tools::{
+    create_lightweight_bug_report, default_controls, list_lhdr_files as core_list_lhdr,
+    modern_controls_patch, read_controls as core_read_controls,
+    read_log_tail as core_read_log_tail, save_controls as core_save_controls,
+    save_hdr_settings as core_save_hdr, trigger_self_elevated_admin_task, LhdrFileInfo,
+    LogTailInfo,
+};
 use core::vram::{estimate_preset_vram as calc_preset_vram, PresetVramEstimate};
 use platform::{BackdropMode, SystemSnapshot};
+use serde::Serialize;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 const ALLOWED_EXTERNAL_PREFIXES: &[&str] = &[
     "https://github.com/edwardteach247/ButterCream",
     "https://git.gtahub.st/edwearteach247/ButterCream",
     "https://www.bitdefender.com/consumer/support/answer/40683/",
+    "https://github.com/viper-community/viper",
 ];
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeReadiness {
+    pub portable_root: String,
+    pub game_dir_valid: bool,
+    pub game_exe_installed: bool,
+    pub installed_exe_name: String,
+    pub installed_tag: String,
+    pub core_dlls_ready: bool,
+    pub running_pid: Option<u32>,
+    pub running_mode: Option<String>,
+}
+
+fn portable_root() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+pub fn run_admin_task_cli(op: &str) -> i32 {
+    match core::tools::run_admin_task(op) {
+        Ok(_) => 0,
+        Err(_) => 1,
+    }
+}
 
 #[tauri::command]
 fn get_system_snapshot() -> SystemSnapshot {
@@ -20,12 +80,278 @@ fn get_system_snapshot() -> SystemSnapshot {
 }
 
 #[tauri::command]
+fn get_runtime_readiness(proc_state: State<RunningProcessState>) -> RuntimeReadiness {
+    let root = portable_root();
+    let cfg = core_load_config(&root);
+    let game_dir_valid = !cfg.game_dir.trim().is_empty()
+        && PathBuf::from(&cfg.game_dir)
+            .join("game_scarlett_master.exe")
+            .is_file();
+    let exe_opt = installed_game_exe(&root);
+    let installed_exe_name = exe_opt
+        .as_ref()
+        .and_then(|p| p.file_name().map(|s| s.to_string_lossy().to_string()))
+        .unwrap_or_default();
+    let dlls = check_dll_packs(&root);
+    let core_dlls_ready = dlls
+        .iter()
+        .filter(|d| d.required)
+        .all(|d| d.installed);
+    RuntimeReadiness {
+        portable_root: root.to_string_lossy().to_string(),
+        game_dir_valid,
+        game_exe_installed: exe_opt.is_some(),
+        installed_exe_name,
+        installed_tag: installed_build_tag(&root),
+        core_dlls_ready,
+        running_pid: *proc_state.pid.lock().unwrap(),
+        running_mode: proc_state.mode.lock().unwrap().clone(),
+    }
+}
+
+#[tauri::command]
+fn get_config() -> LauncherNextConfig {
+    core_load_config(&portable_root())
+}
+
+#[tauri::command]
+fn save_config(cfg: LauncherNextConfig) -> Result<LauncherNextConfig, String> {
+    let root = portable_root();
+    core_save_config(&root, &cfg)?;
+    // Sync theme to menu_style.ini whenever saved.
+    let _ = core::ini::write_menu_style_theme(
+        &root.join("data").join(core::saves::SAVE_TITLE_ID),
+        &cfg.theme,
+    );
+    Ok(core_load_config(&root))
+}
+
+#[tauri::command]
+fn get_presets() -> Vec<PresetDefinition> {
+    builtin_presets()
+}
+
+#[tauri::command]
+fn set_preset_override(preset_id: String, key: String, value: String) -> Result<LauncherNextConfig, String> {
+    let root = portable_root();
+    let mut cfg = core_load_config(&root);
+    let clean_key = key.trim().to_ascii_lowercase();
+    if let Some(cp) = cfg.custom_presets.iter_mut().find(|c| c.id == preset_id) {
+        cp.overrides.insert(clean_key, value);
+    } else {
+        cfg.preset_overrides
+            .entry(preset_id.trim().to_ascii_lowercase())
+            .or_default()
+            .insert(clean_key, value);
+    }
+    core_save_config(&root, &cfg)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn reset_preset_override(preset_id: String, key: String) -> Result<LauncherNextConfig, String> {
+    let root = portable_root();
+    let mut cfg = core_load_config(&root);
+    let clean_key = key.trim().to_ascii_lowercase();
+    if let Some(cp) = cfg.custom_presets.iter_mut().find(|c| c.id == preset_id) {
+        cp.overrides.remove(&clean_key);
+    } else if let Some(map) = cfg.preset_overrides.get_mut(&preset_id.trim().to_ascii_lowercase()) {
+        map.remove(&clean_key);
+    }
+    core_save_config(&root, &cfg)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn reset_all_preset_overrides(preset_id: String) -> Result<LauncherNextConfig, String> {
+    let root = portable_root();
+    let mut cfg = core_load_config(&root);
+    if let Some(cp) = cfg.custom_presets.iter_mut().find(|c| c.id == preset_id) {
+        cp.overrides.clear();
+    } else {
+        cfg.preset_overrides.remove(&preset_id.trim().to_ascii_lowercase());
+    }
+    core_save_config(&root, &cfg)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn create_custom_preset(name: String, base_preset: String, overrides: BTreeMap<String, String>) -> Result<LauncherNextConfig, String> {
+    let root = portable_root();
+    let mut cfg = core_load_config(&root);
+    let clean_name = name.trim().to_string();
+    if clean_name.is_empty() {
+        return Err("Custom preset name cannot be empty.".to_string());
+    }
+    let id = format!(
+        "custom_{}",
+        chrono::Utc::now().timestamp_millis()
+    );
+    cfg.custom_presets.push(CustomPreset {
+        id: id.clone(),
+        name: clean_name,
+        base_preset: base_preset.trim().to_ascii_lowercase(),
+        overrides,
+    });
+    cfg.active_custom_preset_id = id;
+    core_save_config(&root, &cfg)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn delete_custom_preset(custom_id: String) -> Result<LauncherNextConfig, String> {
+    let root = portable_root();
+    let mut cfg = core_load_config(&root);
+    cfg.custom_presets.retain(|c| c.id != custom_id);
+    if cfg.active_custom_preset_id == custom_id {
+        cfg.active_custom_preset_id.clear();
+    }
+    core_save_config(&root, &cfg)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn export_bc1_code() -> String {
+    encode_bc1(&core_load_config(&portable_root()))
+}
+
+#[tauri::command]
+fn import_bc1_code(code: String) -> Result<LauncherNextConfig, String> {
+    let kv = decode_bc1(&code)?;
+    let root = portable_root();
+    let mut cfg = core_load_config(&root);
+    if let Some(p) = kv.get("p") {
+        if core::presets::find_preset(p).is_some() {
+            cfg.active_preset = p.to_ascii_lowercase();
+            cfg.active_custom_preset_id.clear();
+        }
+    }
+    if let Some(pm) = kv.get("pm") {
+        if pm == "fast" || pm == "precompile" {
+            cfg.pipeline_mode = pm.clone();
+        }
+    }
+    if let Some(th) = kv.get("th") {
+        cfg.theme = core::themes::resolve_theme_id(th).to_string();
+    }
+    if let Some(ov) = kv.get("ov") {
+        cfg.perf_overlay = ov == "1" || ov.eq_ignore_ascii_case("true");
+    }
+    core_save_config(&root, &cfg)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn create_profile(name: String) -> Result<LauncherNextConfig, String> {
+    let root = portable_root();
+    let mut cfg = core_load_config(&root);
+    let clean = name.trim().to_string();
+    if clean.is_empty() {
+        return Err("Profile name cannot be empty.".to_string());
+    }
+    let id = format!("prof_{}", chrono::Utc::now().timestamp_millis());
+    cfg.profiles.push(PlayerProfile {
+        id: id.clone(),
+        name: clean,
+        preset: cfg.active_preset.clone(),
+        active_custom_preset_id: cfg.active_custom_preset_id.clone(),
+        theme: cfg.theme.clone(),
+        saves_dir: cfg.saves_dir.clone(),
+    });
+    cfg.active_profile_id = id;
+    core_save_config(&root, &cfg)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn switch_profile(profile_id: String) -> Result<LauncherNextConfig, String> {
+    let root = portable_root();
+    let mut cfg = core_load_config(&root);
+    let Some(prof) = cfg.profiles.iter().find(|p| p.id == profile_id).cloned() else {
+        return Err("Profile not found.".to_string());
+    };
+    cfg.active_profile_id = prof.id;
+    cfg.active_preset = prof.preset;
+    cfg.active_custom_preset_id = prof.active_custom_preset_id;
+    cfg.theme = core::themes::resolve_theme_id(&prof.theme).to_string();
+    cfg.saves_dir = prof.saves_dir;
+    core_save_config(&root, &cfg)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn delete_profile(profile_id: String) -> Result<LauncherNextConfig, String> {
+    let root = portable_root();
+    let mut cfg = core_load_config(&root);
+    cfg.profiles.retain(|p| p.id != profile_id);
+    if cfg.active_profile_id == profile_id {
+        cfg.active_profile_id.clear();
+    }
+    core_save_config(&root, &cfg)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn dismiss_folder_warning(folder_path: String) -> Result<LauncherNextConfig, String> {
+    let root = portable_root();
+    let mut cfg = core_load_config(&root);
+    cfg.ignored_folder_warn_path = folder_path.trim().to_string();
+    core_save_config(&root, &cfg)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn check_shader_abi() -> ShaderAbiInfo {
+    dl_check_shader_abi(&portable_root())
+}
+
+#[tauri::command]
+async fn check_launcher_update() -> Result<LauncherUpdateInfo, String> {
+    dl_check_launcher_update().await
+}
+
+#[tauri::command]
+async fn install_viper_framework() -> Result<String, String> {
+    core_install_viper(&portable_root()).await
+}
+
+#[tauri::command]
+fn apply_controls_preset(mode: String) -> Result<BTreeMap<String, String>, String> {
+    let mut vals = default_controls();
+    if mode.eq_ignore_ascii_case("modern") {
+        for (k, v) in modern_controls_patch() {
+            vals.insert(k, v);
+        }
+    }
+    Ok(vals)
+}
+
+#[tauri::command]
+fn export_bc2_code(name: String, base_preset: String, overrides: BTreeMap<String, String>) -> Result<String, String> {
+    encode_bc2(&name, &base_preset, &overrides)
+}
+
+#[tauri::command]
+fn import_bc2_code(code: String) -> Result<LauncherNextConfig, String> {
+    let (name, base, ov) = decode_bc2(&code)?;
+    create_custom_preset(name, base, ov)
+}
+
+#[tauri::command]
+fn apply_active_preset_to_ini() -> Result<String, String> {
+    let root = portable_root();
+    let cfg = core_load_config(&root);
+    let (args, _env) = prepare_ini_and_env(&root, &cfg)?;
+    if args.is_empty() {
+        Ok("Unlocked F10 mode active — cleared launcher locks and synced menu_style.ini theme.".to_string())
+    } else {
+        Ok("Applied preset & overrides to data\\7952987A\\settings.ini and menu_style.ini.".to_string())
+    }
+}
+
+#[tauri::command]
 fn get_settings_schema() -> SettingsSchemaPayload {
-    let root = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| PathBuf::from("."));
-    load_settings_schema(&root)
+    load_settings_schema(&portable_root())
 }
 
 #[tauri::command]
@@ -36,6 +362,212 @@ fn estimate_preset_vram(preset_id: String, gpu_vram_mb: u64) -> PresetVramEstima
 #[tauri::command]
 fn check_folder_safety(folder_path: String) -> Option<FolderIssue> {
     check_portable_folder(&folder_path, "")
+}
+
+#[tauri::command]
+fn pick_folder(title: String) -> Option<String> {
+    rfd::FileDialog::new()
+        .set_title(&title)
+        .pick_folder()
+        .map(|p| p.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn pick_file(title: String, extensions: Vec<String>) -> Option<String> {
+    let ext_refs: Vec<&str> = extensions.iter().map(|s| s.as_str()).collect();
+    let mut dlg = rfd::FileDialog::new().set_title(&title);
+    if !ext_refs.is_empty() {
+        dlg = dlg.add_filter("Supported Files", &ext_refs);
+    }
+    dlg.pick_file().map(|p| p.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn save_file_dialog(title: String, default_name: String, extension: String) -> Option<String> {
+    rfd::FileDialog::new()
+        .set_title(&title)
+        .set_file_name(&default_name)
+        .add_filter("Archive", &[extension.as_str()])
+        .save_file()
+        .map(|p| p.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn get_dll_packs() -> Vec<DllPackStatus> {
+    check_dll_packs(&portable_root())
+}
+
+#[tauri::command]
+async fn install_dll_pack(app: AppHandle, pack_id: String) -> Result<String, String> {
+    dl_install_pack(app, portable_root(), pack_id).await
+}
+
+#[tauri::command]
+async fn check_game_release() -> Result<GameReleaseInfo, String> {
+    let root = portable_root();
+    let cfg = core_load_config(&root);
+    check_latest_game_release(&root, &cfg.game_repo, &cfg.fallback_game_repos).await
+}
+
+#[tauri::command]
+async fn install_game_release(app: AppHandle, info: GameReleaseInfo) -> Result<String, String> {
+    dl_install_game(app, portable_root(), info).await
+}
+
+#[tauri::command]
+async fn launch_game_or_precompile(
+    app: AppHandle,
+    proc_state: State<'_, RunningProcessState>,
+    mode: String,
+) -> Result<u32, String> {
+    let root = portable_root();
+    let cfg = core_load_config(&root);
+    spawn_managed_process(app, proc_state.inner().clone(), root, cfg, mode).await
+}
+
+#[tauri::command]
+fn stop_running_process(proc_state: State<RunningProcessState>) -> Result<(), String> {
+    stop_managed_process(proc_state.inner())
+}
+
+#[tauri::command]
+fn list_saves() -> SavesOverview {
+    let root = portable_root();
+    let cfg = core_load_config(&root);
+    core_list_saves(&root, &cfg.saves_dir)
+}
+
+#[tauri::command]
+fn backup_saves() -> Result<String, String> {
+    let root = portable_root();
+    let cfg = core_load_config(&root);
+    create_backup(&root, &cfg.saves_dir)
+}
+
+#[tauri::command]
+fn restore_save_backup(backup_name: String) -> Result<(), String> {
+    let root = portable_root();
+    let cfg = core_load_config(&root);
+    restore_backup(&root, &cfg.saves_dir, &backup_name)
+}
+
+#[tauri::command]
+fn export_saves_zip(dest_zip: String) -> Result<String, String> {
+    let root = portable_root();
+    let cfg = core_load_config(&root);
+    core_export_saves(&root, &cfg.saves_dir, &PathBuf::from(dest_zip))
+}
+
+#[tauri::command]
+fn import_saves_zip(src_zip: String) -> Result<u32, String> {
+    let root = portable_root();
+    let cfg = core_load_config(&root);
+    core_import_saves(&root, &cfg.saves_dir, &PathBuf::from(src_zip))
+}
+
+#[tauri::command]
+fn list_mods() -> ModsOverview {
+    core_list_mods(&portable_root())
+}
+
+#[tauri::command]
+fn set_viper_enabled(enabled: bool) -> Result<(), String> {
+    let root = portable_root();
+    let mut st = read_viper_state(&root);
+    st.enabled = enabled;
+    write_viper_state(&root, &st)
+}
+
+#[tauri::command]
+fn toggle_mod(file_name: String, enabled: bool) -> Result<(), String> {
+    core_toggle_mod(&portable_root(), &file_name, enabled)
+}
+
+#[tauri::command]
+fn import_mod_dll(src_path: String) -> Result<ModItemInfo, String> {
+    import_mod_file(&portable_root(), &PathBuf::from(src_path))
+}
+
+#[tauri::command]
+fn remove_mod(file_name: String) -> Result<(), String> {
+    core_remove_mod(&portable_root(), &file_name)
+}
+
+#[tauri::command]
+async fn check_viper_latest() -> Result<String, String> {
+    check_viper_latest_tag().await
+}
+
+#[tauri::command]
+fn read_controls() -> Result<BTreeMap<String, String>, String> {
+    core_read_controls(&portable_root())
+}
+
+#[tauri::command]
+fn save_controls(updates: BTreeMap<String, String>) -> Result<(), String> {
+    core_save_controls(&portable_root(), updates)
+}
+
+#[tauri::command]
+fn read_log_tail(file_name: String, max_lines: Option<usize>) -> LogTailInfo {
+    core_read_log_tail(&portable_root(), &file_name, max_lines.unwrap_or(200))
+}
+
+#[tauri::command]
+fn create_bug_report() -> Result<String, String> {
+    let snap = platform::detect_system_snapshot();
+    let hw_json = serde_json::to_string_pretty(&snap).unwrap_or_else(|_| "{}".to_string());
+    create_lightweight_bug_report(&portable_root(), &hw_json)
+}
+
+#[tauri::command]
+fn list_lhdr_files() -> Vec<LhdrFileInfo> {
+    core_list_lhdr(&portable_root())
+}
+
+#[tauri::command]
+fn save_hdr_settings(tonemap: String, peak_nits: u32, paper_white_nits: u32) -> Result<(), String> {
+    core_save_hdr(&portable_root(), &tonemap, peak_nits, paper_white_nits)
+}
+
+#[tauri::command]
+fn run_pc_fix(op: String) -> Result<String, String> {
+    trigger_self_elevated_admin_task(&op)
+}
+
+#[tauri::command]
+fn open_folder_native(path: String) -> Result<(), String> {
+    let p = PathBuf::from(&path);
+    if !p.is_dir() && !p.is_file() {
+        return Err(format!("Path does not exist: {path}"));
+    }
+    #[cfg(windows)]
+    {
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let verb: Vec<u16> = "open\0".encode_utf16().collect();
+        let target: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR(verb.as_ptr()),
+                PCWSTR(target.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[tauri::command]
@@ -81,6 +613,7 @@ fn open_external_url(url: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(RunningProcessState::default())
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = platform::apply_window_surface(&window, BackdropMode::Auto, true);
@@ -89,9 +622,59 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_system_snapshot,
+            get_runtime_readiness,
+            get_config,
+            save_config,
+            get_presets,
+            set_preset_override,
+            reset_preset_override,
+            reset_all_preset_overrides,
+            create_custom_preset,
+            delete_custom_preset,
+            export_bc1_code,
+            import_bc1_code,
+            create_profile,
+            switch_profile,
+            delete_profile,
+            dismiss_folder_warning,
+            check_shader_abi,
+            check_launcher_update,
+            install_viper_framework,
+            apply_controls_preset,
+            export_bc2_code,
+            import_bc2_code,
+            apply_active_preset_to_ini,
             get_settings_schema,
             estimate_preset_vram,
             check_folder_safety,
+            pick_folder,
+            pick_file,
+            save_file_dialog,
+            get_dll_packs,
+            install_dll_pack,
+            check_game_release,
+            install_game_release,
+            launch_game_or_precompile,
+            stop_running_process,
+            list_saves,
+            backup_saves,
+            restore_save_backup,
+            export_saves_zip,
+            import_saves_zip,
+            list_mods,
+            set_viper_enabled,
+            toggle_mod,
+            import_mod_dll,
+            remove_mod,
+            check_viper_latest,
+            read_controls,
+            save_controls,
+            read_log_tail,
+            create_bug_report,
+            list_lhdr_files,
+            save_hdr_settings,
+            run_pc_fix,
+            open_folder_native,
             set_backdrop_mode,
             minimize_window,
             toggle_maximize_window,
