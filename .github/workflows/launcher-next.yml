@@ -1,0 +1,74 @@
+name: ButterCream Launcher Next (Preview)
+
+on:
+  push:
+    branches: [next]
+    paths: ["next/**", ".github/workflows/launcher-next.yml"]
+  pull_request:
+    branches: [next, main]
+    paths: ["next/**", ".github/workflows/launcher-next.yml"]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: next
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Type-check and build frontend
+        run: npm run build
+
+      - name: Build Tauri v2 native preview (with path remapping for privacy)
+        shell: pwsh
+        env:
+          RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/src"
+        run: npm run tauri build -- --no-bundle
+
+      - name: Package portable ButterCream-Launcher-Next preview zip
+        shell: pwsh
+        run: |
+          $exe = "src-tauri/target/release/buttercream-launcher-next.exe"
+          New-Item -ItemType Directory -Path dist-release -Force | Out-Null
+          Copy-Item $exe dist-release/ButterCream-Launcher-Next.exe
+          Compress-Archive -Path dist-release/ButterCream-Launcher-Next.exe -DestinationPath dist-release/ButterCream-Launcher-Next-win64-preview.zip -Force
+          Get-FileHash -Algorithm SHA256 dist-release/ButterCream-Launcher-Next-win64-preview.zip | Format-List
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ButterCream-Launcher-Next-win64-preview
+          path: next/dist-release/ButterCream-Launcher-Next-win64-preview.zip
+
+  check-linux-compat:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: next
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install WebKitGTK & Tauri Linux build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+      - run: cargo check --manifest-path src-tauri/Cargo.toml

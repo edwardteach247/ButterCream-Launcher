@@ -1,0 +1,94 @@
+use serde::{Deserialize, Serialize};
+use tauri::WebviewWindow;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BackdropMode {
+    Auto,
+    Mica,
+    Acrylic,
+    Frosted,
+    Lite,
+}
+
+impl BackdropMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Mica => "mica",
+            Self::Acrylic => "acrylic",
+            Self::Frosted => "frosted",
+            Self::Lite => "lite",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuAdapterInfo {
+    pub name: String,
+    pub vendor: String,
+    pub vendor_id: u32,
+    pub dedicated_vram_mb: u64,
+    pub shared_vram_mb: u64,
+    pub dx12_tier_note: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemSnapshot {
+    pub launcher_version: String,
+    pub os_family: String,
+    pub os_label: String,
+    pub os_build: u32,
+    pub supports_native_mica: bool,
+    pub supports_native_acrylic: bool,
+    pub recommended_backdrop: BackdropMode,
+    pub gpu: GpuAdapterInfo,
+    pub all_gpus: Vec<GpuAdapterInfo>,
+    pub recommended_preset: String,
+    pub portable_root: String,
+}
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use self::windows::{apply_window_surface, detect_system_snapshot, open_url_native};
+
+#[cfg(not(windows))]
+mod linux;
+#[cfg(not(windows))]
+pub use self::linux::{apply_window_surface, detect_system_snapshot, open_url_native};
+
+#[allow(dead_code)]
+pub fn vendor_name_from_id(vendor_id: u32) -> &'static str {
+    match vendor_id {
+        0x10DE => "NVIDIA",
+        0x1002 | 0x1022 => "AMD",
+        0x8086 => "Intel",
+        _ => "Unknown",
+    }
+}
+
+#[allow(dead_code)]
+pub fn pick_recommended_preset(vram_mb: u64, vendor_id: u32) -> &'static str {
+    let vram_gb = vram_mb as f64 / 1024.0;
+    if vram_gb >= 15.0 {
+        "maxsettings"
+    } else if vram_gb >= 11.0 {
+        "seriesx"
+    } else if vram_gb >= 7.5 {
+        if vendor_id == 0x1002 {
+            "balanced"
+        } else {
+            "seriess"
+        }
+    } else if vram_gb >= 5.5 {
+        "maxfps"
+    } else {
+        "vram4gb"
+    }
+}
+
+#[allow(dead_code)]
+pub fn _touch_window_type(_: &WebviewWindow) {}
