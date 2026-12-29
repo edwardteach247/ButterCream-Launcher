@@ -427,7 +427,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion       = "2.70.0"
+        launcherVersion       = "2.70.1"
         gameRepo              = "edwardteach247/ButterCream"
         launcherRepo          = "edwardteach247/ButterCream-Launcher"
         fallbackGameRepos     = @("https://git.gtahub.st/edwearteach247/ButterCream")
@@ -923,6 +923,7 @@ function Load-Prefs {
         skipNewBuildPrecompilePrompt = $false
         ignoredDiagMismatchPair      = ""
         ignoredLauncherUpdateVersion = ""
+        ignoredInstallFolderWarnPath = ""
         ignoredViperUpdateKeys       = @()
         autoLiteDiagAfterCrash       = $false
         pendingLiteDiagProfile       = ""
@@ -1020,6 +1021,7 @@ function Load-Prefs {
             if ($null -ne $parsed.skipNewBuildPrecompilePrompt) { $defaults.skipNewBuildPrecompilePrompt = [bool]$parsed.skipNewBuildPrecompilePrompt }
             if ($null -ne $parsed.ignoredDiagMismatchPair) { $defaults.ignoredDiagMismatchPair = [string]$parsed.ignoredDiagMismatchPair }
             if ($parsed.PSObject.Properties['ignoredLauncherUpdateVersion'] -and $null -ne $parsed.ignoredLauncherUpdateVersion) { $defaults.ignoredLauncherUpdateVersion = [string]$parsed.ignoredLauncherUpdateVersion }
+            if ($parsed.PSObject.Properties['ignoredInstallFolderWarnPath'] -and $null -ne $parsed.ignoredInstallFolderWarnPath) { $defaults.ignoredInstallFolderWarnPath = [string]$parsed.ignoredInstallFolderWarnPath }
             if ($parsed.PSObject.Properties['ignoredViperUpdateKeys'] -and $null -ne $parsed.ignoredViperUpdateKeys) {
                 $defaults.ignoredViperUpdateKeys = @($parsed.ignoredViperUpdateKeys | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
             }
@@ -1091,6 +1093,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curSkipPcPrompt = if ($p.PSObject.Properties['skipNewBuildPrecompilePrompt']) { [bool]$p.skipNewBuildPrecompilePrompt } else { $false }
         $curIgnDiagPair = if ($p.PSObject.Properties['ignoredDiagMismatchPair']) { [string]$p.ignoredDiagMismatchPair } else { "" }
         $curIgnLauncherVer = if ($p.PSObject.Properties['ignoredLauncherUpdateVersion']) { [string]$p.ignoredLauncherUpdateVersion } else { "" }
+        $curIgnFolderWarn = if ($p.PSObject.Properties['ignoredInstallFolderWarnPath']) { [string]$p.ignoredInstallFolderWarnPath } else { "" }
         $curIgnViperKeys = if ($p.PSObject.Properties['ignoredViperUpdateKeys'] -and $null -ne $p.ignoredViperUpdateKeys) { @($p.ignoredViperUpdateKeys | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) } else { @() }
         $curAutoLite = if ($p.PSObject.Properties['autoLiteDiagAfterCrash']) { [bool]$p.autoLiteDiagAfterCrash } else { $false }
         $curPendLite = if ($p.PSObject.Properties['pendingLiteDiagProfile']) { [string]$p.pendingLiteDiagProfile } else { "" }
@@ -1170,6 +1173,7 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             skipNewBuildPrecompilePrompt = $curSkipPcPrompt
             ignoredDiagMismatchPair      = $curIgnDiagPair
             ignoredLauncherUpdateVersion = $curIgnLauncherVer
+            ignoredInstallFolderWarnPath = $curIgnFolderWarn
             ignoredViperUpdateKeys       = $curIgnViperKeys
             autoLiteDiagAfterCrash       = $curAutoLite
             pendingLiteDiagProfile       = $curPendLite
@@ -5264,6 +5268,201 @@ function Get-BatteryPowerStatus {
         Value     = if ($onBattery) { "Running on Battery ($pctLabel)" } else { "AC Power / Desktop" }
         Note      = if ($onBattery) { "Plug in AC power! Gaming laptops heavily throttle GPU/CPU TDP on battery." } else { "No battery throttling detected." }
     }
+}
+
+function Get-LauncherInstallFolderIssue {
+    param(
+        [Parameter(Mandatory = $true)][string]$FolderPath,
+        [hashtable]$EnvOverrides = $null,
+        [switch]$SkipWriteProbe
+    )
+    $norm = Normalize-FolderPath $FolderPath
+    if ([string]::IsNullOrWhiteSpace($norm)) { return $null }
+    try {
+        $full = [System.IO.Path]::GetFullPath($norm).TrimEnd('\', '/')
+    } catch {
+        return $null
+    }
+    $getEv = {
+        param([string]$Name)
+        if ($EnvOverrides -and $EnvOverrides.ContainsKey($Name)) { return [string]$EnvOverrides[$Name] }
+        return [Environment]::GetEnvironmentVariable($Name)
+    }
+    $isUnder = {
+        param([string]$Candidate, [string]$Base)
+        if ([string]::IsNullOrWhiteSpace($Base)) { return $false }
+        $bf = ""
+        try { $bf = [System.IO.Path]::GetFullPath((Normalize-FolderPath $Base)).TrimEnd('\', '/') } catch { return $false }
+        if ([string]::IsNullOrWhiteSpace($bf)) { return $false }
+        return ($Candidate.Equals($bf, [System.StringComparison]::OrdinalIgnoreCase) -or
+            $Candidate.StartsWith(($bf + "\"), [System.StringComparison]::OrdinalIgnoreCase))
+    }
+
+    # 1. Hard blocks (launcher cannot safely store portable data, updates, or caches here)
+    if ($full -match '^[A-Za-z]:$' -or $full.Length -lt 4) {
+        return [PSCustomObject]@{
+            Code     = "drive_root"
+            Severity = "block"
+            Title    = "Drive Root Folder Blocked"
+            Path     = $full
+            Message  = "ButterCream Launcher should not run directly from a drive root ($full).`r`n`r`nMove the extracted launcher folder into a dedicated subfolder such as:`r`n  $($full.Substring(0, 2))\Games\ButterCream Launcher\"
+        }
+    }
+    $sysRoot = & $getEv "SystemRoot"
+    if (& $isUnder $full $sysRoot) {
+        return [PSCustomObject]@{
+            Code     = "windows_system"
+            Severity = "block"
+            Title    = "Windows System Folder Blocked"
+            Path     = $full
+            Message  = "ButterCream Launcher cannot run inside Windows system folders ($full).`r`n`r`nExtract or move the launcher folder to a normal writable folder like C:\Games\ButterCream Launcher\ or D:\ButterCream Launcher\."
+        }
+    }
+    foreach ($pfVar in @("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData")) {
+        $pfPath = & $getEv $pfVar
+        if (& $isUnder $full $pfPath) {
+            return [PSCustomObject]@{
+                Code     = "program_files"
+                Severity = "block"
+                Title    = "Protected Windows Folder Blocked"
+                Path     = $full
+                Message  = "ButterCream Launcher is portable and cannot safely run inside '$pfPath' (read-only / protected by Windows).`r`n`r`nSaves, mods, shader caches, and auto-updates will fail here.`r`nMove the entire launcher folder to a writable folder like C:\Games\ButterCream Launcher\ or D:\ButterCream Launcher\."
+            }
+        }
+    }
+    $tempRoots = @(
+        (& $getEv "TEMP"),
+        (& $getEv "TMP"),
+        $(if ($EnvOverrides -and $EnvOverrides.ContainsKey("__TempPath")) { [string]$EnvOverrides["__TempPath"] } else { [System.IO.Path]::GetTempPath() })
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+    foreach ($tr in $tempRoots) {
+        if (& $isUnder $full $tr) {
+            return [PSCustomObject]@{
+                Code     = "temp_or_zip"
+                Severity = "block"
+                Title    = "Temporary / Zip Preview Folder Blocked"
+                Path     = $full
+                Message  = "ButterCream Launcher is running from Windows' temporary folder ($full).`r`n`r`nThis usually happens when launching straight from inside a .zip file without extracting it first. Windows automatically deletes Temp folders, which would wipe your saves, mods, and caches.`r`n`r`nExtract the entire .zip to a permanent folder like C:\Games\ButterCream Launcher\ or D:\ButterCream Launcher\ first."
+            }
+        }
+    }
+
+    # 2. Warnings (runs, but commonly causes sync locks, huge uploads, or accidental cleanup)
+    $cloudEnvs = @("OneDrive", "OneDriveConsumer", "OneDriveCommercial")
+    foreach ($ce in $cloudEnvs) {
+        $cp = & $getEv $ce
+        if (& $isUnder $full $cp) {
+            return [PSCustomObject]@{
+                Code     = "cloud_sync"
+                Severity = "warn"
+                Title    = "Cloud-Synced Folder Detected (OneDrive)"
+                Path     = $full
+                Message  = "ButterCream Launcher is inside a cloud-synced OneDrive folder:`r`n  $full`r`n`r`nOneDrive can lock settings/saves mid-write and upload gigabytes of shader caches, downloads, and temp files.`r`n`r`nRecommended: move the folder outside OneDrive (for example C:\Games\ButterCream Launcher\ or D:\ButterCream Launcher\).`r`n`r`nYes = Open folder & exit so you can move it (Recommended)`r`nNo  = Continue anyway & don't warn again for this folder`r`nCancel = Continue this time only"
+            }
+        }
+    }
+    $segs = @($full.Split([char[]]@('\', '/'), [System.StringSplitOptions]::RemoveEmptyEntries))
+    foreach ($seg in $segs) {
+        if ($seg -match '^(?i)(?:OneDrive(?:\s*-.*)?|Dropbox|Google Drive|My Drive|iCloudDrive|iCloud Drive|Nextcloud|ownCloud|pCloud|MEGAsync|Box Sync)$') {
+            return [PSCustomObject]@{
+                Code     = "cloud_sync"
+                Severity = "warn"
+                Title    = "Cloud-Synced Folder Detected ($seg)"
+                Path     = $full
+                Message  = "ButterCream Launcher is inside a cloud-synced folder ($seg):`r`n  $full`r`n`r`nCloud sync apps can lock settings/saves mid-write and try to upload gigabytes of shader caches, downloads, and temp files.`r`n`r`nRecommended: move the folder to C:\Games\ButterCream Launcher\ or D:\ButterCream Launcher\.`r`n`r`nYes = Open folder & exit so you can move it (Recommended)`r`nNo  = Continue anyway & don't warn again for this folder`r`nCancel = Continue this time only"
+            }
+        }
+    }
+    $userProf = & $getEv "USERPROFILE"
+    if (-not [string]::IsNullOrWhiteSpace($userProf)) {
+        $dlDir = Join-Path $userProf "Downloads"
+        if (& $isUnder $full $dlDir) {
+            return [PSCustomObject]@{
+                Code     = "downloads"
+                Severity = "warn"
+                Title    = "Downloads Folder Warning"
+                Path     = $full
+                Message  = "ButterCream Launcher is inside your Downloads folder:`r`n  $full`r`n`r`nWindows Storage Sense, Disk Cleanup, or clearing Downloads can accidentally delete your saves, mods, and caches.`r`n`r`nRecommended: move the folder to C:\Games\ButterCream Launcher\ or D:\ButterCream Launcher\.`r`n`r`nYes = Open folder & exit so you can move it (Recommended)`r`nNo  = Continue anyway & don't warn again for this folder`r`nCancel = Continue this time only"
+            }
+        }
+        $deskDir = Join-Path $userProf "Desktop"
+        if (& $isUnder $full $deskDir) {
+            return [PSCustomObject]@{
+                Code     = "desktop"
+                Severity = "warn"
+                Title    = "Desktop Folder Warning"
+                Path     = $full
+                Message  = "ButterCream Launcher is inside your Desktop folder:`r`n  $full`r`n`r`nDesktop folders are easy to clutter or get auto-synced by OneDrive later, which can lock saves and upload gigabytes of caches.`r`n`r`nRecommended: move the folder to C:\Games\ButterCream Launcher\ or D:\ButterCream Launcher\ and keep only a Desktop shortcut.`r`n`r`nYes = Open folder & exit so you can move it (Recommended)`r`nNo  = Continue anyway & don't warn again for this folder`r`nCancel = Continue this time only"
+            }
+        }
+    }
+
+    # 3. Actual writeability check (catches read-only ACLs, mounted ISOs, locked shares)
+    if (-not $SkipWriteProbe -and (Test-Path -LiteralPath $full -PathType Container)) {
+        try {
+            $probe = Join-Path $full (".bc-rw-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+            [System.IO.File]::WriteAllText($probe, "", [System.Text.UTF8Encoding]::new($false))
+            Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+        } catch {
+            return [PSCustomObject]@{
+                Code     = "read_only"
+                Severity = "block"
+                Title    = "Read-Only Launcher Folder Blocked"
+                Path     = $full
+                Message  = "ButterCream Launcher does not have write permission to:`r`n  $full`r`n`r`nBecause the launcher is portable, it needs write access for saves, mods, shader caches, settings, and updates.`r`nMove the folder to a normal writable folder like C:\Games\ButterCream Launcher\ or D:\ButterCream Launcher\."
+            }
+        }
+    }
+    return $null
+}
+
+function Invoke-InstallFolderGuard {
+    param(
+        $OwnerForm = $form,
+        [string]$FolderPath = $rootDir
+    )
+    if ($NoLaunch -or $SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { return $true }
+    $issue = Get-LauncherInstallFolderIssue -FolderPath $FolderPath
+    if (-not $issue) { return $true }
+    if ($issue.Severity -eq "block") {
+        $ans = [System.Windows.Forms.MessageBox]::Show(
+            $OwnerForm,
+            ($issue.Message + "`r`n`r`nOpen this folder in File Explorer now so you can move it?"),
+            ("ButterCream Launcher - " + $issue.Title),
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Error
+        )
+        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+            try { Start-Process -FilePath "explorer.exe" -ArgumentList @($issue.Path) | Out-Null } catch {}
+        }
+        return $false
+    }
+    $ignPath = if ($script:prefs -and $script:prefs.PSObject.Properties['ignoredInstallFolderWarnPath']) {
+        Normalize-FolderPath ([string]$script:prefs.ignoredInstallFolderWarnPath)
+    } else { "" }
+    if ($ignPath -and $ignPath.Equals((Normalize-FolderPath $issue.Path), [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $true
+    }
+    $ansW = [System.Windows.Forms.MessageBox]::Show(
+        $OwnerForm,
+        $issue.Message,
+        ("ButterCream Launcher - " + $issue.Title),
+        [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
+        [System.Windows.Forms.MessageBoxIcon]::Warning
+    )
+    if ($ansW -eq [System.Windows.Forms.DialogResult]::Yes) {
+        try { Start-Process -FilePath "explorer.exe" -ArgumentList @($issue.Path) | Out-Null } catch {}
+        return $false
+    }
+    if ($ansW -eq [System.Windows.Forms.DialogResult]::No) {
+        try {
+            if ($script:prefs) {
+                $script:prefs | Add-Member -NotePropertyName "ignoredInstallFolderWarnPath" -NotePropertyValue (Normalize-FolderPath $issue.Path) -Force
+                Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+            }
+        } catch {}
+    }
+    return $true
 }
 
 function Test-SafeDataDir([string]$PathToCheck) {
@@ -29759,6 +29958,10 @@ if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoL
 
 $form.Add_Shown({
     Close-BootSplash
+    if (-not (Invoke-InstallFolderGuard -OwnerForm $form -FolderPath $rootDir)) {
+        $form.Close()
+        return
+    }
     if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoLaunch) {
         Write-LauncherLogLine "Launcher v$($script:launcherCfg.launcherVersion) started (preset=$($script:selectedPreset))"
         if ($script:prefs -and $null -ne $script:prefs.windowX -and $null -ne $script:prefs.windowY) {

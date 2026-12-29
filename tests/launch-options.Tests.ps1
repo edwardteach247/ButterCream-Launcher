@@ -5197,6 +5197,46 @@ Load-Prefs
     # Carry-over crawler still excludes OS %TEMP%
     Assert-Match $lText88 '\[System\.IO\.Path\]::GetTempPath\(\),' "Carry-over crawler keeps OS %TEMP% exclusion"
 
+    Write-Host "`n[90] Launcher Install Trouble-Folder Guard (Block Program Files/System/Temp/Root, Warn Cloud/Downloads/Desktop)" -ForegroundColor Cyan
+    $guardFn90 = $lAst88.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Get-LauncherInstallFolderIssue" }, $true)
+    Assert-True ($null -ne $guardFn90) "Found Get-LauncherInstallFolderIssue in launcher.ps1"
+    . ([scriptblock]::Create($guardFn90.Extent.Text))
+    $env90 = @{
+        "SystemRoot"         = "C:\Windows"
+        "ProgramFiles"       = "C:\Program Files"
+        "ProgramFiles(x86)"  = "C:\Program Files (x86)"
+        "ProgramW6432"       = "C:\Program Files"
+        "ProgramData"        = "C:\ProgramData"
+        "TEMP"               = "C:\Users\Alice\AppData\Local\Temp"
+        "TMP"                = "C:\Users\Alice\AppData\Local\Temp"
+        "__TempPath"         = "C:\Users\Alice\AppData\Local\Temp\"
+        "OneDrive"           = "C:\Users\Alice\OneDrive"
+        "OneDriveConsumer"   = ""
+        "OneDriveCommercial" = ""
+        "USERPROFILE"        = "C:\Users\Alice"
+    }
+    Assert-Equal (Get-LauncherInstallFolderIssue -FolderPath "D:\" -EnvOverrides $env90 -SkipWriteProbe).Code "drive_root" "Drive root blocked"
+    Assert-Equal (Get-LauncherInstallFolderIssue -FolderPath "C:\Windows\System32\BC" -EnvOverrides $env90 -SkipWriteProbe).Severity "block" "Windows system folder blocked"
+    Assert-Equal (Get-LauncherInstallFolderIssue -FolderPath "C:\Program Files\ButterCream" -EnvOverrides $env90 -SkipWriteProbe).Code "program_files" "Program Files blocked"
+    Assert-Equal (Get-LauncherInstallFolderIssue -FolderPath "C:\Program Files (x86)\ButterCream" -EnvOverrides $env90 -SkipWriteProbe).Severity "block" "Program Files (x86) blocked"
+    Assert-Equal (Get-LauncherInstallFolderIssue -FolderPath "C:\ProgramData\ButterCream" -EnvOverrides $env90 -SkipWriteProbe).Severity "block" "ProgramData blocked"
+    Assert-Equal (Get-LauncherInstallFolderIssue -FolderPath "C:\Users\Alice\AppData\Local\Temp\Temp1_BC.zip" -EnvOverrides $env90 -SkipWriteProbe).Code "temp_or_zip" "Temp/zip preview folder blocked"
+    $odDesk90 = Get-LauncherInstallFolderIssue -FolderPath "C:\Users\Alice\OneDrive\Desktop\ButterCream" -EnvOverrides $env90 -SkipWriteProbe
+    Assert-Equal $odDesk90.Code "cloud_sync" "OneDrive Desktop warns as cloud_sync before desktop"
+    Assert-Equal $odDesk90.Severity "warn" "OneDrive Desktop is warn (movable with continue option)"
+    Assert-Equal (Get-LauncherInstallFolderIssue -FolderPath "D:\OneDrive - Acme\ButterCream" -EnvOverrides $env90 -SkipWriteProbe).Code "cloud_sync" "OneDrive - Work segment warns"
+    Assert-Equal (Get-LauncherInstallFolderIssue -FolderPath "D:\Dropbox\ButterCream" -EnvOverrides $env90 -SkipWriteProbe).Code "cloud_sync" "Dropbox warns"
+    Assert-Equal (Get-LauncherInstallFolderIssue -FolderPath "D:\Google Drive\ButterCream" -EnvOverrides $env90 -SkipWriteProbe).Code "cloud_sync" "Google Drive warns"
+    Assert-Equal (Get-LauncherInstallFolderIssue -FolderPath "C:\Users\Alice\Downloads\ButterCream" -EnvOverrides $env90 -SkipWriteProbe).Code "downloads" "Downloads warns"
+    Assert-Equal (Get-LauncherInstallFolderIssue -FolderPath "C:\Users\Alice\Desktop\ButterCream" -EnvOverrides $env90 -SkipWriteProbe).Code "desktop" "Desktop warns"
+    Assert-True ($null -eq (Get-LauncherInstallFolderIssue -FolderPath "C:\Games\ButterCream Launcher" -EnvOverrides $env90 -SkipWriteProbe)) "C:\Games\ButterCream Launcher allowed cleanly"
+    Assert-True ($null -eq (Get-LauncherInstallFolderIssue -FolderPath "D:\ButterCream" -EnvOverrides $env90 -SkipWriteProbe)) "D:\ButterCream allowed cleanly"
+    Assert-True ($null -eq (Get-LauncherInstallFolderIssue -FolderPath "C:\Users\Alice\Sandbox\ButterCream" -EnvOverrides $env90 -SkipWriteProbe)) "Sandbox folder does not false-positive as cloud sync"
+    Assert-Match $lText88 'Invoke-InstallFolderGuard -OwnerForm \$form -FolderPath \$rootDir' "Form Add_Shown runs Invoke-InstallFolderGuard"
+    Assert-Match $lText88 'ignoredInstallFolderWarnPath' "launcher.ps1 persists ignoredInstallFolderWarnPath"
+    $profTxt90 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "profiles.ps1"))
+    Assert-Match $profTxt90 'ignoredInstallFolderWarnPath' "profiles.ps1 tracks ignoredInstallFolderWarnPath globally"
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

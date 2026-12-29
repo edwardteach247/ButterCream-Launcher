@@ -7,7 +7,7 @@ $script:BcGlobalPrefKeys = @(
     "localReleaseSource", "showPrereleases", "bypassSetupTab", "welcomeChosen", "uiMode", "easyLastStep", "easyMaxUnlockedIdx", "setupSeen",
     "desktopShortcutAsked", "rebarWarningShown", "win10DevModeRebarWarningShown", "intelMicrocodeWarnedRev", "precompileHandledBuild",
     "firstLaunchPrecompileInfoShown", "skipNewBuildPrecompilePrompt",
-    "ignoredDiagMismatchPair", "ignoredLauncherUpdateVersion", "ignoredViperUpdateKeys", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
+    "ignoredDiagMismatchPair", "ignoredLauncherUpdateVersion", "ignoredInstallFolderWarnPath", "ignoredViperUpdateKeys", "autoLiteDiagAfterCrash", "pendingLiteDiagProfile",
     "lastLiteDiagProfile", "liteDiagStutter", "liteDiagGpuCrash", "liteDiagHang",
     "liteDiagCardTimesAll", "liteDiagHeavyD3d12", "diagTraceAdminEtw",
     "autoOpenBugReportAfterDiag", "carryOverAsk",
