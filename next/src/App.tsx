@@ -888,6 +888,8 @@ export function App() {
               cfg={cfg}
               readiness={readiness}
               advancedMode={cfg.advancedMode}
+              gpuVendor={snapshot.gpu.vendor}
+              gpuVendorId={snapshot.gpu.vendorId}
               focusStep={setupFocusStep}
               onFocusHandled={() => setSetupFocusStep(null)}
               onConfigChange={setCfg}

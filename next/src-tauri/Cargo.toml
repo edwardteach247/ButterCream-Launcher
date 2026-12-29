@@ -1,6 +1,6 @@
 [package]
 name = "buttercream-launcher-next"
-version = "3.0.0-alpha.8"
+version = "3.0.0-alpha.9"
 description = "ButterCream Launcher Next — glossy native desktop launcher preview (Tauri v2)"
 authors = ["ButterCream Contributors"]
 license = "GPL-3.0-or-later"

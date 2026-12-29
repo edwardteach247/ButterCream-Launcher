@@ -7,6 +7,7 @@ import {
   Download,
   FileText,
   Keyboard,
+  Loader2,
   Plus,
   RotateCcw,
   Save,
@@ -123,6 +124,7 @@ export function ToolsView({
   const [saves, setSaves] = useState<SavesOverview | null>(null);
   const [extSaves, setExtSaves] = useState<ExternalSaveSource[]>([]);
   const [scanningExt, setScanningExt] = useState(false);
+  const [importingSaveId, setImportingSaveId] = useState<string | null>(null);
   const [controls, setControls] = useState<Record<string, string>>({});
   const [capturingKey, setCapturingKey] = useState<string | null>(null);
   const [logName, setLogName] = useState<"play.log" | "precompile-last.log">("play.log");
@@ -465,31 +467,54 @@ export function ToolsView({
                 Export Zip
               </button>
               <button
+                disabled={!!importingSaveId}
                 onClick={async () => {
                   const src = await pickFolder("Select LARP, VODKA, LMB, or save folder");
                   if (!src) return;
+                  setImportingSaveId("__manual__");
                   importSavesFolder(src)
                     .then((msg) => { loadSaves(); onToast(msg); })
-                    .catch((e) => onToast(String(e)));
+                    .catch((e) => onToast(String(e)))
+                    .finally(() => setImportingSaveId(null));
                 }}
-                className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-55"
               >
-                <Upload className="w-3.5 h-3.5" />
-                Import Folder (LARP / VODKA / LMB)
+                {importingSaveId === "__manual__" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                {importingSaveId === "__manual__" ? "Importing..." : "Import Folder (LARP / VODKA / LMB)"}
               </button>
               <button
+                disabled={!!importingSaveId}
                 onClick={async () => {
                   const src = await pickFile("Import Saves Zip", ["zip"]);
                   if (!src) return;
-                  importSavesZip(src).then((n) => { loadSaves(); onToast(`Imported ${n} file(s).`); }).catch((e) => onToast(String(e)));
+                  setImportingSaveId("__zip__");
+                  importSavesZip(src)
+                    .then((n) => { loadSaves(); onToast(`Imported ${n} file(s).`); })
+                    .catch((e) => onToast(String(e)))
+                    .finally(() => setImportingSaveId(null));
                 }}
-                className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-55"
               >
-                <Upload className="w-3.5 h-3.5" />
-                Import Zip
+                {importingSaveId === "__zip__" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                {importingSaveId === "__zip__" ? "Importing..." : "Import Zip"}
               </button>
             </div>
           </div>
+
+          {importingSaveId && (
+            <div className="rounded-xl p-3 bg-[rgba(var(--accent-rgb),0.1)] border border-[rgba(var(--accent-rgb),0.35)] space-y-1.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-[var(--accent)]">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Backing up existing saves &amp; importing (running in background)...
+              </div>
+              <div className="h-1.5 rounded-full bg-[var(--bg)] overflow-hidden">
+                <div
+                  className="h-full w-2/5 rounded-full animate-pulse"
+                  style={{ background: "linear-gradient(90deg, var(--accent), var(--accent-2))" }}
+                />
+              </div>
+            </div>
+          )}
 
           {/* Detected external fork saves (LARP / VODKA / LMB / Frontier) */}
           <div className="rounded-xl p-3.5 bg-[var(--surface)]/55 border border-[var(--glass-edge)] space-y-2.5">
@@ -539,14 +564,18 @@ export function ToolsView({
                       </div>
                     </div>
                     <button
-                      onClick={() =>
+                      disabled={!!importingSaveId}
+                      onClick={() => {
+                        setImportingSaveId(src.savesDir);
                         void importSavesFolder(src.sourcePath)
                           .then((msg) => { loadSaves(); onToast(msg); })
                           .catch((e) => onToast(`Import failed: ${String(e)}`))
-                      }
-                      className="h-7 px-3 shrink-0 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[10.5px] font-bold cursor-pointer"
+                          .finally(() => setImportingSaveId(null));
+                      }}
+                      className="h-7 px-3 shrink-0 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[10.5px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-55"
                     >
-                      Import
+                      {importingSaveId === src.savesDir && <Loader2 className="w-3 h-3 animate-spin" />}
+                      {importingSaveId === src.savesDir ? "Importing..." : "Import"}
                     </button>
                   </div>
                 ))}

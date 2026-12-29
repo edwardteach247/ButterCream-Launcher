@@ -4,6 +4,7 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
+  Loader2,
   PackageCheck,
   RefreshCw,
   ShieldCheck,
@@ -47,6 +48,8 @@ interface SetupViewProps {
   cfg: LauncherNextConfig;
   readiness: RuntimeReadiness;
   advancedMode: boolean;
+  gpuVendor: string;
+  gpuVendorId: number;
   focusStep: SetupFocusStep;
   onFocusHandled: () => void;
   onConfigChange: (next: LauncherNextConfig) => void;
@@ -58,6 +61,8 @@ export function SetupView({
   cfg,
   readiness,
   advancedMode,
+  gpuVendor,
+  gpuVendorId,
   focusStep,
   onFocusHandled,
   onConfigChange,
@@ -76,11 +81,20 @@ export function SetupView({
   const [abiInfo, setAbiInfo] = useState<ShaderAbiInfo | null>(null);
   const [nextUpd, setNextUpd] = useState<NextReleaseCheck | null>(null);
   const [dlss5, setDlss5] = useState<DlssNrStatus | null>(null);
+  const [importingSaves, setImportingSaves] = useState(false);
   const manifestReqRef = useRef(0);
   const buildRef = useRef<HTMLElement>(null);
   const folderRef = useRef<HTMLElement>(null);
   const savesRef = useRef<HTMLDivElement>(null);
   const dllsRef = useRef<HTMLElement>(null);
+
+  const recommendedDllId = useMemo(() => {
+    const v = gpuVendor.toLowerCase();
+    if (gpuVendorId === 0x10de || v.includes("nvidia")) return "dlss";
+    if (gpuVendorId === 0x1002 || gpuVendorId === 0x1022 || v.includes("amd")) return "fsr";
+    if (gpuVendorId === 0x8086 || v.includes("intel")) return "xess";
+    return null;
+  }, [gpuVendor, gpuVendorId]);
 
   useEffect(() => {
     if (!focusStep) return;
@@ -190,11 +204,14 @@ export function SetupView({
     }
     const stillVisible = visibleReleases.some((r) => r.tag === selectedTag);
     if (!stillVisible) {
-      const preferred =
-        visibleReleases.find((r) => r.isLatest)?.tag ?? visibleReleases[0].tag;
+      const preferred = cfg.showPrereleases
+        ? visibleReleases.find((r) => r.isPrerelease)?.tag ??
+          visibleReleases.find((r) => r.isLatest)?.tag ??
+          visibleReleases[0].tag
+        : visibleReleases.find((r) => r.isLatest)?.tag ?? visibleReleases[0].tag;
       setSelectedTag(preferred);
     }
-  }, [visibleReleases, releases.length, selectedTag]);
+  }, [visibleReleases, releases.length, selectedTag, cfg.showPrereleases]);
 
   // Fetch manifest details automatically whenever the active selection changes.
   useEffect(() => {
@@ -225,17 +242,20 @@ export function SetupView({
   };
 
   const handleImportSavesClick = async () => {
-    await markSavesPromptSeen();
     const src = await pickFolder("Import saves from LARP, VODKA, or LMB (cancel to skip)");
     if (!src) {
-      onToast("Skipped save import — step marked complete.");
+      await markSavesPromptSeen("Skipped save import — step marked complete.");
       return;
     }
+    setImportingSaves(true);
     try {
       const msg = await importSavesFolder(src);
-      onToast(msg);
+      await markSavesPromptSeen(msg);
     } catch (e) {
+      await markSavesPromptSeen();
       onToast(`Import failed: ${String(e)}`);
+    } finally {
+      setImportingSaves(false);
     }
   };
 
@@ -262,8 +282,24 @@ export function SetupView({
       } catch (e) {
         onToast(`Failed saving prerelease preference: ${String(e)}`);
       }
-      if (checked && releases.length === 0) {
-        await loadReleaseList(true);
+      if (checked) {
+        setLoadingList(true);
+        try {
+          const fresh = await listGameReleases();
+          setReleases(fresh);
+          const newestPre = fresh.find((r) => r.isPrerelease)?.tag;
+          if (newestPre) {
+            setSelectedTag(newestPre);
+            onToast(`Selected latest pre-release: ${newestPre}`);
+            return;
+          }
+          onToast("Pre-releases enabled (none found yet).");
+        } catch (e) {
+          onToast(`Could not refresh pre-releases: ${String(e)}`);
+        } finally {
+          setLoadingList(false);
+        }
+        return;
       }
     }
     onToast(checked ? "Pre-releases enabled in selector." : "Showing stable releases only.");
@@ -672,17 +708,22 @@ export function SetupView({
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
+                disabled={importingSaves}
                 onClick={() => void handleImportSavesClick()}
-                className={`h-7 px-2.5 rounded-lg text-[10.5px] font-extrabold flex items-center gap-1 cursor-pointer ${
+                className={`h-7 px-2.5 rounded-lg text-[10.5px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-60 ${
                   !cfg.savesPromptSeen
                     ? "bg-[var(--danger)] text-[#1a110c] hover:brightness-105"
                     : "bc-btn-soft font-semibold"
                 }`}
               >
-                <Upload className="w-3 h-3" />
-                Import Saves
+                {importingSaves ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Upload className="w-3 h-3" />
+                )}
+                {importingSaves ? "Importing..." : "Import Saves"}
               </button>
-              {!cfg.savesPromptSeen && (
+              {!cfg.savesPromptSeen && !importingSaves && (
                 <button
                   onClick={() => void markSavesPromptSeen("Skipped save import — ready to continue.")}
                   className="h-7 px-2.5 rounded-lg bc-btn-soft text-[10.5px] font-semibold cursor-pointer"
@@ -691,6 +732,14 @@ export function SetupView({
                 </button>
               )}
             </div>
+            {importingSaves && (
+              <div className="w-full h-1.5 rounded-full bg-[var(--bg)] overflow-hidden mt-1">
+                <div
+                  className="h-full w-2/5 rounded-full animate-pulse"
+                  style={{ background: "linear-gradient(90deg, var(--accent), var(--accent-2))" }}
+                />
+              </div>
+            )}
           </div>
         </section>
       </div>
@@ -719,13 +768,14 @@ export function SetupView({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-          {dlls.filter((d) => advancedMode || d.required).map((d) => {
-            const needReq = d.required && !d.installed;
+          {dlls.filter((d) => advancedMode || d.required || d.id === recommendedDllId).map((d) => {
+            const isRecGpu = d.id === recommendedDllId;
+            const needAttention = (d.required || isRecGpu) && !d.installed;
             return (
               <div
                 key={d.id}
                 className={`rounded-xl p-3 border flex flex-col justify-between gap-2.5 transition ${
-                  needReq
+                  needAttention
                     ? "bg-[var(--danger)]/14 border-[var(--danger)]/70"
                     : "bg-[var(--surface)]/65 border-[var(--glass-edge)]"
                 }`}
@@ -737,12 +787,14 @@ export function SetupView({
                       className={`font-mono text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
                         d.installed
                           ? "bg-[var(--ok)]/15 text-[var(--ok)]"
+                          : isRecGpu
+                          ? "bg-[var(--danger)] text-[#1a110c]"
                           : d.required
                           ? "bg-[var(--danger)] text-[#1a110c]"
                           : "bg-[var(--surface)] text-[var(--fg-subtle)] border border-[var(--border)]"
                       }`}
                     >
-                      {d.installed ? "OK" : d.required ? "REQ" : "OPT"}
+                      {d.installed ? "OK" : isRecGpu ? "REC" : d.required ? "REQ" : "OPT"}
                     </span>
                   </div>
                   <p className="text-[10.5px] text-[var(--fg-muted)] mt-1">{d.description}</p>
@@ -753,7 +805,7 @@ export function SetupView({
                   className={`h-8 rounded-lg text-[11px] font-extrabold cursor-pointer disabled:opacity-50 ${
                     d.installed
                       ? "bc-btn-soft font-bold"
-                      : needReq
+                      : needAttention
                       ? "bg-[var(--danger)] text-[#1a110c] hover:brightness-105"
                       : "bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-105"
                   }`}

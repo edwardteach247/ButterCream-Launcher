@@ -472,10 +472,12 @@ fn list_saves() -> SavesOverview {
 }
 
 #[tauri::command]
-fn backup_saves() -> Result<String, String> {
+async fn backup_saves() -> Result<String, String> {
     let root = portable_root();
     let cfg = core_load_config(&root);
-    create_backup(&root, &cfg.saves_dir)
+    tauri::async_runtime::spawn_blocking(move || create_backup(&root, &cfg.saves_dir))
+        .await
+        .map_err(|e| format!("Backup worker failed: {e}"))?
 }
 
 #[tauri::command]
@@ -493,24 +495,36 @@ fn export_saves_zip(dest_zip: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn import_saves_zip(src_zip: String) -> Result<u32, String> {
+async fn import_saves_zip(src_zip: String) -> Result<u32, String> {
     let root = portable_root();
     let cfg = core_load_config(&root);
-    core_import_saves(&root, &cfg.saves_dir, &PathBuf::from(src_zip))
+    tauri::async_runtime::spawn_blocking(move || {
+        core_import_saves(&root, &cfg.saves_dir, &PathBuf::from(src_zip))
+    })
+    .await
+    .map_err(|e| format!("Save import worker failed: {e}"))?
 }
 
 #[tauri::command]
-fn scan_external_saves() -> Vec<ExternalSaveSource> {
+async fn scan_external_saves() -> Result<Vec<ExternalSaveSource>, String> {
     let root = portable_root();
     let cfg = core_load_config(&root);
-    core_scan_external_saves(&root, &cfg.saves_dir)
+    tauri::async_runtime::spawn_blocking(move || {
+        core_scan_external_saves(&root, &cfg.saves_dir)
+    })
+    .await
+    .map_err(|e| format!("Save scan worker failed: {e}"))
 }
 
 #[tauri::command]
-fn import_saves_folder(src_path: String) -> Result<String, String> {
+async fn import_saves_folder(src_path: String) -> Result<String, String> {
     let root = portable_root();
     let cfg = core_load_config(&root);
-    core_import_saves_folder(&root, &cfg.saves_dir, &PathBuf::from(src_path))
+    tauri::async_runtime::spawn_blocking(move || {
+        core_import_saves_folder(&root, &cfg.saves_dir, &PathBuf::from(src_path))
+    })
+    .await
+    .map_err(|e| format!("Save import worker failed: {e}"))?
 }
 
 #[tauri::command]
