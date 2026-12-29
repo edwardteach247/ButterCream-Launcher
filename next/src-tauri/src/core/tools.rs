@@ -173,16 +173,44 @@ pub fn redact_privacy(text: &str) -> String {
     let mut out = text.to_string();
     if let Ok(prof) = std::env::var("USERPROFILE") {
         if !prof.is_empty() {
-            out = out.replace(&prof, "%USERPROFILE%");
-            out = out.replace(&prof.replace('\\', "/"), "%USERPROFILE%");
+            out = out.replace(&prof, "C:\\Users\\<USER>");
+            out = out.replace(&prof.replace('\\', "/"), "C:/Users/<USER>");
         }
     }
     if let Ok(user) = std::env::var("USERNAME") {
         if user.len() >= 3 {
-            out = out.replace(&format!("\\Users\\{user}\\"), "\\Users\\<user>\\");
+            out = out.replace(&format!("\\Users\\{user}\\"), "\\Users\\<USER>\\");
+            out = out.replace(&format!("/Users/{user}/"), "/Users/<USER>/");
         }
     }
-    out
+    if let Ok(host) = std::env::var("COMPUTERNAME") {
+        if host.len() >= 3 {
+            out = out.replace(&host, "<HOST>");
+        }
+    }
+    let mut cleaned_lines = Vec::new();
+    for line in out.lines() {
+        let low = line.to_ascii_lowercase();
+        if low.contains("larp_owned")
+            || low.contains("store_id")
+            || low.contains("product_id")
+            || low.contains("entitlement")
+            || low.contains("api_key=")
+            || low.contains("authorization:")
+            || low.contains("bearer ")
+        {
+            if let Some((k, _)) = line.split_once('=') {
+                cleaned_lines.push(format!("{k}=[REDACTED]"));
+            } else if let Some((k, _)) = line.split_once(':') {
+                cleaned_lines.push(format!("{k}: [REDACTED]"));
+            } else {
+                cleaned_lines.push("[REDACTED]".to_string());
+            }
+        } else {
+            cleaned_lines.push(line.to_string());
+        }
+    }
+    cleaned_lines.join("\n")
 }
 
 /// Lightweight privacy-scrubbed bug-report zip (NO deep diagnostic traces / DMPs).
@@ -291,6 +319,110 @@ pub fn save_hdr_settings(
     )
 }
 
+#[cfg(windows)]
+fn run_secedit_hugepages(grant: bool) -> Result<String, String> {
+    let sid_out = std::process::Command::new("whoami")
+        .args(["/user", "/fo", "csv", "/nh"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    let sid_text = String::from_utf8_lossy(&sid_out.stdout);
+    let sid = sid_text
+        .split('"')
+        .find(|s| s.starts_with("S-1-"))
+        .ok_or_else(|| "Could not resolve current Windows user SID.".to_string())?
+        .to_string();
+
+    let tmp_dir = std::env::temp_dir().join(format!("bc-hp-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let exp_cfg = tmp_dir.join("exp.inf");
+    let app_cfg = tmp_dir.join("apply.inf");
+    let sdb = tmp_dir.join("secpol.sdb");
+
+    let rc = std::process::Command::new("secedit.exe")
+        .args(["/export", "/areas", "USER_RIGHTS", "/cfg"])
+        .arg(&exp_cfg)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !rc.success() {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return Err(format!("secedit /export failed ({rc})"));
+    }
+
+    let raw = std::fs::read(&exp_cfg).unwrap_or_default();
+    let utf16: Vec<u16> = raw
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    let content = String::from_utf16_lossy(&utf16);
+    let mut members: Vec<String> = Vec::new();
+    for line in content.lines() {
+        if let Some((_, rhs)) = line.split_once('=') {
+            if line.trim_start().starts_with("SeLockMemoryPrivilege") {
+                for tok in rhs.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                    if !tok.eq_ignore_ascii_case(&format!("*{sid}")) {
+                        members.push(tok.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if grant {
+        members.push(format!("*{sid}"));
+    }
+    let inf = format!(
+        "[Unicode]\r\nUnicode=yes\r\n[Version]\r\nsignature=\"$CHICAGO$\"\r\nRevision=1\r\n[Privilege Rights]\r\nSeLockMemoryPrivilege = {}\r\n",
+        members.join(",")
+    );
+    let mut bytes_u16 = vec![0xFFu8, 0xFEu8];
+    for u in inf.encode_utf16() {
+        bytes_u16.extend_from_slice(&u.to_le_bytes());
+    }
+    std::fs::write(&app_cfg, bytes_u16).map_err(|e| e.to_string())?;
+    let cfg_rc = std::process::Command::new("secedit.exe")
+        .args(["/configure", "/db"])
+        .arg(&sdb)
+        .arg("/cfg")
+        .arg(&app_cfg)
+        .args(["/areas", "USER_RIGHTS", "/quiet"])
+        .status()
+        .map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    if !cfg_rc.success() {
+        return Err(format!("secedit /configure failed ({cfg_rc})"));
+    }
+    Ok(if grant {
+        "Granted SeLockMemoryPrivilege (sign out/reboot to apply).".to_string()
+    } else {
+        "Revoked SeLockMemoryPrivilege (sign out/reboot to apply).".to_string()
+    })
+}
+
+#[cfg(windows)]
+fn run_nv_heap(mb: Option<u32>) -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let root = exe.parent().unwrap_or_else(|| Path::new("."));
+    let game_exe = crate::core::downloader::installed_game_exe(root)
+        .ok_or_else(|| "No ButterCream.exe / larp.exe installed in bin\\.".to_string())?;
+    let mut cmd = std::process::Command::new(&game_exe);
+    cmd.env("LARP_CACHE_DIR", root.join("cache"));
+    match mb {
+        Some(val) => {
+            cmd.args(["nv-profile", "--mb", &val.to_string(), "--isolate-dxcache", "--dxcache-mb", "unlimited"]);
+        }
+        None => {
+            cmd.args(["nv-profile", "--remove"]);
+        }
+    }
+    let st = cmd.status().map_err(|e| e.to_string())?;
+    if !st.success() {
+        return Err(format!("nv-profile exited with code {st}"));
+    }
+    Ok(match mb {
+        Some(val) => format!("Updated NVIDIA Shader Heap (0x001ABC0F) to {val} MiB + isolated DXCache."),
+        None => "Removed ButterCream NVIDIA profile.".to_string(),
+    })
+}
+
 /// Closed typed enum for self-elevated `--admin-task <op>` (zero PowerShell, zero arbitrary shell!).
 #[cfg(windows)]
 pub fn run_admin_task(op: &str) -> Result<String, String> {
@@ -341,6 +473,19 @@ pub fn run_admin_task(op: &str) -> Result<String, String> {
                 .map_err(|e| e.to_string())?;
             Ok("Set Pagefile to System Managed (reboot to apply).".to_string())
         }
+        "hugepages-grant" => run_secedit_hugepages(true),
+        "hugepages-revoke" => run_secedit_hugepages(false),
+        "nv-heap-512" => run_nv_heap(Some(512)),
+        "nv-heap-1024" => run_nv_heap(Some(1024)),
+        "nv-heap-2048" => run_nv_heap(Some(2048)),
+        "nv-heap-remove" => run_nv_heap(None),
+        "restore-defaults" => {
+            let _ = run_admin_task("devmode-off");
+            let _ = run_admin_task("tdr-reset");
+            let _ = run_secedit_hugepages(false);
+            let _ = run_nv_heap(None);
+            Ok("Restored Dev Mode, TDR, Huge Pages, and ButterCream NVIDIA profile to defaults (reboot to apply).".to_string())
+        }
         other => Err(format!("Unknown admin task: {other}")),
     }
 }
@@ -357,6 +502,13 @@ pub fn trigger_self_elevated_admin_task(op: &str) -> Result<String, String> {
         "tdr-raise",
         "tdr-reset",
         "pagefile-managed",
+        "hugepages-grant",
+        "hugepages-revoke",
+        "nv-heap-512",
+        "nv-heap-1024",
+        "nv-heap-2048",
+        "nv-heap-remove",
+        "restore-defaults",
     ];
     if !ALLOWED.contains(&op) {
         return Err(format!("Admin op '{op}' is not allowlisted."));

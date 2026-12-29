@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Archive,
+  BarChart3,
   Bug,
   Copy,
+  Download,
   FileText,
   Keyboard,
   Plus,
@@ -33,14 +35,21 @@ import {
   persistControls,
   persistHdrSettings,
   pickFile,
+  renderHdrPreview,
   restoreSaveBackup,
   runPcFix,
   saveFileDialog,
   switchProfile,
 } from "../bridge";
-import { LauncherNextConfig, LhdrFileInfo, LogTailInfo, SavesOverview } from "../types";
+import {
+  HdrPreviewOutput,
+  LauncherNextConfig,
+  LhdrFileInfo,
+  LogTailInfo,
+  SavesOverview,
+} from "../types";
 
-type SubTab = "saves" | "profiles" | "controls" | "hdr" | "logs" | "fixes";
+type SubTab = "saves" | "profiles" | "controls" | "hdr" | "bench" | "logs" | "fixes";
 type CtrlGroup = "foot" | "vehicle" | "flight" | "menus" | "tuning";
 
 const CTRL_GROUPS: Record<CtrlGroup, { label: string; keys: string[] }> = {
@@ -82,6 +91,8 @@ const CTRL_GROUPS: Record<CtrlGroup, { label: string; keys: string[] }> = {
   },
 };
 
+const TM_NAMES = ["game", "renodrt", "aces", "dice", "reinhard"] as const;
+
 interface ToolsViewProps {
   cfg: LauncherNextConfig;
   onConfigChange: (next: LauncherNextConfig) => void;
@@ -96,13 +107,39 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
   const [capturingKey, setCapturingKey] = useState<string | null>(null);
   const [logName, setLogName] = useState<"play.log" | "precompile-last.log">("play.log");
   const [logTail, setLogTail] = useState<LogTailInfo | null>(null);
+
+  // HDR rasterizer state
   const [lhdrFiles, setLhdrFiles] = useState<LhdrFileInfo[]>([]);
-  const [tonemap, setTonemap] = useState("renodrt");
+  const [selectedLhdr, setSelectedLhdr] = useState<string>("");
+  const [tmIdx, setTmIdx] = useState(1); // 1 = RenoDRT
   const [peakNits, setPeakNits] = useState(1000);
   const [paperWhite, setPaperWhite] = useState(203);
+  const [exposure, setExposure] = useState(1.0);
+  const [highlights, setHighlights] = useState(1.0);
+  const [shadows, setShadows] = useState(1.0);
+  const [contrast, setContrast] = useState(1.0);
+  const [saturation, setSaturation] = useState(1.0);
+  const [hdrPreview, setHdrPreview] = useState<HdrPreviewOutput | null>(null);
+
+  // Profiles & BC1
   const [newProfName, setNewProfName] = useState("");
   const [bc1Input, setBc1Input] = useState("");
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  // Bench Compare A/B PNG Card state
+  const [benchTitle, setBenchTitle] = useState("ButterCream A/B Comparison");
+  const [baseLabel, setBaseLabel] = useState("Baseline");
+  const [candLabel, setCandLabel] = useState("Candidate");
+  const [bAvg, setBAvg] = useState("58.2");
+  const [cAvg, setCAvg] = useState("64.9");
+  const [b1Low, setB1Low] = useState("41.0");
+  const [c1Low, setC1Low] = useState("47.8");
+  const [b01Low, setB01Low] = useState("30.5");
+  const [c01Low, setC01Low] = useState("36.4");
+  const [bVram, setBVram] = useState("9850");
+  const [cVram, setCVram] = useState("9120");
+  const [bCpu, setBCpu] = useState("11.4");
+  const [cCpu, setCCpu] = useState("9.7");
+  const benchCanvasRef = useRef<HTMLCanvasElement>(null);
 
   const loadSaves = () => {
     if (isTauriRuntime()) fetchSaves().then(setSaves).catch(() => {});
@@ -118,9 +155,10 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
       fetchLhdrFiles()
         .then((files) => {
           setLhdrFiles(files);
-          if (files.length > 0 && files[0].peakNits >= 200) {
-            setPeakNits(Math.round(files[0].peakNits));
-            setPaperWhite(Math.round(files[0].gameNits));
+          if (files.length > 0 && !selectedLhdr) {
+            setSelectedLhdr(files[0].path);
+            if (files[0].peakNits >= 200) setPeakNits(Math.round(files[0].peakNits));
+            if (files[0].gameNits >= 80) setPaperWhite(Math.round(files[0].gameNits));
           }
         })
         .catch(() => {});
@@ -134,57 +172,114 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
     if (sub === "hdr") loadHdr();
   }, [sub, logName]);
 
+  // Live pixel-by-pixel Rust .lhdr BMP preview
   useEffect(() => {
-    if (sub !== "hdr" || !canvasRef.current) return;
-    const ctx = canvasRef.current.getContext("2d");
+    if (sub !== "hdr" || !isTauriRuntime()) return;
+    const t = window.setTimeout(() => {
+      renderHdrPreview({
+        path: selectedLhdr || null,
+        tonemapper: tmIdx,
+        peakNits,
+        paperWhiteNits: paperWhite,
+        exposure,
+        highlights,
+        shadows,
+        contrast,
+        saturation,
+        blowout: 0,
+        hueCorrection: 0.5,
+        gradeStrength: 1.0,
+        outWidth: 512,
+      })
+        .then(setHdrPreview)
+        .catch(() => {});
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [sub, selectedLhdr, tmIdx, peakNits, paperWhite, exposure, highlights, shadows, contrast, saturation]);
+
+  // Render Whipped ButterCream & Berry Espresso 1200x630 A/B Bench Card
+  useEffect(() => {
+    if (sub !== "bench" || !benchCanvasRef.current) return;
+    const canvas = benchCanvasRef.current;
+    const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    const w = canvasRef.current.width;
-    const h = canvasRef.current.height;
-    ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = "#120E0C";
-    ctx.fillRect(0, 0, w, h);
+    const W = 1200;
+    const H = 630;
+    ctx.clearRect(0, 0, W, H);
 
-    ctx.strokeStyle = "#3E3129";
-    ctx.lineWidth = 1;
-    for (let i = 1; i < 4; i++) {
+    // Espresso backdrop gradient
+    const bg = ctx.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, "#120E0C");
+    bg.addColorStop(0.55, "#1B1512");
+    bg.addColorStop(1, "#261E19");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Signature Gold -> Berry top accent bar
+    const topBar = ctx.createLinearGradient(0, 0, W, 0);
+    topBar.addColorStop(0, "#F4C97A");
+    topBar.addColorStop(0.5, "#FFDE9E");
+    topBar.addColorStop(1, "#F06E9C");
+    ctx.fillStyle = topBar;
+    ctx.fillRect(0, 0, W, 8);
+
+    // Title
+    ctx.fillStyle = "#F4C97A";
+    ctx.font = "bold 40px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(benchTitle || "ButterCream A/B Comparison", 56, 82);
+    ctx.fillStyle = "#CBB9A6";
+    ctx.font = "22px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(`${baseLabel}  vs  ${candLabel}`, 56, 118);
+
+    const rows = [
+      { label: "Avg FPS", a: parseFloat(bAvg), b: parseFloat(cAvg), unit: "FPS", higherBetter: true },
+      { label: "1% Low", a: parseFloat(b1Low), b: parseFloat(c1Low), unit: "FPS", higherBetter: true },
+      { label: "0.1% Low", a: parseFloat(b01Low), b: parseFloat(c01Low), unit: "FPS", higherBetter: true },
+      { label: "Peak VRAM", a: parseFloat(bVram), b: parseFloat(cVram), unit: "MiB", higherBetter: false },
+      { label: "CPU Prep", a: parseFloat(bCpu), b: parseFloat(cCpu), unit: "ms", higherBetter: false },
+    ];
+
+    // Column headers
+    ctx.fillStyle = "#8C7868";
+    ctx.font = "bold 18px Consolas, monospace";
+    ctx.fillText("METRIC", 56, 182);
+    ctx.fillText(baseLabel.toUpperCase(), 380, 182);
+    ctx.fillText(candLabel.toUpperCase(), 620, 182);
+    ctx.fillText("DELTA", 920, 182);
+
+    rows.forEach((r, idx) => {
+      const y = 210 + idx * 72;
+      ctx.fillStyle = "#1B1512";
+      ctx.strokeStyle = "#3E3129";
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(0, (h * i) / 4);
-      ctx.lineTo(w, (h * i) / 4);
+      ctx.roundRect(48, y, W - 96, 58, 12);
+      ctx.fill();
       ctx.stroke();
-    }
 
-    const mapTone = (x: number): number => {
-      const k = peakNits / Math.max(80, paperWhite);
-      if (tonemap === "reinhard") return (x * k) / (1 + x * k);
-      if (tonemap === "aces") {
-        const v = x * 1.4;
-        return Math.min(1, (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14));
+      ctx.fillStyle = "#FFF5E4";
+      ctx.font = "bold 24px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText(r.label, 72, y + 37);
+
+      ctx.fillStyle = "#CBB9A6";
+      ctx.font = "22px Consolas, monospace";
+      ctx.fillText(`${isFinite(r.a) ? r.a.toFixed(1) : "—"} ${r.unit}`, 380, y + 37);
+      ctx.fillStyle = "#FFF5E4";
+      ctx.fillText(`${isFinite(r.b) ? r.b.toFixed(1) : "—"} ${r.unit}`, 620, y + 37);
+
+      if (isFinite(r.a) && isFinite(r.b) && r.a !== 0) {
+        const pct = ((r.b - r.a) / r.a) * 100;
+        const good = r.higherBetter ? pct >= 0 : pct <= 0;
+        ctx.fillStyle = good ? "#6EE7A8" : "#F26D7D";
+        ctx.font = "bold 23px Consolas, monospace";
+        ctx.fillText(`${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`, 920, y + 37);
       }
-      if (tonemap === "dice") return Math.min(1, 1 - Math.exp(-x * 1.25));
-      if (tonemap === "game") return Math.min(1, x / 2.2);
-      return Math.min(1, Math.pow((x * 1.15) / (0.65 + x), 0.92));
-    };
+    });
 
-    const grad = ctx.createLinearGradient(0, 0, w, 0);
-    grad.addColorStop(0, "#120E0C");
-    grad.addColorStop(0.5, "#F4C97A");
-    grad.addColorStop(0.8, "#F06E9C");
-    grad.addColorStop(1, "#FFF5E4");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, h - 22, w, 22);
-
-    ctx.strokeStyle = "#F4C97A";
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    for (let px = 0; px < w; px++) {
-      const x = (px / (w - 1)) * 4.0;
-      const y = mapTone(x);
-      const py = h - 30 - y * (h - 46);
-      if (px === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.stroke();
-  }, [sub, tonemap, peakNits, paperWhite]);
+    ctx.fillStyle = "#8C7868";
+    ctx.font = "16px Consolas, monospace";
+    ctx.fillText("Generated locally by ButterCream Launcher Next · zero telemetry", 56, H - 24);
+  }, [sub, benchTitle, baseLabel, candLabel, bAvg, cAvg, b1Low, c1Low, b01Low, c01Low, bVram, cVram, bCpu, cCpu]);
 
   useEffect(() => {
     if (!capturingKey) return;
@@ -198,14 +293,14 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [capturingKey]);
 
-  const handleControlsPreset = async (mode: "classic" | "modern") => {
-    try {
-      const vals = await applyControlsPreset(mode);
-      setControls(vals);
-      onToast(`Loaded ${mode} controls defaults (click Save controls.ini to write).`);
-    } catch (e) {
-      onToast(String(e));
-    }
+  const handleSaveBenchPng = async () => {
+    if (!benchCanvasRef.current) return;
+    const dataUrl = benchCanvasRef.current.toDataURL("image/png");
+    const a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = "buttercream-bench-compare.png";
+    a.click();
+    onToast("Saved buttercream-bench-compare.png!");
   };
 
   return (
@@ -215,7 +310,8 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
           { id: "saves" as SubTab, label: "Saves", icon: Archive },
           { id: "profiles" as SubTab, label: "Profiles & BC1", icon: Users },
           { id: "controls" as SubTab, label: "Controls", icon: Keyboard },
-          { id: "hdr" as SubTab, label: "HDR Preview", icon: SunMedium },
+          { id: "hdr" as SubTab, label: "HDR Calibrator", icon: SunMedium },
+          { id: "bench" as SubTab, label: "Bench Card", icon: BarChart3 },
           { id: "logs" as SubTab, label: "Logs & Bug Report", icon: FileText },
           { id: "fixes" as SubTab, label: "PC Fixes", icon: Shield },
         ].map((t) => {
@@ -225,7 +321,7 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
             <button
               key={t.id}
               onClick={() => setSub(t.id)}
-              className={`h-9 px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer border transition ${
+              className={`h-9 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer border transition ${
                 sel
                   ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent"
                   : "bc-glass text-[var(--fg-muted)] hover:text-[var(--fg)]"
@@ -252,10 +348,7 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
               <button
                 onClick={() =>
                   void backupSaves()
-                    .then((p) => {
-                      loadSaves();
-                      onToast(`Backup created: ${p}`);
-                    })
+                    .then((p) => { loadSaves(); onToast(`Backup created: ${p}`); })
                     .catch((e) => onToast(`Backup failed: ${String(e)}`))
                 }
                 className="h-8 px-3 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-bold cursor-pointer"
@@ -266,9 +359,7 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
                 onClick={async () => {
                   const dest = await saveFileDialog("Export Saves Zip", "buttercream-saves.zip", "zip");
                   if (!dest) return;
-                  exportSavesZip(dest)
-                    .then((p) => onToast(`Exported: ${p}`))
-                    .catch((e) => onToast(`Export failed: ${String(e)}`));
+                  exportSavesZip(dest).then((p) => onToast(`Exported: ${p}`)).catch((e) => onToast(String(e)));
                 }}
                 className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold cursor-pointer"
               >
@@ -278,12 +369,7 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
                 onClick={async () => {
                   const src = await pickFile("Import Saves Zip", ["zip"]);
                   if (!src) return;
-                  importSavesZip(src)
-                    .then((n) => {
-                      loadSaves();
-                      onToast(`Imported ${n} save file(s) (auto-backed up existing).`);
-                    })
-                    .catch((e) => onToast(`Import failed: ${String(e)}`));
+                  importSavesZip(src).then((n) => { loadSaves(); onToast(`Imported ${n} file(s).`); }).catch((e) => onToast(String(e)));
                 }}
                 className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
               >
@@ -298,9 +384,7 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <div className="text-[11px] font-mono font-bold text-[var(--fg-subtle)]">
-                  SAVE SLOTS ({saves.slots.length})
-                </div>
+                <div className="text-[11px] font-mono font-bold text-[var(--fg-subtle)]">SAVE SLOTS ({saves.slots.length})</div>
                 {saves.slots.length === 0 ? (
                   <p className="text-xs text-[var(--fg-muted)]">No saves found yet.</p>
                 ) : (
@@ -308,25 +392,18 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
                     <div key={s.path} className="rounded-xl p-3 bg-[var(--surface)]/70 border border-[var(--glass-edge)]">
                       <div className="flex items-center justify-between text-xs font-bold">
                         <span>{s.mission || s.containerName}</span>
-                        {s.completionPct !== null && (
-                          <span className="font-mono text-[var(--accent)]">{s.completionPct}%</span>
-                        )}
+                        {s.completionPct !== null && <span className="font-mono text-[var(--accent)]">{s.completionPct}%</span>}
                       </div>
                       <div className="font-mono text-[10px] text-[var(--fg-subtle)] mt-1 flex justify-between">
-                        <span>
-                          {s.containerName} · {s.isManual === true ? "Manual" : s.isManual === false ? "Auto" : "Slot"}
-                        </span>
+                        <span>{s.containerName} · {s.isManual === true ? "Manual" : s.isManual === false ? "Auto" : "Slot"}</span>
                         <span>{s.savedLocal}</span>
                       </div>
                     </div>
                   ))
                 )}
               </div>
-
               <div className="space-y-2">
-                <div className="text-[11px] font-mono font-bold text-[var(--fg-subtle)]">
-                  BACKUPS ({saves.backups.length})
-                </div>
+                <div className="text-[11px] font-mono font-bold text-[var(--fg-subtle)]">BACKUPS ({saves.backups.length})</div>
                 {saves.backups.length === 0 ? (
                   <p className="text-xs text-[var(--fg-muted)]">No backups created yet.</p>
                 ) : (
@@ -337,14 +414,7 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
                         <div className="font-mono text-[10px] text-[var(--fg-subtle)]">{b.modifiedLocal}</div>
                       </div>
                       <button
-                        onClick={() =>
-                          void restoreSaveBackup(b.name)
-                            .then(() => {
-                              loadSaves();
-                              onToast(`Restored backup ${b.name}`);
-                            })
-                            .catch((e) => onToast(`Restore failed: ${String(e)}`))
-                        }
+                        onClick={() => void restoreSaveBackup(b.name).then(() => { loadSaves(); onToast(`Restored ${b.name}`); }).catch((e) => onToast(String(e)))}
                         className="h-7 px-2.5 rounded-lg bc-btn-soft text-[10.5px] font-semibold flex items-center gap-1 cursor-pointer"
                       >
                         <RotateCcw className="w-3 h-3" />
@@ -359,37 +429,23 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
         </section>
       )}
 
-      {/* PROFILES & BC1 SHARE CODES */}
+      {/* PROFILES & BC1 */}
       {sub === "profiles" && (
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="bc-glass rounded-2xl p-5 space-y-3.5">
-            <div>
-              <h2 className="text-base font-extrabold">Player Profiles ({cfg.profiles.length})</h2>
-              <p className="text-[11px] text-[var(--fg-muted)]">
-                Save snapshots of your active preset, custom preset, theme, and saves folder.
-              </p>
-            </div>
+            <h2 className="text-base font-extrabold">Player Profiles ({cfg.profiles.length})</h2>
             <div className="flex gap-2">
               <input
                 value={newProfName}
                 onChange={(e) => setNewProfName(e.target.value)}
-                placeholder="Profile name (e.g. Living Room TV)..."
+                placeholder="Profile name..."
                 className="flex-1 h-9 px-3 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--fg)]"
               />
               <button
-                onClick={() =>
-                  void createProfile(newProfName)
-                    .then((next) => {
-                      onConfigChange(next);
-                      setNewProfName("");
-                      onToast("Saved player profile.");
-                    })
-                    .catch((e) => onToast(String(e)))
-                }
+                onClick={() => void createProfile(newProfName).then((next) => { onConfigChange(next); setNewProfName(""); onToast("Saved profile."); }).catch((e) => onToast(String(e)))}
                 className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-bold flex items-center gap-1 cursor-pointer"
               >
-                <Plus className="w-3.5 h-3.5" />
-                Save
+                <Plus className="w-3.5 h-3.5" /> Save
               </button>
             </div>
             <div className="space-y-2">
@@ -397,48 +453,14 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
                 <p className="text-xs text-[var(--fg-muted)]">No saved profiles yet.</p>
               ) : (
                 cfg.profiles.map((p) => (
-                  <div
-                    key={p.id}
-                    className={`rounded-xl p-3 flex items-center justify-between border ${
-                      cfg.activeProfileId === p.id
-                        ? "bg-[var(--card-sel)] border-[rgba(var(--accent-rgb),0.55)]"
-                        : "bg-[var(--surface)]/70 border-[var(--glass-edge)]"
-                    }`}
-                  >
+                  <div key={p.id} className={`rounded-xl p-3 flex items-center justify-between border ${cfg.activeProfileId === p.id ? "bg-[var(--card-sel)] border-[rgba(var(--accent-rgb),0.55)]" : "bg-[var(--surface)]/70 border-[var(--glass-edge)]"}`}>
                     <div>
                       <div className="text-xs font-bold">{p.name}</div>
-                      <div className="font-mono text-[10px] text-[var(--fg-subtle)]">
-                        {p.preset} · {p.theme}
-                      </div>
+                      <div className="font-mono text-[10px] text-[var(--fg-subtle)]">{p.preset} · {p.theme}</div>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <button
-                        onClick={() =>
-                          void switchProfile(p.id)
-                            .then((next) => {
-                              onConfigChange(next);
-                              onToast(`Switched to profile '${p.name}'.`);
-                            })
-                            .catch((e) => onToast(String(e)))
-                        }
-                        className="h-7 px-2.5 rounded-lg bc-btn-soft text-[10.5px] font-bold cursor-pointer"
-                      >
-                        Load
-                      </button>
-                      <button
-                        aria-label="Delete profile"
-                        onClick={() =>
-                          void deleteProfile(p.id)
-                            .then((next) => {
-                              onConfigChange(next);
-                              onToast(`Deleted profile '${p.name}'.`);
-                            })
-                            .catch((e) => onToast(String(e)))
-                        }
-                        className="p-1.5 text-[var(--fg-subtle)] hover:text-[var(--danger)] cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <button onClick={() => void switchProfile(p.id).then((next) => { onConfigChange(next); onToast(`Loaded '${p.name}'.`); }).catch((e) => onToast(String(e)))} className="h-7 px-2.5 rounded-lg bc-btn-soft text-[10.5px] font-bold cursor-pointer">Load</button>
+                      <button aria-label="Delete profile" onClick={() => void deleteProfile(p.id).then((next) => { onConfigChange(next); onToast(`Deleted '${p.name}'.`); }).catch((e) => onToast(String(e)))} className="p-1.5 text-[var(--fg-subtle)] hover:text-[var(--danger)] cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
                     </div>
                   </div>
                 ))
@@ -447,47 +469,12 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
           </div>
 
           <div className="bc-glass rounded-2xl p-5 space-y-3.5">
-            <div>
-              <h2 className="text-base font-extrabold">Compact BC1 Share Code</h2>
-              <p className="text-[11px] text-[var(--fg-muted)]">
-                1-line <span className="font-mono">BC1:...</span> preset/mode/theme/overlay code compatible with v2.70.x.
-              </p>
-            </div>
-            <button
-              onClick={() =>
-                void exportBc1Code()
-                  .then(async (code) => {
-                    await navigator.clipboard.writeText(code);
-                    setBc1Input(code);
-                    onToast("Copied BC1 code to clipboard!");
-                  })
-                  .catch((e) => onToast(String(e)))
-              }
-              className="w-full h-9 rounded-lg bc-btn-soft text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              Copy Current BC1 Code
+            <h2 className="text-base font-extrabold">Compact BC1 Share Code</h2>
+            <button onClick={() => void exportBc1Code().then(async (code) => { await navigator.clipboard.writeText(code); setBc1Input(code); onToast("Copied BC1 code!"); }).catch((e) => onToast(String(e)))} className="w-full h-9 rounded-lg bc-btn-soft text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer">
+              <Copy className="w-3.5 h-3.5" /> Copy Current BC1 Code
             </button>
-            <textarea
-              value={bc1Input}
-              onChange={(e) => setBc1Input(e.target.value)}
-              rows={2}
-              placeholder="Paste BC1:... code here"
-              className="w-full p-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] font-mono text-xs text-[var(--fg)]"
-            />
-            <button
-              onClick={() =>
-                void importBc1Code(bc1Input)
-                  .then((next) => {
-                    onConfigChange(next);
-                    onToast("Applied BC1 share code!");
-                  })
-                  .catch((e) => onToast(String(e)))
-              }
-              className="w-full h-9 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-bold cursor-pointer"
-            >
-              Apply BC1 Code
-            </button>
+            <textarea value={bc1Input} onChange={(e) => setBc1Input(e.target.value)} rows={2} placeholder="Paste BC1:... code" className="w-full p-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] font-mono text-xs text-[var(--fg)]" />
+            <button onClick={() => void importBc1Code(bc1Input).then((next) => { onConfigChange(next); onToast("Applied BC1 code!"); }).catch((e) => onToast(String(e)))} className="w-full h-9 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-bold cursor-pointer">Apply BC1 Code</button>
           </div>
         </section>
       )}
@@ -498,78 +485,31 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-extrabold">Visual Controls Editor (controls.ini)</h2>
-              <p className="text-[11px] text-[var(--fg-muted)]">
-                Exact v2.70.2 <span className="font-mono">controls.ini</span> keys across On Foot, Vehicle, Flight, Menus &amp; Sensitivity.
-              </p>
+              <p className="text-[11px] text-[var(--fg-muted)]">Exact v2.70.2 keys · F11 reserved for screenshots &amp; HDR.</p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <button
-                onClick={() => void handleControlsPreset("classic")}
-                className="h-8 px-2.5 rounded-lg bc-btn-soft text-[11px] font-semibold cursor-pointer"
-              >
-                Classic Defaults
-              </button>
-              <button
-                onClick={() => void handleControlsPreset("modern")}
-                className="h-8 px-2.5 rounded-lg bc-btn-soft text-[11px] font-semibold cursor-pointer"
-              >
-                Modern Defaults
-              </button>
-              <button
-                onClick={() =>
-                  void persistControls(controls)
-                    .then(() => onToast("Saved controls.ini!"))
-                    .catch((e) => onToast(`Save failed: ${String(e)}`))
-                }
-                className="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
-              >
-                <Save className="w-3.5 h-3.5" />
-                Save controls.ini
-              </button>
+              <button onClick={() => void applyControlsPreset("classic").then((v) => { setControls(v); onToast("Loaded Classic defaults."); })} className="h-8 px-2.5 rounded-lg bc-btn-soft text-[11px] font-semibold cursor-pointer">Classic</button>
+              <button onClick={() => void applyControlsPreset("modern").then((v) => { setControls(v); onToast("Loaded Modern defaults."); })} className="h-8 px-2.5 rounded-lg bc-btn-soft text-[11px] font-semibold cursor-pointer">Modern</button>
+              <button onClick={() => void persistControls(controls).then(() => onToast("Saved controls.ini!")).catch((e) => onToast(String(e)))} className="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"><Save className="w-3.5 h-3.5" /> Save controls.ini</button>
             </div>
           </div>
-
           <div className="flex flex-wrap gap-1.5">
             {(Object.keys(CTRL_GROUPS) as CtrlGroup[]).map((g) => (
-              <button
-                key={g}
-                onClick={() => setCtrlGroup(g)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
-                  ctrlGroup === g
-                    ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent"
-                    : "bg-[var(--surface)] text-[var(--fg-muted)] border-[var(--border)]"
-                }`}
-              >
+              <button key={g} onClick={() => setCtrlGroup(g)} className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${ctrlGroup === g ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent" : "bg-[var(--surface)] text-[var(--fg-muted)] border-[var(--border)]"}`}>
                 {CTRL_GROUPS[g].label}
               </button>
             ))}
           </div>
-
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {CTRL_GROUPS[ctrlGroup].keys.map((k) => {
               const v = controls[k] ?? "";
-              const isText = ctrlGroup === "tuning";
               return (
-                <div
-                  key={k}
-                  className="rounded-xl p-2.5 bg-[var(--surface)]/70 border border-[var(--glass-edge)] flex items-center justify-between gap-2"
-                >
+                <div key={k} className="rounded-xl p-2.5 bg-[var(--surface)]/70 border border-[var(--glass-edge)] flex items-center justify-between gap-2">
                   <span className="font-mono text-[11px] text-[var(--fg-muted)] truncate">{k}</span>
-                  {isText ? (
-                    <input
-                      value={v}
-                      onChange={(e) => setControls((prev) => ({ ...prev, [k]: e.target.value }))}
-                      className="w-24 h-7 px-2 rounded bg-[var(--bg)] border border-[var(--border)] text-xs font-mono text-[var(--fg)] text-right"
-                    />
+                  {ctrlGroup === "tuning" ? (
+                    <input value={v} onChange={(e) => setControls((prev) => ({ ...prev, [k]: e.target.value }))} className="w-24 h-7 px-2 rounded bg-[var(--bg)] border border-[var(--border)] text-xs font-mono text-[var(--fg)] text-right" />
                   ) : (
-                    <button
-                      onClick={() => setCapturingKey(capturingKey === k ? null : k)}
-                      className={`h-7 px-2.5 rounded-lg font-mono text-[11px] font-bold cursor-pointer ${
-                        capturingKey === k
-                          ? "bg-[var(--accent-2)] text-[#1a110c]"
-                          : "bc-btn-soft"
-                      }`}
-                    >
+                    <button onClick={() => setCapturingKey(capturingKey === k ? null : k)} className={`h-7 px-2.5 rounded-lg font-mono text-[11px] font-bold cursor-pointer ${capturingKey === k ? "bg-[var(--accent-2)] text-[#1a110c]" : "bc-btn-soft"}`}>
                       {capturingKey === k ? "Press key..." : v || "none"}
                     </button>
                   )}
@@ -580,72 +520,85 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
         </section>
       )}
 
-      {/* HDR PREVIEW */}
+      {/* HDR PIXEL RASTERIZER */}
       {sub === "hdr" && (
         <section className="bc-glass rounded-2xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-extrabold">HDR Tonemapping Curve Calibrator</h2>
+              <h2 className="text-base font-extrabold">Offline HDR (.lhdr) Calibrator</h2>
               <p className="text-[11px] text-[var(--fg-muted)]">
-                {lhdrFiles.length > 0
-                  ? `Latest .lhdr: ${lhdrFiles[0].name} (${lhdrFiles[0].width}×${lhdrFiles[0].height}, ${Math.round(lhdrFiles[0].peakNits)} / ${Math.round(lhdrFiles[0].gameNits)} nits)`
-                  : "No F11 .lhdr captures found yet — showing built-in HDR test curve."}
-                {" "}Writes <span className="font-mono">hdr, hdr_tonemap, hdr_max_nits, hdr_paper_white</span>.
+                {hdrPreview ? `${hdrPreview.sourceLabel} (${hdrPreview.width}×${hdrPreview.height})` : "Full FP16 pixel-by-pixel PQ rasterizer in Rust"}
+                {" · "}Writes <span className="font-mono">hdr, hdr_tonemap, hdr_max_nits, hdr_paper_white</span>.
               </p>
             </div>
-            <button
-              onClick={() =>
-                void persistHdrSettings(tonemap, peakNits, paperWhite)
-                  .then(() => onToast(`Saved HDR (${tonemap}, ${peakNits} / ${paperWhite} nits) to settings.ini!`))
-                  .catch((e) => onToast(`Save failed: ${String(e)}`))
-              }
-              className="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
-            >
-              <Save className="w-3.5 h-3.5" />
-              Save HDR to settings.ini
-            </button>
+            <div className="flex flex-wrap gap-2">
+              {lhdrFiles.length > 0 && (
+                <select value={selectedLhdr} onChange={(e) => setSelectedLhdr(e.target.value)} className="h-8 px-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs font-mono">
+                  <option value="">Built-in Test Ramp</option>
+                  {lhdrFiles.map((f) => <option key={f.path} value={f.path}>{f.name}</option>)}
+                </select>
+              )}
+              <button onClick={() => void persistHdrSettings(TM_NAMES[tmIdx], peakNits, paperWhite).then(() => onToast(`Saved HDR (${TM_NAMES[tmIdx]}, ${peakNits} / ${paperWhite} nits)!`)).catch((e) => onToast(String(e)))} className="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer">
+                <Save className="w-3.5 h-3.5" /> Save HDR
+              </button>
+            </div>
           </div>
-          <canvas ref={canvasRef} width={760} height={180} className="w-full rounded-xl border border-[var(--border)]" />
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+
+          {hdrPreview?.bmpDataUrl ? (
+            <img src={hdrPreview.bmpDataUrl} alt="HDR Preview" className="w-full rounded-xl border border-[var(--border)] max-h-60 object-cover" />
+          ) : (
+            <div className="h-36 rounded-xl bg-[var(--bg)] border border-[var(--border)] flex items-center justify-center text-xs text-[var(--fg-muted)]">
+              Run native EXE to rasterize live FP16 .lhdr captures &amp; ButterCream HDR ramp.
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-3 text-xs">
             <label className="space-y-1">
               <span className="text-[var(--fg-muted)] font-semibold">Tonemapper</span>
-              <select
-                value={tonemap}
-                onChange={(e) => setTonemap(e.target.value)}
-                className="w-full h-9 px-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] font-mono"
-              >
-                <option value="renodrt">RenoDRT</option>
-                <option value="aces">ACES</option>
-                <option value="dice">DICE</option>
-                <option value="reinhard">Reinhard</option>
-                <option value="game">Game Default</option>
+              <select value={tmIdx} onChange={(e) => setTmIdx(Number(e.target.value))} className="w-full h-8 px-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] font-mono">
+                <option value={1}>RenoDRT</option>
+                <option value={2}>ACES</option>
+                <option value={3}>DICE</option>
+                <option value={4}>Reinhard</option>
+                <option value={0}>Game Default</option>
               </select>
             </label>
-            <label className="space-y-1">
-              <span className="text-[var(--fg-muted)] font-semibold">Max Nits (hdr_max_nits): {peakNits}</span>
-              <input
-                type="range"
-                min={200}
-                max={4000}
-                step={50}
-                value={peakNits}
-                onChange={(e) => setPeakNits(Number(e.target.value))}
-                className="w-full accent-[var(--accent)]"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-[var(--fg-muted)] font-semibold">Paper White: {paperWhite}</span>
-              <input
-                type="range"
-                min={80}
-                max={500}
-                step={5}
-                value={paperWhite}
-                onChange={(e) => setPaperWhite(Number(e.target.value))}
-                className="w-full accent-[var(--accent-2)]"
-              />
-            </label>
+            <label className="space-y-1"><span className="text-[var(--fg-muted)] font-semibold">Max Nits: {peakNits}</span><input type="range" min={200} max={4000} step={50} value={peakNits} onChange={(e) => setPeakNits(Number(e.target.value))} className="w-full accent-[var(--accent)]" /></label>
+            <label className="space-y-1"><span className="text-[var(--fg-muted)] font-semibold">Paper White: {paperWhite}</span><input type="range" min={80} max={500} step={5} value={paperWhite} onChange={(e) => setPaperWhite(Number(e.target.value))} className="w-full accent-[var(--accent-2)]" /></label>
+            <label className="space-y-1"><span className="text-[var(--fg-muted)] font-semibold">Exposure: {exposure.toFixed(2)}</span><input type="range" min={0.4} max={2.5} step={0.05} value={exposure} onChange={(e) => setExposure(Number(e.target.value))} className="w-full accent-[var(--accent)]" /></label>
+            <label className="space-y-1"><span className="text-[var(--fg-muted)] font-semibold">Highlights: {highlights.toFixed(2)}</span><input type="range" min={0.5} max={1.5} step={0.05} value={highlights} onChange={(e) => setHighlights(Number(e.target.value))} className="w-full accent-[var(--accent)]" /></label>
+            <label className="space-y-1"><span className="text-[var(--fg-muted)] font-semibold">Shadows: {shadows.toFixed(2)}</span><input type="range" min={0.5} max={1.5} step={0.05} value={shadows} onChange={(e) => setShadows(Number(e.target.value))} className="w-full accent-[var(--accent-2)]" /></label>
+            <label className="space-y-1"><span className="text-[var(--fg-muted)] font-semibold">Contrast: {contrast.toFixed(2)}</span><input type="range" min={0.6} max={1.6} step={0.05} value={contrast} onChange={(e) => setContrast(Number(e.target.value))} className="w-full accent-[var(--accent)]" /></label>
+            <label className="space-y-1"><span className="text-[var(--fg-muted)] font-semibold">Saturation: {saturation.toFixed(2)}</span><input type="range" min={0.0} max={1.8} step={0.05} value={saturation} onChange={(e) => setSaturation(Number(e.target.value))} className="w-full accent-[var(--accent-2)]" /></label>
           </div>
+        </section>
+      )}
+
+      {/* BENCH COMPARE A/B PNG CARD */}
+      {sub === "bench" && (
+        <section className="bc-glass rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-extrabold">Compare A/B Bench Card (1200×630 PNG)</h2>
+              <p className="text-[11px] text-[var(--fg-muted)]">100% local ButterCream Espresso branded comparison card generator (zero telemetry).</p>
+            </div>
+            <button onClick={() => void handleSaveBenchPng()} className="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer">
+              <Download className="w-3.5 h-3.5" /> Export PNG
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px]">
+            <label className="col-span-2 space-y-1"><span className="text-[var(--fg-muted)]">Title</span><input value={benchTitle} onChange={(e) => setBenchTitle(e.target.value)} className="w-full h-8 px-2 rounded bg-[var(--surface)] border border-[var(--border)]" /></label>
+            <label className="space-y-1"><span className="text-[var(--fg-muted)]">Base Label</span><input value={baseLabel} onChange={(e) => setBaseLabel(e.target.value)} className="w-full h-8 px-2 rounded bg-[var(--surface)] border border-[var(--border)]" /></label>
+            <label className="space-y-1"><span className="text-[var(--fg-muted)]">Cand Label</span><input value={candLabel} onChange={(e) => setCandLabel(e.target.value)} className="w-full h-8 px-2 rounded bg-[var(--surface)] border border-[var(--border)]" /></label>
+            <label className="space-y-1"><span className="text-[var(--fg-muted)]">Avg FPS (A/B)</span><div className="flex gap-1"><input value={bAvg} onChange={(e) => setBAvg(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /><input value={cAvg} onChange={(e) => setCAvg(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /></div></label>
+            <label className="space-y-1"><span className="text-[var(--fg-muted)]">1% Low (A/B)</span><div className="flex gap-1"><input value={b1Low} onChange={(e) => setB1Low(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /><input value={c1Low} onChange={(e) => setC1Low(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /></div></label>
+            <label className="space-y-1"><span className="text-[var(--fg-muted)]">0.1% Low (A/B)</span><div className="flex gap-1"><input value={b01Low} onChange={(e) => setB01Low(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /><input value={c01Low} onChange={(e) => setC01Low(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /></div></label>
+            <label className="space-y-1"><span className="text-[var(--fg-muted)]">VRAM MiB (A/B)</span><div className="flex gap-1"><input value={bVram} onChange={(e) => setBVram(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /><input value={cVram} onChange={(e) => setCVram(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /></div></label>
+            <label className="space-y-1"><span className="text-[var(--fg-muted)]">CPU ms (A/B)</span><div className="flex gap-1"><input value={bCpu} onChange={(e) => setBCpu(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /><input value={cCpu} onChange={(e) => setCCpu(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /></div></label>
+          </div>
+
+          <canvas ref={benchCanvasRef} width={1200} height={630} className="w-full rounded-xl border border-[var(--border-strong)]" />
         </section>
       )}
 
@@ -655,39 +608,20 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-extrabold">Lightweight Logs &amp; Bug Report</h2>
-              <p className="text-[11px] text-[var(--fg-muted)]">
-                Deep trace / ETW / diag-build downloads are intentionally cut to keep Launcher Next lean.
-              </p>
+              <p className="text-[11px] text-[var(--fg-muted)]">Redacts user paths, computer name, tokens, and store IDs (deep diag/ETW trace cuts kept lean).</p>
             </div>
             <div className="flex gap-2">
-              <select
-                value={logName}
-                onChange={(e) => setLogName(e.target.value as "play.log" | "precompile-last.log")}
-                className="h-8 px-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs font-mono"
-              >
+              <select value={logName} onChange={(e) => setLogName(e.target.value as "play.log" | "precompile-last.log")} className="h-8 px-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs font-mono">
                 <option value="play.log">play.log</option>
                 <option value="precompile-last.log">precompile-last.log</option>
               </select>
-              <button
-                onClick={() =>
-                  void createBugReport()
-                    .then((zp) => {
-                      onToast(`Created privacy-scrubbed report: ${zp}`);
-                      void openFolderNative(zp);
-                    })
-                    .catch((e) => onToast(`Bug report failed: ${String(e)}`))
-                }
-                className="h-8 px-3 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
-              >
-                <Bug className="w-3.5 h-3.5" />
-                Pack Bug Report Zip
+              <button onClick={() => void createBugReport().then((zp) => { onToast(`Created report: ${zp}`); void openFolderNative(zp); }).catch((e) => onToast(String(e)))} className="h-8 px-3 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer">
+                <Bug className="w-3.5 h-3.5" /> Pack Bug Report Zip
               </button>
             </div>
           </div>
           <pre className="p-3 rounded-xl bg-[var(--bg)] border border-[var(--border)] font-mono text-[10.5px] text-[var(--fg-muted)] max-h-72 overflow-auto bc-scroll whitespace-pre-wrap">
-            {logTail?.exists
-              ? logTail.lines.join("\n")
-              : "No log lines recorded yet — launch or precompile once to populate logs."}
+            {logTail?.exists ? logTail.lines.join("\n") : "No log lines recorded yet — launch or precompile once."}
           </pre>
         </section>
       )}
@@ -696,32 +630,29 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
       {sub === "fixes" && (
         <section className="bc-glass rounded-2xl p-5 space-y-3">
           <div>
-            <h2 className="text-base font-extrabold">One-Click PC Fixes (Native UAC)</h2>
-            <p className="text-[11px] text-[var(--fg-muted)]">
-              Re-launches this EXE with <span className="font-mono">--admin-task</span> (closed allowlist, zero PowerShell, zero <span className="font-mono">-EncodedCommand</span>).
-            </p>
+            <h2 className="text-base font-extrabold">One-Click PC Fixes &amp; Restore Defaults (Native UAC)</h2>
+            <p className="text-[11px] text-[var(--fg-muted)]">Re-launches this EXE with <span className="font-mono">--admin-task</span> (closed allowlist, zero PowerShell, zero <span className="font-mono">-EncodedCommand</span>).</p>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {[
-              { op: "devmode-on" as const, title: "Enable Windows Developer Mode", desc: "Unlocks Win10 ReBAR GPU_UPLOAD & Win11 background shader compile mode." },
-              { op: "devmode-off" as const, title: "Disable Windows Developer Mode", desc: "Restores Windows default Developer Mode Off." },
-              { op: "tdr-raise" as const, title: "Raise GPU TDR Delay to 10s", desc: "Helps prevent false driver timeouts during heavy compiles (reboot required)." },
-              { op: "tdr-reset" as const, title: "Reset GPU TDR Delay", desc: "Removes custom TdrDelay/TdrDdiDelay values (reboot required)." },
-              { op: "pagefile-managed" as const, title: "Set Pagefile to System Managed", desc: "Prevents OOM crashes from undersized fixed pagefiles (reboot required)." },
+              { op: "devmode-on" as const, title: "Enable Windows Developer Mode", desc: "Win10 ReBAR GPU_UPLOAD & Win11 BG shader compile boost." },
+              { op: "devmode-off" as const, title: "Disable Windows Developer Mode", desc: "Restores OS default Off." },
+              { op: "tdr-raise" as const, title: "Raise GPU TDR Delay (10s)", desc: "Prevents false timeouts during heavy shader compiles (reboot)." },
+              { op: "tdr-reset" as const, title: "Reset GPU TDR Delay", desc: "Removes custom TdrDelay / TdrDdiDelay (reboot)." },
+              { op: "pagefile-managed" as const, title: "Set Pagefile System Managed", desc: "Prevents OOM crashes from undersized fixed pagefiles (reboot)." },
+              { op: "hugepages-grant" as const, title: "Grant 2 MiB Huge Pages", desc: "Adds SeLockMemoryPrivilege via secedit.exe (sign out/reboot)." },
+              { op: "hugepages-revoke" as const, title: "Revoke 2 MiB Huge Pages", desc: "Removes SeLockMemoryPrivilege cleanly." },
+              { op: "nv-heap-1024" as const, title: "NVIDIA Shader Heap 1024 MiB", desc: "Sets 0x001ABC0F + isolates DXCache (unlimited)." },
+              { op: "nv-heap-2048" as const, title: "NVIDIA Shader Heap 2048 MiB", desc: "Sets 0x001ABC0F to 2048 MiB + isolates DXCache." },
+              { op: "nv-heap-remove" as const, title: "Remove NVIDIA Profile", desc: "Deletes ButterCream's custom NVIDIA DRS profile." },
+              { op: "restore-defaults" as const, title: "Restore All PC Defaults", desc: "Resets Dev Mode, TDR, Huge Pages & NV profile in one UAC prompt." },
             ].map((fx) => (
-              <div key={fx.op} className="rounded-xl p-3.5 bg-[var(--surface)]/70 border border-[var(--glass-edge)] flex items-center justify-between gap-3">
+              <div key={fx.op} className="rounded-xl p-3 bg-[var(--surface)]/70 border border-[var(--glass-edge)] flex items-center justify-between gap-3">
                 <div>
                   <div className="text-xs font-bold">{fx.title}</div>
                   <div className="text-[10.5px] text-[var(--fg-muted)] mt-0.5">{fx.desc}</div>
                 </div>
-                <button
-                  onClick={() =>
-                    void runPcFix(fx.op)
-                      .then((m) => onToast(m))
-                      .catch((e) => onToast(`Fix failed: ${String(e)}`))
-                  }
-                  className="h-8 px-3 shrink-0 rounded-lg bc-btn-soft text-[11px] font-bold cursor-pointer"
-                >
+                <button onClick={() => void runPcFix(fx.op).then((m) => onToast(m)).catch((e) => onToast(String(e)))} className="h-8 px-3 shrink-0 rounded-lg bc-btn-soft text-[11px] font-bold cursor-pointer">
                   Apply (UAC)
                 </button>
               </div>

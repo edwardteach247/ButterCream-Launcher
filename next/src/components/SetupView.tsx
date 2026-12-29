@@ -8,10 +8,12 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import {
+  applyNextUpdate,
   checkGameRelease,
-  checkLauncherUpdate,
+  checkNextUpdate,
   checkShaderAbi,
   fetchDllPacks,
+  importDlssNr,
   installDllPack,
   installGameRelease,
   isTauriRuntime,
@@ -19,14 +21,17 @@ import {
   openFolderNative,
   openSafeExternal,
   persistConfig,
+  pickFile,
   pickFolder,
+  scanDlssNr,
 } from "../bridge";
 import {
+  DlssNrStatus,
   DllPackStatus,
   DownloadProgressEvent,
   GameReleaseInfo,
   LauncherNextConfig,
-  LauncherUpdateInfo,
+  NextReleaseCheck,
   RuntimeReadiness,
   ShaderAbiInfo,
 } from "../types";
@@ -52,12 +57,14 @@ export function SetupView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [progress, setProgress] = useState<DownloadProgressEvent | null>(null);
   const [abiInfo, setAbiInfo] = useState<ShaderAbiInfo | null>(null);
-  const [updInfo, setUpdInfo] = useState<LauncherUpdateInfo | null>(null);
+  const [nextUpd, setNextUpd] = useState<NextReleaseCheck | null>(null);
+  const [dlss5, setDlss5] = useState<DlssNrStatus | null>(null);
 
   const loadDlls = () => {
     if (isTauriRuntime()) {
       fetchDllPacks().then(setDlls).catch(() => {});
       checkShaderAbi().then(setAbiInfo).catch(() => {});
+      scanDlssNr().then(setDlss5).catch(() => {});
     }
   };
 
@@ -204,29 +211,41 @@ export function SetupView({
             <button
               disabled={!isTauriRuntime()}
               onClick={() =>
-                void checkLauncherUpdate()
+                void checkNextUpdate()
                   .then((u) => {
-                    setUpdInfo(u);
+                    setNextUpd(u);
                     onToast(
                       u.updateAvailable
-                        ? `Stable v${u.latestVersion} available (running Next v${u.currentVersion}).`
-                        : `Up to date (${u.latestVersion}).`
+                        ? `Launcher Next ${u.latestNextTag} available!`
+                        : `Next v${u.currentVersion} is current (stable: ${u.stableLatestTag || "?"}).`
                     );
                   })
                   .catch((e) => onToast(`Update check failed: ${String(e)}`))
               }
               className="text-[var(--accent)] hover:underline cursor-pointer disabled:opacity-50"
             >
-              {updInfo?.latestVersion
-                ? `Stable: v${updInfo.latestVersion}`
-                : "Check Stable Launcher"}
+              {nextUpd?.latestNextTag
+                ? `Next: ${nextUpd.latestNextTag} · Stable: ${nextUpd.stableLatestTag || "?"}`
+                : "Check Launcher Updates"}
             </button>
-            {updInfo?.updateAvailable && (
+            {nextUpd?.updateAvailable && (
               <button
-                onClick={() => void openSafeExternal(updInfo.url)}
+                onClick={() =>
+                  void applyNextUpdate(nextUpd.assetUrl)
+                    .then((m) => onToast(m))
+                    .catch((e) => onToast(`Self-update failed: ${String(e)}`))
+                }
+                className="px-2 py-0.5 rounded bg-[var(--accent)] text-[var(--accent-fg)] font-bold cursor-pointer"
+              >
+                Update Now
+              </button>
+            )}
+            {nextUpd?.releaseUrl && (
+              <button
+                onClick={() => void openSafeExternal(nextUpd.releaseUrl)}
                 className="text-[var(--accent-2)] hover:underline cursor-pointer"
               >
-                Open Release
+                Notes
               </button>
             )}
           </div>
@@ -378,6 +397,67 @@ export function SetupView({
             </div>
           ))}
         </div>
+      </section>
+
+      {/* DLSS 5 Neural Rendering Scanner & Importer */}
+      <section className="bc-glass rounded-2xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-extrabold">Optional DLSS 5 NR (nvngx_dlssnr.dll)</h2>
+            <p className="text-[11px] text-[var(--fg-muted)]">
+              Not hosted on GitHub. Scans local Steam / Epic / Xbox libraries or lets you import a signed copy (RTX 50, default OFF).
+            </p>
+          </div>
+          <button
+            disabled={!isTauriRuntime()}
+            onClick={async () => {
+              const p = await pickFile("Select signed nvngx_dlssnr.dll", ["dll"]);
+              if (!p) return;
+              importDlssNr(p)
+                .then((m) => { loadDlls(); onToast(m); })
+                .catch((e) => onToast(`DLSS 5 import failed: ${String(e)}`));
+            }}
+            className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-bold cursor-pointer disabled:opacity-50"
+          >
+            Import nvngx_dlssnr.dll...
+          </button>
+        </div>
+        <div className="text-xs font-mono text-[var(--fg-muted)]">
+          Status:{" "}
+          <span className={dlss5?.installed ? "text-[var(--ok)] font-bold" : "text-[var(--fg-subtle)]"}>
+            {dlss5?.installed
+              ? `Installed (${dlss5.sizeMb.toFixed(1)} MB · PE sig dir: ${dlss5.hasPeSecurityDir ? "YES" : "NO"})`
+              : "Not installed (0 B VRAM when disabled)"}
+          </span>
+        </div>
+        {dlss5 && dlss5.candidates.length > 0 && (
+          <div className="space-y-1.5">
+            {dlss5.candidates.slice(0, 5).map((c) => (
+              <div
+                key={c.path}
+                className="rounded-xl p-2.5 bg-[var(--surface)]/70 border border-[var(--glass-edge)] flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="font-mono text-[10.5px] truncate">{c.path}</div>
+                  <div className="font-mono text-[9.5px] text-[var(--fg-subtle)]">
+                    {c.sizeMb.toFixed(1)} MB · PE sig dir: {c.hasPeSecurityDir ? "YES" : "NO"}
+                  </div>
+                </div>
+                <button
+                  disabled={!c.hasPeSecurityDir}
+                  onClick={() =>
+                    void importDlssNr(c.path)
+                      .then((m) => { loadDlls(); onToast(m); })
+                      .catch((e) => onToast(String(e)))
+                  }
+                  className="h-7 px-2.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[10.5px] font-bold cursor-pointer disabled:opacity-40"
+                >
+                  Import
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

@@ -3,17 +3,21 @@ import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import {
   BackdropMode,
   DEFAULT_CONFIG,
+  DlssNrStatus,
   DllPackStatus,
   DownloadProgressEvent,
   FALLBACK_PRESETS,
   FALLBACK_SNAPSHOT,
   GameReleaseInfo,
+  HdrPreviewOutput,
+  HdrRenderParams,
   LauncherNextConfig,
   LauncherUpdateInfo,
   LhdrFileInfo,
   LogTailInfo,
   ModItemInfo,
   ModsOverview,
+  NextReleaseCheck,
   PresetDefinition,
   ProcessLogEvent,
   RuntimeReadiness,
@@ -21,6 +25,7 @@ import {
   SettingsSchemaPayload,
   ShaderAbiInfo,
   SystemSnapshot,
+  ViseCatalogInfo,
 } from "./types";
 
 export function isTauriRuntime(): boolean {
@@ -274,7 +279,45 @@ export async function persistHdrSettings(tonemap: string, peakNits: number, pape
   return invoke<void>("save_hdr_settings", { tonemap, peakNits, paperWhiteNits });
 }
 
-export async function runPcFix(op: "devmode-on" | "devmode-off" | "tdr-raise" | "tdr-reset" | "pagefile-managed"): Promise<string> {
+export async function renderHdrPreview(params: HdrRenderParams): Promise<HdrPreviewOutput> {
+  return invoke<HdrPreviewOutput>("render_hdr_preview", { params });
+}
+
+export async function scanDlssNr(): Promise<DlssNrStatus> {
+  return invoke<DlssNrStatus>("scan_dlss_nr");
+}
+
+export async function importDlssNr(srcPath: string): Promise<string> {
+  return invoke<string>("import_dlss_nr", { srcPath });
+}
+
+export async function checkViseCatalog(): Promise<ViseCatalogInfo> {
+  return invoke<ViseCatalogInfo>("check_vise_catalog");
+}
+
+export async function checkNextUpdate(): Promise<NextReleaseCheck> {
+  return invoke<NextReleaseCheck>("check_next_update");
+}
+
+export async function applyNextUpdate(assetUrl: string): Promise<string> {
+  return invoke<string>("apply_next_update", { assetUrl });
+}
+
+export async function runPcFix(
+  op:
+    | "devmode-on"
+    | "devmode-off"
+    | "tdr-raise"
+    | "tdr-reset"
+    | "pagefile-managed"
+    | "hugepages-grant"
+    | "hugepages-revoke"
+    | "nv-heap-512"
+    | "nv-heap-1024"
+    | "nv-heap-2048"
+    | "nv-heap-remove"
+    | "restore-defaults"
+): Promise<string> {
   return invoke<string>("run_pc_fix", { op });
 }
 

@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import {
   checkViperLatest,
+  checkViseCatalog,
   fetchMods,
   importModDll,
   installViperFramework,
@@ -19,7 +20,7 @@ import {
   setViperEnabled,
   toggleMod,
 } from "../bridge";
-import { ModsOverview } from "../types";
+import { ModsOverview, ViseCatalogInfo } from "../types";
 
 interface ModsViewProps {
   onToast: (msg: string) => void;
@@ -28,6 +29,7 @@ interface ModsViewProps {
 export function ModsView({ onToast }: ModsViewProps) {
   const [data, setData] = useState<ModsOverview | null>(null);
   const [latestTag, setLatestTag] = useState<string | null>(null);
+  const [viseInfo, setViseInfo] = useState<ViseCatalogInfo | null>(null);
   const [checking, setChecking] = useState(false);
   const [installingViper, setInstallingViper] = useState(false);
 
@@ -107,10 +109,31 @@ export function ModsView({ onToast }: ModsViewProps) {
               VIper / DLL Mods Manager
             </h2>
             <p className="text-xs text-[var(--fg-muted)] mt-0.5">
-              Pure-Rust PE export scanner (zero runtime Add-Type C# compilation). Remote VISE store catalog deferred.
+              Pure-Rust PE export scanner (zero runtime Add-Type C# compilation) + VISE mirror status.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() =>
+                void checkViseCatalog()
+                  .then((v) => {
+                    setViseInfo(v);
+                    onToast(`VISE ${v.latestVersion} (${v.source})`);
+                  })
+                  .catch((e) => onToast(`VISE check failed: ${String(e)}`))
+              }
+              className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold cursor-pointer"
+            >
+              {viseInfo ? `VISE ${viseInfo.latestVersion}` : "Check VISE Store"}
+            </button>
+            {viseInfo && (
+              <button
+                onClick={() => void openSafeExternal(viseInfo.downloadUrl)}
+                className="text-[10.5px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+              >
+                Open VISE →
+              </button>
+            )}
             <button
               onClick={() => void handleCheckUpdate()}
               disabled={checking}

@@ -312,6 +312,62 @@ export interface LauncherUpdateInfo {
   url: string;
 }
 
+export interface HdrRenderParams {
+  path: string | null;
+  tonemapper: number;
+  peakNits: number;
+  paperWhiteNits: number;
+  exposure: number;
+  highlights: number;
+  shadows: number;
+  contrast: number;
+  saturation: number;
+  blowout: number;
+  hueCorrection: number;
+  gradeStrength: number;
+  outWidth: number;
+}
+
+export interface HdrPreviewOutput {
+  width: number;
+  height: number;
+  sourceLabel: string;
+  sourcePeakNits: number;
+  sourceGameNits: number;
+  bmpDataUrl: string;
+}
+
+export interface DlssNrCandidate {
+  path: string;
+  source: string;
+  sizeMb: number;
+  hasPeSecurityDir: boolean;
+}
+
+export interface DlssNrStatus {
+  installed: boolean;
+  installedPath: string;
+  sizeMb: number;
+  hasPeSecurityDir: boolean;
+  candidates: DlssNrCandidate[];
+}
+
+export interface ViseCatalogInfo {
+  latestVersion: string;
+  source: string;
+  downloadUrl: string;
+  notes: string;
+}
+
+export interface NextReleaseCheck {
+  currentVersion: string;
+  latestNextTag: string;
+  stableLatestTag: string;
+  updateAvailable: boolean;
+  assetUrl: string;
+  releaseUrl: string;
+}
+
 export const THEMES: ThemeDef[] = [
   { id: "buttercream", label: "ButterCream", desc: "Warm espresso, gold & berry", group: "current", bg: "#120E0C", accent: "#F4C97A", accent2: "#F06E9C", dark: true },
   { id: "buttercream_bright", label: "Bright ButterCream", desc: "Light warm cream & caramel", group: "current", bg: "#FBF5EB", accent: "#9F6510", accent2: "#C84B7A", dark: false },
@@ -364,7 +420,7 @@ export const FALLBACK_PRESETS: PresetDefinition[] = [
 ];
 
 export const FALLBACK_SNAPSHOT: SystemSnapshot = {
-  launcherVersion: "3.0.0-alpha.2",
+  launcherVersion: "3.0.0-alpha.3",
   osFamily: "web-preview",
   osLabel: "Browser Preview (non-Tauri)",
   osBuild: 0,

@@ -320,6 +320,75 @@ pub async fn check_viper_latest_tag() -> Result<String, String> {
         .to_string())
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViseCatalogInfo {
+    pub latest_version: String,
+    pub source: String,
+    pub download_url: String,
+    pub notes: String,
+}
+
+/// Checks `viper-mods.com/vise/latest.json` (with GitHub fallback `letilav0/VISE`).
+pub async fn check_vise_catalog() -> Result<ViseCatalogInfo, String> {
+    let client = reqwest::Client::builder()
+        .user_agent("ButterCream-Launcher-Next/3.0")
+        .build()
+        .map_err(|e| e.to_string())?;
+    if let Ok(resp) = client.get("https://viper-mods.com/vise/latest.json").send().await {
+        if resp.status().is_success() {
+            if let Ok(v) = resp.json::<serde_json::Value>().await {
+                let ver = v
+                    .get("version")
+                    .or_else(|| v.get("tag"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("unknown")
+                    .to_string();
+                let dl = v
+                    .get("url")
+                    .or_else(|| v.get("download_url"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("https://viper-mods.com")
+                    .to_string();
+                let notes = v
+                    .get("notes")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("VISE mirror metadata loaded")
+                    .to_string();
+                return Ok(ViseCatalogInfo {
+                    latest_version: ver,
+                    source: "viper-mods.com".to_string(),
+                    download_url: dl,
+                    notes,
+                });
+            }
+        }
+    }
+    let resp = client
+        .get("https://api.github.com/repos/letilav0/VISE/releases/latest")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("VISE mirror & GitHub unavailable (HTTP {})", resp.status()));
+    }
+    let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(ViseCatalogInfo {
+        latest_version: v
+            .get("tag_name")
+            .and_then(|x| x.as_str())
+            .unwrap_or("unknown")
+            .to_string(),
+        source: "github:letilav0/VISE".to_string(),
+        download_url: v
+            .get("html_url")
+            .and_then(|x| x.as_str())
+            .unwrap_or("https://github.com/letilav0/VISE/releases/latest")
+            .to_string(),
+        notes: "Fetched from GitHub fallback".to_string(),
+    })
+}
+
 /// Downloads and installs the latest VIper framework zip cleanly into `viper/`,
 /// ensuring `viper.toml` preserves `pad_menu = true` + `View+Menu` without hijacking F10.
 pub async fn install_viper_framework(root: &Path) -> Result<String, String> {

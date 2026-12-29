@@ -1,20 +1,25 @@
 mod core;
 mod platform;
 
+use core::dlss5::{
+    import_dlss_nr as core_import_dlss_nr, scan_dlss_nr as core_scan_dlss_nr, DlssNrStatus,
+};
 use core::downloader::{
     check_dll_packs, check_latest_game_release, check_launcher_update as dl_check_launcher_update,
     check_shader_abi as dl_check_shader_abi, install_dll_pack as dl_install_pack,
     install_game_release as dl_install_game, installed_build_tag, installed_game_exe,
     DllPackStatus, GameReleaseInfo, LauncherUpdateInfo, ShaderAbiInfo,
 };
+use core::hdr::{render_hdr_preview as core_render_hdr, HdrPreviewOutput, HdrRenderParams};
 use core::folder_guard::{check_portable_folder, FolderIssue};
 use core::launcher::{
     prepare_ini_and_env, spawn_managed_process, stop_managed_process, RunningProcessState,
 };
 use core::mods::{
-    check_viper_latest_tag, import_mod_file, install_viper_framework as core_install_viper,
-    list_mods as core_list_mods, read_viper_state, remove_mod as core_remove_mod,
-    toggle_mod as core_toggle_mod, write_viper_state, ModsOverview, ModItemInfo,
+    check_viper_latest_tag, check_vise_catalog as core_check_vise, import_mod_file,
+    install_viper_framework as core_install_viper, list_mods as core_list_mods, read_viper_state,
+    remove_mod as core_remove_mod, toggle_mod as core_toggle_mod, write_viper_state, ModsOverview,
+    ModItemInfo, ViseCatalogInfo,
 };
 use core::presets::{builtin_presets, PresetDefinition};
 use core::saves::{
@@ -33,6 +38,10 @@ use core::tools::{
     save_hdr_settings as core_save_hdr, trigger_self_elevated_admin_task, LhdrFileInfo,
     LogTailInfo,
 };
+use core::updater::{
+    apply_next_self_update as core_apply_next_update,
+    check_next_prerelease as core_check_next_prerelease, cleanup_old_exe, NextReleaseCheck,
+};
 use core::vram::{estimate_preset_vram as calc_preset_vram, PresetVramEstimate};
 use platform::{BackdropMode, SystemSnapshot};
 use serde::Serialize;
@@ -45,6 +54,8 @@ const ALLOWED_EXTERNAL_PREFIXES: &[&str] = &[
     "https://git.gtahub.st/edwearteach247/ButterCream",
     "https://www.bitdefender.com/consumer/support/answer/40683/",
     "https://github.com/viper-community/viper",
+    "https://viper-mods.com",
+    "https://github.com/letilav0/VISE",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -521,6 +532,36 @@ fn create_bug_report() -> Result<String, String> {
 }
 
 #[tauri::command]
+fn render_hdr_preview(params: HdrRenderParams) -> HdrPreviewOutput {
+    core_render_hdr(&params)
+}
+
+#[tauri::command]
+fn scan_dlss_nr() -> DlssNrStatus {
+    core_scan_dlss_nr(&portable_root())
+}
+
+#[tauri::command]
+fn import_dlss_nr(src_path: String) -> Result<String, String> {
+    core_import_dlss_nr(&portable_root(), &PathBuf::from(src_path))
+}
+
+#[tauri::command]
+async fn check_vise_catalog() -> Result<ViseCatalogInfo, String> {
+    core_check_vise().await
+}
+
+#[tauri::command]
+async fn check_next_update() -> Result<NextReleaseCheck, String> {
+    core_check_next_prerelease().await
+}
+
+#[tauri::command]
+async fn apply_next_update(asset_url: String) -> Result<String, String> {
+    core_apply_next_update(&portable_root(), &asset_url).await
+}
+
+#[tauri::command]
 fn list_lhdr_files() -> Vec<LhdrFileInfo> {
     core_list_lhdr(&portable_root())
 }
@@ -612,6 +653,7 @@ fn open_external_url(url: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    cleanup_old_exe();
     tauri::Builder::default()
         .manage(RunningProcessState::default())
         .setup(|app| {
@@ -671,6 +713,12 @@ pub fn run() {
             save_controls,
             read_log_tail,
             create_bug_report,
+            render_hdr_preview,
+            scan_dlss_nr,
+            import_dlss_nr,
+            check_vise_catalog,
+            check_next_update,
+            apply_next_update,
             list_lhdr_files,
             save_hdr_settings,
             run_pc_fix,

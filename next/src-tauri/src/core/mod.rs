@@ -1,6 +1,8 @@
 pub mod diagnostics;
+pub mod dlss5;
 pub mod downloader;
 pub mod folder_guard;
+pub mod hdr;
 pub mod ini;
 pub mod launcher;
 pub mod mods;
@@ -11,4 +13,5 @@ pub mod schema;
 pub mod state;
 pub mod themes;
 pub mod tools;
+pub mod updater;
 pub mod vram;
