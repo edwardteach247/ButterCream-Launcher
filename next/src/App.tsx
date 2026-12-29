@@ -25,7 +25,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import cupcakeSvg from "./assets/buttercream-cupcake.svg";
+import { CupcakeLogo } from "./components/CupcakeLogo";
 import {
   applyBackdropMode,
   dismissFolderWarning,
@@ -392,9 +392,8 @@ export function App() {
         className="flex items-center justify-between px-4 h-12 shrink-0 border-b border-[var(--glass-edge)] relative z-30"
       >
         <div className="flex items-center gap-2.5 min-w-0" data-tauri-drag-region>
-          <img
-            src={cupcakeSvg}
-            alt="ButterCream Cupcake"
+          <CupcakeLogo
+            themeId={cfg.theme}
             className="w-6 h-6 shrink-0 pointer-events-none"
           />
           <span className="font-bold text-sm tracking-tight truncate pointer-events-none">
@@ -666,9 +665,8 @@ export function App() {
 
                 <div className="flex flex-col items-center shrink-0">
                   <div className="bc-mascot-halo">
-                    <img
-                      src={cupcakeSvg}
-                      alt="ButterCream Cupcake Emblem"
+                    <CupcakeLogo
+                      themeId={cfg.theme}
                       className="relative z-10 w-28 h-28 transition-transform duration-300 hover:scale-105"
                     />
                   </div>
