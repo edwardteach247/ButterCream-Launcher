@@ -198,6 +198,25 @@ function Test-ForbiddenLauncherRelPath([string]$RelPath) {
     return $false
 }
 
+function Repair-StagedPs1Utf8Bom([string]$StageDir) {
+    $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+    $fixed = New-Object System.Collections.Generic.List[string]
+    foreach ($ps1 in (Get-ChildItem -LiteralPath $StageDir -Recurse -Filter "*.ps1" -File -ErrorAction SilentlyContinue)) {
+        $bytes = [System.IO.File]::ReadAllBytes($ps1.FullName)
+        if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { continue }
+        $hasNonAscii = $false
+        for ($i = 0; $i -lt $bytes.Length; $i++) {
+            if ($bytes[$i] -ge 0x80) { $hasNonAscii = $true; break }
+        }
+        if ($hasNonAscii) {
+            $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+            [System.IO.File]::WriteAllText($ps1.FullName, $text, $utf8Bom)
+            $fixed.Add($ps1.Name)
+        }
+    }
+    return $fixed.ToArray()
+}
+
 function Assert-LauncherZipClean([string]$ZipPath) {
     if (-not (Test-Path -LiteralPath $ZipPath -PathType Leaf)) {
         throw "Missing launcher zip for clean-package verification: $ZipPath"
@@ -205,14 +224,31 @@ function Assert-LauncherZipClean([string]$ZipPath) {
     $z = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
     try {
         $leaks = New-Object System.Collections.Generic.List[string]
+        $missingBom = New-Object System.Collections.Generic.List[string]
         foreach ($entry in $z.Entries) {
             $ef = $entry.FullName.Replace('\', '/')
             if (Test-ForbiddenLauncherRelPath $ef) {
                 $leaks.Add($ef)
             }
+            if ($ef -match '(?i)\.ps1$') {
+                $ms = New-Object System.IO.MemoryStream
+                $es = $entry.Open()
+                try { $es.CopyTo($ms) } finally { $es.Dispose() }
+                $bytes = $ms.ToArray()
+                $ms.Dispose()
+                $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+                if (-not $hasBom) {
+                    for ($i = 0; $i -lt $bytes.Length; $i++) {
+                        if ($bytes[$i] -ge 0x80) { $missingBom.Add($ef); break }
+                    }
+                }
+            }
         }
         if ($leaks.Count -gt 0) {
             throw ("Clean launcher zip audit FAILED for $ZipPath - forbidden runtime/user-state entry(ies) found: " + ($leaks -join ", "))
+        }
+        if ($missingBom.Count -gt 0) {
+            throw ("Clean launcher zip audit FAILED for $ZipPath - non-ASCII .ps1 missing UTF-8 BOM: " + ($missingBom -join ", "))
         }
     } finally {
         $z.Dispose()
@@ -528,6 +564,10 @@ try {
     Write-Utf8File -Path (Join-Path $stLauncher "bin\launcher-config.json") -Content ($outCfg | ConvertTo-Json -Depth 4)
     # Create empty standard folders inside launcher-unpacked (not needed inside zip, created on first run)
     Assert-PortabilityClean -StageDir $stLauncher -PackageName "ButterCreme-Launcher.zip"
+    $bomFixed = @(Repair-StagedPs1Utf8Bom -StageDir $stLauncher)
+    if ($bomFixed.Count -gt 0) {
+        Write-Host ("  [BOM] Restored UTF-8 BOM on staged non-ASCII script(s): " + ($bomFixed -join ", ")) -ForegroundColor Yellow
+    }
     foreach ($stPs1 in (Get-ChildItem -LiteralPath $stLauncher -Recurse -Filter "*.ps1" -File -ErrorAction SilentlyContinue)) {
         $pTok = $null; $pErr = $null
         [void][System.Management.Automation.Language.Parser]::ParseFile($stPs1.FullName, [ref]$pTok, [ref]$pErr)

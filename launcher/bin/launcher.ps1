@@ -399,27 +399,28 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
                 continue
             }
             $k = $entry.Key
+            $qKey = ConvertTo-PsSingleQuotedLiteral $k
             if ($entry.IsUnset) {
-                $lines.Add("[Environment]::SetEnvironmentVariable('$k', `$null, 'Process')")
+                $lines.Add("[Environment]::SetEnvironmentVariable($qKey, `$null, 'Process')")
                 $applied.Add("$k=<unset>")
             } else {
-                $vB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($entry.Value))
-                $lines.Add("[Environment]::SetEnvironmentVariable('$k', [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$vB64')), 'Process')")
+                $qVal = ConvertTo-PsSingleQuotedLiteral $entry.Value
+                $lines.Add("[Environment]::SetEnvironmentVariable($qKey, $qVal, 'Process')")
                 $applied.Add((Format-EngineSwitchDisplay -Key $k -Value $entry.Value -IsUnset:$false))
             }
         }
         foreach ($w in @($ParsedSwitches.Warnings)) {
-            $wB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("  [WARN] $w"))
-            $lines.Add("Write-Host ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$wB64'))) -ForegroundColor Yellow")
+            $qWarn = ConvertTo-PsSingleQuotedLiteral ("  [WARN] " + $w)
+            $lines.Add("Write-Host $qWarn -ForegroundColor Yellow")
         }
     }
     if ($applied.Count -gt 0) {
-        $aB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("  Switches: " + ($applied -join ", ")))
-        $lines.Add("Write-Host ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$aB64'))) -ForegroundColor DarkYellow")
+        $qApplied = ConvertTo-PsSingleQuotedLiteral ("  Switches: " + ($applied -join ", "))
+        $lines.Add("Write-Host $qApplied -ForegroundColor DarkYellow")
     }
     if ($skipped.Count -gt 0) {
-        $sB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("  Switches skipped: " + ($skipped -join ", ")))
-        $lines.Add("Write-Host ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$sB64'))) -ForegroundColor DarkGray")
+        $qSkipped = ConvertTo-PsSingleQuotedLiteral ("  Switches skipped: " + ($skipped -join ", "))
+        $lines.Add("Write-Host $qSkipped -ForegroundColor DarkGray")
     }
     return ($lines -join "`r`n")
 }
@@ -427,7 +428,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion       = "2.70.1"
+        launcherVersion       = "2.70.2"
         gameRepo              = "edwardteach247/ButterCream"
         launcherRepo          = "edwardteach247/ButterCream-Launcher"
         fallbackGameRepos     = @("https://git.gtahub.st/edwearteach247/ButterCream")
@@ -2878,12 +2879,41 @@ function Invoke-VerifiedAdminRun {
     }
 }
 
+function Invoke-BcElevatedScript {
+    param(
+        [Parameter(Mandatory = $true)][string]$ScriptText,
+        [string]$Label = "elev",
+        [string]$TargetFilePath = "",
+        [switch]$Wait
+    )
+    $tmpBase = Get-BcTempRoot
+    if ([string]::IsNullOrWhiteSpace($tmpBase) -or -not (Test-Path -LiteralPath $tmpBase -PathType Container)) {
+        $tmpBase = [System.IO.Path]::GetTempPath()
+    }
+    $safeLabel = ($Label -replace '[^A-Za-z0-9_-]', '')
+    if ([string]::IsNullOrWhiteSpace($safeLabel)) { $safeLabel = "elev" }
+    $scriptPath = Join-Path $tmpBase ("bc-" + $safeLabel + "-" + [Guid]::NewGuid().ToString("N").Substring(0, 8) + ".ps1")
+    $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+    $scriptLock = $null
+    try {
+        [System.IO.File]::WriteAllText($scriptPath, $ScriptText, $utf8Bom)
+        # Hold FileShare.Read lock while UAC runs so the script file cannot be swapped or edited (TOCTOU safe)
+        $scriptLock = [System.IO.File]::Open($scriptPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        $argLine = '-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $scriptPath
+        return (Invoke-VerifiedAdminRun -TargetFilePath $TargetFilePath -FilePath "powershell.exe" -ArgumentList $argLine -Wait:$Wait)
+    } finally {
+        if ($scriptLock) { try { $scriptLock.Dispose() } catch {} }
+        if ($Wait -and (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
+            Remove-Item -LiteralPath $scriptPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 function Invoke-SetPagefileSystemManaged {
     Capture-SystemBaselineKey "pagefile"
     $psCmd = "Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' -Name 'PagingFiles' -Type MultiString -Value (`$env:SystemDrive + '\pagefile.sys 0 0'); Write-Host ('Pagefile set to System Managed on ' + `$env:SystemDrive + '. Reboot Windows for this change to take effect.') -ForegroundColor Green; Start-Sleep -Milliseconds 1200; exit 0"
-    $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
     try {
-        $proc = Invoke-VerifiedAdminRun -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -Wait
+        $proc = Invoke-BcElevatedScript -ScriptText $psCmd -Label "pagefile" -Wait
         if ($proc) { return ($proc.ExitCode -eq 0) }
     } catch {}
     return $false
@@ -2917,9 +2947,8 @@ function Invoke-TdrAction([ValidateSet("raise", "reset")][string]$Mode) {
     $toolExe = Get-BcAnyToolExe $binDir
     if (-not $toolExe) { $toolExe = $null }
     $psCmd = New-TdrActionCommand -Mode $Mode -ToolExe $(if ($toolExe) { $toolExe } else { "" })
-    $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
     try {
-        $proc = Invoke-VerifiedAdminRun -TargetFilePath $(if ($toolExe) { $toolExe } else { "" }) -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -Wait
+        $proc = Invoke-BcElevatedScript -ScriptText $psCmd -Label "tdr" -TargetFilePath $(if ($toolExe) { $toolExe } else { "" }) -Wait
         if ($proc) { return ($proc.ExitCode -eq 0) }
     } catch {}
     return $false
@@ -3307,9 +3336,8 @@ function Invoke-SetLargePagesPrivilege {
     } catch {}
     if ([string]::IsNullOrWhiteSpace($curSid)) { return $false }
     $psCmd = New-LargePagesSeceditCommand -Sid $curSid -Action $Action
-    $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
     try {
-        $proc = Invoke-VerifiedAdminRun -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -Wait
+        $proc = Invoke-BcElevatedScript -ScriptText $psCmd -Label "largepages" -Wait
         if ($proc) { return ($proc.ExitCode -eq 0) }
     } catch {}
     return $false
@@ -4017,9 +4045,8 @@ function Invoke-SystemRestoreExecution {
             }
         }
         $psCmd = New-SystemRestoreElevatedCommand -Plan $Plan -ResultJsonPath $tmpRes -Sid $curSid
-        $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
         try {
-            $proc = Invoke-VerifiedAdminRun -TargetFilePath $targetExe -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -Wait
+            $proc = Invoke-BcElevatedScript -ScriptText $psCmd -Label "restore" -TargetFilePath $targetExe -Wait
             if (-not $proc) {
                 $cancelled = $true
             } elseif (Test-Path -LiteralPath $tmpRes -PathType Leaf) {
@@ -6962,8 +6989,13 @@ if (`$rc -eq 0) {
 }
 Read-Host 'Press Enter to close'
 "@
-    $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
-    Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", $enc) -WorkingDirectory $binDir | Out-Null
+    $preTmpBase = Get-BcTempRoot
+    if ([string]::IsNullOrWhiteSpace($preTmpBase) -or -not (Test-Path -LiteralPath $preTmpBase -PathType Container)) {
+        $preTmpBase = [System.IO.Path]::GetTempPath()
+    }
+    $preRunnerPath = Join-Path $preTmpBase "bc-precompile-runner.ps1"
+    [System.IO.File]::WriteAllText($preRunnerPath, $psCmd, (New-Object System.Text.UTF8Encoding($true)))
+    Start-Process -FilePath "powershell.exe" -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $preRunnerPath) -WorkingDirectory $binDir | Out-Null
     return $true
 }
 
@@ -9622,9 +9654,8 @@ function Invoke-SafeNvHeapRevert {
     $restoreMb = if ($chk.RestoreMb -gt 0) { [int]$chk.RestoreMb } else { 512 }
     $cacheDir = Join-Path $rootDir "cache"
     $psCmd = New-NvidiaHeapFixCommand -CacheDir $cacheDir -FixExe $fixExe -TargetMb $restoreMb
-    $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
     try {
-        $proc = Invoke-VerifiedAdminRun -TargetFilePath $fixExe -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -Wait
+        $proc = Invoke-BcElevatedScript -ScriptText $psCmd -Label "nvheap-revert" -TargetFilePath $fixExe -Wait
         if ($proc -and $proc.ExitCode -eq 0) {
             if (Test-Path -LiteralPath $statePath -PathType Leaf) { Remove-Item -LiteralPath $statePath -Force -ErrorAction SilentlyContinue }
             return [PSCustomObject]@{ Ok = $true; Message = "Reverted NVIDIA Shader Heap (0x001ABC0F) to $restoreMb MiB." }
@@ -9649,9 +9680,8 @@ function Invoke-NvidiaHeapFix([int]$TargetMb, [switch]$IsolateDxCache) {
     $includeDiag = (-not [string]::IsNullOrWhiteSpace($diagFound)) -and (-not $fixExe.Equals($diagFound, [System.StringComparison]::OrdinalIgnoreCase))
     $diagLeafFix = if ($includeDiag) { [System.IO.Path]::GetFileName($diagFound) } else { "larp-diag.exe" }
     $psCmd = New-NvidiaHeapFixCommand -CacheDir $cacheDir -FixExe $fixExe -TargetMb $TargetMb -IsolateDxCache:$IsolateDxCache -IncludeDiagExe:$includeDiag -DiagExeName $diagLeafFix
-    $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($psCmd))
     try {
-        $proc = Invoke-VerifiedAdminRun -TargetFilePath $fixExe -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -Wait
+        $proc = Invoke-BcElevatedScript -ScriptText $psCmd -Label "nvheap-fix" -TargetFilePath $fixExe -Wait
         if ($proc -and $proc.ExitCode -eq 0) {
             try { [void](Save-NvHeapRevertState -StatePath (Get-NvHeapRevertStatePath) -BeforeMb $beforeMb -WroteMb $TargetMb) } catch {}
             return $true

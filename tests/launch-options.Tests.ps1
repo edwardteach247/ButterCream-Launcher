@@ -2257,22 +2257,23 @@ size = 14702080
     [System.IO.File]::WriteAllText($nvStubPs1, $nvStubBody, [System.Text.UTF8Encoding]::new($false))
 
     $nvCmdOk = New-NvidiaHeapFixCommand -CacheDir $nvSpaceCache -FixExe $nvStubPs1 -TargetMb 1024 -IsolateDxCache -IncludeDiagExe
-    $nvEncOk = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($nvCmdOk))
+    $nvRunPs1 = Join-Path $tmpRoot "nv-cmd-ok.ps1"
+    [System.IO.File]::WriteAllText($nvRunPs1, $nvCmdOk, [System.Text.UTF8Encoding]::new($true))
     $env:MOCK_NV_RC = "0"
-    $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $nvEncOk 2>&1
+    $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $nvRunPs1 2>&1
     $nvRcOk = $LASTEXITCODE
-    Assert-Equal $nvRcOk 0 "Encoded NVIDIA heap + DXCache command exits 0 with spaces in root path"
+    Assert-Equal $nvRcOk 0 "File-based NVIDIA heap + DXCache command exits 0 with spaces in root path"
     $nvLines = @(Get-Content -LiteralPath $nvStubOut)
-    Assert-Equal $nvLines.Count 2 "Encoded NVIDIA heap command runs apply call plus status call"
-    Assert-Equal $nvLines[0] ("CACHE=" + $nvSpaceCache + "|ARGS=nv-profile --mb 1024 --isolate-dxcache --dxcache-mb unlimited --exe larp-diag.exe") "Spaced LARP_CACHE_DIR and all nv-profile flags survive -EncodedCommand intact"
+    Assert-Equal $nvLines.Count 2 "File-based NVIDIA heap command runs apply call plus status call"
+    Assert-Equal $nvLines[0] ("CACHE=" + $nvSpaceCache + "|ARGS=nv-profile --mb 1024 --isolate-dxcache --dxcache-mb unlimited --exe larp-diag.exe") "Spaced LARP_CACHE_DIR and all nv-profile flags survive -File execution intact"
     Assert-Equal $nvLines[1] ("CACHE=" + $nvSpaceCache + "|ARGS=nv-profile") "Second nv-profile status query runs with spaced exe path"
 
     Remove-Item -LiteralPath $nvStubOut -Force -ErrorAction SilentlyContinue
     $env:MOCK_NV_RC = "7"
-    $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $nvEncOk 2>&1
+    $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $nvRunPs1 2>&1
     $nvRcFail = $LASTEXITCODE
     Remove-Item Env:MOCK_NV_RC -ErrorAction SilentlyContinue
-    Assert-Equal $nvRcFail 7 "Encoded NVIDIA heap command propagates non-zero nv-profile exit code"
+    Assert-Equal $nvRcFail 7 "File-based NVIDIA heap command propagates non-zero nv-profile exit code"
 
     $nvCmdQuote = New-NvidiaHeapFixCommand -CacheDir "C:\GameFiles\O'Brien\cache" -FixExe "C:\GameFiles\O'Brien\bin\larp.exe" -TargetMb 2048
     $nvAstErrs = $null; $nvToks = $null
@@ -2285,11 +2286,14 @@ size = 14702080
 
     $nvFnBody = ($nvAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Invoke-NvidiaHeapFix" }, $true)).Extent.Text
     $tdrFnBody = ($nvAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Invoke-TdrAction" }, $true)).Extent.Text
-    Assert-Match $nvFnBody '-EncodedCommand\s+\$enc' "Invoke-NvidiaHeapFix uses -EncodedCommand (no nested double-quote stripping)"
-    Assert-True ($nvFnBody -notmatch '-Command\s+"') "Invoke-NvidiaHeapFix no longer uses fragile nested -Command quoting"
+    $elevFnBody = ($nvAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Invoke-BcElevatedScript" }, $true)).Extent.Text
+    Assert-Match $nvFnBody 'Invoke-BcElevatedScript\b' "Invoke-NvidiaHeapFix uses Invoke-BcElevatedScript (plain -File, no -EncodedCommand)"
+    Assert-True ($nvFnBody -notmatch '-EncodedCommand|-Command\s+"') "Invoke-NvidiaHeapFix avoids both -EncodedCommand and fragile nested -Command quoting"
     Assert-Match $nvFnBody 'ExitCode\s+-eq\s+0' "Invoke-NvidiaHeapFix checks elevated process ExitCode instead of always returning true"
-    Assert-Match $tdrFnBody '-EncodedCommand\s+\$enc' "Invoke-TdrAction uses -EncodedCommand (no nested double-quote stripping)"
-    Assert-True ($tdrFnBody -notmatch '-Command\s+"') "Invoke-TdrAction no longer uses fragile nested -Command quoting"
+    Assert-Match $tdrFnBody 'Invoke-BcElevatedScript\b' "Invoke-TdrAction uses Invoke-BcElevatedScript (plain -File, no -EncodedCommand)"
+    Assert-True ($tdrFnBody -notmatch '-EncodedCommand|-Command\s+"') "Invoke-TdrAction avoids both -EncodedCommand and fragile nested -Command quoting"
+    Assert-Match $elevFnBody 'FileShare\]::Read' "Invoke-BcElevatedScript holds a FileShare.Read TOCTOU lock"
+    Assert-Match $elevFnBody '-File\s+"\{0\}"' "Invoke-BcElevatedScript invokes powershell.exe with quoted -File path"
 
     Write-Host "`n[31] Issue #35 LARP_XMEM_AWE=0 safe default with 2 MiB Huge Pages" -ForegroundColor Cyan
     $aweGameDir = Join-Path $tmpRoot "awe-game"
@@ -2308,8 +2312,8 @@ size = 14702080
     Write-Host "`n[32] Pagefile & Secedit Single-Privilege Hardening" -ForegroundColor Cyan
 
     $pfFnBody = ($nvAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Invoke-SetPagefileSystemManaged" }, $true)).Extent.Text
-    Assert-Match $pfFnBody '-EncodedCommand\s+\$enc' "Invoke-SetPagefileSystemManaged uses -EncodedCommand"
-    Assert-True ($pfFnBody -notmatch '-Command\s+"') "Invoke-SetPagefileSystemManaged has no fragile -Command quoting"
+    Assert-Match $pfFnBody 'Invoke-BcElevatedScript\b' "Invoke-SetPagefileSystemManaged uses Invoke-BcElevatedScript (plain -File)"
+    Assert-True ($pfFnBody -notmatch '-EncodedCommand|-Command\s+"') "Invoke-SetPagefileSystemManaged avoids -EncodedCommand and fragile -Command quoting"
     Assert-Match $pfFnBody "Write-Host \('Pagefile set to System Managed on ' \+" "Invoke-SetPagefileSystemManaged groups Write-Host message string cleanly"
 
     foreach ($act in @("Grant", "Revoke")) {
@@ -4184,25 +4188,59 @@ size = 14702080
     $rootBatBytes = [IO.File]::ReadAllBytes((Join-Path $repoRoot "launcher\ButterCream-Launcher.bat"))
     $rootBatTxt = [Text.Encoding]::ASCII.GetString($rootBatBytes)
     $rootBatLf = ([regex]::Matches($rootBatTxt, "(?<!`r)`n")).Count
-    Assert-True ($rootBatLf -eq 0 -and $rootBatTxt -match '0xEF') "R-2 ButterCream-Launcher.bat preserves CRLF and includes UTF-8 BOM self-heal"
+    Assert-True ($rootBatLf -eq 0 -and $rootBatTxt -notmatch 'WriteAllBytes|WindowStyle\s+Hidden|EncodedCommand') "R-2/AV ButterCream-Launcher.bat preserves CRLF and has no hidden PS self-modify loop"
     $binBatTxt = [IO.File]::ReadAllText((Join-Path $launcherBinDir "launcher.bat"))
-    Assert-True ($binBatTxt -match '0xEF' -and $binBatTxt -match 'splash\.ps1') "R-2 bin\launcher.bat preserves splash.ps1 and includes UTF-8 BOM self-heal"
+    Assert-True ($binBatTxt -match 'splash\.ps1' -and $binBatTxt -notmatch 'WriteAllBytes|0xEF') "R-2/AV bin\launcher.bat preserves splash.ps1 and has no hidden PS self-modify loop"
 
-    # Functional test of BOM self-heal snippet against temp dir
-    $bomTestRoot = Join-Path $tmpRoot "bom-heal"
-    $bomTestBin = Join-Path $bomTestRoot "bin"
-    New-Item -ItemType Directory -Path $bomTestBin -Force | Out-Null
-    $nonAsciiNoBom = Join-Path $bomTestBin "utf8.ps1"
-    $asciiOnly = Join-Path $bomTestBin "ascii.ps1"
-    [IO.File]::WriteAllBytes($nonAsciiNoBom, [Text.Encoding]::UTF8.GetBytes('# cafe ' + [char]0x00E9))
-    [IO.File]::WriteAllBytes($asciiOnly, [Text.Encoding]::ASCII.GetBytes('# plain ascii'))
-    $env:_BC_BIN = $bomTestBin
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command '$bin=$env:_BC_BIN; foreach($f in Get-ChildItem -LiteralPath $bin -Filter ''*.ps1'' -File -ErrorAction SilentlyContinue){ try { $b=[IO.File]::ReadAllBytes($f.FullName); if($b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF){ continue }; $hi=$false; for($i=0;$i -lt $b.Length;$i++){ if($b[$i] -ge 0x80){ $hi=$true; break } }; if($hi){ $o=New-Object byte[] ($b.Length+3); $o[0]=0xEF;$o[1]=0xBB;$o[2]=0xBF; [Array]::Copy($b,0,$o,3,$b.Length); [IO.File]::WriteAllBytes($f.FullName,$o) } } catch {} }'
-    Remove-Item Env:_BC_BIN -ErrorAction SilentlyContinue
-    $bHealed = [IO.File]::ReadAllBytes($nonAsciiNoBom)
-    $bAscii = [IO.File]::ReadAllBytes($asciiOnly)
-    Assert-True ($bHealed.Length -ge 3 -and $bHealed[0] -eq 0xEF -and $bHealed[1] -eq 0xBB -and $bHealed[2] -eq 0xBF) "R-2 BOM self-heal restores UTF-8 BOM on non-ASCII .ps1"
-    Assert-True (-not ($bAscii.Length -ge 3 -and $bAscii[0] -eq 0xEF)) "R-2 BOM self-heal leaves pure ASCII .ps1 untouched"
+    # Package-time UTF-8 BOM enforcement (replaces runtime .bat self-modify loop)
+    $pkgAstTok = $null; $pkgAstErr = $null
+    $pkgAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot "Package-ButterCream-Release.ps1"), [ref]$pkgAstTok, [ref]$pkgAstErr)
+    $bomFnAst = $pkgAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Repair-StagedPs1Utf8Bom" }, $true)
+    Assert-True ($null -ne $bomFnAst) "Package-ButterCream-Release.ps1 defines Repair-StagedPs1Utf8Bom"
+    if ($bomFnAst) {
+        . ([ScriptBlock]::Create($bomFnAst.Extent.Text))
+        $bomTestRoot = Join-Path $tmpRoot "bom-pkg"
+        New-Item -ItemType Directory -Path $bomTestRoot -Force | Out-Null
+        $nonAsciiNoBom = Join-Path $bomTestRoot "utf8.ps1"
+        $asciiOnly = Join-Path $bomTestRoot "ascii.ps1"
+        [IO.File]::WriteAllBytes($nonAsciiNoBom, [Text.Encoding]::UTF8.GetBytes('# cafe ' + [char]0x00E9))
+        [IO.File]::WriteAllBytes($asciiOnly, [Text.Encoding]::ASCII.GetBytes('# plain ascii'))
+        $fixedNames = @(Repair-StagedPs1Utf8Bom -StageDir $bomTestRoot)
+        $bHealed = [IO.File]::ReadAllBytes($nonAsciiNoBom)
+        $bAscii = [IO.File]::ReadAllBytes($asciiOnly)
+        Assert-True ($fixedNames -contains "utf8.ps1" -and $bHealed.Length -ge 3 -and $bHealed[0] -eq 0xEF -and $bHealed[1] -eq 0xBB -and $bHealed[2] -eq 0xBF) "Repair-StagedPs1Utf8Bom restores UTF-8 BOM on non-ASCII .ps1"
+        Assert-True (-not ($bAscii.Length -ge 3 -and $bAscii[0] -eq 0xEF)) "Repair-StagedPs1Utf8Bom leaves pure ASCII .ps1 untouched"
+    }
+
+    # Verify launcher scripts avoid -EncodedCommand and FromBase64String obfuscation in generated switch lines
+    $lpFullText = [IO.File]::ReadAllText($launcherPath)
+    Assert-True ($lpFullText -notmatch '-EncodedCommand\b') "launcher.ps1 has zero -EncodedCommand invocations"
+    $esSb = Get-FunctionsScriptBlock -ScriptPath $launcherPath -FunctionNames @("ConvertTo-PsSingleQuotedLiteral", "Format-EngineSwitchDisplay", "Get-EngineSwitchScriptLines")
+    . ([scriptblock]::Create($esSb.Block))
+    $fakeSw = [PSCustomObject]@{
+        Entries  = @(
+            [PSCustomObject]@{ Key = "LARP_TEST_STR"; Value = "O'Brien `$env:PATH C:\dir"; IsUnset = $false },
+            [PSCustomObject]@{ Key = "LARP_DROP"; Value = ""; IsUnset = $true }
+        )
+        Warnings = @("Warn 'quoted' `$val")
+    }
+    $esOut = Get-EngineSwitchScriptLines -ParsedSwitches $fakeSw -ExplicitEnv (New-Object 'System.Collections.Generic.HashSet[string]')
+    Assert-True ($esOut -notmatch 'FromBase64String') "Get-EngineSwitchScriptLines emits readable single-quoted lines without FromBase64String"
+    $esTok = $null; $esErr = $null
+    [void][System.Management.Automation.Language.Parser]::ParseInput($esOut, [ref]$esTok, [ref]$esErr)
+    Assert-Equal $esErr.Count 0 "Get-EngineSwitchScriptLines output parses with 0 AST errors for quotes and dollar signs"
+
+    # Functional test: powershell.exe -File succeeds while FileShare.Read lock is held (matching Invoke-BcElevatedScript)
+    $lockTestPs1 = Join-Path $tmpRoot "lock test O'Brien.ps1"
+    [IO.File]::WriteAllText($lockTestPs1, "Write-Output 'LOCK_READ_OK'; exit 0", [Text.UTF8Encoding]::new($true))
+    $lockFs = [IO.File]::Open($lockTestPs1, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $lockOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $lockTestPs1 2>&1) -join "`n"
+        $lockRc = $LASTEXITCODE
+    } finally {
+        $lockFs.Dispose()
+    }
+    Assert-True ($lockRc -eq 0 -and $lockOut -match 'LOCK_READ_OK') "powershell.exe -File runs cleanly with spaces, apostrophe, and FileShare.Read lock held"
 
     Write-Host "`n[72] Wave 8.1-A 1:1 SETTINGS_SCHEMA Parity Sync (36 new keys + perf_overlay 3-state + FOV 70/75 + Cap 20 + F11 ban)" -ForegroundColor Cyan
     $newKeys72 = @(
