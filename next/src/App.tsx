@@ -1,4 +1,4 @@
-import { CSSProperties, useEffect, useMemo, useState } from "react";
+import { CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Bug,
@@ -52,6 +52,13 @@ import { SetupFocusStep, SetupView } from "./components/SetupView";
 import { ThemePicker } from "./components/ThemePicker";
 import { ToolsView } from "./components/ToolsView";
 import {
+  PrecompileState,
+  applyPrecompileExit,
+  applyPrecompileLine,
+  createInitialPrecompileState,
+  formatDuration,
+} from "./utils/precompileParser";
+import {
   BackdropMode,
   DEFAULT_CONFIG,
   FALLBACK_PRESETS,
@@ -102,6 +109,11 @@ export function App() {
   const [livePlayVram, setLivePlayVram] = useState<PresetVramEstimate | null>(null);
   const [showFirstBootThemes, setShowFirstBootThemes] = useState(true);
   const [setupFocusStep, setSetupFocusStep] = useState<SetupFocusStep>(null);
+  const [precompileState, setPrecompileState] = useState<PrecompileState | null>(null);
+  const [precompileTickNow, setPrecompileTickNow] = useState(() => Date.now());
+  const [launchShimmer, setLaunchShimmer] = useState(false);
+  const setupInitRef = useRef(false);
+  const prevAllReadyRef = useRef(false);
 
   const refreshSnapshot = () => {
     fetchSystemSnapshot().then(setSnapshot).catch(() => {});
@@ -151,6 +163,12 @@ export function App() {
       };
       setCfg(nextCfg);
       setShowFirstBootThemes(!nextCfg.themePicked);
+      prevAllReadyRef.current =
+        ready.gameDirValid &&
+        ready.gameExeInstalled &&
+        ready.coreDllsReady &&
+        nextCfg.savesPromptSeen;
+      setupInitRef.current = true;
       setEffectiveSurface(
         prefersReduced ? "lite" : snap.recommendedBackdrop
       );
@@ -162,6 +180,14 @@ export function App() {
     let unsub: (() => void) | undefined;
     listenProcessLog((ev) => {
       setLiveLines((prev) => [...prev.slice(-149), ev.line]);
+      if (ev.mode === "precompile") {
+        setPrecompileState((cur) => {
+          const base = cur ?? createInitialPrecompileState();
+          return ev.done
+            ? applyPrecompileExit(applyPrecompileLine(base, ev.line), ev.exitCode)
+            : applyPrecompileLine(base, ev.line);
+        });
+      }
       if (ev.done) {
         refreshReadiness();
         flashToast(
@@ -255,15 +281,31 @@ export function App() {
     }
   };
 
+  useEffect(() => {
+    if (!precompileState?.active) return;
+    setPrecompileTickNow(Date.now());
+    const id = window.setInterval(() => setPrecompileTickNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [precompileState?.active]);
+
   const handleLaunch = async (mode: "game" | "precompile" | "diag") => {
     if (!isTauriRuntime()) {
       flashToast("Run ButterCream-Launcher-Next.exe to launch or precompile.");
       return;
     }
     setShowLaunchMenu(false);
+    if (mode === "game" || mode === "diag") {
+      setLaunchShimmer(false);
+    }
     try {
       setLiveLines([]);
-      setShowLiveDrawer(true);
+      if (mode === "precompile") {
+        setPrecompileState(createInitialPrecompileState());
+        setPrecompileTickNow(Date.now());
+        setShowLiveDrawer(false);
+      } else {
+        setShowLiveDrawer(true);
+      }
       const pid = await launchGameOrPrecompile(mode);
       refreshReadiness();
       if (cfg.runDefaultOnce) {
@@ -275,6 +317,11 @@ export function App() {
           : `Started ${mode} (PID ${pid}).`
       );
     } catch (e) {
+      if (mode === "precompile") {
+        setPrecompileState((cur) =>
+          cur ? applyPrecompileExit(cur, -1) : null
+        );
+      }
       flashToast(String(e));
     }
   };
@@ -378,6 +425,26 @@ export function App() {
       : "Frosted Espresso";
 
   const canLaunch = readiness.gameDirValid && readiness.gameExeInstalled;
+  const allRequiredReady =
+    readiness.gameDirValid &&
+    readiness.gameExeInstalled &&
+    readiness.coreDllsReady &&
+    cfg.savesPromptSeen;
+
+  useEffect(() => {
+    if (!setupInitRef.current) return;
+    if (!prevAllReadyRef.current && allRequiredReady) {
+      setShowLaunchMenu(false);
+      setActiveTab("play");
+      setLaunchShimmer(true);
+      flashToast("All required setup steps complete — press Launch ButterCream!");
+    }
+    prevAllReadyRef.current = allRequiredReady;
+  }, [allRequiredReady]);
+
+  const precompileElapsedSec = precompileState
+    ? Math.max(0, (precompileTickNow - precompileState.startedAtMs) / 1000)
+    : 0;
 
   return (
     <div
@@ -869,8 +936,8 @@ export function App() {
                 </div>
               </section>
 
-              {/* Live Console Output Drawer (when running precompile / game) */}
-              {showLiveDrawer && liveLines.length > 0 && (
+              {/* Live Console Output Drawer (when running game/diag; precompile log sits above footer) */}
+              {showLiveDrawer && !precompileState && liveLines.length > 0 && (
                 <section className="bc-glass rounded-xl p-3 space-y-2">
                   <div className="flex items-center justify-between text-xs font-bold">
                     <span>Live Output ({readiness.runningMode || "finished"})</span>
@@ -931,10 +998,117 @@ export function App() {
         </main>
       </div>
 
+      {/* Bottom Precompile Progress Readout Bar (docked right above the launch bar on all tabs) */}
+      {precompileState && (
+        <div className="shrink-0 px-5 py-2.5 border-t border-[rgba(var(--accent-rgb),0.45)] bg-[rgba(var(--bg-elevated-rgb),0.92)] space-y-1.5">
+          {showLiveDrawer && liveLines.length > 0 && (
+            <pre className="p-2.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] font-mono text-[10px] text-[var(--fg-muted)] max-h-36 overflow-auto bc-scroll whitespace-pre-wrap mb-1.5">
+              {liveLines.join("\n")}
+            </pre>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`font-mono text-[9.5px] font-extrabold px-2 py-0.5 rounded-full shrink-0 tracking-wide ${
+                  precompileState.phase === "error"
+                    ? "bg-[var(--danger)] text-[#1a110c]"
+                    : precompileState.phase === "done"
+                    ? "bg-[var(--ok)] text-[#1a110c]"
+                    : "bg-[var(--accent)] text-[var(--accent-fg)]"
+                }`}
+              >
+                {precompileState.phaseTitle}
+              </span>
+              <span className="font-bold text-[var(--fg)] truncate">
+                {precompileState.status}
+              </span>
+            </div>
+            <div className="flex items-center gap-2.5 font-mono text-[10.5px] shrink-0">
+              <span
+                className={`font-extrabold ${
+                  precompileState.phase === "error"
+                    ? "text-[var(--danger)]"
+                    : precompileState.phase === "done"
+                    ? "text-[var(--ok)]"
+                    : "text-[var(--accent)]"
+                }`}
+              >
+                {precompileState.pctLabel}
+              </span>
+              {precompileState.rateLabel && (
+                <span className="text-[var(--fg-muted)]">{precompileState.rateLabel}</span>
+              )}
+              <span className="text-[var(--fg-subtle)]">
+                Elapsed {formatDuration(precompileElapsedSec)}
+                {precompileState.etaSec !== null
+                  ? ` · ETA ${formatDuration(precompileState.etaSec)}`
+                  : ""}
+              </span>
+              <button
+                onClick={() => setShowLiveDrawer((v) => !v)}
+                className="text-[var(--accent)] hover:underline cursor-pointer"
+              >
+                {showLiveDrawer ? "Hide Log" : "Show Log"}
+              </button>
+              {precompileState.finished && (
+                <button
+                  onClick={() => {
+                    setPrecompileState(null);
+                    setShowLiveDrawer(false);
+                  }}
+                  className="text-[var(--fg-subtle)] hover:text-[var(--fg)] cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="h-2.5 w-full rounded-full bg-[var(--bg)] border border-[var(--glass-edge)] overflow-hidden relative">
+            {precompileState.indeterminate ? (
+              <div
+                className="h-full rounded-full bc-bar-indeterminate"
+                style={{
+                  background: "linear-gradient(90deg, var(--accent), var(--accent-2))",
+                }}
+              />
+            ) : (
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  width: `${Math.min(100, Math.max(precompileState.phase === "error" ? 100 : 2, precompileState.fraction * 100))}%`,
+                  background:
+                    precompileState.phase === "error"
+                      ? "var(--danger)"
+                      : precompileState.phase === "done"
+                      ? "var(--ok)"
+                      : "linear-gradient(90deg, var(--accent), var(--accent-2))",
+                }}
+              />
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono text-[var(--fg-muted)] truncate">
+            <span className="truncate">{precompileState.detail}</span>
+            {precompileState.workersNote && (
+              <span className="text-[var(--fg-subtle)] shrink-0">{precompileState.workersNote}</span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Sticky Bottom Launch Dock */}
       <footer className="h-[72px] shrink-0 px-5 flex items-center justify-between gap-4 border-t border-[var(--glass-edge)] bg-[rgba(var(--bg-elevated-rgb),0.78)]">
         <div className="flex items-center gap-3 min-w-0">
-          <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${canLaunch ? "bg-[var(--ok)]" : "bg-[var(--accent)]"}`} />
+          <div
+            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+              readiness.runningMode === "precompile"
+                ? "bg-[var(--accent)] animate-pulse"
+                : canLaunch
+                ? "bg-[var(--ok)]"
+                : "bg-[var(--accent)]"
+            }`}
+          />
           <div className="min-w-0">
             <div className="text-xs font-bold truncate">
               {activeCustom ? activeCustom.name : activePresetObj.name}{" "}
@@ -986,7 +1160,7 @@ export function App() {
                 Precompile
               </button>
               <div className="relative">
-                <div className="flex items-stretch">
+                <div className={`flex items-stretch rounded-xl ${launchShimmer && canLaunch ? "bc-cta-shimmer relative overflow-hidden" : ""}`}>
                   <button
                     onClick={() => void (canLaunch ? handleLaunch("game") : goToNextIncompleteSetup())}
                     className="bc-cta pl-5 pr-4 h-11 rounded-l-xl font-extrabold text-xs tracking-wide flex items-center gap-2 cursor-pointer"
