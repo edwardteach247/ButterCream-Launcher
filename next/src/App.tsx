@@ -20,6 +20,7 @@ import {
   Sparkles,
   Square,
   StopCircle,
+  Wand2,
   Wrench,
   X,
   Zap,
@@ -45,7 +46,6 @@ import {
   windowMinimize,
   windowToggleMaximize,
 } from "./bridge";
-import { EasyModeView } from "./components/EasyModeView";
 import { ModsView } from "./components/ModsView";
 import { PresetWorkbench } from "./components/PresetWorkbench";
 import { SetupView } from "./components/SetupView";
@@ -67,21 +67,11 @@ import {
 } from "./types";
 
 const NAV_ITEMS: { id: NavTabId; label: string; icon: typeof Play }[] = [
-  { id: "easymode", label: "Easy Mode", icon: Sparkles },
   { id: "play", label: "Play", icon: Play },
   { id: "presets", label: "Presets", icon: SlidersHorizontal },
   { id: "setup", label: "Setup", icon: Download },
   { id: "mods", label: "Mods", icon: Puzzle },
   { id: "tools", label: "Tools", icon: Wrench },
-];
-
-const EASY_MODE_SUBTABS = [
-  { n: 1, label: "Theme" },
-  { n: 2, label: "Game Folder" },
-  { n: 3, label: "Build & DLLs" },
-  { n: 4, label: "Preset" },
-  { n: 5, label: "PC Fixes (Opt.)" },
-  { n: 6, label: "Launch" },
 ];
 
 export function App() {
@@ -99,7 +89,6 @@ export function App() {
     runningMode: null,
   });
   const [activeTab, setActiveTab] = useState<NavTabId>("play");
-  const [easyStep, setEasyStep] = useState(1);
   const [effectiveSurface, setEffectiveSurface] = useState<BackdropMode>("frosted");
   const [isIdle, setIsIdle] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
@@ -162,8 +151,8 @@ export function App() {
       setEffectiveSurface(
         prefersReduced ? "lite" : snap.recommendedBackdrop
       );
-      if (isTauriRuntime() && !loadedCfg.easyModeDone && (!ready.gameDirValid || !ready.gameExeInstalled)) {
-        setActiveTab("easymode");
+      if (isTauriRuntime() && !loadedCfg.easyModeDone && !loadedCfg.activeCustomPresetId && snap.recommendedPreset && snap.gpu.dedicatedVramMb > 0) {
+        setCfg({ ...nextCfg, activePreset: snap.recommendedPreset });
       }
     });
 
@@ -397,6 +386,30 @@ export function App() {
         </div>
 
         <div className="flex items-center gap-1.5">
+          <label
+            title="Switch every tab between clean EZ Mode and full Advanced controls"
+            className={`px-2.5 h-7 rounded-lg text-[11px] font-bold flex items-center gap-1.5 border cursor-pointer select-none transition ${
+              cfg.advancedMode
+                ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent"
+                : "bg-[var(--surface)] text-[var(--fg-muted)] border-[var(--border)] hover:border-[rgba(var(--accent-rgb),0.55)] hover:text-[var(--fg)]"
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={cfg.advancedMode}
+              onChange={(e) =>
+                void updateCfg(
+                  { advancedMode: e.target.checked },
+                  e.target.checked
+                    ? "Advanced mode enabled across all tabs."
+                    : "EZ mode enabled (clean essentials view)."
+                )
+              }
+              className="accent-[#1a110c] w-3 h-3 cursor-pointer"
+            />
+            Advanced
+          </label>
+
           <button
             onClick={() => setShowFeedbackModal(true)}
             className="px-2.5 h-7 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border cursor-pointer transition bg-[var(--surface)] text-[var(--fg-muted)] border-[var(--border)] hover:border-[rgba(var(--accent-2-rgb),0.55)] hover:text-[var(--fg)]"
@@ -459,45 +472,18 @@ export function App() {
               const Icon = item.icon;
               const selected = activeTab === item.id;
               return (
-                <div key={item.id} className="space-y-1">
-                  <button
-                    onClick={() => setActiveTab(item.id)}
-                    className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-xs font-semibold cursor-pointer transition border ${
-                      selected
-                        ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent shadow-sm"
-                        : "bg-transparent text-[var(--fg-muted)] border-transparent hover:bg-[var(--surface)] hover:text-[var(--fg)]"
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                    <span className="flex-1 text-left">{item.label}</span>
-                    {item.id === "easymode" && (
-                      <ChevronDown
-                        className={`w-3.5 h-3.5 transition-transform ${selected ? "rotate-0" : "-rotate-90 opacity-60"}`}
-                      />
-                    )}
-                  </button>
-                  {item.id === "easymode" && selected && (
-                    <div className="pl-3 ml-2 border-l border-[rgba(var(--accent-rgb),0.35)] space-y-0.5 py-0.5">
-                      {EASY_MODE_SUBTABS.map((sub) => {
-                        const subActive = easyStep === sub.n;
-                        return (
-                          <button
-                            key={sub.n}
-                            onClick={() => setEasyStep(sub.n)}
-                            className={`w-full px-2.5 py-1.5 rounded-lg text-left text-[11px] font-semibold cursor-pointer transition flex items-center gap-1.5 ${
-                              subActive
-                                ? "bg-[rgba(var(--accent-rgb),0.18)] text-[var(--accent)]"
-                                : "text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface)]/70"
-                            }`}
-                          >
-                            <span className="font-mono text-[9.5px] opacity-80">{sub.n}.</span>
-                            <span className="truncate">{sub.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                <button
+                  key={item.id}
+                  onClick={() => setActiveTab(item.id)}
+                  className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-xs font-semibold cursor-pointer transition border ${
+                    selected
+                      ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent shadow-sm"
+                      : "bg-transparent text-[var(--fg-muted)] border-transparent hover:bg-[var(--surface)] hover:text-[var(--fg)]"
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span className="flex-1 text-left">{item.label}</span>
+                </button>
               );
             })}
           </nav>
@@ -596,31 +582,55 @@ export function App() {
                 <div className="space-y-2.5 max-w-2xl">
                   <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[rgba(var(--accent-rgb),0.14)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.3)]">
                     <Sparkles className="w-3.5 h-3.5" />
-                    Full Parity Preview · All 10 Themes · Editable Presets
+                    {cfg.advancedMode ? "Advanced View · Full v2.70.2 Parity" : "EZ View · Toggle Advanced (top right) for all knobs"}
                   </div>
                   <h1 className="text-3xl font-extrabold tracking-tight leading-tight">
                     Whipped <span className="text-[var(--accent)]">ButterCream</span>{" "}
                     for <span className="text-[var(--accent-2)]">Vice City</span>
                   </h1>
-                  <div className="flex flex-wrap gap-1.5 pt-0.5">
-                    {THEMES.map((t) => (
-                      <button
-                        key={t.id}
-                        onClick={() => handleSelectTheme(t.id)}
-                        className={`px-2 py-1 rounded-full text-[10.5px] font-semibold flex items-center gap-1.5 border cursor-pointer transition ${
-                          t.id === cfg.theme
-                            ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent"
-                            : "bg-[var(--surface)] text-[var(--fg-muted)] border-[var(--border)] hover:border-[rgba(var(--accent-rgb),0.5)]"
-                        }`}
-                      >
-                        <span
-                          className="w-2 h-2 rounded-full border border-black/30"
-                          style={{ backgroundColor: t.accent }}
-                        />
-                        {t.label}
-                      </button>
-                    ))}
-                  </div>
+                  {!canLaunch && (
+                    <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
+                      {[
+                        { label: "1. Game Folder", ok: readiness.gameDirValid },
+                        { label: "2. Release Build", ok: readiness.gameExeInstalled },
+                        { label: "3. Core DLLs", ok: readiness.coreDllsReady },
+                      ].map((step) => (
+                        <button
+                          key={step.label}
+                          onClick={() => setActiveTab("setup")}
+                          className={`px-2.5 py-1 rounded-lg font-semibold border cursor-pointer flex items-center gap-1.5 ${
+                            step.ok
+                              ? "bg-[var(--ok)]/12 text-[var(--ok)] border-[var(--ok)]/35"
+                              : "bg-[var(--warn)]/12 text-[var(--warn)] border-[var(--warn)]/35"
+                          }`}
+                        >
+                          {step.ok && <CheckCircle2 className="w-3 h-3" />}
+                          {step.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {cfg.advancedMode && (
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {THEMES.map((t) => (
+                        <button
+                          key={t.id}
+                          onClick={() => handleSelectTheme(t.id)}
+                          className={`px-2 py-1 rounded-full text-[10.5px] font-semibold flex items-center gap-1.5 border cursor-pointer transition ${
+                            t.id === cfg.theme
+                              ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent"
+                              : "bg-[var(--surface)] text-[var(--fg-muted)] border-[var(--border)] hover:border-[rgba(var(--accent-rgb),0.5)]"
+                          }`}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full border border-black/30"
+                            style={{ backgroundColor: t.accent }}
+                          />
+                          {t.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-col items-center shrink-0">
@@ -719,7 +729,17 @@ export function App() {
                       ({presets.length} built-in · VRAM &amp; quality ↑ · {cfg.customPresets.length} custom)
                     </span>
                   </h2>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      onClick={() => {
+                        handleSelectPreset(snapshot.recommendedPreset, false);
+                        flashToast(`Auto-tuned to ${presets.find((p) => p.id === snapshot.recommendedPreset)?.name ?? snapshot.recommendedPreset}`);
+                      }}
+                      className="h-7 px-2.5 rounded-lg bc-btn-soft text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Wand2 className="w-3 h-3 text-[var(--accent)]" />
+                      Auto-Tune
+                    </button>
                     {activeOvCount > 0 && activePresetObj.id !== "ingame" && (
                       <button
                         onClick={() =>
@@ -825,6 +845,7 @@ export function App() {
               presets={presets}
               cfg={cfg}
               snapshot={snapshot}
+              advancedMode={cfg.advancedMode}
               onConfigChange={setCfg}
               onSelectPreset={handleSelectPreset}
               onToast={flashToast}
@@ -835,37 +856,22 @@ export function App() {
             <SetupView
               cfg={cfg}
               readiness={readiness}
+              advancedMode={cfg.advancedMode}
               onConfigChange={setCfg}
               onRefreshReadiness={refreshReadiness}
               onToast={flashToast}
             />
           )}
 
-          {activeTab === "mods" && <ModsView onToast={flashToast} />}
+          {activeTab === "mods" && <ModsView advancedMode={cfg.advancedMode} onToast={flashToast} />}
 
           {activeTab === "tools" && (
             <ToolsView
               cfg={cfg}
               snapshot={snapshot}
+              advancedMode={cfg.advancedMode}
               onConfigChange={setCfg}
               onRefreshSnapshot={refreshSnapshot}
-              onToast={flashToast}
-            />
-          )}
-
-          {activeTab === "easymode" && (
-            <EasyModeView
-              cfg={cfg}
-              presets={presets}
-              snapshot={snapshot}
-              readiness={readiness}
-              step={easyStep}
-              onStepChange={setEasyStep}
-              onThemeSelect={handleSelectTheme}
-              onSelectPreset={handleSelectPreset}
-              onConfigChange={setCfg}
-              onNavigate={setActiveTab}
-              onLaunch={(m) => void handleLaunch(m)}
               onToast={flashToast}
             />
           )}

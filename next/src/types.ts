@@ -15,10 +15,9 @@ export type BackdropMode = "auto" | "mica" | "acrylic" | "frosted" | "lite";
 export type NavTabId =
   | "play"
   | "presets"
-  | "mods"
   | "setup"
-  | "tools"
-  | "easymode";
+  | "mods"
+  | "tools";
 
 export interface ThemeDef {
   id: ThemeId;
@@ -195,6 +194,7 @@ export interface LauncherNextConfig {
   liteDiagHang: boolean;
   liteDiagCardTimesAll: boolean;
   liteDiagHeavyD3d12: boolean;
+  advancedMode: boolean;
 }
 
 export interface RuntimeReadiness {
@@ -479,6 +479,7 @@ export const DEFAULT_CONFIG: LauncherNextConfig = {
   liteDiagHang: true,
   liteDiagCardTimesAll: false,
   liteDiagHeavyD3d12: false,
+  advancedMode: false,
 };
 
 export const FALLBACK_PRESETS: PresetDefinition[] = [
@@ -497,7 +498,7 @@ export const FALLBACK_PRESETS: PresetDefinition[] = [
 ];
 
 export const FALLBACK_SNAPSHOT: SystemSnapshot = {
-  launcherVersion: "3.0.0-alpha.6",
+  launcherVersion: "3.0.0-alpha.7",
   osFamily: "web-preview",
   osLabel: "Browser Preview (non-Tauri)",
   osBuild: 0,

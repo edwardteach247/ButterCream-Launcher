@@ -104,6 +104,7 @@ const TM_NAMES = ["game", "renodrt", "aces", "dice", "reinhard"] as const;
 interface ToolsViewProps {
   cfg: LauncherNextConfig;
   snapshot: SystemSnapshot;
+  advancedMode: boolean;
   onConfigChange: (next: LauncherNextConfig) => void;
   onRefreshSnapshot: () => void;
   onToast: (msg: string) => void;
@@ -112,6 +113,7 @@ interface ToolsViewProps {
 export function ToolsView({
   cfg,
   snapshot,
+  advancedMode,
   onConfigChange,
   onRefreshSnapshot,
   onToast,
@@ -246,6 +248,12 @@ export function ToolsView({
         .catch(() => {});
     }
   };
+
+  useEffect(() => {
+    if (!advancedMode && ["profiles", "controls", "hdr", "bench"].includes(sub)) {
+      setSub("saves");
+    }
+  }, [advancedMode, sub]);
 
   useEffect(() => {
     if (sub === "saves") {
@@ -398,14 +406,14 @@ export function ToolsView({
     <div className="space-y-4 bc-view-enter">
       <div className="flex flex-wrap gap-1.5">
         {[
-          { id: "saves" as SubTab, label: "Saves", icon: Archive },
-          { id: "profiles" as SubTab, label: "Profiles & BC1", icon: Users },
-          { id: "controls" as SubTab, label: "Controls", icon: Keyboard },
-          { id: "hdr" as SubTab, label: "HDR Calibrator", icon: SunMedium },
-          { id: "bench" as SubTab, label: "Bench Card", icon: BarChart3 },
-          { id: "logs" as SubTab, label: "Logs & Feedback", icon: FileText },
-          { id: "fixes" as SubTab, label: "PC Health & Fixes", icon: Shield },
-        ].map((t) => {
+          { id: "saves" as SubTab, label: "Saves", icon: Archive, adv: false },
+          { id: "fixes" as SubTab, label: "PC Health & Fixes", icon: Shield, adv: false },
+          { id: "logs" as SubTab, label: advancedMode ? "Logs & Feedback" : "Feedback", icon: FileText, adv: false },
+          { id: "profiles" as SubTab, label: "Profiles & BC1", icon: Users, adv: true },
+          { id: "controls" as SubTab, label: "Controls", icon: Keyboard, adv: true },
+          { id: "hdr" as SubTab, label: "HDR Calibrator", icon: SunMedium, adv: true },
+          { id: "bench" as SubTab, label: "Bench Card", icon: BarChart3, adv: true },
+        ].filter((t) => advancedMode || !t.adv).map((t) => {
           const Icon = t.icon;
           const sel = sub === t.id;
           return (
@@ -911,6 +919,8 @@ export function ToolsView({
             </button>
           </div>
 
+          {advancedMode && (
+          <>
           <div className="bc-glass rounded-2xl p-5 space-y-3">
             <div>
               <h3 className="text-sm font-extrabold">Diagnostics Lite Checks (used by Launch ▾ → Run Diagnostic ButterCream)</h3>
@@ -961,6 +971,8 @@ export function ToolsView({
               {logTail?.exists ? logTail.lines.join("\n") : "No log lines recorded yet — launch or precompile once."}
             </pre>
           </div>
+          </>
+          )}
         </section>
       )}
 
@@ -1037,6 +1049,7 @@ export function ToolsView({
             )}
           </div>
 
+          {advancedMode && (
           <div className="bc-glass rounded-2xl p-5 space-y-3">
             <div>
               <h3 className="text-sm font-extrabold">Advanced Tuning &amp; Restore Defaults (Native UAC)</h3>
@@ -1061,6 +1074,7 @@ export function ToolsView({
               ))}
             </div>
           </div>
+          )}
         </section>
       )}
     </div>

@@ -42,6 +42,7 @@ import {
 interface SetupViewProps {
   cfg: LauncherNextConfig;
   readiness: RuntimeReadiness;
+  advancedMode: boolean;
   onConfigChange: (next: LauncherNextConfig) => void;
   onRefreshReadiness: () => void;
   onToast: (msg: string) => void;
@@ -50,6 +51,7 @@ interface SetupViewProps {
 export function SetupView({
   cfg,
   readiness,
+  advancedMode,
   onConfigChange,
   onRefreshReadiness,
   onToast,
@@ -371,12 +373,16 @@ export function SetupView({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-            <span className="text-[var(--fg-subtle)]">
-              Shader ABI:{" "}
-              <span className={abiInfo?.ok ? "text-[var(--ok)]" : "text-[var(--fg-muted)]"}>
-                {abiInfo?.summary ?? "—"}
+            {advancedMode ? (
+              <span className="text-[var(--fg-subtle)]">
+                Shader ABI:{" "}
+                <span className={abiInfo?.ok ? "text-[var(--ok)]" : "text-[var(--fg-muted)]"}>
+                  {abiInfo?.summary ?? "—"}
+                </span>
               </span>
-            </span>
+            ) : (
+              <span className="text-[var(--fg-subtle)]">EZ Setup</span>
+            )}
             <button
               disabled={!isTauriRuntime()}
               onClick={() =>
@@ -511,20 +517,23 @@ export function SetupView({
               label: "Game Files (game_scarlett_master.exe)",
               val: cfg.gameDir,
               ok: readiness.gameDirValid,
+              req: true,
             },
             {
               field: "savesDir" as const,
               label: "Saves Folder (optional override)",
               val: cfg.savesDir || "(default: data\\7952987A\\saves)",
               ok: true,
+              req: false,
             },
             {
               field: "cacheDir" as const,
               label: "Shader Cache Folder (optional override)",
               val: cfg.cacheDir || "(default: cache\\)",
               ok: true,
+              req: false,
             },
-          ].map((row) => (
+          ].filter((r) => advancedMode || r.req).map((row) => (
             <div
               key={row.field}
               className="rounded-xl p-2.5 bg-[var(--surface)]/70 border border-[var(--glass-edge)] flex items-center justify-between gap-2"
@@ -570,7 +579,7 @@ export function SetupView({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-          {dlls.map((d) => (
+          {dlls.filter((d) => advancedMode || d.required).map((d) => (
             <div
               key={d.id}
               className="rounded-xl p-3 bg-[var(--surface)]/65 border border-[var(--glass-edge)] flex flex-col justify-between gap-2.5"
@@ -610,9 +619,15 @@ export function SetupView({
             </div>
           ))}
         </div>
+        {!advancedMode && dlls.some((d) => !d.required) && (
+          <p className="text-[11px] text-[var(--fg-subtle)]">
+            Showing required runtime packs only. Toggle <strong>Advanced</strong> (top right) for optional DLSS, FSR, Streamline, XeSS, DittoSR, SDL3, MFG-Unlocker, and DLSS 5 NR.
+          </p>
+        )}
       </section>
 
-      {/* DLSS 5 Neural Rendering Scanner & Importer */}
+      {/* DLSS 5 Neural Rendering Scanner & Importer (Advanced) */}
+      {advancedMode && (
       <section className="bc-glass rounded-2xl p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -672,6 +687,7 @@ export function SetupView({
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }

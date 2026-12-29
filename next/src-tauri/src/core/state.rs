@@ -63,6 +63,8 @@ pub struct LauncherNextConfig {
     pub lite_diag_card_times_all: bool,
     #[serde(default)]
     pub lite_diag_heavy_d3d12: bool,
+    #[serde(default)]
+    pub advanced_mode: bool,
 }
 
 fn default_true() -> bool {
@@ -99,6 +101,7 @@ impl Default for LauncherNextConfig {
             lite_diag_hang: true,
             lite_diag_card_times_all: false,
             lite_diag_heavy_d3d12: false,
+            advanced_mode: false,
         }
     }
 }

@@ -24,10 +24,11 @@ import {
 import { ModsOverview, ViseCatalogInfo } from "../types";
 
 interface ModsViewProps {
+  advancedMode: boolean;
   onToast: (msg: string) => void;
 }
 
-export function ModsView({ onToast }: ModsViewProps) {
+export function ModsView({ advancedMode, onToast }: ModsViewProps) {
   const [data, setData] = useState<ModsOverview | null>(null);
   const [latestTag, setLatestTag] = useState<string | null>(null);
   const [viseInfo, setViseInfo] = useState<ViseCatalogInfo | null>(null);
@@ -115,35 +116,39 @@ export function ModsView({ onToast }: ModsViewProps) {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() =>
-                void checkViseCatalog()
-                  .then((v) => {
-                    setViseInfo(v);
-                    onToast(`VISE ${v.latestVersion} (${v.source})`);
-                  })
-                  .catch((e) => onToast(`VISE check failed: ${String(e)}`))
-              }
-              className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold cursor-pointer"
-            >
-              {viseInfo ? `VISE ${viseInfo.latestVersion}` : "Check VISE Store"}
-            </button>
-            {viseInfo && (
-              <button
-                onClick={() => void openSafeExternal(viseInfo.downloadUrl)}
-                className="text-[10.5px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
-              >
-                Open VISE →
-              </button>
+            {advancedMode && (
+              <>
+                <button
+                  onClick={() =>
+                    void checkViseCatalog()
+                      .then((v) => {
+                        setViseInfo(v);
+                        onToast(`VISE ${v.latestVersion} (${v.source})`);
+                      })
+                      .catch((e) => onToast(`VISE check failed: ${String(e)}`))
+                  }
+                  className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold cursor-pointer"
+                >
+                  {viseInfo ? `VISE ${viseInfo.latestVersion}` : "Check VISE Store"}
+                </button>
+                {viseInfo && (
+                  <button
+                    onClick={() => void openSafeExternal(viseInfo.downloadUrl)}
+                    className="text-[10.5px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    Open VISE →
+                  </button>
+                )}
+                <button
+                  onClick={() => void handleCheckUpdate()}
+                  disabled={checking}
+                  className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${checking ? "animate-spin" : ""}`} />
+                  {latestTag ? `VIper ${latestTag}` : "Check VIper"}
+                </button>
+              </>
             )}
-            <button
-              onClick={() => void handleCheckUpdate()}
-              disabled={checking}
-              className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${checking ? "animate-spin" : ""}`} />
-              {latestTag ? `VIper ${latestTag}` : "Check VIper"}
-            </button>
             <button
               onClick={() => void handleImport()}
               className="h-8 px-3 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
@@ -166,16 +171,20 @@ export function ModsView({ onToast }: ModsViewProps) {
             </div>
             {data.frameworkInstalled ? (
               <div className="flex items-center gap-2">
-                <span className="font-mono text-[10px] font-bold text-[var(--ok)] inline-flex items-center gap-1">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  {data.frameworkAudit?.hasViperHomeDir ? "VIPER_HOME_DIR" : "Installed"}
-                </span>
-                <button
-                  onClick={() => void openFolderNative(data.viperDir)}
-                  className="text-[10.5px] font-semibold text-[var(--fg-muted)] hover:underline cursor-pointer"
-                >
-                  Open
-                </button>
+                {advancedMode && (
+                  <>
+                    <span className="font-mono text-[10px] font-bold text-[var(--ok)] inline-flex items-center gap-1">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      {data.frameworkAudit?.hasViperHomeDir ? "VIPER_HOME_DIR" : "Installed"}
+                    </span>
+                    <button
+                      onClick={() => void openFolderNative(data.viperDir)}
+                      className="text-[10.5px] font-semibold text-[var(--fg-muted)] hover:underline cursor-pointer"
+                    >
+                      Open
+                    </button>
+                  </>
+                )}
                 <button
                   disabled={installingViper}
                   onClick={() => {

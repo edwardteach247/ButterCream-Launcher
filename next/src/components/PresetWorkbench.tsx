@@ -10,6 +10,7 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
+  Wand2,
 } from "lucide-react";
 import {
   applyActivePresetToIni,
@@ -34,10 +35,28 @@ import {
   SystemSnapshot,
 } from "../types";
 
+const EZ_ESSENTIAL_KEYS: { key: string; label: string }[] = [
+  { key: "resolution", label: "Game Resolution" },
+  { key: "display_mode", label: "Window / Borderless" },
+  { key: "frame_rate", label: "Frame Rate Cap" },
+  { key: "upscaler", label: "Upscaler" },
+  { key: "upscaler_mode", label: "Upscaler Quality" },
+  { key: "frame_generation", label: "Frame Generation" },
+  { key: "ray_tracing", label: "Ray Tracing" },
+  { key: "reflection_resolution", label: "Reflections" },
+  { key: "texture_detail", label: "Texture Detail" },
+  { key: "texture_cache", label: "Texture Cache" },
+  { key: "draw_scale", label: "Draw Distance" },
+  { key: "crowd_density", label: "Crowd Density" },
+  { key: "traffic_density", label: "Traffic Density" },
+  { key: "hdr", label: "HDR" },
+];
+
 interface PresetWorkbenchProps {
   presets: PresetDefinition[];
   cfg: LauncherNextConfig;
   snapshot: SystemSnapshot;
+  advancedMode: boolean;
   onConfigChange: (next: LauncherNextConfig) => void;
   onSelectPreset: (id: string, isCustom: boolean) => void;
   onToast: (msg: string) => void;
@@ -60,6 +79,7 @@ export function PresetWorkbench({
   presets,
   cfg,
   snapshot,
+  advancedMode,
   onConfigChange,
   onSelectPreset,
   onToast,
@@ -156,6 +176,12 @@ export function PresetWorkbench({
 
   const filtered = useMemo(() => {
     if (!schema) return [];
+    if (!advancedMode) {
+      const order = new Map(EZ_ESSENTIAL_KEYS.map((item, i) => [item.key, i]));
+      return schema.settings
+        .filter((s) => order.has(s.key.toLowerCase()))
+        .sort((a, b) => (order.get(a.key.toLowerCase()) ?? 99) - (order.get(b.key.toLowerCase()) ?? 99));
+    }
     const q = query.trim().toLowerCase();
     return schema.settings.filter((s) => {
       if (onlyModified && !(s.key.toLowerCase() in activeOverrides)) return false;
@@ -169,7 +195,7 @@ export function PresetWorkbench({
         s.domain.toLowerCase().includes(q)
       );
     });
-  }, [schema, query, pageFilter, whenFilter, onlyModified, activeOverrides]);
+  }, [schema, advancedMode, query, pageFilter, whenFilter, onlyModified, activeOverrides]);
 
   const getEffectiveValue = (s: SettingSchemaEntry): string => {
     const k = s.key.toLowerCase();
@@ -321,18 +347,21 @@ export function PresetWorkbench({
           </div>
         </div>
 
-        {/* Custom Presets */}
+        {/* Custom Presets (Advanced mode, or if user already created any) */}
+        {(advancedMode || cfg.customPresets.length > 0) && (
         <div className="bc-glass rounded-2xl p-3.5 space-y-2.5">
           <div className="flex items-center justify-between px-1">
             <span className="text-[10.5px] font-mono font-bold uppercase tracking-wider text-[var(--fg-subtle)]">
               Custom ({cfg.customPresets.length})
             </span>
-            <button
-              onClick={() => setShowShareModal((v) => !v)}
-              className="text-[10px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
-            >
-              BC2 Share
-            </button>
+            {advancedMode && (
+              <button
+                onClick={() => setShowShareModal((v) => !v)}
+                className="text-[10px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+              >
+                BC2 Share
+              </button>
+            )}
           </div>
 
           {cfg.customPresets.length > 0 ? (
@@ -416,6 +445,7 @@ export function PresetWorkbench({
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Right Column: Editable 235-Key SETTINGS_SCHEMA Workbench */}
@@ -433,17 +463,30 @@ export function PresetWorkbench({
                 </span>
                 {schema && (
                   <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--border)] text-[var(--ok)]">
-                    {schema.count} keys · {schema.source}
+                    {advancedMode ? `${schema.count} keys · ${schema.source}` : `${filtered.length} EZ essentials`}
                   </span>
                 )}
               </div>
               <p className="text-[11.5px] text-[var(--fg-muted)] mt-0.5">
                 {isUnlockedIngame
                   ? "Unlocked F10 mode: launcher writes zero graphics locks so in-game F10 owns everything. Pick another preset on the left to customize overrides."
-                  : "Edits auto-save immediately to launcher-next-config.json and write straight to settings.ini on Apply or Launch."}
+                  : advancedMode
+                  ? "Advanced mode: edit all 235 engine keys. Edits auto-save and apply on Launch."
+                  : "EZ essentials: tune the core settings here, or toggle Advanced (top right) for all 235 keys & BC2 sharing."}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => {
+                  onSelectPreset(snapshot.recommendedPreset, false);
+                  const nm = presets.find((p) => p.id === snapshot.recommendedPreset)?.name ?? snapshot.recommendedPreset;
+                  onToast(`Auto-tuned to best preset: ${nm}`);
+                }}
+                className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Wand2 className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Auto-Tune
+              </button>
               {modifiedCount > 0 && !isUnlockedIngame && (
                 <>
                   <button
@@ -521,6 +564,8 @@ export function PresetWorkbench({
             )}
           </div>
 
+          {advancedMode && (
+          <>
           <div className="flex flex-wrap gap-2 items-center">
             <div className="relative flex-1 min-w-[200px]">
               <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--fg-subtle)]" />
@@ -572,6 +617,8 @@ export function PresetWorkbench({
               </button>
             ))}
           </div>
+          </>
+          )}
         </div>
 
         {!schema ? (
@@ -592,6 +639,7 @@ export function PresetWorkbench({
                   : s.when === "frame_reset"
                   ? "text-[var(--accent)] border-[rgba(var(--accent-rgb),0.35)] bg-[rgba(var(--accent-rgb),0.12)]"
                   : "text-[var(--warn)] border-[var(--warn)]/30 bg-[var(--warn)]/10";
+              const ezLabel = EZ_ESSENTIAL_KEYS.find((e) => e.key === k)?.label;
               return (
                 <div
                   key={s.key}
@@ -602,8 +650,8 @@ export function PresetWorkbench({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="font-mono font-bold text-xs truncate">
-                          {s.key}
+                        <span className={`font-bold text-xs truncate ${advancedMode ? "font-mono" : ""}`}>
+                          {advancedMode ? s.key : ezLabel ?? s.key}
                         </span>
                         {isMod && (
                           <span className="font-mono text-[8.5px] font-bold px-1.5 py-0.5 rounded bg-[rgba(var(--accent-2-rgb),0.22)] text-[var(--accent-2)]">
@@ -612,7 +660,7 @@ export function PresetWorkbench({
                         )}
                       </div>
                       <div className="font-mono text-[9.5px] text-[var(--fg-subtle)] truncate">
-                        {s.f10_page} · {s.env}
+                        {advancedMode ? `${s.f10_page} · ${s.env}` : s.key}
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
