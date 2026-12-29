@@ -502,7 +502,7 @@ export const FALLBACK_PRESETS: PresetDefinition[] = [
 ];
 
 export const FALLBACK_SNAPSHOT: SystemSnapshot = {
-  launcherVersion: "3.0.0-alpha.10",
+  launcherVersion: "3.0.0-alpha.11",
   osFamily: "web-preview",
   osLabel: "Browser Preview (non-Tauri)",
   osBuild: 0,

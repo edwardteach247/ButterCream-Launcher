@@ -58,8 +58,8 @@ pub fn effective_base_preset_id(cfg: &LauncherNextConfig) -> String {
 }
 
 /// Applies the selected preset + overrides into `settings.ini` and `menu_style.ini`,
-/// respecting unlocked `ingame` mode (never writes graphics locks in `ingame` mode!).
-pub fn prepare_ini_and_env(root: &Path, cfg: &LauncherNextConfig) -> Result<(Vec<String>, BTreeMap<String, String>), String> {
+/// returning `(console_arg, env_map)`. Respects unlocked `ingame` mode (never writes graphics locks!).
+pub fn prepare_ini_and_env(root: &Path, cfg: &LauncherNextConfig) -> Result<(Option<String>, BTreeMap<String, String>), String> {
     let data_dir = root.join("data");
     let title_dir = data_dir.join(SAVE_TITLE_ID);
     let cache_dir = if cfg.cache_dir.trim().is_empty() {
@@ -97,10 +97,8 @@ pub fn prepare_ini_and_env(root: &Path, cfg: &LauncherNextConfig) -> Result<(Vec
         return Err(format!("Unknown preset '{base_id}'."));
     };
 
-    let mut args = Vec::new();
-    if let Some(c_arg) = &preset.console_arg {
-        args.push("--console".to_string());
-        args.push(c_arg.clone());
+    let console_arg = preset.console_arg.clone();
+    if console_arg.is_some() {
         for (k, v) in &preset.env_vars {
             env_map.insert(k.clone(), v.clone());
         }
@@ -140,7 +138,37 @@ pub fn prepare_ini_and_env(root: &Path, cfg: &LauncherNextConfig) -> Result<(Vec
             write_ini_updates_atomic(&settings_ini, "untested", &unt)?;
         }
     }
-    Ok((args, env_map))
+    Ok((console_arg, env_map))
+}
+
+/// Exact `larp.exe` CLI subcommand builder matching `launcher/bin/run-game.ps1` & `larp.exe --help`.
+pub fn build_larp_args(
+    mode: &str,
+    game_exe: &Path,
+    console_arg: Option<&str>,
+    pipeline_mode: &str,
+    precompile_scope: &str,
+) -> Vec<String> {
+    if mode == "precompile" {
+        let mut args = vec!["precompile".to_string(), "--progress".to_string()];
+        if precompile_scope != "all" {
+            args.push("--used-only".to_string());
+        }
+        return args;
+    }
+    let mut args = vec![
+        "run".to_string(),
+        game_exe.to_string_lossy().to_string(),
+        "--execute".to_string(),
+    ];
+    if let Some(c_arg) = console_arg {
+        args.push("--console".to_string());
+        args.push(c_arg.to_string());
+    }
+    if pipeline_mode == "fast" {
+        args.push("--no-precompile".to_string());
+    }
+    args
 }
 
 #[cfg(windows)]
@@ -242,16 +270,17 @@ pub async fn spawn_managed_process(
         return Err("No ButterCream.exe / larp.exe installed in bin\\. Download a build in Setup.".to_string());
     };
 
-    let (mut args, mut env_map) = prepare_ini_and_env(&root, &cfg)?;
+    let (console_arg, mut env_map) = prepare_ini_and_env(&root, &cfg)?;
+    let game_exe_path = Path::new(&cfg.game_dir).join("game_scarlett_master.exe");
+    let args = build_larp_args(
+        &mode,
+        &game_exe_path,
+        console_arg.as_deref(),
+        &cfg.pipeline_mode,
+        &cfg.precompile_scope,
+    );
     let mut diag_notes = Vec::new();
-    if mode == "precompile" {
-        args.push("--warm".to_string());
-        args.push(if cfg.precompile_scope == "all" {
-            "all".to_string()
-        } else {
-            "used_only".to_string()
-        });
-    } else if mode == "diag" {
+    if mode == "diag" {
         diag_notes = apply_lite_diag_env(&cfg, &mut env_map);
     }
 
@@ -325,16 +354,28 @@ pub async fn spawn_managed_process(
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
 
+        let log_file = std::fs::File::create(&log_file_path)
+            .ok()
+            .map(|f| Arc::new(Mutex::new(f)));
+
+        let write_log_line = |lf: &Option<Arc<Mutex<std::fs::File>>>, line: &str| {
+            if let Some(f_arc) = lf {
+                if let Ok(mut f) = f_arc.lock() {
+                    use std::io::Write;
+                    let _ = writeln!(f, "{line}");
+                }
+            }
+        };
+
+        let mut tasks = Vec::new();
         if let Some(out) = stdout {
             let mut lines = BufReader::new(out).lines();
             let app_o = app_clone.clone();
             let mode_o = mode_clone.clone();
-            let log_p = log_file_path.clone();
-            tokio::spawn(async move {
-                let mut acc = String::new();
+            let lf_o = log_file.clone();
+            tasks.push(tokio::spawn(async move {
                 while let Ok(Some(line)) = lines.next_line().await {
-                    acc.push_str(&line);
-                    acc.push('\n');
+                    write_log_line(&lf_o, &line);
                     let _ = app_o.emit(
                         "process-log",
                         ProcessLogEvent {
@@ -345,30 +386,36 @@ pub async fn spawn_managed_process(
                         },
                     );
                 }
-                let _ = std::fs::write(&log_p, acc);
-            });
+            }));
         }
         if let Some(err) = stderr {
             let mut lines = BufReader::new(err).lines();
             let app_e = app_clone.clone();
             let mode_e = mode_clone.clone();
-            tokio::spawn(async move {
+            let lf_e = log_file.clone();
+            tasks.push(tokio::spawn(async move {
                 while let Ok(Some(line)) = lines.next_line().await {
+                    let formatted = format!("[stderr] {line}");
+                    write_log_line(&lf_e, &formatted);
                     let _ = app_e.emit(
                         "process-log",
                         ProcessLogEvent {
                             mode: mode_e.clone(),
-                            line: format!("[stderr] {line}"),
+                            line: formatted,
                             done: false,
                             exit_code: None,
                         },
                     );
                 }
-            });
+            }));
         }
 
         let status = child.wait().await.ok().and_then(|s| s.code());
+        for t in tasks {
+            let _ = t.await;
+        }
         log_buf.push_str(&format!("Exited with code {:?}", status));
+        write_log_line(&log_file, &log_buf);
         *state_clone.pid.lock().unwrap() = None;
         *state_clone.mode.lock().unwrap() = None;
         let _ = app_clone.emit(
@@ -405,4 +452,34 @@ pub fn stop_managed_process(state: &RunningProcessState) -> Result<(), String> {
     *state.pid.lock().unwrap() = None;
     *state.mode.lock().unwrap() = None;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_exact_larp_subcommands_for_game_diag_and_precompile() {
+        let gexe = Path::new(r"C:\Games\GTAVI\game_scarlett_master.exe");
+        assert_eq!(
+            build_larp_args("game", gexe, Some("series-x"), "precompile", "used"),
+            vec!["run", r"C:\Games\GTAVI\game_scarlett_master.exe", "--execute", "--console", "series-x"]
+        );
+        assert_eq!(
+            build_larp_args("diag", gexe, Some("series-s"), "fast", "used"),
+            vec!["run", r"C:\Games\GTAVI\game_scarlett_master.exe", "--execute", "--console", "series-s", "--no-precompile"]
+        );
+        assert_eq!(
+            build_larp_args("game", gexe, None, "precompile", "used"),
+            vec!["run", r"C:\Games\GTAVI\game_scarlett_master.exe", "--execute"]
+        );
+        assert_eq!(
+            build_larp_args("precompile", gexe, Some("series-x"), "precompile", "used"),
+            vec!["precompile", "--progress", "--used-only"]
+        );
+        assert_eq!(
+            build_larp_args("precompile", gexe, Some("series-x"), "precompile", "all"),
+            vec!["precompile", "--progress"]
+        );
+    }
 }

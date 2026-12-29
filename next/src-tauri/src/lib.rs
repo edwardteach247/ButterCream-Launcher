@@ -359,8 +359,8 @@ fn import_bc2_code(code: String) -> Result<LauncherNextConfig, String> {
 fn apply_active_preset_to_ini() -> Result<String, String> {
     let root = portable_root();
     let cfg = core_load_config(&root);
-    let (args, _env) = prepare_ini_and_env(&root, &cfg)?;
-    if args.is_empty() {
+    let (console_arg, _env) = prepare_ini_and_env(&root, &cfg)?;
+    if console_arg.is_none() {
         Ok("Unlocked F10 mode active — cleared launcher locks and synced menu_style.ini theme.".to_string())
     } else {
         Ok("Applied preset & overrides to data\\7952987A\\settings.ini and menu_style.ini.".to_string())
