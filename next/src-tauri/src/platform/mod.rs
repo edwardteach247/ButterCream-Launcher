@@ -1,3 +1,7 @@
+use crate::core::diagnostics::{AmdDxcCacheSnapshot, IntelMicrocodeStatus};
+use crate::core::folder_guard::FolderIssue;
+use crate::core::portable::LauncherPrefsSummary;
+use crate::core::vram::PresetVramEstimate;
 use serde::{Deserialize, Serialize};
 use tauri::WebviewWindow;
 
@@ -44,10 +48,19 @@ pub struct SystemSnapshot {
     pub supports_native_mica: bool,
     pub supports_native_acrylic: bool,
     pub recommended_backdrop: BackdropMode,
+    pub cpu_name: String,
+    pub logical_threads: u32,
+    pub ram_total_gb: f64,
+    pub dev_mode_enabled: bool,
+    pub intel_microcode: IntelMicrocodeStatus,
+    pub amd_dxc_cache: Option<AmdDxcCacheSnapshot>,
     pub gpu: GpuAdapterInfo,
     pub all_gpus: Vec<GpuAdapterInfo>,
     pub recommended_preset: String,
+    pub vram_estimates: Vec<PresetVramEstimate>,
     pub portable_root: String,
+    pub folder_issue: Option<FolderIssue>,
+    pub prefs: LauncherPrefsSummary,
 }
 
 #[cfg(windows)]
@@ -60,7 +73,6 @@ mod linux;
 #[cfg(not(windows))]
 pub use self::linux::{apply_window_surface, detect_system_snapshot, open_url_native};
 
-#[allow(dead_code)]
 pub fn vendor_name_from_id(vendor_id: u32) -> &'static str {
     match vendor_id {
         0x10DE => "NVIDIA",
@@ -70,7 +82,6 @@ pub fn vendor_name_from_id(vendor_id: u32) -> &'static str {
     }
 }
 
-#[allow(dead_code)]
 pub fn pick_recommended_preset(vram_mb: u64, vendor_id: u32) -> &'static str {
     let vram_gb = vram_mb as f64 / 1024.0;
     if vram_gb >= 15.0 {

@@ -1,4 +1,9 @@
 use super::{pick_recommended_preset, vendor_name_from_id, BackdropMode, GpuAdapterInfo, SystemSnapshot};
+use crate::core::diagnostics::{evaluate_intel_raptor_lake_microcode, scan_amd_dxccache};
+use crate::core::folder_guard::check_portable_folder;
+use crate::core::portable::load_prefs_readonly;
+use crate::core::vram::estimate_all_presets;
+use std::path::PathBuf;
 use tauri::WebviewWindow;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{BOOL, HWND};
@@ -11,6 +16,8 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use winreg::enums::HKEY_LOCAL_MACHINE;
+use winreg::RegKey;
 
 #[repr(C)]
 struct OsVersionInfoW {
@@ -22,9 +29,27 @@ struct OsVersionInfoW {
     sz_csd_version: [u16; 128],
 }
 
+#[repr(C)]
+struct MemoryStatusEx {
+    dw_length: u32,
+    dw_memory_load: u32,
+    ull_total_phys: u64,
+    ull_avail_phys: u64,
+    ull_total_page_file: u64,
+    ull_avail_page_file: u64,
+    ull_total_virtual: u64,
+    ull_avail_virtual: u64,
+    ull_avail_extended_virtual: u64,
+}
+
 #[link(name = "ntdll")]
 extern "system" {
     fn RtlGetVersion(lp_version_information: *mut OsVersionInfoW) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
 }
 
 fn query_windows_version() -> (u32, u32, u32) {
@@ -44,6 +69,47 @@ fn query_windows_version() -> (u32, u32, u32) {
             (10, 0, 19045)
         }
     }
+}
+
+fn query_total_ram_gb() -> f64 {
+    let mut ms = MemoryStatusEx {
+        dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        dw_memory_load: 0,
+        ull_total_phys: 0,
+        ull_avail_phys: 0,
+        ull_total_page_file: 0,
+        ull_avail_page_file: 0,
+        ull_total_virtual: 0,
+        ull_avail_virtual: 0,
+        ull_avail_extended_virtual: 0,
+    };
+    unsafe {
+        if GlobalMemoryStatusEx(&mut ms) != 0 {
+            ((ms.ull_total_phys as f64 / (1024.0 * 1024.0 * 1024.0)) * 10.0).round() / 10.0
+        } else {
+            0.0
+        }
+    }
+}
+
+fn query_cpu_and_dev_mode() -> (String, Option<Vec<u8>>, bool) {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let (cpu_name, rev_bytes) = match hklm.open_subkey("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0") {
+        Ok(k) => {
+            let name = k
+                .get_value::<String, _>("ProcessorNameString")
+                .unwrap_or_else(|_| "Unknown CPU".to_string());
+            let rev = k.get_raw_value("Update Revision").ok().map(|v| v.bytes.into_owned());
+            (name.split_whitespace().collect::<Vec<_>>().join(" "), rev)
+        }
+        Err(_) => ("Unknown CPU".to_string(), None),
+    };
+    let dev_mode = hklm
+        .open_subkey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock")
+        .and_then(|k| k.get_value::<u32, _>("AllowDevelopmentWithoutDevLicense"))
+        .map(|v| v != 0)
+        .unwrap_or(false);
+    (cpu_name, rev_bytes, dev_mode)
 }
 
 fn enum_dxgi_gpus() -> Vec<GpuAdapterInfo> {
@@ -95,7 +161,6 @@ fn enum_dxgi_gpus() -> Vec<GpuAdapterInfo> {
             dx12_tier_note,
         });
     }
-    // Prefer discrete / largest dedicated VRAM adapter first.
     out.sort_by(|a, b| b.dedicated_vram_mb.cmp(&a.dedicated_vram_mb));
     out
 }
@@ -112,6 +177,14 @@ pub fn detect_system_snapshot() -> SystemSnapshot {
         format!("Windows 10 (Build {build})")
     };
 
+    let (cpu_name, rev_bytes, dev_mode_enabled) = query_cpu_and_dev_mode();
+    let logical_threads = std::thread::available_parallelism()
+        .map(|n| n.get() as u32)
+        .unwrap_or(0);
+    let ram_total_gb = query_total_ram_gb();
+    let intel_microcode =
+        evaluate_intel_raptor_lake_microcode(&cpu_name, rev_bytes.as_deref(), 0x12B);
+
     let all_gpus = enum_dxgi_gpus();
     let gpu = all_gpus.first().cloned().unwrap_or(GpuAdapterInfo {
         name: "No hardware DXGI adapter found".to_string(),
@@ -122,7 +195,19 @@ pub fn detect_system_snapshot() -> SystemSnapshot {
         dx12_tier_note: "Fallback software surface".to_string(),
     });
 
-    // Windows 10 avoids DWM Acrylic drag-lag; Win11 22H2+ gets crisp native Mica/Acrylic.
+    let is_amd = gpu.vendor_id == 0x1002
+        || gpu.vendor_id == 0x1022
+        || gpu.name.to_ascii_lowercase().contains("radeon")
+        || gpu.name.to_ascii_lowercase().contains("amd");
+    let amd_dxc_cache = if is_amd {
+        std::env::var("LOCALAPPDATA").ok().map(|la| {
+            let dir = PathBuf::from(la).join("AMD").join("DxcCache");
+            scan_amd_dxccache("larp.exe", &dir)
+        })
+    } else {
+        None
+    };
+
     let recommended_backdrop = if supports_native_mica {
         BackdropMode::Mica
     } else if supports_native_acrylic {
@@ -132,10 +217,15 @@ pub fn detect_system_snapshot() -> SystemSnapshot {
     };
 
     let recommended_preset = pick_recommended_preset(gpu.dedicated_vram_mb, gpu.vendor_id).to_string();
-    let portable_root = std::env::current_exe()
+    let vram_estimates = estimate_all_presets(gpu.dedicated_vram_mb);
+
+    let portable_dir = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|d| d.to_string_lossy().to_string()))
-        .unwrap_or_default();
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let portable_root = portable_dir.to_string_lossy().to_string();
+    let prefs = load_prefs_readonly(&portable_dir);
+    let folder_issue = check_portable_folder(&portable_root, &prefs.ignored_install_folder_warn_path);
 
     SystemSnapshot {
         launcher_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -145,10 +235,19 @@ pub fn detect_system_snapshot() -> SystemSnapshot {
         supports_native_mica,
         supports_native_acrylic,
         recommended_backdrop,
+        cpu_name,
+        logical_threads,
+        ram_total_gb,
+        dev_mode_enabled,
+        intel_microcode,
+        amd_dxc_cache,
         gpu,
         all_gpus,
         recommended_preset,
+        vram_estimates,
         portable_root,
+        folder_issue,
+        prefs,
     }
 }
 
@@ -174,7 +273,6 @@ pub fn apply_window_surface(
         _ => BackdropMode::Frosted,
     };
 
-    // Always apply dark/light DWM chrome & rounded corners where supported (gracefully ignored on Win10).
     if let Ok(raw_hwnd) = window.hwnd() {
         let hwnd = HWND(raw_hwnd.0);
         unsafe {

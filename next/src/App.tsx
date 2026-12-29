@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
+  CheckCircle2,
   Cpu,
   Download,
   ExternalLink,
   Flame,
+  FolderCheck,
   Layers,
   Minus,
   Monitor,
-  Palette,
   Play,
   Puzzle,
   ShieldCheck,
@@ -27,6 +29,8 @@ import {
   windowMinimize,
   windowToggleMaximize,
 } from "./bridge";
+import { SchemaBrowser } from "./components/SchemaBrowser";
+import { ThemePicker } from "./components/ThemePicker";
 import {
   BackdropMode,
   FALLBACK_SNAPSHOT,
@@ -39,7 +43,7 @@ import {
 
 const NAV_ITEMS: { id: NavTabId; label: string; icon: typeof Play; phase?: string }[] = [
   { id: "play", label: "Play", icon: Play },
-  { id: "presets", label: "Presets", icon: SlidersHorizontal, phase: "P3" },
+  { id: "presets", label: "Presets", icon: SlidersHorizontal, phase: "Live" },
   { id: "mods", label: "Mods", icon: Puzzle, phase: "P4" },
   { id: "setup", label: "Setup", icon: Download, phase: "P2" },
   { id: "tools", label: "Tools", icon: Wrench, phase: "P4" },
@@ -47,20 +51,9 @@ const NAV_ITEMS: { id: NavTabId; label: string; icon: typeof Play; phase?: strin
 ];
 
 const ROADMAP_BY_TAB: Record<
-  Exclude<NavTabId, "play">,
+  Exclude<NavTabId, "play" | "presets">,
   { title: string; subtitle: string; phase: string; bullets: string[] }
 > = {
-  presets: {
-    title: "Preset Workbench V2",
-    subtitle: "Single-source SETTINGS_SCHEMA parity directly from ButterCream",
-    phase: "Phase 3",
-    bullets: [
-      "Zero key drift — schema JSON generated straight from ButterCream at release time.",
-      "Searchable controls with instant Live / Restart / Env badges matching F10 1:1.",
-      "BC1:/BC2: share codes, Player Profiles, and visual diffs from any base preset.",
-      "Unlocked 'Use In-Game Menu Selections' stays completely free of launcher locks.",
-    ],
-  },
   mods: {
     title: "VIper / VISE Mod Manager",
     subtitle: "Native Rust PE export scanning and contained mod profiles",
@@ -99,7 +92,7 @@ const ROADMAP_BY_TAB: Record<
     subtitle: "Glossy first-run wizard for fresh PCs & newcomers",
     phase: "Phase 2",
     bullets: [
-      "Step 1: Live theme preview across all 5 official ButterCream palettes.",
+      "Step 1: Live theme preview across all 10 current & classic ButterCream palettes.",
       "Step 2: Safe portable folder guard (blocks Program Files / Temp / zip previews).",
       "Step 3: Game files + DLLs + GPU-matched preset + optional VIper mods.",
       "Step 4: Streaming shader precompile right into a warm, hitch-free first launch.",
@@ -137,7 +130,12 @@ export function App() {
 
     fetchSystemSnapshot().then((snap) => {
       setSnapshot(snap);
-      if (snap.recommendedPreset) {
+      if (snap.prefs.found && snap.prefs.overlayTheme) {
+        setThemeId(snap.prefs.overlayTheme);
+      }
+      if (snap.prefs.found && snap.prefs.preset) {
+        setSelectedPreset(snap.prefs.preset);
+      } else if (snap.recommendedPreset) {
         setSelectedPreset(snap.recommendedPreset);
       }
       setEffectiveSurface(prefersReduced ? "lite" : snap.recommendedBackdrop);
@@ -172,34 +170,47 @@ export function App() {
     }, 3200);
   };
 
+  const handleSelectTheme = (id: ThemeId) => {
+    const def = THEMES.find((t) => t.id === id);
+    setThemeId(id);
+    if (def) flashToast(`Theme: ${def.label}`);
+  };
+
   const gpuVramGb = snapshot.gpu.dedicatedVramMb / 1024;
   const activePresetObj =
     PRESET_CARDS.find((p) => p.id === selectedPreset) ?? PRESET_CARDS[4];
+
+  const vramByPreset = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const est of snapshot.vramEstimates) {
+      m.set(est.presetId, est.totalPeakMb / 1024);
+    }
+    return m;
+  }, [snapshot.vramEstimates]);
+
+  const activeEstObj = snapshot.vramEstimates.find(
+    (e) => e.presetId === activePresetObj.id
+  );
+  const activeEstGb =
+    activePresetObj.id === "ingame"
+      ? 0
+      : vramByPreset.get(activePresetObj.id) ?? activePresetObj.fallbackVramGb;
   const vramRatio =
-    activePresetObj.estVramGb > 0 && gpuVramGb > 0
-      ? Math.min(1.25, activePresetObj.estVramGb / gpuVramGb)
-      : 0;
+    activeEstGb > 0 && gpuVramGb > 0 ? Math.min(1.25, activeEstGb / gpuVramGb) : 0;
   const vramTone =
     activePresetObj.id === "ingame"
       ? "var(--ok)"
-      : vramRatio <= 0.78
+      : activeEstObj?.status === "ok" || (!activeEstObj && vramRatio <= 0.82)
       ? "var(--ok)"
-      : vramRatio <= 0.94
+      : activeEstObj?.status === "warn" || (!activeEstObj && vramRatio <= 0.96)
       ? "var(--warn)"
       : "var(--danger)";
   const vramStatusLabel =
     activePresetObj.id === "ingame"
       ? "In-game F10 controls VRAM budget"
       : gpuVramGb <= 0
-      ? `Est. ${activePresetObj.estVramGb.toFixed(1)} GB`
-      : `${activePresetObj.estVramGb.toFixed(1)} / ${gpuVramGb.toFixed(1)} GB`;
-
-  const cycleTheme = () => {
-    const idx = THEMES.findIndex((t) => t.id === themeId);
-    const next = THEMES[(idx + 1) % THEMES.length];
-    setThemeId(next.id);
-    flashToast(`Theme: ${next.label}`);
-  };
+      ? `Est. ${activeEstGb.toFixed(1)} GB`
+      : `${activeEstGb.toFixed(1)} / ${gpuVramGb.toFixed(1)} GB`;
 
   const toggleLiteSurface = () => {
     const next: BackdropMode = requestedSurface === "lite" ? "auto" : "lite";
@@ -231,13 +242,11 @@ export function App() {
       data-surface={effectiveSurface}
       data-idle={isIdle ? "true" : "false"}
     >
-      {/* Signature 3px Gold -> Berry Rose animated shimmer bar */}
       <div className="bc-top-stripe" />
 
-      {/* Custom Frameless Title Bar */}
       <header
         data-tauri-drag-region
-        className="flex items-center justify-between px-4 h-12 shrink-0 border-b border-[var(--glass-edge)]"
+        className="flex items-center justify-between px-4 h-12 shrink-0 border-b border-[var(--glass-edge)] relative z-30"
       >
         <div className="flex items-center gap-2.5 min-w-0" data-tauri-drag-region>
           <img
@@ -249,7 +258,7 @@ export function App() {
             ButterCream <span className="text-[var(--accent)]">Launcher Next</span>
           </span>
           <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[rgba(var(--accent-2-rgb),0.18)] text-[var(--accent-2)] border border-[rgba(var(--accent-2-rgb),0.34)] pointer-events-none">
-            v{snapshot.launcherVersion}
+            v{snapshot.launcherVersion} · P1
           </span>
           <span className="hidden md:inline-flex items-center gap-1 font-mono text-[10px] px-2 py-0.5 rounded-full bg-[var(--surface)] text-[var(--fg-muted)] border border-[var(--border)] pointer-events-none">
             <Layers className="w-3 h-3 text-[var(--accent)]" />
@@ -271,18 +280,7 @@ export function App() {
             {requestedSurface === "lite" ? "Lite ON" : "Gloss"}
           </button>
 
-          <button
-            onClick={cycleTheme}
-            title="Cycle ButterCream theme"
-            className="px-2.5 h-7 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 bg-[var(--surface)] text-[var(--fg-muted)] border border-[var(--border)] hover:border-[rgba(var(--accent-rgb),0.55)] hover:text-[var(--fg)] cursor-pointer transition"
-          >
-            <span
-              className="w-2.5 h-2.5 rounded-full border border-black/30"
-              style={{ backgroundColor: activeTheme.swatch }}
-            />
-            <Palette className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{activeTheme.label}</span>
-          </button>
+          <ThemePicker themeId={themeId} onSelect={handleSelectTheme} />
 
           <div className="w-px h-4 bg-[var(--border)] mx-1" />
 
@@ -310,9 +308,7 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Split Workspace */}
       <div className="flex flex-1 min-h-0">
-        {/* Slim Frosted Navigation Rail */}
         <aside className="w-[184px] shrink-0 p-3 flex flex-col justify-between border-r border-[var(--glass-edge)]">
           <nav className="flex flex-col gap-1">
             {NAV_ITEMS.map((item) => {
@@ -333,7 +329,13 @@ export function App() {
                     {item.label}
                   </span>
                   {item.phase && !selected && (
-                    <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-[var(--surface)] text-[var(--fg-subtle)] border border-[var(--border)]">
+                    <span
+                      className={`font-mono text-[9px] px-1.5 py-0.5 rounded border ${
+                        item.phase === "Live"
+                          ? "bg-[var(--ok)]/12 text-[var(--ok)] border-[var(--ok)]/30"
+                          : "bg-[var(--surface)] text-[var(--fg-subtle)] border-[var(--border)]"
+                      }`}
+                    >
                       {item.phase}
                     </span>
                   )}
@@ -342,17 +344,14 @@ export function App() {
             })}
           </nav>
 
-          {/* Compact Side-by-Side Preview Info Card */}
           <div className="bc-glass rounded-xl p-3 space-y-2">
             <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ok)]">
               <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
               Native Rust · 0 PS1
             </div>
             <p className="text-[10.5px] leading-relaxed text-[var(--fg-muted)]">
-              Preview runs side-by-side. Stable{" "}
-              <span className="font-mono text-[var(--fg)]">v2.70.x</span> stays{" "}
-              <span className="font-mono text-[var(--accent)]">latest</span> until
-              Phase 5 parity.
+              Read-only beside <span className="font-mono text-[var(--fg)]">v2.70.2</span>
+              {" "}— never clobbers your existing prefs.
             </p>
             <button
               onClick={() =>
@@ -367,17 +366,55 @@ export function App() {
           </div>
         </aside>
 
-        {/* Scrollable Content Viewport */}
         <main className="flex-1 min-w-0 overflow-y-auto bc-scroll p-6">
           {activeTab === "play" ? (
-            <div className="space-y-5 bc-view-enter">
+            <div className="space-y-4 bc-view-enter">
+              {/* Conditional Real Safety Alerts */}
+              {snapshot.folderIssue && (
+                <div
+                  className={`rounded-xl px-4 py-3 flex items-start gap-3 border text-xs ${
+                    snapshot.folderIssue.severity === "block"
+                      ? "bg-[var(--danger)]/15 border-[var(--danger)]/45 text-[var(--fg)]"
+                      : "bg-[var(--warn)]/12 border-[var(--warn)]/40 text-[var(--fg)]"
+                  }`}
+                >
+                  <AlertTriangle
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      snapshot.folderIssue.severity === "block"
+                        ? "text-[var(--danger)]"
+                        : "text-[var(--warn)]"
+                    }`}
+                  />
+                  <div>
+                    <div className="font-bold">{snapshot.folderIssue.title}</div>
+                    <div className="text-[var(--fg-muted)] mt-0.5">
+                      {snapshot.folderIssue.message}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {snapshot.intelMicrocode.shouldWarn && (
+                <div className="rounded-xl px-4 py-3 flex items-start gap-3 border bg-[var(--warn)]/12 border-[var(--warn)]/40 text-xs">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--warn)]" />
+                  <div>
+                    <div className="font-bold">
+                      Intel Microcode Update Recommended ({snapshot.intelMicrocode.minSafeHex}+)
+                    </div>
+                    <div className="text-[var(--fg-muted)] mt-0.5">
+                      {snapshot.intelMicrocode.message}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Hero Stage */}
-              <section className="bc-glass rounded-2xl p-6 relative overflow-hidden">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+              <section className="bc-glass rounded-2xl p-5 relative overflow-hidden">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
                   <div className="space-y-3 max-w-2xl">
                     <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[rgba(var(--accent-rgb),0.14)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.3)]">
                       <Sparkles className="w-3.5 h-3.5" />
-                      Phase 0 Native Shell · Live DXGI Hardware Probe
+                      Phase 1 Core Live · All 10 Themes · 235-Key Schema Parity
                     </div>
                     <h1 className="text-3xl font-extrabold tracking-tight leading-tight">
                       Whipped{" "}
@@ -385,21 +422,17 @@ export function App() {
                       for{" "}
                       <span className="text-[var(--accent-2)]">Vice City</span>
                     </h1>
-                    <p className="text-sm text-[var(--fg-muted)] leading-relaxed">
-                      Zero batch shims. Zero PowerShell loaders. Native Rust +
-                      WebView2 built for Windows 10 &amp; 11 across every DX12
-                      GPU — with cross-platform Linux WebKitGTK hooks ready from
-                      day one.
+                    <p className="text-xs sm:text-sm text-[var(--fg-muted)] leading-relaxed">
+                      Full native Rust probes, calibrated VRAM model, portable
+                      folder guard, and read-only <span className="font-mono">v2.70.x</span>{" "}
+                      config compatibility — zero PowerShell, zero batch files.
                     </p>
-                    <div className="flex flex-wrap gap-2 pt-1">
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
                       {THEMES.map((t) => (
                         <button
                           key={t.id}
-                          onClick={() => {
-                            setThemeId(t.id);
-                            flashToast(`Theme: ${t.label}`);
-                          }}
-                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1.5 border cursor-pointer transition ${
+                          onClick={() => handleSelectTheme(t.id)}
+                          className={`px-2 py-1 rounded-full text-[10.5px] font-semibold flex items-center gap-1.5 border cursor-pointer transition ${
                             t.id === themeId
                               ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent"
                               : "bg-[var(--surface)] text-[var(--fg-muted)] border-[var(--border)] hover:border-[rgba(var(--accent-rgb),0.5)]"
@@ -407,7 +440,7 @@ export function App() {
                         >
                           <span
                             className="w-2 h-2 rounded-full border border-black/30"
-                            style={{ backgroundColor: t.swatch }}
+                            style={{ backgroundColor: t.accent }}
                           />
                           {t.label}
                         </button>
@@ -415,59 +448,90 @@ export function App() {
                     </div>
                   </div>
 
-                  {/* Authentic Cupcake Mascot Hero */}
                   <div className="flex flex-col items-center shrink-0">
                     <div className="bc-mascot-halo">
                       <img
                         src={cupcakeSvg}
                         alt="ButterCream Cupcake Emblem"
-                        className="relative z-10 w-36 h-36 transition-transform duration-300 hover:scale-105"
+                        className="relative z-10 w-32 h-32 transition-transform duration-300 hover:scale-105"
                       />
                     </div>
-                    <span className="mt-2 font-mono text-[10px] text-[var(--fg-subtle)]">
+                    <span className="mt-1.5 font-mono text-[10px] text-[var(--fg-subtle)]">
                       unsigned preview · signpath in P5
                     </span>
                   </div>
                 </div>
               </section>
 
-              {/* Live Hardware Readout Cards */}
+              {/* Enriched Live Hardware & Readiness Readouts */}
               <section className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
                 <div className="bc-glass rounded-xl p-4 space-y-1.5">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--fg-muted)]">
-                    <Cpu className="w-4 h-4 text-[var(--accent)]" />
-                    Primary DXGI Adapter
-                  </div>
-                  <div className="font-bold text-sm truncate" title={snapshot.gpu.name}>
-                    {snapshot.gpu.name}
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] font-mono text-[var(--fg-subtle)]">
-                    <span>{snapshot.gpu.vendor}</span>
-                    <span className="text-[var(--ok)]">
+                  <div className="flex items-center justify-between text-xs font-semibold text-[var(--fg-muted)]">
+                    <span className="flex items-center gap-1.5">
+                      <Cpu className="w-4 h-4 text-[var(--accent)]" />
+                      GPU &amp; CPU
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--ok)]">
                       {gpuVramGb > 0 ? `${gpuVramGb.toFixed(1)} GB VRAM` : "N/A"}
                     </span>
+                  </div>
+                  <div className="font-bold text-xs truncate" title={snapshot.gpu.name}>
+                    {snapshot.gpu.name}
+                  </div>
+                  <div
+                    className="text-[10.5px] font-mono text-[var(--fg-subtle)] truncate"
+                    title={snapshot.cpuName}
+                  >
+                    {snapshot.cpuName}
+                    {snapshot.logicalThreads > 0 ? ` · ${snapshot.logicalThreads}T` : ""}
+                    {snapshot.ramTotalGb > 0 ? ` · ${snapshot.ramTotalGb.toFixed(0)} GB` : ""}
                   </div>
                 </div>
 
                 <div className="bc-glass rounded-xl p-4 space-y-1.5">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--fg-muted)]">
-                    <Monitor className="w-4 h-4 text-[var(--accent-2)]" />
-                    Platform &amp; Surface
+                  <div className="flex items-center justify-between text-xs font-semibold text-[var(--fg-muted)]">
+                    <span className="flex items-center gap-1.5">
+                      <Monitor className="w-4 h-4 text-[var(--accent-2)]" />
+                      Platform &amp; Health
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 font-mono text-[10px] ${
+                        snapshot.folderIssue ? "text-[var(--warn)]" : "text-[var(--ok)]"
+                      }`}
+                    >
+                      {snapshot.folderIssue ? (
+                        <AlertTriangle className="w-3 h-3" />
+                      ) : (
+                        <FolderCheck className="w-3 h-3" />
+                      )}
+                      {snapshot.folderIssue ? snapshot.folderIssue.code : "Folder OK"}
+                    </span>
                   </div>
-                  <div className="font-bold text-sm truncate">{snapshot.osLabel}</div>
-                  <div className="flex items-center justify-between text-[11px] font-mono text-[var(--fg-subtle)]">
-                    <span>{snapshot.gpu.dx12TierNote}</span>
-                    <span className="text-[var(--accent)]">{surfaceBadgeText}</span>
+                  <div className="font-bold text-xs truncate">{snapshot.osLabel}</div>
+                  <div className="flex items-center justify-between text-[10.5px] font-mono text-[var(--fg-subtle)]">
+                    <span className="inline-flex items-center gap-1">
+                      <CheckCircle2
+                        className={`w-3 h-3 ${
+                          snapshot.devModeEnabled ? "text-[var(--ok)]" : "text-[var(--fg-subtle)]"
+                        }`}
+                      />
+                      Dev Mode {snapshot.devModeEnabled ? "ON" : "OFF"}
+                    </span>
+                    <span className="text-[var(--accent)]">
+                      {snapshot.amdDxcCache
+                        ? `DxcCache ${snapshot.amdDxcCache.fileCount} .parc`
+                        : surfaceBadgeText}
+                    </span>
                   </div>
                 </div>
 
                 <div className="bc-glass rounded-xl p-4 space-y-2">
                   <div className="flex items-center justify-between text-xs font-semibold text-[var(--fg-muted)]">
-                    <span className="flex items-center gap-2">
+                    <span className="flex items-center gap-1.5">
                       <Flame className="w-4 h-4 text-[var(--accent)]" />
                       Preset VRAM Budget
                     </span>
-                    <span className="font-mono text-[11px]" style={{ color: vramTone }}>
+                    <span className="font-mono text-[10.5px]" style={{ color: vramTone }}>
                       {vramStatusLabel}
                     </span>
                   </div>
@@ -486,39 +550,48 @@ export function App() {
                       }}
                     />
                   </div>
-                  <div className="text-[11px] text-[var(--fg-subtle)]">
-                    Recommended for this GPU:{" "}
-                    <span className="font-mono text-[var(--fg)]">
-                      {snapshot.recommendedPreset}
+                  <div className="flex items-center justify-between text-[10.5px] text-[var(--fg-subtle)] font-mono">
+                    <span>
+                      Rec: <span className="text-[var(--fg)]">{snapshot.recommendedPreset}</span>
+                    </span>
+                    <span>
+                      {snapshot.prefs.found ? "v2.70 prefs synced" : "clean preview"}
                     </span>
                   </div>
                 </div>
               </section>
 
-              {/* Scrollable Glossy Preset Selector */}
+              {/* Balanced 4+4 Preset Grid (wide unlocked F10 card fills row 2 cleanly) */}
               <section className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-bold tracking-tight">
                     Graphics Presets{" "}
                     <span className="font-normal text-xs text-[var(--fg-muted)]">
-                      (progression order · includes unlocked F10 mode)
+                      (calibrated vram-estimates.json model · includes unlocked F10 mode)
                     </span>
                   </h2>
-                  <span className="font-mono text-[10px] text-[var(--fg-subtle)]">
-                    {PRESET_CARDS.length} presets
-                  </span>
+                  <button
+                    onClick={() => setActiveTab("presets")}
+                    className="font-mono text-[10px] text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    Inspect 235 schema keys →
+                  </button>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {PRESET_CARDS.map((preset) => {
                     const isSelected = preset.id === selectedPreset;
                     const isRec = preset.id === snapshot.recommendedPreset;
+                    const estGb =
+                      preset.id === "ingame"
+                        ? 0
+                        : vramByPreset.get(preset.id) ?? preset.fallbackVramGb;
                     return (
                       <button
                         key={preset.id}
                         onClick={() => setSelectedPreset(preset.id)}
                         className={`text-left rounded-xl p-3.5 bc-glass bc-glass-interactive cursor-pointer flex flex-col justify-between gap-2 ${
-                          isSelected ? "bc-preset-selected" : ""
-                        }`}
+                          preset.spanWide ? "sm:col-span-2 lg:col-span-2" : ""
+                        } ${isSelected ? "bc-preset-selected" : ""}`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <span className="font-bold text-xs leading-snug">
@@ -542,9 +615,7 @@ export function App() {
                         <div className="flex items-center justify-between pt-1 border-t border-[var(--glass-edge)] font-mono text-[10px]">
                           <span className="text-[var(--accent)]">{preset.target}</span>
                           <span className="text-[var(--fg-subtle)]">
-                            {preset.estVramGb > 0
-                              ? `~${preset.estVramGb.toFixed(1)} GB`
-                              : "F10 Free"}
+                            {estGb > 0 ? `~${estGb.toFixed(1)} GB total` : "F10 Free"}
                           </span>
                         </div>
                       </button>
@@ -553,20 +624,20 @@ export function App() {
                 </div>
               </section>
             </div>
+          ) : activeTab === "presets" ? (
+            <SchemaBrowser />
           ) : (
             <section className="bc-glass rounded-2xl p-6 space-y-5 bc-view-enter max-w-3xl">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-[rgba(var(--accent-2-rgb),0.18)] text-[var(--accent-2)] border border-[rgba(var(--accent-2-rgb),0.34)]">
-                    {ROADMAP_BY_TAB[activeTab].phase}
-                  </span>
-                  <h2 className="mt-2 text-2xl font-extrabold tracking-tight">
-                    {ROADMAP_BY_TAB[activeTab].title}
-                  </h2>
-                  <p className="text-sm text-[var(--fg-muted)] mt-1">
-                    {ROADMAP_BY_TAB[activeTab].subtitle}
-                  </p>
-                </div>
+              <div>
+                <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-[rgba(var(--accent-2-rgb),0.18)] text-[var(--accent-2)] border border-[rgba(var(--accent-2-rgb),0.34)]">
+                  {ROADMAP_BY_TAB[activeTab].phase}
+                </span>
+                <h2 className="mt-2 text-2xl font-extrabold tracking-tight">
+                  {ROADMAP_BY_TAB[activeTab].title}
+                </h2>
+                <p className="text-sm text-[var(--fg-muted)] mt-1">
+                  {ROADMAP_BY_TAB[activeTab].subtitle}
+                </p>
               </div>
               <ul className="space-y-2.5">
                 {ROADMAP_BY_TAB[activeTab].bullets.map((line) => (
@@ -580,17 +651,15 @@ export function App() {
                 ))}
               </ul>
               <p className="text-xs text-[var(--fg-subtle)]">
-                Phase 0 keeps unimplemented tabs explicitly labeled instead of
-                exposing fake buttons. Use{" "}
-                <strong className="text-[var(--fg)]">ButterCream Launcher v2.70.2</strong>{" "}
-                side-by-side for gameplay until Phase 2 ships.
+                Unimplemented tabs remain explicitly labeled until their phase
+                lands. Use <strong className="text-[var(--fg)]">ButterCream Launcher v2.70.2</strong>{" "}
+                side-by-side for gameplay until Phase 2.
               </p>
             </section>
           )}
         </main>
       </div>
 
-      {/* Sticky Bottom Glossy Launch Dock */}
       <footer className="h-[72px] shrink-0 px-5 flex items-center justify-between gap-4 border-t border-[var(--glass-edge)] bg-[rgba(var(--bg-elevated-rgb),0.74)]">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-2.5 h-2.5 rounded-full bg-[var(--accent)] shrink-0" />
@@ -603,7 +672,7 @@ export function App() {
             </div>
             <div className="text-[11px] text-[var(--fg-subtle)] truncate">
               {statusToast ??
-                `${snapshot.osLabel} · Backdrop: ${surfaceBadgeText} · Side-by-side preview`}
+                `${snapshot.osLabel} · Backdrop: ${surfaceBadgeText} · ${THEMES.length} themes loaded`}
             </div>
           </div>
         </div>
@@ -631,7 +700,7 @@ export function App() {
           <button
             onClick={() =>
               flashToast(
-                "Phase 0 preview shell — game launch & precompile wire up in Phase 2!"
+                "Phase 1 preview — game launch & failover downloads wire up in Phase 2!"
               )
             }
             className="bc-cta px-6 h-11 rounded-xl font-extrabold text-xs tracking-wide flex items-center gap-2 cursor-pointer"

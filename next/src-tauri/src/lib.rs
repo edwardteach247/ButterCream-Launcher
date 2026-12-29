@@ -1,6 +1,11 @@
+mod core;
 mod platform;
 
+use core::folder_guard::{check_portable_folder, FolderIssue};
+use core::schema::{load_settings_schema, SettingsSchemaPayload};
+use core::vram::{estimate_preset_vram as calc_preset_vram, PresetVramEstimate};
 use platform::{BackdropMode, SystemSnapshot};
+use std::path::PathBuf;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
 const ALLOWED_EXTERNAL_PREFIXES: &[&str] = &[
@@ -12,6 +17,25 @@ const ALLOWED_EXTERNAL_PREFIXES: &[&str] = &[
 #[tauri::command]
 fn get_system_snapshot() -> SystemSnapshot {
     platform::detect_system_snapshot()
+}
+
+#[tauri::command]
+fn get_settings_schema() -> SettingsSchemaPayload {
+    let root = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."));
+    load_settings_schema(&root)
+}
+
+#[tauri::command]
+fn estimate_preset_vram(preset_id: String, gpu_vram_mb: u64) -> PresetVramEstimate {
+    calc_preset_vram(&preset_id, gpu_vram_mb)
+}
+
+#[tauri::command]
+fn check_folder_safety(folder_path: String) -> Option<FolderIssue> {
+    check_portable_folder(&folder_path, "")
 }
 
 #[tauri::command]
@@ -65,6 +89,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_system_snapshot,
+            get_settings_schema,
+            estimate_preset_vram,
+            check_folder_safety,
             set_backdrop_mode,
             minimize_window,
             toggle_maximize_window,

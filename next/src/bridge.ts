@@ -1,5 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import { BackdropMode, FALLBACK_SNAPSHOT, SystemSnapshot } from "./types";
+import {
+  BackdropMode,
+  FALLBACK_SNAPSHOT,
+  SettingsSchemaPayload,
+  SystemSnapshot,
+} from "./types";
 
 function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -13,6 +18,17 @@ export async function fetchSystemSnapshot(): Promise<SystemSnapshot> {
     return await invoke<SystemSnapshot>("get_system_snapshot");
   } catch {
     return FALLBACK_SNAPSHOT;
+  }
+}
+
+export async function fetchSettingsSchema(): Promise<SettingsSchemaPayload | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  try {
+    return await invoke<SettingsSchemaPayload>("get_settings_schema");
+  } catch {
+    return null;
   }
 }
 
