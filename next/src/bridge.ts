@@ -6,9 +6,11 @@ import {
   DlssNrStatus,
   DllPackStatus,
   DownloadProgressEvent,
+  ExternalSaveSource,
   FALLBACK_PRESETS,
   FALLBACK_SNAPSHOT,
   GameReleaseInfo,
+  GameReleaseSummary,
   HdrPreviewOutput,
   HdrRenderParams,
   LauncherNextConfig,
@@ -185,8 +187,12 @@ export async function installDllPack(packId: string): Promise<string> {
   return invoke<string>("install_dll_pack", { packId });
 }
 
-export async function checkGameRelease(): Promise<GameReleaseInfo> {
-  return invoke<GameReleaseInfo>("check_game_release");
+export async function listGameReleases(): Promise<GameReleaseSummary[]> {
+  return invoke<GameReleaseSummary[]>("list_game_releases");
+}
+
+export async function checkGameRelease(tag?: string): Promise<GameReleaseInfo> {
+  return invoke<GameReleaseInfo>("check_game_release", { tag: tag ?? null });
 }
 
 export async function installGameRelease(info: GameReleaseInfo): Promise<string> {
@@ -229,6 +235,14 @@ export async function exportSavesZip(destZip: string): Promise<string> {
 
 export async function importSavesZip(srcZip: string): Promise<number> {
   return invoke<number>("import_saves_zip", { srcZip });
+}
+
+export async function scanExternalSaves(): Promise<ExternalSaveSource[]> {
+  return invoke<ExternalSaveSource[]>("scan_external_saves");
+}
+
+export async function importSavesFolder(srcPath: string): Promise<string> {
+  return invoke<string>("import_saves_folder", { srcPath });
 }
 
 export async function fetchMods(): Promise<ModsOverview> {

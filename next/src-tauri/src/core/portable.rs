@@ -15,6 +15,7 @@ pub struct LauncherPrefsSummary {
     pub saves_dir: String,
     pub cache_dir: String,
     pub ignored_install_folder_warn_path: String,
+    pub show_prereleases: bool,
 }
 
 /// Resolves relative paths against `root_dir` identically to v2.70.0 (`Resolve-BcPortablePath`).
@@ -52,6 +53,7 @@ pub fn load_prefs_readonly(root_dir: &Path) -> LauncherPrefsSummary {
         saves_dir: String::new(),
         cache_dir: String::new(),
         ignored_install_folder_warn_path: String::new(),
+        show_prereleases: false,
     };
 
     if let Ok(gd_text) = std::fs::read_to_string(&game_dir_file) {
@@ -92,6 +94,9 @@ pub fn load_prefs_readonly(root_dir: &Path) -> LauncherPrefsSummary {
                 .and_then(|v| v.as_str())
             {
                 summary.ignored_install_folder_warn_path = ig.trim().to_string();
+            }
+            if let Some(sp) = val.get("showPrereleases").and_then(|v| v.as_bool()) {
+                summary.show_prereleases = sp;
             }
         }
     }

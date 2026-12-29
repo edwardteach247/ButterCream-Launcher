@@ -49,6 +49,8 @@ pub struct LauncherNextConfig {
     pub active_profile_id: String,
     pub game_repo: String,
     pub fallback_game_repos: Vec<String>,
+    #[serde(default)]
+    pub show_prereleases: bool,
 }
 
 impl Default for LauncherNextConfig {
@@ -74,6 +76,7 @@ impl Default for LauncherNextConfig {
             active_profile_id: String::new(),
             game_repo: "edwardteach247/ButterCream".to_string(),
             fallback_game_repos: vec!["https://git.gtahub.st/edwearteach247/ButterCream".to_string()],
+            show_prereleases: false,
         }
     }
 }
@@ -150,6 +153,7 @@ pub fn load_config(root: &Path) -> LauncherNextConfig {
             c.saves_dir = legacy.saves_dir;
             c.cache_dir = legacy.cache_dir;
             c.ignored_folder_warn_path = legacy.ignored_install_folder_warn_path;
+            c.show_prereleases = legacy.show_prereleases;
         }
         if !legacy.game_dir.is_empty() {
             c.game_dir = legacy.game_dir;

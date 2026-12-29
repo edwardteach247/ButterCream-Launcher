@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { CheckCircle2, FolderOpen, Play, Sparkles } from "lucide-react";
-import { persistConfig, pickFolder } from "../bridge";
+import { CheckCircle2, FolderOpen, Play, Shield, Sparkles } from "lucide-react";
+import { isTauriRuntime, persistConfig, pickFolder, runPcFix } from "../bridge";
 import {
   LauncherNextConfig,
   RuntimeReadiness,
@@ -15,7 +15,7 @@ interface EasyModeViewProps {
   readiness: RuntimeReadiness;
   onThemeSelect: (id: ThemeId) => void;
   onConfigChange: (next: LauncherNextConfig) => void;
-  onNavigate: (tab: "setup" | "play") => void;
+  onNavigate: (tab: "setup" | "play" | "tools") => void;
   onLaunch: (mode: "precompile" | "game") => void;
   onToast: (msg: string) => void;
 }
@@ -31,6 +31,7 @@ export function EasyModeView({
   onToast,
 }: EasyModeViewProps) {
   const [step, setStep] = useState(1);
+  const isNvidia = snapshot.gpu.vendor.toLowerCase().includes("nvidia");
 
   const pickGame = async () => {
     const dir = await pickFolder("Select folder containing game_scarlett_master.exe");
@@ -52,8 +53,14 @@ export function EasyModeView({
 
   return (
     <div className="max-w-3xl space-y-4 bc-view-enter">
-      <div className="flex items-center gap-2">
-        {[1, 2, 3, 4].map((n) => (
+      <div className="flex flex-wrap items-center gap-2">
+        {[
+          { n: 1, label: "Theme" },
+          { n: 2, label: "Game Folder" },
+          { n: 3, label: "Build & DLLs" },
+          { n: 4, label: "PC Fixes (Opt.)" },
+          { n: 5, label: "Launch" },
+        ].map(({ n, label }) => (
           <button
             key={n}
             onClick={() => setStep(n)}
@@ -65,7 +72,7 @@ export function EasyModeView({
                 : "bc-glass text-[var(--fg-muted)]"
             }`}
           >
-            Step {n}
+            {n}. {label}
           </button>
         ))}
       </div>
@@ -168,6 +175,100 @@ export function EasyModeView({
 
         {step === 4 && (
           <>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-2xl font-extrabold flex items-center gap-2">
+                <Shield className="w-5 h-5 text-[var(--accent)]" />
+                PC Fixes
+              </h2>
+              <span className="font-mono text-[10px] font-bold px-2.5 py-1 rounded-full bg-[var(--warn)]/15 text-[var(--warn)] border border-[var(--warn)]/35">
+                Optional · Important for Stability
+              </span>
+            </div>
+            <p className="text-sm text-[var(--fg-muted)]">
+              You can skip these and still play, but these one-click Windows fixes prevent the most common shader crashes, GPU timeouts, and out-of-memory exits. Each button uses a native UAC prompt (zero PowerShell).
+            </p>
+            <div className="space-y-2">
+              {[
+                {
+                  op: "devmode-on" as const,
+                  title: "Enable Windows Developer Mode",
+                  desc: "Unlocks Win10 ReBAR GPU upload & faster Win11 background shader compiles.",
+                  done: snapshot.devModeEnabled,
+                },
+                {
+                  op: "pagefile-managed" as const,
+                  title: "Set Pagefile to System Managed",
+                  desc: "Prevents out-of-memory crashes from undersized fixed pagefiles (reboot).",
+                  done: false,
+                },
+                {
+                  op: "tdr-raise" as const,
+                  title: "Raise GPU TDR Delay (10s)",
+                  desc: "Stops false GPU reset crashes during heavy shader compiles (reboot).",
+                  done: false,
+                },
+                {
+                  op: "hugepages-grant" as const,
+                  title: "Grant 2 MiB Huge Pages",
+                  desc: "Reduces memory stutter on systems with 16+ GB RAM (sign out / reboot).",
+                  done: false,
+                },
+                ...(isNvidia
+                  ? [
+                      {
+                        op: "nv-heap-1024" as const,
+                        title: "NVIDIA Shader Heap 1024 MiB",
+                        desc: "Prevents NVIDIA shader cache eviction hitches and isolates DXCache.",
+                        done: false,
+                      },
+                    ]
+                  : []),
+              ].map((fx) => (
+                <div
+                  key={fx.op}
+                  className="rounded-xl p-3 bg-[var(--surface)]/70 border border-[var(--glass-edge)] flex items-center justify-between gap-3"
+                >
+                  <div>
+                    <div className="text-xs font-bold flex items-center gap-2">
+                      {fx.title}
+                      {fx.done && (
+                        <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[var(--ok)]/15 text-[var(--ok)]">
+                          ON
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[10.5px] text-[var(--fg-muted)] mt-0.5">{fx.desc}</div>
+                  </div>
+                  <button
+                    disabled={!isTauriRuntime() || fx.done}
+                    onClick={() =>
+                      void runPcFix(fx.op)
+                        .then((m) => onToast(m))
+                        .catch((e) => onToast(String(e)))
+                    }
+                    className="h-8 px-3 shrink-0 rounded-lg bc-btn-soft text-[11px] font-bold cursor-pointer disabled:opacity-45"
+                  >
+                    {fx.done ? "Enabled" : "Apply (UAC)"}
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                onClick={() => onNavigate("tools")}
+                className="text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+              >
+                All PC Fixes &amp; Restore Defaults in Tools →
+              </button>
+              <span className="text-[10.5px] text-[var(--fg-subtle)]">
+                Optional — click Next to skip anytime.
+              </span>
+            </div>
+          </>
+        )}
+
+        {step === 5 && (
+          <>
             <h2 className="text-2xl font-extrabold">Ready to Roll!</h2>
             <p className="text-sm text-[var(--fg-muted)]">
               Precompiling shaders first eliminates most first-play hitches, or jump straight in.
@@ -199,12 +300,12 @@ export function EasyModeView({
           >
             Back
           </button>
-          {step < 4 && (
+          {step < 5 && (
             <button
-              onClick={() => setStep((s) => Math.min(4, s + 1))}
+              onClick={() => setStep((s) => Math.min(5, s + 1))}
               className="h-8 px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-bold cursor-pointer"
             >
-              Next →
+              {step === 4 ? "Next / Skip →" : "Next →"}
             </button>
           )}
         </div>

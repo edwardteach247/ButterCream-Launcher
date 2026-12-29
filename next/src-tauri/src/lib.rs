@@ -5,10 +5,11 @@ use core::dlss5::{
     import_dlss_nr as core_import_dlss_nr, scan_dlss_nr as core_scan_dlss_nr, DlssNrStatus,
 };
 use core::downloader::{
-    check_dll_packs, check_latest_game_release, check_launcher_update as dl_check_launcher_update,
+    check_dll_packs, check_game_release_by_tag, check_launcher_update as dl_check_launcher_update,
     check_shader_abi as dl_check_shader_abi, install_dll_pack as dl_install_pack,
     install_game_release as dl_install_game, installed_build_tag, installed_game_exe,
-    DllPackStatus, GameReleaseInfo, LauncherUpdateInfo, ShaderAbiInfo,
+    list_game_releases as dl_list_game_releases, DllPackStatus, GameReleaseInfo,
+    GameReleaseSummary, LauncherUpdateInfo, ShaderAbiInfo,
 };
 use core::hdr::{render_hdr_preview as core_render_hdr, HdrPreviewOutput, HdrRenderParams};
 use core::folder_guard::{check_portable_folder, FolderIssue};
@@ -23,8 +24,10 @@ use core::mods::{
 };
 use core::presets::{builtin_presets, PresetDefinition};
 use core::saves::{
-    create_backup, export_saves_zip as core_export_saves, import_saves_zip as core_import_saves,
-    list_saves as core_list_saves, restore_backup, SavesOverview,
+    create_backup, export_saves_zip as core_export_saves,
+    import_saves_from_folder as core_import_saves_folder, import_saves_zip as core_import_saves,
+    list_saves as core_list_saves, restore_backup,
+    scan_external_save_sources as core_scan_external_saves, ExternalSaveSource, SavesOverview,
 };
 use core::schema::{load_settings_schema, SettingsSchemaPayload};
 use core::state::{
@@ -414,10 +417,17 @@ async fn install_dll_pack(app: AppHandle, pack_id: String) -> Result<String, Str
 }
 
 #[tauri::command]
-async fn check_game_release() -> Result<GameReleaseInfo, String> {
+async fn list_game_releases() -> Result<Vec<GameReleaseSummary>, String> {
     let root = portable_root();
     let cfg = core_load_config(&root);
-    check_latest_game_release(&root, &cfg.game_repo, &cfg.fallback_game_repos).await
+    dl_list_game_releases(&cfg.game_repo, &cfg.fallback_game_repos).await
+}
+
+#[tauri::command]
+async fn check_game_release(tag: Option<String>) -> Result<GameReleaseInfo, String> {
+    let root = portable_root();
+    let cfg = core_load_config(&root);
+    check_game_release_by_tag(&root, &cfg.game_repo, &cfg.fallback_game_repos, tag.as_deref()).await
 }
 
 #[tauri::command]
@@ -474,6 +484,20 @@ fn import_saves_zip(src_zip: String) -> Result<u32, String> {
     let root = portable_root();
     let cfg = core_load_config(&root);
     core_import_saves(&root, &cfg.saves_dir, &PathBuf::from(src_zip))
+}
+
+#[tauri::command]
+fn scan_external_saves() -> Vec<ExternalSaveSource> {
+    let root = portable_root();
+    let cfg = core_load_config(&root);
+    core_scan_external_saves(&root, &cfg.saves_dir)
+}
+
+#[tauri::command]
+fn import_saves_folder(src_path: String) -> Result<String, String> {
+    let root = portable_root();
+    let cfg = core_load_config(&root);
+    core_import_saves_folder(&root, &cfg.saves_dir, &PathBuf::from(src_path))
 }
 
 #[tauri::command]
@@ -694,6 +718,7 @@ pub fn run() {
             save_file_dialog,
             get_dll_packs,
             install_dll_pack,
+            list_game_releases,
             check_game_release,
             install_game_release,
             launch_game_or_precompile,
@@ -703,6 +728,8 @@ pub fn run() {
             restore_save_backup,
             export_saves_zip,
             import_saves_zip,
+            scan_external_saves,
+            import_saves_folder,
             list_mods,
             set_viper_enabled,
             toggle_mod,

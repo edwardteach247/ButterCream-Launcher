@@ -29,19 +29,23 @@ import {
   fetchLogTail,
   fetchSaves,
   importBc1Code,
+  importSavesFolder,
   importSavesZip,
   isTauriRuntime,
   openFolderNative,
   persistControls,
   persistHdrSettings,
   pickFile,
+  pickFolder,
   renderHdrPreview,
   restoreSaveBackup,
   runPcFix,
   saveFileDialog,
+  scanExternalSaves,
   switchProfile,
 } from "../bridge";
 import {
+  ExternalSaveSource,
   HdrPreviewOutput,
   LauncherNextConfig,
   LhdrFileInfo,
@@ -103,6 +107,8 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
   const [sub, setSub] = useState<SubTab>("saves");
   const [ctrlGroup, setCtrlGroup] = useState<CtrlGroup>("foot");
   const [saves, setSaves] = useState<SavesOverview | null>(null);
+  const [extSaves, setExtSaves] = useState<ExternalSaveSource[]>([]);
+  const [scanningExt, setScanningExt] = useState(false);
   const [controls, setControls] = useState<Record<string, string>>({});
   const [capturingKey, setCapturingKey] = useState<string | null>(null);
   const [logName, setLogName] = useState<"play.log" | "precompile-last.log">("play.log");
@@ -144,6 +150,23 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
   const loadSaves = () => {
     if (isTauriRuntime()) fetchSaves().then(setSaves).catch(() => {});
   };
+  const scanForkSaves = (notify = false) => {
+    if (!isTauriRuntime()) return;
+    setScanningExt(true);
+    scanExternalSaves()
+      .then((found) => {
+        setExtSaves(found);
+        if (notify) {
+          onToast(
+            found.length > 0
+              ? `Found ${found.length} LARP / VODKA / LMB save source(s).`
+              : "No external fork saves detected automatically — use Import Folder."
+          );
+        }
+      })
+      .catch(() => {})
+      .finally(() => setScanningExt(false));
+  };
   const loadControls = () => {
     if (isTauriRuntime()) fetchControls().then(setControls).catch(() => {});
   };
@@ -166,7 +189,10 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
   };
 
   useEffect(() => {
-    if (sub === "saves") loadSaves();
+    if (sub === "saves") {
+      loadSaves();
+      scanForkSaves(false);
+    }
     if (sub === "controls") loadControls();
     if (sub === "logs") loadLogs(logName);
     if (sub === "hdr") loadHdr();
@@ -367,6 +393,19 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
               </button>
               <button
                 onClick={async () => {
+                  const src = await pickFolder("Select LARP, VODKA, LMB, or save folder");
+                  if (!src) return;
+                  importSavesFolder(src)
+                    .then((msg) => { loadSaves(); onToast(msg); })
+                    .catch((e) => onToast(String(e)));
+                }}
+                className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Import Folder (LARP / VODKA / LMB)
+              </button>
+              <button
+                onClick={async () => {
                   const src = await pickFile("Import Saves Zip", ["zip"]);
                   if (!src) return;
                   importSavesZip(src).then((n) => { loadSaves(); onToast(`Imported ${n} file(s).`); }).catch((e) => onToast(String(e)));
@@ -377,6 +416,69 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
                 Import Zip
               </button>
             </div>
+          </div>
+
+          {/* Detected external fork saves (LARP / VODKA / LMB / Frontier) */}
+          <div className="rounded-xl p-3.5 bg-[var(--surface)]/55 border border-[var(--glass-edge)] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] font-mono font-bold text-[var(--accent)]">
+                  DETECTED FORK SAVES (LARP · VODKA · LMB / FRONTIER)
+                </div>
+                <p className="text-[10.5px] text-[var(--fg-muted)]">
+                  One-click import normalizes user IDs, auto-backs up your current saves, and never touches local <span className="font-mono">SettingsProfileSettings</span> or <span className="font-mono">settings.ini</span>.
+                </p>
+              </div>
+              <button
+                disabled={scanningExt || !isTauriRuntime()}
+                onClick={() => scanForkSaves(true)}
+                className="h-7 px-2.5 rounded-lg bc-btn-soft text-[10.5px] font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {scanningExt ? "Scanning..." : "Re-scan Forks"}
+              </button>
+            </div>
+            {!isTauriRuntime() ? (
+              <p className="text-[11px] text-[var(--fg-subtle)]">
+                Run native EXE to auto-scan LARP, VODKA, and LMB installs on this PC.
+              </p>
+            ) : extSaves.length === 0 ? (
+              <p className="text-[11px] text-[var(--fg-subtle)]">
+                No other LARP, VODKA, or LMB save folders detected automatically. Click <span className="font-semibold text-[var(--fg)]">Import Folder</span> above to pick any install or <span className="font-mono">SARC*</span> folder manually.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {extSaves.map((src) => (
+                  <div
+                    key={src.savesDir}
+                    className="rounded-xl p-2.5 bg-[var(--bg)]/60 border border-[var(--glass-edge)] flex items-center justify-between gap-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold truncate">
+                        {src.label}{" "}
+                        <span className="font-mono font-normal text-[10px] text-[var(--accent)]">
+                          · {src.slotCount} slot{src.slotCount === 1 ? "" : "s"}
+                          {src.latestPct !== null ? ` · ${src.latestPct}%` : ""}
+                        </span>
+                      </div>
+                      <div className="font-mono text-[10px] text-[var(--fg-subtle)] truncate" title={src.sourcePath}>
+                        {src.latestMission ? `${src.latestMission} · ` : ""}
+                        {src.latestSavedLocal || src.sourcePath}
+                      </div>
+                    </div>
+                    <button
+                      onClick={() =>
+                        void importSavesFolder(src.sourcePath)
+                          .then((msg) => { loadSaves(); onToast(msg); })
+                          .catch((e) => onToast(`Import failed: ${String(e)}`))
+                      }
+                      className="h-7 px-3 shrink-0 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[10.5px] font-bold cursor-pointer"
+                    >
+                      Import
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {!saves ? (
@@ -551,6 +653,35 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
               Run native EXE to rasterize live FP16 .lhdr captures &amp; ButterCream HDR ramp.
             </div>
           )}
+
+          {/* HDR Calibration Quick Guide */}
+          <div className="rounded-xl p-3.5 bg-[rgba(var(--accent-rgb),0.08)] border border-[rgba(var(--accent-rgb),0.28)] space-y-2">
+            <div className="text-[11px] font-mono font-bold text-[var(--accent)]">
+              WHAT TO LOOK FOR WHEN CALIBRATING HDR
+            </div>
+            <ul className="grid grid-cols-1 md:grid-cols-2 gap-x-5 gap-y-1.5 text-[11px] text-[var(--fg-muted)] leading-snug">
+              <li>
+                <span className="font-bold text-[var(--fg)]">1. Pick a test shot:</span> Press{" "}
+                <span className="font-mono text-[var(--fg)]">F11</span> in-game on a bright sky or neon night scene to save an <span className="font-mono">.lhdr</span> capture (or use the built-in ramp).
+              </li>
+              <li>
+                <span className="font-bold text-[var(--fg)]">2. Tonemapper:</span>{" "}
+                <span className="font-semibold text-[var(--fg)]">RenoDRT</span> (recommended) keeps neon/sky colors rich; <span className="font-semibold text-[var(--fg)]">ACES</span> adds contrast; <span className="font-semibold text-[var(--fg)]">DICE</span> rolls off bright peaks smoothly.
+              </li>
+              <li>
+                <span className="font-bold text-[var(--fg)]">3. Max Nits (Peak):</span> Match your display peak (400–600 DisplayHDR, ~1000 OLED/Mini-LED). Check clouds, streetlights &amp; sun reflections — raise if flat white/clipped, lower if dull.
+              </li>
+              <li>
+                <span className="font-bold text-[var(--fg)]">4. Paper White:</span> Sets overall brightness &amp; UI comfort (~100–203 nits dark room, 203–300 bright room). Whites should feel crisp, not blinding or gray.
+              </li>
+              <li>
+                <span className="font-bold text-[var(--fg)]">5. Shadows &amp; Highlights:</span> Keep dark alleys detailed without turning milky gray; keep bright gradients smooth without harsh color bands.
+              </li>
+              <li>
+                <span className="font-bold text-[var(--fg)]">6. Saturation &amp; Save:</span> Keep gold/skin natural (avoid glowing oranges/neons), then click <span className="font-semibold text-[var(--fg)]">Save HDR</span> to write to <span className="font-mono">settings.ini</span>.
+              </li>
+            </ul>
+          </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-3 text-xs">
             <label className="space-y-1">

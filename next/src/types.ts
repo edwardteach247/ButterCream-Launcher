@@ -88,6 +88,7 @@ export interface LauncherPrefsSummary {
   savesDir: string;
   cacheDir: string;
   ignoredInstallFolderWarnPath: string;
+  showPrereleases: boolean;
 }
 
 export interface SystemSnapshot {
@@ -150,6 +151,7 @@ export interface LauncherNextConfig {
   activeProfileId: string;
   gameRepo: string;
   fallbackGameRepos: string[];
+  showPrereleases: boolean;
 }
 
 export interface RuntimeReadiness {
@@ -205,6 +207,17 @@ export interface DllPackStatus {
   filesMissing: string[];
 }
 
+export interface GameReleaseSummary {
+  tag: string;
+  title: string;
+  publishedAt: string;
+  isPrerelease: boolean;
+  isLatest: boolean;
+  hasManifest: boolean | null;
+  source: string;
+  releaseUrl: string;
+}
+
 export interface GameReleaseInfo {
   tag: string;
   source: string;
@@ -214,6 +227,8 @@ export interface GameReleaseInfo {
   assetSha256: string;
   assetSizeMb: number;
   downloadUrl: string;
+  isPrerelease: boolean;
+  releaseUrl: string;
 }
 
 export interface DownloadProgressEvent {
@@ -246,6 +261,17 @@ export interface SaveBackupInfo {
   name: string;
   path: string;
   modifiedLocal: string;
+}
+
+export interface ExternalSaveSource {
+  label: string;
+  sourcePath: string;
+  savesDir: string;
+  slotCount: number;
+  latestMission: string;
+  latestPct: number | null;
+  latestSavedLocal: string;
+  hasStorage: boolean;
 }
 
 export interface SavesOverview {
@@ -402,6 +428,7 @@ export const DEFAULT_CONFIG: LauncherNextConfig = {
   activeProfileId: "",
   gameRepo: "edwardteach247/ButterCream",
   fallbackGameRepos: ["https://git.gtahub.st/edwearteach247/ButterCream"],
+  showPrereleases: false,
 };
 
 export const FALLBACK_PRESETS: PresetDefinition[] = [
@@ -420,7 +447,7 @@ export const FALLBACK_PRESETS: PresetDefinition[] = [
 ];
 
 export const FALLBACK_SNAPSHOT: SystemSnapshot = {
-  launcherVersion: "3.0.0-alpha.3",
+  launcherVersion: "3.0.0-alpha.4",
   osFamily: "web-preview",
   osLabel: "Browser Preview (non-Tauri)",
   osBuild: 0,
@@ -464,5 +491,6 @@ export const FALLBACK_SNAPSHOT: SystemSnapshot = {
     savesDir: "",
     cacheDir: "",
     ignoredInstallFolderWarnPath: "",
+    showPrereleases: false,
   },
 };

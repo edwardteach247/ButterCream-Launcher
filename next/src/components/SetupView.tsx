@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   Download,
+  ExternalLink,
   FolderOpen,
   PackageCheck,
   RefreshCw,
@@ -17,6 +18,7 @@ import {
   installDllPack,
   installGameRelease,
   isTauriRuntime,
+  listGameReleases,
   listenDownloadProgress,
   openFolderNative,
   openSafeExternal,
@@ -30,6 +32,7 @@ import {
   DllPackStatus,
   DownloadProgressEvent,
   GameReleaseInfo,
+  GameReleaseSummary,
   LauncherNextConfig,
   NextReleaseCheck,
   RuntimeReadiness,
@@ -52,13 +55,28 @@ export function SetupView({
   onToast,
 }: SetupViewProps) {
   const [dlls, setDlls] = useState<DllPackStatus[]>([]);
+  const [releases, setReleases] = useState<GameReleaseSummary[]>([]);
+  const [selectedTag, setSelectedTag] = useState("");
   const [releaseInfo, setReleaseInfo] = useState<GameReleaseInfo | null>(null);
+  const [releaseErr, setReleaseErr] = useState<string | null>(null);
+  const [loadingList, setLoadingList] = useState(false);
   const [checkingRel, setCheckingRel] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [progress, setProgress] = useState<DownloadProgressEvent | null>(null);
   const [abiInfo, setAbiInfo] = useState<ShaderAbiInfo | null>(null);
   const [nextUpd, setNextUpd] = useState<NextReleaseCheck | null>(null);
   const [dlss5, setDlss5] = useState<DlssNrStatus | null>(null);
+  const manifestReqRef = useRef(0);
+
+  const visibleReleases = useMemo(
+    () => (cfg.showPrereleases ? releases : releases.filter((r) => !r.isPrerelease)),
+    [releases, cfg.showPrereleases]
+  );
+
+  const selectedSummary = useMemo(
+    () => visibleReleases.find((r) => r.tag === selectedTag) ?? null,
+    [visibleReleases, selectedTag]
+  );
 
   const loadDlls = () => {
     if (isTauriRuntime()) {
@@ -68,8 +86,53 @@ export function SetupView({
     }
   };
 
+  const resolveReleaseManifest = async (tag: string, notify = false) => {
+    const reqId = ++manifestReqRef.current;
+    setCheckingRel(true);
+    setReleaseErr(null);
+    setReleaseInfo(null);
+    try {
+      const info = await checkGameRelease(tag);
+      if (manifestReqRef.current !== reqId) return;
+      setReleaseInfo(info);
+      if (notify) {
+        onToast(
+          `Ready: ${info.tag}${info.isPrerelease ? " [PRE]" : ""} (${info.source})`
+        );
+      }
+    } catch (e) {
+      if (manifestReqRef.current !== reqId) return;
+      const msg = String(e);
+      setReleaseErr(msg);
+      if (notify) onToast(`Release check failed: ${msg}`);
+    } finally {
+      if (manifestReqRef.current === reqId) setCheckingRel(false);
+    }
+  };
+
+  const loadReleaseList = async (notify = false) => {
+    if (!isTauriRuntime()) return;
+    setLoadingList(true);
+    setReleaseErr(null);
+    try {
+      const list = await listGameReleases();
+      setReleases(list);
+      if (notify) {
+        const preCount = list.filter((r) => r.isPrerelease).length;
+        onToast(`Loaded ${list.length} releases (${preCount} prereleases).`);
+      }
+    } catch (e) {
+      const msg = String(e);
+      setReleaseErr(msg);
+      if (notify) onToast(`Could not load releases: ${msg}`);
+    } finally {
+      setLoadingList(false);
+    }
+  };
+
   useEffect(() => {
     loadDlls();
+    void loadReleaseList(false);
     let unsub: (() => void) | undefined;
     listenDownloadProgress((ev) => {
       setProgress(ev);
@@ -86,6 +149,37 @@ export function SetupView({
     };
   }, []);
 
+  // Keep selectedTag valid whenever the release list or prerelease toggle changes.
+  useEffect(() => {
+    if (!isTauriRuntime() || visibleReleases.length === 0) {
+      if (releases.length > 0 && visibleReleases.length === 0) {
+        setSelectedTag("");
+        setReleaseInfo(null);
+      }
+      return;
+    }
+    const stillVisible = visibleReleases.some((r) => r.tag === selectedTag);
+    if (!stillVisible) {
+      const preferred =
+        visibleReleases.find((r) => r.isLatest)?.tag ?? visibleReleases[0].tag;
+      setSelectedTag(preferred);
+    }
+  }, [visibleReleases, releases.length, selectedTag]);
+
+  // Fetch manifest details automatically whenever the active selection changes.
+  useEffect(() => {
+    if (!isTauriRuntime() || !selectedTag) return;
+    const summary = visibleReleases.find((r) => r.tag === selectedTag);
+    if (summary && summary.hasManifest === false) {
+      setReleaseInfo(null);
+      setReleaseErr(
+        `Release '${summary.tag}' has no launcher manifest.json. Use Open Release to download manually.`
+      );
+      return;
+    }
+    void resolveReleaseManifest(selectedTag, false);
+  }, [selectedTag]);
+
   const handleBrowse = async (field: "gameDir" | "savesDir" | "cacheDir", title: string) => {
     const picked = await pickFolder(title);
     if (!picked) return;
@@ -99,16 +193,27 @@ export function SetupView({
     }
   };
 
-  const handleCheckRelease = async () => {
-    setCheckingRel(true);
-    try {
-      const info = await checkGameRelease();
-      setReleaseInfo(info);
-      onToast(`Latest release: ${info.tag} (${info.source})`);
-    } catch (e) {
-      onToast(`Check failed: ${String(e)}`);
-    } finally {
-      setCheckingRel(false);
+  const handleTogglePrereleases = async (checked: boolean) => {
+    const optimistic = { ...cfg, showPrereleases: checked };
+    onConfigChange(optimistic);
+    if (isTauriRuntime()) {
+      try {
+        const saved = await persistConfig(optimistic);
+        onConfigChange(saved);
+      } catch (e) {
+        onToast(`Failed saving prerelease preference: ${String(e)}`);
+      }
+      if (checked && releases.length === 0) {
+        await loadReleaseList(true);
+      }
+    }
+    onToast(checked ? "Pre-releases enabled in selector." : "Showing stable releases only.");
+  };
+
+  const handleRefreshReleases = async () => {
+    await loadReleaseList(true);
+    if (selectedTag) {
+      await resolveReleaseManifest(selectedTag, false);
     }
   };
 
@@ -183,13 +288,77 @@ export function SetupView({
               </p>
             </div>
             <button
-              disabled={checkingRel || !!busyId || !isTauriRuntime()}
-              onClick={() => void handleCheckRelease()}
+              disabled={loadingList || checkingRel || !!busyId || !isTauriRuntime()}
+              onClick={() => void handleRefreshReleases()}
               className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${checkingRel ? "animate-spin" : ""}`} />
-              Check Latest
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loadingList || checkingRel ? "animate-spin" : ""}`}
+              />
+              Refresh
             </button>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="bc-release-select"
+                className="text-[11px] font-semibold text-[var(--fg-muted)]"
+              >
+                Select release tag
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--fg-muted)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={cfg.showPrereleases}
+                  onChange={(e) => void handleTogglePrereleases(e.target.checked)}
+                  className="accent-[var(--accent)] w-3.5 h-3.5 rounded cursor-pointer"
+                />
+                Include pre-releases
+                {releases.some((r) => r.isPrerelease)
+                  ? ` (${releases.filter((r) => r.isPrerelease).length})`
+                  : ""}
+              </label>
+            </div>
+            <select
+              id="bc-release-select"
+              value={selectedTag}
+              disabled={loadingList || !!busyId || visibleReleases.length === 0}
+              onChange={(e) => setSelectedTag(e.target.value)}
+              className="w-full h-9 px-3 rounded-xl bg-[var(--surface)]/85 border border-[var(--glass-edge)] text-xs font-mono text-[var(--fg)] focus:outline-none focus:border-[var(--accent)] disabled:opacity-55"
+            >
+              {!isTauriRuntime() ? (
+                <option value="">Run native EXE to browse releases &amp; pre-releases</option>
+              ) : loadingList && visibleReleases.length === 0 ? (
+                <option value="">Loading releases from GitHub / Forgejo...</option>
+              ) : visibleReleases.length === 0 ? (
+                <option value="">No releases match filter (click Refresh)</option>
+              ) : (
+                visibleReleases.map((r) => {
+                  const date = r.publishedAt ? ` · ${r.publishedAt.slice(0, 10)}` : "";
+                  const tagBadge = r.isPrerelease
+                    ? " [PRE]"
+                    : r.isLatest
+                    ? " [LATEST]"
+                    : "";
+                  const instBadge =
+                    readiness.installedTag &&
+                    readiness.installedTag.toLowerCase() === r.tag.toLowerCase()
+                      ? " (installed)"
+                      : "";
+                  const noMf = r.hasManifest === false ? " (manual)" : "";
+                  return (
+                    <option key={r.tag} value={r.tag}>
+                      {r.tag}
+                      {tagBadge}
+                      {instBadge}
+                      {noMf}
+                      {date}
+                    </option>
+                  );
+                })
+              )}
+            </select>
           </div>
 
           <div className="rounded-xl p-3 bg-[var(--surface)]/70 border border-[var(--glass-edge)] flex items-center justify-between text-xs">
@@ -250,14 +419,56 @@ export function SetupView({
             )}
           </div>
 
-          {releaseInfo && (
+          {checkingRel && (
+            <div className="rounded-xl p-3 bg-[var(--surface)]/55 border border-[var(--glass-edge)] text-[11px] font-mono text-[var(--fg-muted)]">
+              Checking manifest for {selectedTag}...
+            </div>
+          )}
+
+          {!checkingRel && releaseErr && (
+            <div className="rounded-xl p-3 bg-[var(--danger)]/10 border border-[var(--danger)]/35 space-y-2">
+              <div className="text-[11px] text-[var(--danger)]">{releaseErr}</div>
+              {selectedSummary?.releaseUrl && (
+                <button
+                  onClick={() => void openSafeExternal(selectedSummary.releaseUrl)}
+                  className="h-7 px-2.5 rounded-lg bc-btn-soft text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  Open Release
+                </button>
+              )}
+            </div>
+          )}
+
+          {!checkingRel && releaseInfo && (
             <div className="rounded-xl p-3.5 bg-[rgba(var(--accent-rgb),0.1)] border border-[rgba(var(--accent-rgb),0.35)] space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-[var(--accent)]">
-                  Latest: {releaseInfo.tag}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-[var(--accent)] inline-flex items-center gap-1.5">
+                  {releaseInfo.tag}
+                  {releaseInfo.isPrerelease && (
+                    <span className="font-mono text-[9px] font-extrabold px-1.5 py-0.5 rounded-full bg-[var(--warn)]/20 text-[var(--warn)] border border-[var(--warn)]/40">
+                      PRE
+                    </span>
+                  )}
+                  {!releaseInfo.isPrerelease && selectedSummary?.isLatest && (
+                    <span className="font-mono text-[9px] font-extrabold px-1.5 py-0.5 rounded-full bg-[var(--ok)]/15 text-[var(--ok)] border border-[var(--ok)]/35">
+                      LATEST
+                    </span>
+                  )}
                 </span>
-                <span className="font-mono text-[10px] text-[var(--fg-muted)]">
-                  {releaseInfo.assetSizeMb > 0 ? `${releaseInfo.assetSizeMb.toFixed(1)} MB` : ""} · {releaseInfo.source}
+                <span className="font-mono text-[10px] text-[var(--fg-muted)] inline-flex items-center gap-2">
+                  {releaseInfo.assetSizeMb > 0 ? `${releaseInfo.assetSizeMb.toFixed(1)} MB · ` : ""}
+                  {releaseInfo.assetSha256 ? "SHA-256 · " : ""}
+                  {releaseInfo.source}
+                  {releaseInfo.releaseUrl && (
+                    <button
+                      onClick={() => void openSafeExternal(releaseInfo.releaseUrl)}
+                      className="text-[var(--accent-2)] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      Notes
+                    </button>
+                  )}
                 </span>
               </div>
               <button
@@ -266,7 +477,9 @@ export function SetupView({
                 className="w-full h-9 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 <Download className="w-4 h-4" />
-                {busyId === "game-build" ? "Installing..." : `Install ${releaseInfo.tag}`}
+                {busyId === "game-build"
+                  ? "Installing..."
+                  : `Install ${releaseInfo.tag}${releaseInfo.isPrerelease ? " (Pre-release)" : ""}`}
               </button>
             </div>
           )}
