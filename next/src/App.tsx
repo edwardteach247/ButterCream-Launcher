@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { CSSProperties, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Bug,
@@ -611,6 +611,47 @@ export function App() {
                     Whipped <span className="text-[var(--accent)]">ButterCream</span>{" "}
                     for <span className="text-[var(--accent-2)]">Vice City</span>
                   </h1>
+                  {(cfg.advancedMode || showFirstBootThemes) && (
+                    <div
+                      className={`rounded-xl transition ${
+                        !cfg.themePicked ? "bc-theme-shimmer-rail p-2.5 space-y-2" : "pt-0.5"
+                      }`}
+                    >
+                      {!cfg.themePicked && (
+                        <div className="relative z-10 flex items-center gap-1.5 text-[10.5px] font-extrabold tracking-wide uppercase text-[var(--accent)]">
+                          <Sparkles className="w-3.5 h-3.5 shrink-0 text-[var(--accent-2)]" />
+                          <span>Pick your theme first</span>
+                          <span className="font-normal normal-case tracking-normal text-[var(--fg-muted)]">
+                            — click one to style the launcher (hides after setup)
+                          </span>
+                        </div>
+                      )}
+                      <div className="relative z-10 flex flex-wrap gap-1.5">
+                        {THEMES.map((t, idx) => (
+                          <button
+                            key={t.id}
+                            onClick={() => handleSelectTheme(t.id)}
+                            style={
+                              !cfg.themePicked
+                                ? ({ "--glint-delay": `${(idx * 0.14).toFixed(2)}s` } as CSSProperties)
+                                : undefined
+                            }
+                            className={`px-2 py-1 rounded-full text-[10.5px] font-semibold flex items-center gap-1.5 border cursor-pointer transition ${
+                              t.id === cfg.theme
+                                ? "bc-theme-pill-active bg-[var(--accent)] text-[var(--accent-fg)] border-transparent"
+                                : "bg-[var(--surface)] text-[var(--fg-muted)] border-[var(--border)] hover:border-[rgba(var(--accent-rgb),0.5)]"
+                            } ${!cfg.themePicked ? "bc-theme-pill-shimmer hover:scale-[1.03]" : ""}`}
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full border border-black/30 shrink-0"
+                              style={{ backgroundColor: t.accent }}
+                            />
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {(!canLaunch || !cfg.savesPromptSeen) && (
                     <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
                       <span className="font-mono font-extrabold text-[12px] tracking-wide text-[var(--danger)] mr-0.5">
@@ -636,27 +677,6 @@ export function App() {
                         >
                           {step.ok && <CheckCircle2 className="w-3.5 h-3.5" />}
                           {step.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {(cfg.advancedMode || showFirstBootThemes) && (
-                    <div className="flex flex-wrap gap-1.5 pt-0.5">
-                      {THEMES.map((t) => (
-                        <button
-                          key={t.id}
-                          onClick={() => handleSelectTheme(t.id)}
-                          className={`px-2 py-1 rounded-full text-[10.5px] font-semibold flex items-center gap-1.5 border cursor-pointer transition ${
-                            t.id === cfg.theme
-                              ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent"
-                              : "bg-[var(--surface)] text-[var(--fg-muted)] border-[var(--border)] hover:border-[rgba(var(--accent-rgb),0.5)]"
-                          }`}
-                        >
-                          <span
-                            className="w-2 h-2 rounded-full border border-black/30"
-                            style={{ backgroundColor: t.accent }}
-                          />
-                          {t.label}
                         </button>
                       ))}
                     </div>
