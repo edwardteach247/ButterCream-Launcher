@@ -69,6 +69,8 @@ pub struct LauncherNextConfig {
     pub theme_picked: bool,
     #[serde(default)]
     pub saves_prompt_seen: bool,
+    #[serde(default)]
+    pub upscaler_prompt_seen: bool,
 }
 
 fn default_true() -> bool {
@@ -108,6 +110,7 @@ impl Default for LauncherNextConfig {
             advanced_mode: false,
             theme_picked: false,
             saves_prompt_seen: false,
+            upscaler_prompt_seen: false,
         }
     }
 }

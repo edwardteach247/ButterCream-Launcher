@@ -197,6 +197,18 @@ export interface LauncherNextConfig {
   advancedMode: boolean;
   themePicked: boolean;
   savesPromptSeen: boolean;
+  upscalerPromptSeen: boolean;
+}
+
+export function recommendedUpscalerId(
+  vendor: string,
+  vendorId: number
+): "dlss" | "fsr" | "xess" | null {
+  const v = vendor.toLowerCase();
+  if (vendorId === 0x10de || v.includes("nvidia")) return "dlss";
+  if (vendorId === 0x1002 || vendorId === 0x1022 || v.includes("amd")) return "fsr";
+  if (vendorId === 0x8086 || v.includes("intel")) return "xess";
+  return null;
 }
 
 export interface RuntimeReadiness {
@@ -484,6 +496,7 @@ export const DEFAULT_CONFIG: LauncherNextConfig = {
   advancedMode: false,
   themePicked: false,
   savesPromptSeen: false,
+  upscalerPromptSeen: false,
 };
 
 export const FALLBACK_PRESETS: PresetDefinition[] = [
@@ -502,7 +515,7 @@ export const FALLBACK_PRESETS: PresetDefinition[] = [
 ];
 
 export const FALLBACK_SNAPSHOT: SystemSnapshot = {
-  launcherVersion: "3.0.0-alpha.13",
+  launcherVersion: "3.0.0-alpha.14",
   osFamily: "web-preview",
   osLabel: "Browser Preview (non-Tauri)",
   osBuild: 0,

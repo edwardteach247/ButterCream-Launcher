@@ -31,6 +31,7 @@ import {
   dismissFolderWarning,
   estimateEffectiveVram,
   fetchConfig,
+  fetchDllPacks,
   fetchPresets,
   fetchReadiness,
   fetchSystemSnapshot,
@@ -71,6 +72,7 @@ import {
   SystemSnapshot,
   THEMES,
   ThemeId,
+  recommendedUpscalerId,
 } from "./types";
 
 const NAV_ITEMS: { id: NavTabId; label: string; icon: typeof Play }[] = [
@@ -112,6 +114,7 @@ export function App() {
   const [precompileState, setPrecompileState] = useState<PrecompileState | null>(null);
   const [precompileTickNow, setPrecompileTickNow] = useState(() => Date.now());
   const [launchShimmer, setLaunchShimmer] = useState(false);
+  const [dllInstalledIds, setDllInstalledIds] = useState<string[]>([]);
   const setupInitRef = useRef(false);
   const prevAllReadyRef = useRef(false);
 
@@ -137,6 +140,13 @@ export function App() {
 
   const refreshReadiness = () => {
     fetchReadiness().then(setReadiness).catch(() => {});
+    if (isTauriRuntime()) {
+      fetchDllPacks()
+        .then((list) =>
+          setDllInstalledIds(list.filter((d) => d.installed).map((d) => d.id))
+        )
+        .catch(() => {});
+    }
   };
 
   useEffect(() => {
@@ -153,20 +163,30 @@ export function App() {
       fetchConfig(),
       fetchPresets(),
       fetchReadiness(),
-    ]).then(([snap, loadedCfg, loadedPresets, ready]) => {
+      isTauriRuntime() ? fetchDllPacks().catch(() => []) : Promise.resolve([]),
+    ]).then(([snap, loadedCfg, loadedPresets, ready, dllList]) => {
       setSnapshot(snap);
       setPresets(loadedPresets);
       setReadiness(ready);
+      const installedIds = dllList.filter((d) => d.installed).map((d) => d.id);
+      setDllInstalledIds(installedIds);
       const nextCfg: LauncherNextConfig = {
         ...loadedCfg,
         backdropMode: prefersReduced ? "lite" : loadedCfg.backdropMode,
       };
       setCfg(nextCfg);
       setShowFirstBootThemes(!nextCfg.themePicked);
+      const initRecId = recommendedUpscalerId(snap.gpu.vendor, snap.gpu.vendorId);
+      const initUpscalerDone =
+        !isTauriRuntime() ||
+        !initRecId ||
+        nextCfg.upscalerPromptSeen ||
+        installedIds.includes(initRecId);
       prevAllReadyRef.current =
         ready.gameDirValid &&
         ready.gameExeInstalled &&
         ready.coreDllsReady &&
+        initUpscalerDone &&
         nextCfg.savesPromptSeen;
       setupInitRef.current = true;
       setEffectiveSurface(
@@ -261,7 +281,7 @@ export function App() {
       ? "folder"
       : !readiness.gameExeInstalled
       ? "build"
-      : !readiness.coreDllsReady
+      : !dllsStepOk
       ? "dlls"
       : !cfg.savesPromptSeen
       ? "saves"
@@ -425,10 +445,20 @@ export function App() {
       : "Frosted Espresso";
 
   const canLaunch = readiness.gameDirValid && readiness.gameExeInstalled;
+  const recUpscalerId = recommendedUpscalerId(
+    snapshot.gpu.vendor,
+    snapshot.gpu.vendorId
+  );
+  const upscalerPromptDone =
+    !isTauriRuntime() ||
+    !recUpscalerId ||
+    cfg.upscalerPromptSeen ||
+    dllInstalledIds.includes(recUpscalerId);
+  const dllsStepOk = readiness.coreDllsReady && upscalerPromptDone;
   const allRequiredReady =
     readiness.gameDirValid &&
     readiness.gameExeInstalled &&
-    readiness.coreDllsReady &&
+    dllsStepOk &&
     cfg.savesPromptSeen;
 
   useEffect(() => {
@@ -719,7 +749,7 @@ export function App() {
                       </div>
                     </div>
                   )}
-                  {(!canLaunch || !cfg.savesPromptSeen) && (
+                  {!allRequiredReady && (
                     <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
                       <span className="font-mono font-extrabold text-[12px] tracking-wide text-[var(--danger)] mr-0.5">
                         START HERE →
@@ -727,7 +757,11 @@ export function App() {
                       {[
                         { label: "1. Game Folder", ok: readiness.gameDirValid, step: "folder" as SetupFocusStep },
                         { label: "2. Release Build", ok: readiness.gameExeInstalled, step: "build" as SetupFocusStep },
-                        { label: "3. Core DLLs", ok: readiness.coreDllsReady, step: "dlls" as SetupFocusStep },
+                        {
+                          label: recUpscalerId && !upscalerPromptDone ? "3. DLLs + Upscaler" : "3. Core DLLs",
+                          ok: dllsStepOk,
+                          step: "dlls" as SetupFocusStep,
+                        },
                         { label: "4. Saves (or Skip)", ok: cfg.savesPromptSeen, step: "saves" as SetupFocusStep },
                       ].map((step) => (
                         <button

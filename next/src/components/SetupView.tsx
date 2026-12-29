@@ -40,6 +40,7 @@ import {
   NextReleaseCheck,
   RuntimeReadiness,
   ShaderAbiInfo,
+  recommendedUpscalerId,
 } from "../types";
 
 export type SetupFocusStep = "folder" | "saves" | "build" | "dlls" | null;
@@ -88,13 +89,20 @@ export function SetupView({
   const savesRef = useRef<HTMLDivElement>(null);
   const dllsRef = useRef<HTMLElement>(null);
 
-  const recommendedDllId = useMemo(() => {
-    const v = gpuVendor.toLowerCase();
-    if (gpuVendorId === 0x10de || v.includes("nvidia")) return "dlss";
-    if (gpuVendorId === 0x1002 || gpuVendorId === 0x1022 || v.includes("amd")) return "fsr";
-    if (gpuVendorId === 0x8086 || v.includes("intel")) return "xess";
-    return null;
-  }, [gpuVendor, gpuVendorId]);
+  const recommendedDllId = useMemo(
+    () => recommendedUpscalerId(gpuVendor, gpuVendorId),
+    [gpuVendor, gpuVendorId]
+  );
+
+  const upscalerNeedsPrompt = useMemo(
+    () =>
+      Boolean(
+        recommendedDllId &&
+          !cfg.upscalerPromptSeen &&
+          dlls.some((d) => d.id === recommendedDllId && !d.installed)
+      ),
+    [recommendedDllId, cfg.upscalerPromptSeen, dlls]
+  );
 
   useEffect(() => {
     if (!focusStep) return;
@@ -230,6 +238,20 @@ export function SetupView({
   const markSavesPromptSeen = async (msg?: string) => {
     if (!cfg.savesPromptSeen) {
       const next = { ...cfg, savesPromptSeen: true };
+      onConfigChange(next);
+      if (isTauriRuntime()) {
+        try {
+          const saved = await persistConfig(next);
+          onConfigChange(saved);
+        } catch {}
+      }
+    }
+    if (msg) onToast(msg);
+  };
+
+  const markUpscalerPromptSeen = async (msg?: string) => {
+    if (!cfg.upscalerPromptSeen) {
+      const next = { ...cfg, upscalerPromptSeen: true };
       onConfigChange(next);
       if (isTauriRuntime()) {
         try {
@@ -748,7 +770,9 @@ export function SetupView({
       <section
         ref={dllsRef}
         className={`bc-glass rounded-2xl p-5 space-y-3 transition ${
-          !readiness.coreDllsReady ? "border-[var(--danger)]/75 bg-[var(--danger)]/8" : ""
+          !readiness.coreDllsReady || upscalerNeedsPrompt
+            ? "border-[var(--danger)]/75 bg-[var(--danger)]/8"
+            : ""
         }`}
       >
         <div className="flex items-center justify-between">
@@ -770,7 +794,8 @@ export function SetupView({
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
           {dlls.filter((d) => advancedMode || d.required || d.id === recommendedDllId).map((d) => {
             const isRecGpu = d.id === recommendedDllId;
-            const needAttention = (d.required || isRecGpu) && !d.installed;
+            const showUpscalerSkip = isRecGpu && !d.installed && !cfg.upscalerPromptSeen;
+            const needAttention = (d.required && !d.installed) || showUpscalerSkip;
             return (
               <div
                 key={d.id}
@@ -787,42 +812,57 @@ export function SetupView({
                       className={`font-mono text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
                         d.installed
                           ? "bg-[var(--ok)]/15 text-[var(--ok)]"
-                          : isRecGpu
+                          : showUpscalerSkip
                           ? "bg-[var(--danger)] text-[#1a110c]"
                           : d.required
                           ? "bg-[var(--danger)] text-[#1a110c]"
                           : "bg-[var(--surface)] text-[var(--fg-subtle)] border border-[var(--border)]"
                       }`}
                     >
-                      {d.installed ? "OK" : isRecGpu ? "REC" : d.required ? "REQ" : "OPT"}
+                      {d.installed ? "OK" : showUpscalerSkip ? "REC / SKIP" : isRecGpu ? "REC" : d.required ? "REQ" : "OPT"}
                     </span>
                   </div>
                   <p className="text-[10.5px] text-[var(--fg-muted)] mt-1">{d.description}</p>
                 </div>
-                <button
-                  disabled={!!busyId}
-                  onClick={() => void handleInstallDll(d.id)}
-                  className={`h-8 rounded-lg text-[11px] font-extrabold cursor-pointer disabled:opacity-50 ${
-                    d.installed
-                      ? "bc-btn-soft font-bold"
-                      : needAttention
-                      ? "bg-[var(--danger)] text-[#1a110c] hover:brightness-105"
-                      : "bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-105"
-                  }`}
-                >
-                  {busyId === d.id
-                    ? "Downloading..."
-                    : d.installed
-                    ? "Re-download / Repair"
-                    : "Download"}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    disabled={!!busyId}
+                    onClick={() => void handleInstallDll(d.id)}
+                    className={`flex-1 h-8 rounded-lg text-[11px] font-extrabold cursor-pointer disabled:opacity-50 ${
+                      d.installed
+                        ? "bc-btn-soft font-bold"
+                        : needAttention
+                        ? "bg-[var(--danger)] text-[#1a110c] hover:brightness-105"
+                        : "bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-105"
+                    }`}
+                  >
+                    {busyId === d.id
+                      ? "Downloading..."
+                      : d.installed
+                      ? "Re-download / Repair"
+                      : "Download"}
+                  </button>
+                  {showUpscalerSkip && (
+                    <button
+                      disabled={busyId === d.id}
+                      onClick={() =>
+                        void markUpscalerPromptSeen(
+                          `Skipped ${d.name} — you can download it anytime in Setup.`
+                        )
+                      }
+                      className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      Skip
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })}
         </div>
         {!advancedMode && dlls.some((d) => !d.required) && (
           <p className="text-[11px] text-[var(--fg-subtle)]">
-            Showing required runtime packs only. Toggle <strong>Advanced</strong> (top right) for optional DLSS, FSR, Streamline, XeSS, DittoSR, SDL3, MFG-Unlocker, and DLSS 5 NR.
+            Showing required runtime packs plus your GPU&apos;s recommended upscaler (optional — download or click Skip). Toggle <strong>Advanced</strong> (top right) for all optional DLL packs and DLSS 5 NR.
           </p>
         )}
       </section>
