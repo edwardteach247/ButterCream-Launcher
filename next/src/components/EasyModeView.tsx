@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { CheckCircle2, FolderOpen, Play, Shield, Sparkles } from "lucide-react";
 import { isTauriRuntime, persistConfig, pickFolder, runPcFix } from "../bridge";
 import {
@@ -13,6 +12,8 @@ interface EasyModeViewProps {
   cfg: LauncherNextConfig;
   snapshot: SystemSnapshot;
   readiness: RuntimeReadiness;
+  step: number;
+  onStepChange: (step: number) => void;
   onThemeSelect: (id: ThemeId) => void;
   onConfigChange: (next: LauncherNextConfig) => void;
   onNavigate: (tab: "setup" | "play" | "tools") => void;
@@ -24,13 +25,14 @@ export function EasyModeView({
   cfg,
   snapshot,
   readiness,
+  step,
+  onStepChange,
   onThemeSelect,
   onConfigChange,
   onNavigate,
   onLaunch,
   onToast,
 }: EasyModeViewProps) {
-  const [step, setStep] = useState(1);
   const isNvidia = snapshot.gpu.vendor.toLowerCase().includes("nvidia");
 
   const pickGame = async () => {
@@ -63,7 +65,7 @@ export function EasyModeView({
         ].map(({ n, label }) => (
           <button
             key={n}
-            onClick={() => setStep(n)}
+            onClick={() => onStepChange(n)}
             className={`h-8 px-3.5 rounded-full text-xs font-bold cursor-pointer border transition ${
               step === n
                 ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent"
@@ -185,73 +187,71 @@ export function EasyModeView({
               </span>
             </div>
             <p className="text-sm text-[var(--fg-muted)]">
-              You can skip these and still play, but these one-click Windows fixes prevent the most common shader crashes, GPU timeouts, and out-of-memory exits. Each button uses a native UAC prompt (zero PowerShell).
+              You can skip these and still play, but these checks &amp; one-click fixes catch the biggest causes of shader stalls, ReBAR issues, GPU timeouts, and out-of-memory crashes.
             </p>
             <div className="space-y-2">
-              {[
-                {
-                  op: "devmode-on" as const,
-                  title: "Enable Windows Developer Mode",
-                  desc: "Unlocks Win10 ReBAR GPU upload & faster Win11 background shader compiles.",
-                  done: snapshot.devModeEnabled,
-                },
-                {
-                  op: "pagefile-managed" as const,
-                  title: "Set Pagefile to System Managed",
-                  desc: "Prevents out-of-memory crashes from undersized fixed pagefiles (reboot).",
-                  done: false,
-                },
-                {
-                  op: "tdr-raise" as const,
-                  title: "Raise GPU TDR Delay (10s)",
-                  desc: "Stops false GPU reset crashes during heavy shader compiles (reboot).",
-                  done: false,
-                },
-                {
-                  op: "hugepages-grant" as const,
-                  title: "Grant 2 MiB Huge Pages",
-                  desc: "Reduces memory stutter on systems with 16+ GB RAM (sign out / reboot).",
-                  done: false,
-                },
-                ...(isNvidia
-                  ? [
-                      {
-                        op: "nv-heap-1024" as const,
-                        title: "NVIDIA Shader Heap 1024 MiB",
-                        desc: "Prevents NVIDIA shader cache eviction hitches and isolates DXCache.",
-                        done: false,
-                      },
-                    ]
-                  : []),
-              ].map((fx) => (
-                <div
-                  key={fx.op}
-                  className="rounded-xl p-3 bg-[var(--surface)]/70 border border-[var(--glass-edge)] flex items-center justify-between gap-3"
-                >
-                  <div>
-                    <div className="text-xs font-bold flex items-center gap-2">
-                      {fx.title}
-                      {fx.done && (
-                        <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[var(--ok)]/15 text-[var(--ok)]">
-                          ON
-                        </span>
-                      )}
+              {snapshot.pcHealthChecks.length > 0 ? (
+                snapshot.pcHealthChecks
+                  .filter((c) => ["rebar", "devmode", "pagefile", "tdr", "hags", "hugepages", "ram", "ucode"].includes(c.id))
+                  .map((c) => {
+                    const tone =
+                      c.status === "pass"
+                        ? "bg-[var(--ok)]/15 text-[var(--ok)] border-[var(--ok)]/35"
+                        : c.status === "fail"
+                        ? "bg-[var(--danger)]/15 text-[var(--danger)] border-[var(--danger)]/35"
+                        : c.status === "warn"
+                        ? "bg-[var(--warn)]/15 text-[var(--warn)] border-[var(--warn)]/35"
+                        : "bg-[var(--surface)] text-[var(--fg-subtle)] border-[var(--border)]";
+                    return (
+                      <div
+                        key={c.id}
+                        className="rounded-xl p-3 bg-[var(--surface)]/70 border border-[var(--glass-edge)] flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold flex flex-wrap items-center gap-2">
+                            {c.name}
+                            <span className={`font-mono text-[9px] font-bold px-1.5 py-0.5 rounded-full border uppercase ${tone}`}>
+                              {c.status}
+                            </span>
+                            <span className="font-mono text-[10px] font-normal text-[var(--fg-subtle)]">{c.value}</span>
+                          </div>
+                          <div className="text-[10.5px] text-[var(--fg-muted)] mt-0.5">{c.detail}</div>
+                        </div>
+                        {c.fixOp && (
+                          <button
+                            disabled={!isTauriRuntime()}
+                            onClick={() =>
+                              void runPcFix(c.fixOp as Parameters<typeof runPcFix>[0])
+                                .then((m) => onToast(m))
+                                .catch((e) => onToast(String(e)))
+                            }
+                            className="h-8 px-3 shrink-0 rounded-lg bc-btn-soft text-[11px] font-bold cursor-pointer disabled:opacity-45"
+                          >
+                            {c.fixLabel || "Apply (UAC)"}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+              ) : (
+                [
+                  { op: "devmode-on" as const, title: "Enable Windows Developer Mode", desc: "Unlocks Win10 ReBAR GPU upload & faster Win11 background shader compiles.", done: snapshot.devModeEnabled },
+                  { op: "pagefile-managed" as const, title: "Set Pagefile to System Managed", desc: "Prevents out-of-memory crashes from undersized fixed pagefiles (reboot).", done: false },
+                  { op: "tdr-raise" as const, title: "Raise GPU TDR Delay (10s)", desc: "Stops false GPU reset crashes during heavy shader compiles (reboot).", done: false },
+                  { op: "hugepages-grant" as const, title: "Grant 2 MiB Huge Pages", desc: "Reduces memory stutter on systems with 16+ GB RAM (sign out / reboot).", done: false },
+                  ...(isNvidia ? [{ op: "nv-heap-1024" as const, title: "NVIDIA Shader Heap 1024 MiB", desc: "Prevents NVIDIA shader cache eviction hitches and isolates DXCache.", done: false }] : []),
+                ].map((fx) => (
+                  <div key={fx.op} className="rounded-xl p-3 bg-[var(--surface)]/70 border border-[var(--glass-edge)] flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-bold">{fx.title}</div>
+                      <div className="text-[10.5px] text-[var(--fg-muted)] mt-0.5">{fx.desc}</div>
                     </div>
-                    <div className="text-[10.5px] text-[var(--fg-muted)] mt-0.5">{fx.desc}</div>
+                    <button disabled={!isTauriRuntime() || fx.done} onClick={() => void runPcFix(fx.op).then((m) => onToast(m)).catch((e) => onToast(String(e)))} className="h-8 px-3 shrink-0 rounded-lg bc-btn-soft text-[11px] font-bold cursor-pointer disabled:opacity-45">
+                      {fx.done ? "Enabled" : "Apply (UAC)"}
+                    </button>
                   </div>
-                  <button
-                    disabled={!isTauriRuntime() || fx.done}
-                    onClick={() =>
-                      void runPcFix(fx.op)
-                        .then((m) => onToast(m))
-                        .catch((e) => onToast(String(e)))
-                    }
-                    className="h-8 px-3 shrink-0 rounded-lg bc-btn-soft text-[11px] font-bold cursor-pointer disabled:opacity-45"
-                  >
-                    {fx.done ? "Enabled" : "Apply (UAC)"}
-                  </button>
-                </div>
-              ))}
+                ))
+              )}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <button
@@ -295,14 +295,14 @@ export function EasyModeView({
         <div className="flex justify-between pt-3 border-t border-[var(--glass-edge)]">
           <button
             disabled={step === 1}
-            onClick={() => setStep((s) => Math.max(1, s - 1))}
+            onClick={() => onStepChange(Math.max(1, step - 1))}
             className="h-8 px-4 rounded-lg bc-btn-soft text-xs font-semibold cursor-pointer disabled:opacity-40"
           >
             Back
           </button>
           {step < 5 && (
             <button
-              onClick={() => setStep((s) => Math.min(5, s + 1))}
+              onClick={() => onStepChange(Math.min(5, step + 1))}
               className="h-8 px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-bold cursor-pointer"
             >
               {step === 4 ? "Next / Skip →" : "Next →"}

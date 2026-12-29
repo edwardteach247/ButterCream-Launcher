@@ -2,11 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import {
   BackdropMode,
+  BenchRunSummary,
   DEFAULT_CONFIG,
   DlssNrStatus,
   DllPackStatus,
   DownloadProgressEvent,
   ExternalSaveSource,
+  FeedbackPackResult,
   FALLBACK_PRESETS,
   FALLBACK_SNAPSHOT,
   GameReleaseInfo,
@@ -199,7 +201,7 @@ export async function installGameRelease(info: GameReleaseInfo): Promise<string>
   return invoke<string>("install_game_release", { info });
 }
 
-export async function launchGameOrPrecompile(mode: "game" | "precompile"): Promise<number> {
+export async function launchGameOrPrecompile(mode: "game" | "precompile" | "diag"): Promise<number> {
   return invoke<number>("launch_game_or_precompile", { mode });
 }
 
@@ -285,6 +287,14 @@ export async function createBugReport(): Promise<string> {
   return invoke<string>("create_bug_report");
 }
 
+export async function listBenchRuns(): Promise<BenchRunSummary[]> {
+  return invoke<BenchRunSummary[]>("list_bench_runs");
+}
+
+export async function submitFeedback(message: string): Promise<FeedbackPackResult> {
+  return invoke<FeedbackPackResult>("submit_feedback", { message });
+}
+
 export async function fetchLhdrFiles(): Promise<LhdrFileInfo[]> {
   return invoke<LhdrFileInfo[]>("list_lhdr_files");
 }
@@ -323,6 +333,8 @@ export async function runPcFix(
     | "devmode-off"
     | "tdr-raise"
     | "tdr-reset"
+    | "hags-on"
+    | "hags-off"
     | "pagefile-managed"
     | "hugepages-grant"
     | "hugepages-revoke"

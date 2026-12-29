@@ -7,6 +7,10 @@ pub struct ViperState {
     #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub tag: String,
+    #[serde(default)]
     pub disabled_mods: Vec<String>,
 }
 
@@ -37,6 +41,7 @@ pub struct ModsOverview {
     pub viper_dir: String,
     pub mods_dir: String,
     pub framework_installed: bool,
+    pub framework_version: String,
     pub framework_audit: Option<PeExportAudit>,
     pub enabled: bool,
     pub has_legacy_trap: bool,
@@ -55,14 +60,52 @@ fn state_path(root: &Path) -> PathBuf {
     viper_root(root).join("viper-state.json")
 }
 
+pub fn viper_core_dll_path(root: &Path) -> PathBuf {
+    let modern = viper_root(root).join("core").join("viper_core.dll");
+    if modern.is_file() {
+        modern
+    } else {
+        viper_root(root).join("viper_core.dll")
+    }
+}
+
+pub fn viper_asi_dll_path(root: &Path) -> PathBuf {
+    viper_root(root).join("core").join("viper_asi.dll")
+}
+
+pub fn staged_native_asi_path(root: &Path) -> PathBuf {
+    root.join("mods").join("viper_asi.dll")
+}
+
 pub fn read_viper_state(root: &Path) -> ViperState {
     std::fs::read_to_string(state_path(root))
         .ok()
         .and_then(|s| serde_json::from_str(s.strip_prefix('\u{feff}').unwrap_or(&s)).ok())
         .unwrap_or(ViperState {
             enabled: false,
+            version: String::new(),
+            tag: String::new(),
             disabled_mods: Vec::new(),
         })
+}
+
+pub fn set_viper_enabled_with_stage(root: &Path, enabled: bool) -> Result<(), String> {
+    let mut st = read_viper_state(root);
+    let asi_src = viper_asi_dll_path(root);
+    let asi_dst = staged_native_asi_path(root);
+    if enabled && !viper_core_dll_path(root).is_file() {
+        return Err("VIper Framework is not installed yet. Click 'Install VIper' first.".to_string());
+    }
+    if enabled && asi_src.is_file() {
+        if let Some(parent) = asi_dst.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::copy(&asi_src, &asi_dst).map_err(|e| e.to_string())?;
+    } else if !enabled && asi_dst.is_file() {
+        let _ = std::fs::remove_file(&asi_dst);
+    }
+    st.enabled = enabled;
+    write_viper_state(root, &st)
 }
 
 pub fn write_viper_state(root: &Path, state: &ViperState) -> Result<(), String> {
@@ -199,7 +242,7 @@ pub fn list_mods(root: &Path) -> ModsOverview {
     let vr = viper_root(root);
     let mr = viper_mods_dir(root);
     let st = read_viper_state(root);
-    let fw_dll = vr.join("viper_core.dll");
+    let fw_dll = viper_core_dll_path(root);
     let framework_installed = fw_dll.is_file();
     let framework_audit = if framework_installed {
         Some(scan_file(&fw_dll))
@@ -243,6 +286,7 @@ pub fn list_mods(root: &Path) -> ModsOverview {
         viper_dir: vr.to_string_lossy().to_string(),
         mods_dir: mr.to_string_lossy().to_string(),
         framework_installed,
+        framework_version: st.version,
         framework_audit,
         enabled: st.enabled,
         has_legacy_trap,
@@ -389,80 +433,119 @@ pub async fn check_vise_catalog() -> Result<ViseCatalogInfo, String> {
     })
 }
 
-/// Downloads and installs the latest VIper framework zip cleanly into `viper/`,
-/// ensuring `viper.toml` preserves `pad_menu = true` + `View+Menu` without hijacking F10.
+fn sha256_hex_bytes(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(bytes);
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Downloads and installs the latest VIper framework DLLs using `framework-manifest.json`
+/// (exact v2.70.2 `mods.ps1` layout: `viper\core\viper_core.dll`, `viper\core\viper_asi.dll`,
+/// `viper\mods\viper_hotload.dll`, `viper\mods\viper_trainer.dll`, staged `mods\viper_asi.dll`),
+/// verifying SHA-256 and PE `MZ` header for every DLL and preserving `viper.toml` (`View+Menu`).
 pub async fn install_viper_framework(root: &Path) -> Result<String, String> {
-    use std::io::Read;
     let client = reqwest::Client::builder()
         .user_agent("ButterCream-Launcher-Next/3.0")
         .build()
         .map_err(|e| e.to_string())?;
-    let rel: serde_json::Value = client
-        .get("https://api.github.com/repos/viper-community/viper/releases/latest")
+    let mf_resp = client
+        .get("https://github.com/viper-community/viper/releases/latest/download/framework-manifest.json")
         .send()
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Failed fetching VIper manifest: {e}"))?;
+    if !mf_resp.status().is_success() {
+        return Err(format!("VIper manifest returned HTTP {}", mf_resp.status()));
+    }
+    let mf: serde_json::Value = mf_resp
         .json()
         .await
-        .map_err(|e| e.to_string())?;
-    let tag = rel
-        .get("tag_name")
+        .map_err(|e| format!("Invalid VIper framework-manifest.json: {e}"))?;
+    let tag = mf
+        .get("tag")
         .and_then(|t| t.as_str())
-        .unwrap_or("latest")
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| "framework-manifest.json missing tag.".to_string())?
         .to_string();
-    let zip_url = rel
-        .get("assets")
-        .and_then(|a| a.as_array())
-        .and_then(|arr| {
-            arr.iter().find_map(|a| {
-                let name = a.get("name").and_then(|n| n.as_str()).unwrap_or("");
-                let dl = a.get("browser_download_url").and_then(|u| u.as_str()).unwrap_or("");
-                if name.to_ascii_lowercase().ends_with(".zip") && dl.starts_with("https://") {
-                    Some(dl.to_string())
-                } else {
-                    None
-                }
-            })
-        })
-        .ok_or_else(|| "No .zip asset found in latest VIper GitHub release.".to_string())?;
+    let version = mf
+        .get("version")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&tag)
+        .to_string();
+    let files_obj = mf
+        .get("files")
+        .and_then(|f| f.as_object())
+        .ok_or_else(|| "framework-manifest.json missing files table.".to_string())?;
 
-    let bytes = client
-        .get(&zip_url)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .bytes()
-        .await
-        .map_err(|e| e.to_string())?;
     let vr = viper_root(root);
-    std::fs::create_dir_all(&vr).map_err(|e| e.to_string())?;
-    let cursor = std::io::Cursor::new(bytes.to_vec());
-    let mut za = zip::ZipArchive::new(cursor).map_err(|e| e.to_string())?;
-    let mut extracted = 0u32;
-    for i in 0..za.len() {
-        let mut ent = za.by_index(i).map_err(|e| e.to_string())?;
-        if ent.is_dir() {
+    let core_dir = vr.join("core");
+    let vmods_dir = viper_mods_dir(root);
+    let native_mods = root.join("mods");
+    std::fs::create_dir_all(&core_dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&vmods_dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&native_mods).map_err(|e| e.to_string())?;
+
+    let base_url = format!("https://github.com/viper-community/viper/releases/download/{tag}");
+    let mut plan: Vec<(&str, PathBuf, bool)> = vec![
+        ("viper_core.dll", core_dir.join("viper_core.dll"), true),
+        ("viper_asi.dll", core_dir.join("viper_asi.dll"), true),
+    ];
+    if !vmods_dir.join("viper_hotload.dll.disabled").is_file() {
+        plan.push(("viper_hotload.dll", vmods_dir.join("viper_hotload.dll"), true));
+    }
+    if !vmods_dir.join("viper_trainer.dll.disabled").is_file() {
+        plan.push(("viper_trainer.dll", vmods_dir.join("viper_trainer.dll"), false));
+    }
+
+    let mut installed = 0u32;
+    for (name, dst, required) in plan {
+        let Some(meta) = files_obj.get(name) else {
+            if required {
+                return Err(format!("VIper manifest missing required file '{name}'."));
+            }
+            continue;
+        };
+        let want_sha = meta
+            .get("sha256")
+            .and_then(|s| s.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let url = format!("{base_url}/{name}");
+        let resp = client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| format!("Failed downloading {name}: {e}"))?;
+        if !resp.status().is_success() {
+            if required {
+                return Err(format!("Download HTTP {} for {name}.", resp.status()));
+            }
             continue;
         }
-        let Some(rel_p) = ent.enclosed_name() else {
-            return Err("Refusing unsafe path traversal in VIper zip.".to_string());
-        };
-        let leaf = rel_p
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let ll = leaf.to_ascii_lowercase();
-        if ll.ends_with(".dll") || ll.ends_with(".asi") || ll == "viper.toml" {
-            if ll == "viper.toml" && vr.join("viper.toml").is_file() {
-                continue; // preserve user edits
-            }
-            let dst = vr.join(&leaf);
-            let mut buf = Vec::new();
-            ent.read_to_end(&mut buf).map_err(|e| e.to_string())?;
-            std::fs::write(&dst, &buf).map_err(|e| e.to_string())?;
-            extracted += 1;
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("Failed reading {name}: {e}"))?;
+        if bytes.len() < 256 || &bytes[0..2] != b"MZ" {
+            return Err(format!("{name} failed Windows PE verification."));
         }
+        if !want_sha.is_empty() {
+            let got_sha = sha256_hex_bytes(&bytes);
+            if got_sha != want_sha {
+                return Err(format!("SHA-256 mismatch for {name}: expected {want_sha}, got {got_sha}"));
+            }
+        }
+        std::fs::write(&dst, &bytes).map_err(|e| format!("Failed writing {}: {e}", dst.display()))?;
+        installed += 1;
     }
+
+    // Stage viper_asi.dll into portable <root>\mods\ so ButterCream loads it cleanly.
+    let asi_src = core_dir.join("viper_asi.dll");
+    if asi_src.is_file() {
+        std::fs::copy(&asi_src, native_mods.join("viper_asi.dll")).map_err(|e| e.to_string())?;
+    }
+
     let toml_path = vr.join("viper.toml");
     if !toml_path.is_file() {
         std::fs::write(
@@ -471,7 +554,21 @@ pub async fn install_viper_framework(root: &Path) -> Result<String, String> {
         )
         .map_err(|e| e.to_string())?;
     }
-    Ok(format!("Installed VIper {tag} ({extracted} file(s)) cleanly into viper\\."))
+
+    let prev = read_viper_state(root);
+    write_viper_state(
+        root,
+        &ViperState {
+            enabled: true,
+            version: version.clone(),
+            tag: tag.clone(),
+            disabled_mods: prev.disabled_mods,
+        },
+    )?;
+
+    Ok(format!(
+        "Installed VIper v{version} ({installed} verified DLLs) into viper\\ and enabled mod loader."
+    ))
 }
 
 #[cfg(test)]

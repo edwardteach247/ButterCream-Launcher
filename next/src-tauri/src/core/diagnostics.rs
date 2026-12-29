@@ -3,6 +3,18 @@ use std::path::Path;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PcHealthCheck {
+    pub id: String,
+    pub name: String,
+    pub status: String, // "pass" | "warn" | "fail" | "info"
+    pub value: String,
+    pub detail: String,
+    pub fix_op: Option<String>,
+    pub fix_label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct IntelMicrocodeStatus {
     pub is_intel_raptor_lake: bool,
     pub processor_name: String,

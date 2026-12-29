@@ -4,7 +4,7 @@ use chrono::Utc;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
@@ -211,6 +211,319 @@ pub fn redact_privacy(text: &str) -> String {
         }
     }
     cleaned_lines.join("\n")
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchRunSummary {
+    pub id: String,
+    pub label: String,
+    pub source: String, // "frametimes_csv" | "log"
+    pub modified_local: String,
+    pub frames: u32,
+    pub duration_s: f64,
+    pub avg_fps: f64,
+    pub low1_fps: f64,
+    pub low01_fps: f64,
+    pub med_ms: f64,
+    pub p99_ms: f64,
+    pub peak_vram_mb: Option<f64>,
+    pub cpu_prep_ms: Option<f64>,
+}
+
+fn parse_frametimes_csv(path: &Path, min_draws: u32) -> Option<BenchRunSummary> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut lines = text.lines();
+    let header = lines.next()?;
+    let cols: Vec<String> = header.split(',').map(|s| s.trim().to_ascii_lowercase()).collect();
+    let idx_ms = cols
+        .iter()
+        .position(|h| matches!(h.as_str(), "frame_ms" | "ms" | "frametime_ms" | "dt_ms"))?;
+    let idx_draws = cols
+        .iter()
+        .position(|h| matches!(h.as_str(), "draws" | "draw_count"));
+    let idx_ts = cols
+        .iter()
+        .position(|h| matches!(h.as_str(), "t_ms" | "time_ms" | "elapsed_ms"));
+    let idx_vram = cols
+        .iter()
+        .position(|h| matches!(h.as_str(), "vram_mb" | "peak_vram_mb" | "gpu_mem_mb"));
+    let idx_cpu = cols
+        .iter()
+        .position(|h| matches!(h.as_str(), "cpu_ms" | "cpu_prep_ms" | "prep_ms"));
+
+    let mut vals: Vec<f64> = Vec::new();
+    let mut first_t: Option<f64> = None;
+    let mut last_t: Option<f64> = None;
+    let mut peak_vram: Option<f64> = None;
+    let mut cpu_vals: Vec<f64> = Vec::new();
+
+    for ln in lines {
+        if ln.trim().is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = ln.split(',').collect();
+        if parts.len() <= idx_ms {
+            continue;
+        }
+        if let Some(id_d) = idx_draws {
+            if let Some(s) = parts.get(id_d) {
+                if let Ok(dv) = s.trim().parse::<u32>() {
+                    if dv < min_draws {
+                        continue;
+                    }
+                }
+            }
+        }
+        if let Ok(fv) = parts[idx_ms].trim().parse::<f64>() {
+            if fv.is_finite() && fv > 0.1 && fv < 60_000.0 {
+                vals.push(fv);
+                if let Some(id_t) = idx_ts {
+                    if let Some(tv) = parts.get(id_t).and_then(|s| s.trim().parse::<f64>().ok()) {
+                        if first_t.is_none() {
+                            first_t = Some(tv);
+                        }
+                        last_t = Some(tv);
+                    }
+                }
+                if let Some(id_v) = idx_vram {
+                    if let Some(vv) = parts.get(id_v).and_then(|s| s.trim().parse::<f64>().ok()) {
+                        if vv.is_finite() && vv > 0.0 {
+                            peak_vram = Some(peak_vram.map_or(vv, |cur| cur.max(vv)));
+                        }
+                    }
+                }
+                if let Some(id_c) = idx_cpu {
+                    if let Some(cv) = parts.get(id_c).and_then(|s| s.trim().parse::<f64>().ok()) {
+                        if cv.is_finite() && cv > 0.0 {
+                            cpu_vals.push(cv);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if vals.len() < 10 {
+        return None;
+    }
+    vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let n = vals.len();
+    let sum_ms: f64 = vals.iter().sum();
+    let avg_fps = if sum_ms > 0.0 {
+        ((1000.0 * n as f64) / sum_ms * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
+    let med = vals[n / 2];
+    let p99 = vals[((n as f64 * 0.99) as usize).min(n - 1)];
+    let cnt1 = ((n as f64 * 0.01).ceil() as usize).max(1);
+    let sum1: f64 = vals[n - cnt1..].iter().sum();
+    let low1_fps = if sum1 > 0.0 {
+        ((1000.0 * cnt1 as f64) / sum1 * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
+    let cnt01 = ((n as f64 * 0.001).ceil() as usize).max(1);
+    let sum01: f64 = vals[n - cnt01..].iter().sum();
+    let low01_fps = if sum01 > 0.0 {
+        ((1000.0 * cnt01 as f64) / sum01 * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
+    let duration_s = match (first_t, last_t) {
+        (Some(ft), Some(lt)) if lt > ft => ((lt - ft) / 100.0).round() / 10.0,
+        _ => (sum_ms / 100.0).round() / 10.0,
+    };
+    let cpu_prep_ms = if !cpu_vals.is_empty() {
+        let s: f64 = cpu_vals.iter().sum();
+        Some((s / cpu_vals.len() as f64 * 10.0).round() / 10.0)
+    } else {
+        None
+    };
+
+    let file_name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "run".to_string());
+    let label = file_name
+        .strip_suffix("-frametimes")
+        .unwrap_or(&file_name)
+        .to_string();
+    let modified_local = path
+        .metadata()
+        .and_then(|m| m.modified())
+        .map(|t| {
+            let dt: chrono::DateTime<chrono::Local> = t.into();
+            dt.format("%Y-%m-%d %H:%M").to_string()
+        })
+        .unwrap_or_default();
+
+    Some(BenchRunSummary {
+        id: path.to_string_lossy().to_string(),
+        label,
+        source: "frametimes_csv".to_string(),
+        modified_local,
+        frames: n as u32,
+        duration_s,
+        avg_fps,
+        low1_fps,
+        low01_fps,
+        med_ms: (med * 100.0).round() / 100.0,
+        p99_ms: (p99 * 100.0).round() / 100.0,
+        peak_vram_mb: peak_vram.map(|v| (v * 10.0).round() / 10.0),
+        cpu_prep_ms,
+    })
+}
+
+/// Scans `<root>\logs\` for real recorded `*-frametimes.csv` files (matching `bench-share.ps1`),
+/// newest first. Returns empty vec if no real bench data exists (zero fabricated numbers!).
+pub fn list_bench_runs(root: &Path) -> Vec<BenchRunSummary> {
+    let logs_dir = root.join("logs");
+    let mut entries: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&logs_dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if !p.is_file() {
+                continue;
+            }
+            let nl = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if nl.ends_with(".csv") && (nl.contains("frametime") || nl.contains("bench")) {
+                let mt = p
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                entries.push((mt, p));
+            }
+        }
+    }
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    entries
+        .into_iter()
+        .take(25)
+        .filter_map(|(_, p)| parse_frametimes_csv(&p, 100))
+        .collect()
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedbackPackResult {
+    pub zip_path: String,
+    pub issue_url: String,
+    pub markdown_body: String,
+}
+
+fn percent_encode_query(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn open_explorer_select(path: &Path) {
+    #[cfg(windows)]
+    {
+        let p = path.to_string_lossy().to_string();
+        let _ = std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{p}"))
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(parent) = path.parent() {
+            let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
+        }
+    }
+}
+
+/// Unified friction-free Feedback / Bug Report pack:
+/// packs privacy-redacted logs + diagnostics zip, highlights it in Explorer,
+/// and builds a pre-filled GitHub Issue URL with auto-pasted diagnostics.
+pub fn pack_feedback_and_build_issue(
+    root: &Path,
+    user_message: &str,
+    hw_json: &str,
+    summary_markdown: &str,
+) -> Result<FeedbackPackResult, String> {
+    let out_dir = root.join("tmp");
+    std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S");
+    let zip_name = format!("buttercream-feedback-{stamp}.zip");
+    let zip_path = out_dir.join(&zip_name);
+    let f = std::fs::File::create(&zip_path).map_err(|e| e.to_string())?;
+    let mut zw = ZipWriter::new(f);
+    let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+
+    zw.start_file("hardware.json", opts).map_err(|e| e.to_string())?;
+    zw.write_all(redact_privacy(hw_json).as_bytes())
+        .map_err(|e| e.to_string())?;
+
+    for (zname, p) in [
+        ("play.log", root.join("logs").join("play.log")),
+        ("precompile-last.log", root.join("logs").join("precompile-last.log")),
+        ("settings.ini", root.join("data").join(SAVE_TITLE_ID).join("settings.ini")),
+        ("menu_style.ini", root.join("data").join(SAVE_TITLE_ID).join("menu_style.ini")),
+        ("launcher-next-config.json", root.join("launcher-next-config.json")),
+    ] {
+        if p.is_file() {
+            if let Ok(raw) = std::fs::read_to_string(&p) {
+                let slice = if raw.len() > 2_000_000 {
+                    &raw[raw.len() - 2_000_000..]
+                } else {
+                    raw.as_str()
+                };
+                zw.start_file(zname, opts).map_err(|e| e.to_string())?;
+                zw.write_all(redact_privacy(slice).as_bytes())
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    zw.finish().map_err(|e| e.to_string())?;
+
+    let clean_msg = redact_privacy(user_message.trim());
+    let first_line = clean_msg
+        .lines()
+        .map(|l| l.trim())
+        .find(|l| !l.is_empty())
+        .unwrap_or("User Feedback");
+    let title = format!("Feedback: {}", truncate_utf8_bytes(first_line, 90));
+    let clean_summary = redact_privacy(summary_markdown.trim());
+
+    let markdown_body = format!(
+        "### What I wanted to share / report\n{}\n\n### Diagnostics (auto-filled, privacy-scrubbed)\n{}\n\n### Logs\n> Please **drag and drop** `{zip_name}` (opened & selected in Explorer) into this comment before submitting.\n",
+        if clean_msg.is_empty() { "(Describe what happened or what you'd like to share)" } else { &clean_msg },
+        clean_summary
+    );
+
+    let safe_body = truncate_utf8_bytes(&markdown_body, 3800);
+    let issue_url = format!(
+        "https://github.com/edwardteach247/ButterCream/issues/new?title={}&body={}",
+        percent_encode_query(&title),
+        percent_encode_query(safe_body)
+    );
+
+    open_explorer_select(&zip_path);
+
+    Ok(FeedbackPackResult {
+        zip_path: zip_path.to_string_lossy().to_string(),
+        issue_url,
+        markdown_body,
+    })
 }
 
 /// Lightweight privacy-scrubbed bug-report zip (NO deep diagnostic traces / DMPs).
@@ -464,6 +777,20 @@ pub fn run_admin_task(op: &str) -> Result<String, String> {
             }
             Ok("Reset TDR delays to Windows defaults (reboot to apply).".to_string())
         }
+        "hags-on" => {
+            let (k, _) = hklm
+                .create_subkey("SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers")
+                .map_err(|e| e.to_string())?;
+            k.set_value("HwSchMode", &2u32).map_err(|e| e.to_string())?;
+            Ok("Enabled Hardware GPU Scheduling (HAGS) — reboot to apply.".to_string())
+        }
+        "hags-off" => {
+            let (k, _) = hklm
+                .create_subkey("SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers")
+                .map_err(|e| e.to_string())?;
+            k.set_value("HwSchMode", &1u32).map_err(|e| e.to_string())?;
+            Ok("Disabled Hardware GPU Scheduling (HAGS) — reboot to apply.".to_string())
+        }
         "pagefile-managed" => {
             let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
             let (k, _) = hklm
@@ -501,6 +828,8 @@ pub fn trigger_self_elevated_admin_task(op: &str) -> Result<String, String> {
         "devmode-off",
         "tdr-raise",
         "tdr-reset",
+        "hags-on",
+        "hags-off",
         "pagefile-managed",
         "hugepages-grant",
         "hugepages-revoke",
@@ -577,6 +906,30 @@ mod tests {
         assert_eq!(secs["picture"]["hdr_tonemap"], "renodrt");
         assert_eq!(secs["picture"]["hdr_max_nits"], "1200");
         assert_eq!(secs["picture"]["hdr_paper_white"], "203");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn parses_real_frametimes_csv_without_fabricating_data() {
+        let tmp = std::env::temp_dir().join(format!("bc-bench-test-{}", std::process::id()));
+        let logs = tmp.join("logs");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&logs).unwrap();
+        assert!(list_bench_runs(&tmp).is_empty());
+
+        let mut csv = String::from("t_ms,frame_ms,draws,vram_mb,cpu_ms\n");
+        for i in 0..100 {
+            let ms = if i == 99 { 40.0 } else { 16.0 };
+            csv.push_str(&format!("{},{},500,8200,9.5\n", i * 16, ms));
+        }
+        std::fs::write(logs.join("buttercream-seriesx-frametimes.csv"), csv).unwrap();
+        let runs = list_bench_runs(&tmp);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].label, "buttercream-seriesx");
+        assert_eq!(runs[0].frames, 100);
+        assert!(runs[0].avg_fps > 60.0 && runs[0].avg_fps < 63.0);
+        assert_eq!(runs[0].peak_vram_mb, Some(8200.0));
+        assert_eq!(runs[0].cpu_prep_ms, Some(9.5));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

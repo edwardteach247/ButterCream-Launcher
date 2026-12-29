@@ -91,6 +91,38 @@ export interface LauncherPrefsSummary {
   showPrereleases: boolean;
 }
 
+export interface PcHealthCheck {
+  id: string;
+  name: string;
+  status: "pass" | "warn" | "fail" | "info";
+  value: string;
+  detail: string;
+  fixOp: string | null;
+  fixLabel: string | null;
+}
+
+export interface BenchRunSummary {
+  id: string;
+  label: string;
+  source: string;
+  modifiedLocal: string;
+  frames: number;
+  durationS: number;
+  avgFps: number;
+  low1Fps: number;
+  low01Fps: number;
+  medMs: number;
+  p99Ms: number;
+  peakVramMb: number | null;
+  cpuPrepMs: number | null;
+}
+
+export interface FeedbackPackResult {
+  zipPath: string;
+  issueUrl: string;
+  markdownBody: string;
+}
+
 export interface SystemSnapshot {
   launcherVersion: string;
   osFamily: string;
@@ -112,6 +144,8 @@ export interface SystemSnapshot {
   portableRoot: string;
   folderIssue: FolderIssue | null;
   prefs: LauncherPrefsSummary;
+  rebarEnabled: boolean | null;
+  pcHealthChecks: PcHealthCheck[];
 }
 
 export interface CustomPreset {
@@ -152,6 +186,12 @@ export interface LauncherNextConfig {
   gameRepo: string;
   fallbackGameRepos: string[];
   showPrereleases: boolean;
+  runDefaultOnce: boolean;
+  liteDiagStutter: boolean;
+  liteDiagGpuCrash: boolean;
+  liteDiagHang: boolean;
+  liteDiagCardTimesAll: boolean;
+  liteDiagHeavyD3d12: boolean;
 }
 
 export interface RuntimeReadiness {
@@ -302,6 +342,7 @@ export interface ModsOverview {
   viperDir: string;
   modsDir: string;
   frameworkInstalled: boolean;
+  frameworkVersion: string;
   frameworkAudit: PeExportAudit | null;
   enabled: boolean;
   hasLegacyTrap: boolean;
@@ -429,25 +470,31 @@ export const DEFAULT_CONFIG: LauncherNextConfig = {
   gameRepo: "edwardteach247/ButterCream",
   fallbackGameRepos: ["https://git.gtahub.st/edwearteach247/ButterCream"],
   showPrereleases: false,
+  runDefaultOnce: false,
+  liteDiagStutter: true,
+  liteDiagGpuCrash: true,
+  liteDiagHang: true,
+  liteDiagCardTimesAll: false,
+  liteDiagHeavyD3d12: false,
 };
 
 export const FALLBACK_PRESETS: PresetDefinition[] = [
   { id: "vram4gb", name: "3–4 GB Rescue", tagline: "960×540 Ultra-Perf, RT off, Tex -3, 30 FPS", target: "540p · 30", consoleArg: "series-s", badge: null, spanWide: false, envVars: {}, pictureIni: {}, untestedIni: {} },
+  { id: "uma", name: "UMA / Handheld", tagline: "720p Perf, RT reduced + MinMem, Tex -1, 60 FPS", target: "720p · 60", consoleArg: "series-s", badge: null, spanWide: false, envVars: {}, pictureIni: {}, untestedIni: {} },
+  { id: "gtx1080", name: "GTX 1080 / Legacy", tagline: "1080p FSR 0.333x, Tex -1 / 512mb, 30 FPS", target: "1080p · 30", consoleArg: "series-s", badge: "8 GB", spanWide: false, envVars: {}, pictureIni: {}, untestedIni: {} },
   { id: "maxfps", name: "Max FPS", tagline: "720p Ultra-Performance, half-res reflections, 144 cap", target: "720p · 144", consoleArg: "series-s", badge: null, spanWide: false, envVars: {}, pictureIni: {}, untestedIni: {} },
   { id: "performance", name: "Performance", tagline: "1080p Balanced, 70% draw, 50% crowd/traffic", target: "1080p · 144", consoleArg: "series-s", badge: null, spanWide: false, envVars: {}, pictureIni: {}, untestedIni: {} },
-  { id: "balanced", name: "Balanced (1440p)", tagline: "1440p Quality, 80% draw, 75% crowd/traffic, 60 FPS", target: "1440p · 60", consoleArg: "series-x", badge: null, spanWide: false, envVars: {}, pictureIni: {}, untestedIni: {} },
   { id: "seriess", name: "Standard Series S", tagline: "1080p console-baseline visuals", target: "1080p", consoleArg: "series-s", badge: null, spanWide: false, envVars: {}, pictureIni: {}, untestedIni: {} },
+  { id: "balanced", name: "Balanced (1440p)", tagline: "1440p Quality, 80% draw, 75% crowd/traffic, 60 FPS", target: "1440p · 60", consoleArg: "series-x", badge: null, spanWide: false, envVars: {}, pictureIni: {}, untestedIni: {} },
   { id: "seriesx", name: "Standard Series X", tagline: "High-fidelity console target", target: "1440p–4K", consoleArg: "series-x", badge: "Popular", spanWide: false, envVars: {}, pictureIni: {}, untestedIni: {} },
   { id: "ps5pro", name: "PS5 Pro Profile", tagline: "4K Quality, 60 FPS, FG off, high GI", target: "4K · 60", consoleArg: "series-x", badge: null, spanWide: false, envVars: {}, pictureIni: {}, untestedIni: {} },
   { id: "ultra", name: "Ultra (1440p → 4K)", tagline: "4K Quality, full RT, 144 cap", target: "4K · 144", consoleArg: "series-x", badge: null, spanWide: false, envVars: {}, pictureIni: {}, untestedIni: {} },
   { id: "maxsettings", name: "Max Settings", tagline: "4K native, full RT, BVH Ultra+, 150% densities", target: "4K Native", consoleArg: "series-x", badge: "Heavy", spanWide: false, envVars: {}, pictureIni: {}, untestedIni: {} },
-  { id: "uma", name: "UMA / Handheld", tagline: "720p Perf, RT reduced + MinMem, Tex -1, 60 FPS", target: "720p · 60", consoleArg: "series-s", badge: null, spanWide: false, envVars: {}, pictureIni: {}, untestedIni: {} },
-  { id: "gtx1080", name: "GTX 1080 / Legacy", tagline: "1080p FSR 0.333x, Tex -1 / 512mb, 30 FPS", target: "1080p · 30", consoleArg: "series-s", badge: "8 GB", spanWide: false, envVars: {}, pictureIni: {}, untestedIni: {} },
   { id: "ingame", name: "Use In-Game Menu Selections", tagline: "Zero launcher locks — F10 owns every setting", target: "Unlocked", consoleArg: null, badge: "F10 Free", spanWide: false, envVars: {}, pictureIni: {}, untestedIni: {} },
 ];
 
 export const FALLBACK_SNAPSHOT: SystemSnapshot = {
-  launcherVersion: "3.0.0-alpha.4",
+  launcherVersion: "3.0.0-alpha.5",
   osFamily: "web-preview",
   osLabel: "Browser Preview (non-Tauri)",
   osBuild: 0,
@@ -493,4 +540,6 @@ export const FALLBACK_SNAPSHOT: SystemSnapshot = {
     ignoredInstallFolderWarnPath: "",
     showPrereleases: false,
   },
+  rebarEnabled: null,
+  pcHealthChecks: [],
 };

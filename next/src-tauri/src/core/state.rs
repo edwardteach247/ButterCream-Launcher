@@ -51,6 +51,22 @@ pub struct LauncherNextConfig {
     pub fallback_game_repos: Vec<String>,
     #[serde(default)]
     pub show_prereleases: bool,
+    #[serde(default)]
+    pub run_default_once: bool,
+    #[serde(default = "default_true")]
+    pub lite_diag_stutter: bool,
+    #[serde(default = "default_true")]
+    pub lite_diag_gpu_crash: bool,
+    #[serde(default = "default_true")]
+    pub lite_diag_hang: bool,
+    #[serde(default)]
+    pub lite_diag_card_times_all: bool,
+    #[serde(default)]
+    pub lite_diag_heavy_d3d12: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for LauncherNextConfig {
@@ -77,6 +93,12 @@ impl Default for LauncherNextConfig {
             game_repo: "edwardteach247/ButterCream".to_string(),
             fallback_game_repos: vec!["https://git.gtahub.st/edwearteach247/ButterCream".to_string()],
             show_prereleases: false,
+            run_default_once: false,
+            lite_diag_stutter: true,
+            lite_diag_gpu_crash: true,
+            lite_diag_hang: true,
+            lite_diag_card_times_all: false,
+            lite_diag_heavy_d3d12: false,
         }
     }
 }

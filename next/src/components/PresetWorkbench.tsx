@@ -19,6 +19,7 @@ import {
   fetchSettingsSchema,
   importBc2Code,
   isTauriRuntime,
+  persistConfig,
   resetAllPresetOverrides,
   resetPresetOverride,
   setPresetOverride,
@@ -219,8 +220,9 @@ export function PresetWorkbench({
       {/* Left Sidebar: Presets & Custom Presets */}
       <div className="space-y-3">
         <div className="bc-glass rounded-2xl p-3.5 space-y-2">
-          <div className="text-[10.5px] font-mono font-bold uppercase tracking-wider text-[var(--fg-subtle)] px-1">
-            Built-In Presets ({presets.length})
+          <div className="text-[10.5px] font-mono font-bold uppercase tracking-wider text-[var(--fg-subtle)] px-1 flex items-center justify-between">
+            <span>Presets ({presets.length})</span>
+            <span className="text-[9px] text-[var(--accent)]">VRAM &amp; Quality ↑</span>
           </div>
           <div className="space-y-1 max-h-[340px] overflow-y-auto bc-scroll pr-1">
             {presets.map((p) => {
@@ -376,15 +378,40 @@ export function PresetWorkbench({
                   : "Edits auto-save immediately to launcher-next-config.json and write straight to settings.ini on Apply or Launch."}
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {modifiedCount > 0 && !isUnlockedIngame && (
-                <button
-                  onClick={() => void handleResetAll()}
-                  className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Reset All
-                </button>
+                <>
+                  <button
+                    onClick={() => {
+                      const nextVal = !cfg.runDefaultOnce;
+                      const next = { ...cfg, runDefaultOnce: nextVal };
+                      onConfigChange(next);
+                      if (isTauriRuntime()) {
+                        void persistConfig(next).then(onConfigChange).catch(() => {});
+                      }
+                      onToast(
+                        nextVal
+                          ? "Next launch will use clean preset defaults (edits kept saved)."
+                          : "Next launch will use your saved overrides again."
+                      );
+                    }}
+                    className={`h-8 px-3 rounded-lg text-[11px] font-bold flex items-center gap-1.5 cursor-pointer border transition ${
+                      cfg.runDefaultOnce
+                        ? "bg-[var(--ok)]/20 text-[var(--ok)] border-[var(--ok)]/45"
+                        : "bc-btn-soft border-transparent"
+                    }`}
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    {cfg.runDefaultOnce ? "Default Next Run ✓" : "Run with Default"}
+                  </button>
+                  <button
+                    onClick={() => void handleResetAll()}
+                    className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Reset All
+                  </button>
+                </>
               )}
               <button
                 onClick={() => void handleApplyIni()}

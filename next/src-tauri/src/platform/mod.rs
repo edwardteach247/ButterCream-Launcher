@@ -1,4 +1,4 @@
-use crate::core::diagnostics::{AmdDxcCacheSnapshot, IntelMicrocodeStatus};
+use crate::core::diagnostics::{AmdDxcCacheSnapshot, IntelMicrocodeStatus, PcHealthCheck};
 use crate::core::folder_guard::FolderIssue;
 use crate::core::portable::LauncherPrefsSummary;
 use crate::core::vram::PresetVramEstimate;
@@ -61,6 +61,8 @@ pub struct SystemSnapshot {
     pub portable_root: String,
     pub folder_issue: Option<FolderIssue>,
     pub prefs: LauncherPrefsSummary,
+    pub rebar_enabled: Option<bool>,
+    pub pc_health_checks: Vec<PcHealthCheck>,
 }
 
 #[cfg(windows)]

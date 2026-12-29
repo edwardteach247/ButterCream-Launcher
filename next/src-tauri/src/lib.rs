@@ -18,9 +18,9 @@ use core::launcher::{
 };
 use core::mods::{
     check_viper_latest_tag, check_vise_catalog as core_check_vise, import_mod_file,
-    install_viper_framework as core_install_viper, list_mods as core_list_mods, read_viper_state,
-    remove_mod as core_remove_mod, toggle_mod as core_toggle_mod, write_viper_state, ModsOverview,
-    ModItemInfo, ViseCatalogInfo,
+    install_viper_framework as core_install_viper, list_mods as core_list_mods,
+    remove_mod as core_remove_mod, set_viper_enabled_with_stage, toggle_mod as core_toggle_mod,
+    ModsOverview, ModItemInfo, ViseCatalogInfo,
 };
 use core::presets::{builtin_presets, PresetDefinition};
 use core::saves::{
@@ -35,10 +35,11 @@ use core::state::{
     save_config as core_save_config, CustomPreset, LauncherNextConfig, PlayerProfile,
 };
 use core::tools::{
-    create_lightweight_bug_report, default_controls, list_lhdr_files as core_list_lhdr,
-    modern_controls_patch, read_controls as core_read_controls,
-    read_log_tail as core_read_log_tail, save_controls as core_save_controls,
-    save_hdr_settings as core_save_hdr, trigger_self_elevated_admin_task, LhdrFileInfo,
+    create_lightweight_bug_report, default_controls, list_bench_runs as core_list_bench_runs,
+    list_lhdr_files as core_list_lhdr, modern_controls_patch, pack_feedback_and_build_issue,
+    read_controls as core_read_controls, read_log_tail as core_read_log_tail,
+    save_controls as core_save_controls, save_hdr_settings as core_save_hdr,
+    trigger_self_elevated_admin_task, BenchRunSummary, FeedbackPackResult, LhdrFileInfo,
     LogTailInfo,
 };
 use core::updater::{
@@ -507,10 +508,7 @@ fn list_mods() -> ModsOverview {
 
 #[tauri::command]
 fn set_viper_enabled(enabled: bool) -> Result<(), String> {
-    let root = portable_root();
-    let mut st = read_viper_state(&root);
-    st.enabled = enabled;
-    write_viper_state(&root, &st)
+    set_viper_enabled_with_stage(&portable_root(), enabled)
 }
 
 #[tauri::command]
@@ -553,6 +551,43 @@ fn create_bug_report() -> Result<String, String> {
     let snap = platform::detect_system_snapshot();
     let hw_json = serde_json::to_string_pretty(&snap).unwrap_or_else(|_| "{}".to_string());
     create_lightweight_bug_report(&portable_root(), &hw_json)
+}
+
+#[tauri::command]
+fn list_bench_runs() -> Vec<BenchRunSummary> {
+    core_list_bench_runs(&portable_root())
+}
+
+#[tauri::command]
+fn submit_feedback(message: String) -> Result<FeedbackPackResult, String> {
+    let root = portable_root();
+    let cfg = core_load_config(&root);
+    let snap = platform::detect_system_snapshot();
+    let installed_tag = installed_build_tag(&root);
+    let ov_count = core::launcher::active_overrides(&cfg).len();
+    let hw_json = serde_json::to_string_pretty(&snap).unwrap_or_else(|_| "{}".to_string());
+
+    let mut lines = vec![
+        format!("- **Launcher Next:** v{}", snap.launcher_version),
+        format!(
+            "- **ButterCream Build:** {}",
+            if installed_tag.is_empty() { "not installed" } else { &installed_tag }
+        ),
+        format!("- **Active Preset:** `{}` (+{} overrides)", cfg.active_preset, ov_count),
+        format!("- **OS:** {}", snap.os_label),
+        format!("- **CPU:** {} ({} threads)", snap.cpu_name, snap.logical_threads),
+        format!(
+            "- **GPU:** {} ({:.1} GB VRAM)",
+            snap.gpu.name,
+            snap.gpu.dedicated_vram_mb as f64 / 1024.0
+        ),
+        format!("- **RAM:** {:.1} GB", snap.ram_total_gb),
+    ];
+    for c in &snap.pc_health_checks {
+        lines.push(format!("- **{}:** [{}] {}", c.name, c.status.to_ascii_uppercase(), c.value));
+    }
+    let summary_md = lines.join("\n");
+    pack_feedback_and_build_issue(&root, &message, &hw_json, &summary_md)
 }
 
 #[tauri::command]
@@ -739,7 +774,9 @@ pub fn run() {
             read_controls,
             save_controls,
             read_log_tail,
+            list_bench_runs,
             create_bug_report,
+            submit_feedback,
             render_hdr_preview,
             scan_dlss_nr,
             import_dlss_nr,

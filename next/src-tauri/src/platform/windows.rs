@@ -1,12 +1,17 @@
 use super::{pick_recommended_preset, vendor_name_from_id, BackdropMode, GpuAdapterInfo, SystemSnapshot};
-use crate::core::diagnostics::{evaluate_intel_raptor_lake_microcode, scan_amd_dxccache};
+use crate::core::diagnostics::{evaluate_intel_raptor_lake_microcode, scan_amd_dxccache, PcHealthCheck};
 use crate::core::folder_guard::check_portable_folder;
 use crate::core::portable::load_prefs_readonly;
 use crate::core::vram::estimate_all_presets;
 use std::path::PathBuf;
 use tauri::WebviewWindow;
-use windows::core::PCWSTR;
+use windows::core::{Interface, IUnknown, PCWSTR};
 use windows::Win32::Foundation::{BOOL, HWND};
+use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12CreateDevice, ID3D12Device, D3D12_FEATURE_D3D12_OPTIONS16,
+    D3D12_FEATURE_DATA_D3D12_OPTIONS16,
+};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWCP_ROUND, DWMWA_USE_IMMERSIVE_DARK_MODE,
     DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -110,6 +115,319 @@ fn query_cpu_and_dev_mode() -> (String, Option<Vec<u8>>, bool) {
         .map(|v| v != 0)
         .unwrap_or(false);
     (cpu_name, rev_bytes, dev_mode)
+}
+
+fn probe_primary_d3d12_rebar() -> Option<bool> {
+    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
+    let mut best_adapter = None;
+    let mut best_vram = 0usize;
+    let mut idx = 0u32;
+    while let Ok(adapter) = unsafe { factory.EnumAdapters1(idx) } {
+        idx += 1;
+        let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
+            continue;
+        };
+        if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 {
+            continue;
+        }
+        if desc.DedicatedVideoMemory >= best_vram {
+            best_vram = desc.DedicatedVideoMemory;
+            best_adapter = Some(adapter);
+        }
+    }
+    let adapter = best_adapter?;
+    let unk: IUnknown = adapter.cast().ok()?;
+    let mut dev: Option<ID3D12Device> = None;
+    unsafe {
+        if D3D12CreateDevice(&unk, D3D_FEATURE_LEVEL_11_0, &mut dev).is_err() {
+            return None;
+        }
+        let device = dev?;
+        let mut opts16 = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
+        let hr = device.CheckFeatureSupport(
+            D3D12_FEATURE_D3D12_OPTIONS16,
+            std::ptr::addr_of_mut!(opts16).cast(),
+            std::mem::size_of::<D3D12_FEATURE_DATA_D3D12_OPTIONS16>() as u32,
+        );
+        if hr.is_ok() {
+            Some(opts16.GPUUploadHeapSupported.as_bool())
+        } else {
+            None
+        }
+    }
+}
+
+fn query_huge_pages_held() -> bool {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("whoami")
+        .args(["/priv"])
+        .creation_flags(0x0800_0000)
+        .output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .to_ascii_lowercase()
+                .contains("selockmemoryprivilege")
+        })
+        .unwrap_or(false)
+}
+
+fn build_pc_health_checks(
+    build: u32,
+    dev_mode_enabled: bool,
+    ram_total_gb: f64,
+    gpu: &GpuAdapterInfo,
+    rebar_upload_ok: Option<bool>,
+    intel_ucode: &crate::core::diagnostics::IntelMicrocodeStatus,
+    amd_cache: Option<&crate::core::diagnostics::AmdDxcCacheSnapshot>,
+    folder_issue: Option<&crate::core::folder_guard::FolderIssue>,
+) -> Vec<PcHealthCheck> {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let mut checks = Vec::new();
+
+    // 1. Resizable BAR / AMD SAM
+    let is_uma = gpu.dedicated_vram_mb <= 1024 && gpu.shared_vram_mb > gpu.dedicated_vram_mb;
+    let rebar_check = if is_uma {
+        PcHealthCheck {
+            id: "rebar".to_string(),
+            name: "Resizable BAR / AMD SAM".to_string(),
+            status: "info".to_string(),
+            value: "Integrated GPU (UMA)".to_string(),
+            detail: "Integrated GPU shares system RAM; BIOS Resizable BAR toggle does not apply.".to_string(),
+            fix_op: None,
+            fix_label: None,
+        }
+    } else if rebar_upload_ok == Some(true) {
+        PcHealthCheck {
+            id: "rebar".to_string(),
+            name: "Resizable BAR / AMD SAM".to_string(),
+            status: "pass".to_string(),
+            value: "Enabled (GPU_UPLOAD Active)".to_string(),
+            detail: "Direct D3D12 ReBAR GPU_UPLOAD heaps are supported and active.".to_string(),
+            fix_op: None,
+            fix_label: None,
+        }
+    } else if build < 26100 && !dev_mode_enabled {
+        PcHealthCheck {
+            id: "rebar".to_string(),
+            name: "Resizable BAR / AMD SAM".to_string(),
+            status: "warn".to_string(),
+            value: "Needs Developer Mode (Win10 / pre-24H2)".to_string(),
+            detail: "CRITICAL: On Windows 10 and pre-24H2 Windows 11, Developer Mode is REQUIRED for direct ReBAR GPU_UPLOAD heaps. Enable Dev Mode here, and verify 'Above 4G Decoding' + 'Resizable BAR / SAM' are ON in BIOS.".to_string(),
+            fix_op: Some("devmode-on".to_string()),
+            fix_label: Some("Enable Dev Mode".to_string()),
+        }
+    } else if build >= 26100 && rebar_upload_ok == Some(false) {
+        PcHealthCheck {
+            id: "rebar".to_string(),
+            name: "Resizable BAR / AMD SAM".to_string(),
+            status: "warn".to_string(),
+            value: "Disabled (GPU_UPLOAD = FALSE)".to_string(),
+            detail: "CRITICAL PERFORMANCE BOOST: ReBAR / AMD SAM appears OFF. Reboot into BIOS and enable 'Above 4G Decoding' + 'Resizable BAR' (or 'AMD SAM') to prevent upload stalls.".to_string(),
+            fix_op: None,
+            fix_label: None,
+        }
+    } else {
+        PcHealthCheck {
+            id: "rebar".to_string(),
+            name: "Resizable BAR / AMD SAM".to_string(),
+            status: "info".to_string(),
+            value: "Unverified (check BIOS / Device Manager)".to_string(),
+            detail: "Could not confirm direct ReBAR via D3D12 OPTIONS16. Check Device Manager -> GPU -> Resources for a multi-GB Large Memory Range.".to_string(),
+            fix_op: None,
+            fix_label: None,
+        }
+    };
+    checks.push(rebar_check);
+
+    // 2. Windows Developer Mode
+    checks.push(PcHealthCheck {
+        id: "devmode".to_string(),
+        name: "Windows Developer Mode".to_string(),
+        status: if dev_mode_enabled { "pass" } else { "warn" }.to_string(),
+        value: if dev_mode_enabled { "Enabled" } else { "Disabled" }.to_string(),
+        detail: if build < 26100 {
+            "Unlocks ReBAR GPU_UPLOAD heaps and faster background shader compilation on Win10 / pre-24H2.".to_string()
+        } else {
+            "Enables ~3–4% faster CPU shader compilation / background work on Win11 24H2+.".to_string()
+        },
+        fix_op: Some(if dev_mode_enabled { "devmode-off" } else { "devmode-on" }.to_string()),
+        fix_label: Some(if dev_mode_enabled { "Disable" } else { "Enable (UAC)" }.to_string()),
+    });
+
+    // 3. Hardware GPU Scheduling (HAGS)
+    let hags_mode = hklm
+        .open_subkey("SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers")
+        .and_then(|k| k.get_value::<u32, _>("HwSchMode"))
+        .ok();
+    checks.push(PcHealthCheck {
+        id: "hags".to_string(),
+        name: "Hardware GPU Scheduling (HAGS)".to_string(),
+        status: match hags_mode {
+            Some(2) => "pass",
+            Some(1) => "warn",
+            _ => "info",
+        }
+        .to_string(),
+        value: match hags_mode {
+            Some(2) => "Enabled (HwSchMode=2)".to_string(),
+            Some(1) => "Disabled (HwSchMode=1)".to_string(),
+            _ => "OS Default (unset)".to_string(),
+        },
+        detail: "Required for DLSS Frame Generation and lower presentation latency (reboot required to change).".to_string(),
+        fix_op: Some(if hags_mode == Some(2) { "hags-off" } else { "hags-on" }.to_string()),
+        fix_label: Some(if hags_mode == Some(2) { "Disable (UAC)" } else { "Enable (UAC)" }.to_string()),
+    });
+
+    // 4. Windows Pagefile (Virtual Memory)
+    let paging_vals = hklm
+        .open_subkey("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management")
+        .and_then(|k| k.get_value::<Vec<String>, _>("PagingFiles"))
+        .unwrap_or_default();
+    let is_managed = paging_vals
+        .iter()
+        .any(|s| s.trim().ends_with(" 0 0") || s.trim().starts_with("?:\\pagefile.sys"));
+    let is_disabled = paging_vals.is_empty() || paging_vals.iter().all(|s| s.trim().is_empty());
+    checks.push(PcHealthCheck {
+        id: "pagefile".to_string(),
+        name: "Windows Pagefile (Virtual Memory)".to_string(),
+        status: if is_managed {
+            "pass"
+        } else if is_disabled {
+            "fail"
+        } else {
+            "warn"
+        }
+        .to_string(),
+        value: if is_managed {
+            "System Managed".to_string()
+        } else if is_disabled {
+            "Disabled / Empty".to_string()
+        } else {
+            paging_vals.join("; ")
+        },
+        detail: if is_managed {
+            "Windows automatically grows virtual memory during heavy shader compiles.".to_string()
+        } else {
+            "Fixed or disabled pagefiles frequently cause out-of-memory crashes during shader compilation (reboot after changing).".to_string()
+        },
+        fix_op: if is_managed { None } else { Some("pagefile-managed".to_string()) },
+        fix_label: if is_managed { None } else { Some("Set Managed (UAC)".to_string()) },
+    });
+
+    // 5. GPU TDR Delay
+    let gd = hklm.open_subkey("SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers").ok();
+    let tdr_delay = gd.as_ref().and_then(|k| k.get_value::<u32, _>("TdrDelay").ok()).unwrap_or(2);
+    let tdr_ddi = gd.as_ref().and_then(|k| k.get_value::<u32, _>("TdrDdiDelay").ok()).unwrap_or(5);
+    let tdr_ok = tdr_delay >= 10;
+    checks.push(PcHealthCheck {
+        id: "tdr".to_string(),
+        name: "GPU TDR Timeout Delay".to_string(),
+        status: if tdr_ok { "pass" } else { "warn" }.to_string(),
+        value: format!("TdrDelay={tdr_delay}s / Ddi={tdr_ddi}s"),
+        detail: if tdr_ok {
+            "Raised GPU watchdog timeout prevents false resets during heavy shader compilation.".to_string()
+        } else {
+            "Default 2s Windows timeout can kill the GPU driver during heavy shader compiles. Raising to 10s improves stability (reboot).".to_string()
+        },
+        fix_op: Some(if tdr_ok { "tdr-reset" } else { "tdr-raise" }.to_string()),
+        fix_label: Some(if tdr_ok { "Reset (UAC)" } else { "Raise to 10s (UAC)" }.to_string()),
+    });
+
+    // 6. 2 MiB Huge Pages
+    let hp_on = query_huge_pages_held();
+    checks.push(PcHealthCheck {
+        id: "hugepages".to_string(),
+        name: "2 MiB Huge Pages (SeLockMemoryPrivilege)".to_string(),
+        status: if hp_on { "pass" } else { "info" }.to_string(),
+        value: if hp_on { "Granted" } else { "Not Granted" }.to_string(),
+        detail: "Optional memory tweak for 16+ GB RAM PCs to reduce TLB overhead and micro-stutter (sign out/reboot).".to_string(),
+        fix_op: Some(if hp_on { "hugepages-revoke" } else { "hugepages-grant" }.to_string()),
+        fix_label: Some(if hp_on { "Revoke (UAC)" } else { "Grant (UAC)" }.to_string()),
+    });
+
+    // 7. System RAM
+    checks.push(PcHealthCheck {
+        id: "ram".to_string(),
+        name: "System Memory (RAM)".to_string(),
+        status: if ram_total_gb >= 28.0 {
+            "pass"
+        } else if ram_total_gb >= 15.0 {
+            "warn"
+        } else {
+            "fail"
+        }
+        .to_string(),
+        value: format!("{ram_total_gb:.1} GB RAM"),
+        detail: if ram_total_gb >= 28.0 {
+            "32 GB+ class memory — plenty of headroom for shader compile & world streaming.".to_string()
+        } else if ram_total_gb >= 15.0 {
+            "16 GB meets minimum; close browsers/apps before compiling shaders (32 GB recommended).".to_string()
+        } else {
+            "Under 16 GB RAM risks out-of-memory crashes during shader compilation.".to_string()
+        },
+        fix_op: None,
+        fix_label: None,
+    });
+
+    // 8. Intel Raptor Lake Microcode
+    if intel_ucode.is_intel_raptor_lake {
+        checks.push(PcHealthCheck {
+            id: "ucode".to_string(),
+            name: "Intel 13th/14th Gen Microcode".to_string(),
+            status: if intel_ucode.should_warn { "warn" } else { "pass" }.to_string(),
+            value: if intel_ucode.revision_hex.is_empty() {
+                "Unknown".to_string()
+            } else {
+                format!("{} (min {})", intel_ucode.revision_hex, intel_ucode.min_safe_hex)
+            },
+            detail: if intel_ucode.should_warn {
+                intel_ucode.message.clone()
+            } else {
+                "BIOS microcode meets safe stability threshold.".to_string()
+            },
+            fix_op: None,
+            fix_label: None,
+        });
+    }
+
+    // 9. AMD DxcCache
+    if let Some(ac) = amd_cache {
+        checks.push(PcHealthCheck {
+            id: "amd-dxccache".to_string(),
+            name: "AMD Driver DxcCache (.parc)".to_string(),
+            status: "info".to_string(),
+            value: format!(
+                "{} file(s) · {:.1} MB",
+                ac.file_count,
+                ac.total_bytes as f64 / (1024.0 * 1024.0)
+            ),
+            detail: format!("Prefix hash {} for {}.", ac.prefix_hex, ac.exe_name),
+            fix_op: None,
+            fix_label: None,
+        });
+    }
+
+    // 10. Install Folder Safety
+    checks.push(PcHealthCheck {
+        id: "folder".to_string(),
+        name: "Launcher Folder Safety".to_string(),
+        status: match folder_issue {
+            Some(fi) if fi.severity == "block" => "fail",
+            Some(_) => "warn",
+            None => "pass",
+        }
+        .to_string(),
+        value: folder_issue
+            .map(|fi| fi.title.clone())
+            .unwrap_or_else(|| "Writable portable folder".to_string()),
+        detail: folder_issue
+            .map(|fi| fi.message.clone())
+            .unwrap_or_else(|| "Safe path outside OneDrive, Program Files, Downloads, or Desktop.".to_string()),
+        fix_op: None,
+        fix_label: None,
+    });
+
+    checks
 }
 
 fn enum_dxgi_gpus() -> Vec<GpuAdapterInfo> {
@@ -226,6 +544,17 @@ pub fn detect_system_snapshot() -> SystemSnapshot {
     let portable_root = portable_dir.to_string_lossy().to_string();
     let prefs = load_prefs_readonly(&portable_dir);
     let folder_issue = check_portable_folder(&portable_root, &prefs.ignored_install_folder_warn_path);
+    let rebar_enabled = probe_primary_d3d12_rebar();
+    let pc_health_checks = build_pc_health_checks(
+        build,
+        dev_mode_enabled,
+        ram_total_gb,
+        &gpu,
+        rebar_enabled,
+        &intel_microcode,
+        amd_dxc_cache.as_ref(),
+        folder_issue.as_ref(),
+    );
 
     SystemSnapshot {
         launcher_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -248,6 +577,8 @@ pub fn detect_system_snapshot() -> SystemSnapshot {
         portable_root,
         folder_issue,
         prefs,
+        rebar_enabled,
+        pc_health_checks,
     }
 }
 

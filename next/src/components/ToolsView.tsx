@@ -19,7 +19,6 @@ import {
 import {
   applyControlsPreset,
   backupSaves,
-  createBugReport,
   createProfile,
   deleteProfile,
   exportBc1Code,
@@ -32,7 +31,9 @@ import {
   importSavesFolder,
   importSavesZip,
   isTauriRuntime,
-  openFolderNative,
+  listBenchRuns,
+  openSafeExternal,
+  persistConfig,
   persistControls,
   persistHdrSettings,
   pickFile,
@@ -42,15 +43,18 @@ import {
   runPcFix,
   saveFileDialog,
   scanExternalSaves,
+  submitFeedback,
   switchProfile,
 } from "../bridge";
 import {
+  BenchRunSummary,
   ExternalSaveSource,
   HdrPreviewOutput,
   LauncherNextConfig,
   LhdrFileInfo,
   LogTailInfo,
   SavesOverview,
+  SystemSnapshot,
 } from "../types";
 
 type SubTab = "saves" | "profiles" | "controls" | "hdr" | "bench" | "logs" | "fixes";
@@ -99,11 +103,19 @@ const TM_NAMES = ["game", "renodrt", "aces", "dice", "reinhard"] as const;
 
 interface ToolsViewProps {
   cfg: LauncherNextConfig;
+  snapshot: SystemSnapshot;
   onConfigChange: (next: LauncherNextConfig) => void;
+  onRefreshSnapshot: () => void;
   onToast: (msg: string) => void;
 }
 
-export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
+export function ToolsView({
+  cfg,
+  snapshot,
+  onConfigChange,
+  onRefreshSnapshot,
+  onToast,
+}: ToolsViewProps) {
   const [sub, setSub] = useState<SubTab>("saves");
   const [ctrlGroup, setCtrlGroup] = useState<CtrlGroup>("foot");
   const [saves, setSaves] = useState<SavesOverview | null>(null);
@@ -131,21 +143,68 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
   const [newProfName, setNewProfName] = useState("");
   const [bc1Input, setBc1Input] = useState("");
 
-  // Bench Compare A/B PNG Card state
+  // Bench Compare A/B PNG Card state — strictly populated from real logs/frametimes CSVs (zero fake defaults!)
+  const [benchRuns, setBenchRuns] = useState<BenchRunSummary[]>([]);
+  const [baseRunId, setBaseRunId] = useState("");
+  const [candRunId, setCandRunId] = useState("");
+  const [showManualBench, setShowManualBench] = useState(false);
   const [benchTitle, setBenchTitle] = useState("ButterCream A/B Comparison");
-  const [baseLabel, setBaseLabel] = useState("Baseline");
-  const [candLabel, setCandLabel] = useState("Candidate");
-  const [bAvg, setBAvg] = useState("58.2");
-  const [cAvg, setCAvg] = useState("64.9");
-  const [b1Low, setB1Low] = useState("41.0");
-  const [c1Low, setC1Low] = useState("47.8");
-  const [b01Low, setB01Low] = useState("30.5");
-  const [c01Low, setC01Low] = useState("36.4");
-  const [bVram, setBVram] = useState("9850");
-  const [cVram, setCVram] = useState("9120");
-  const [bCpu, setBCpu] = useState("11.4");
-  const [cCpu, setCCpu] = useState("9.7");
+  const [baseLabel, setBaseLabel] = useState("");
+  const [candLabel, setCandLabel] = useState("");
+  const [bAvg, setBAvg] = useState("");
+  const [cAvg, setCAvg] = useState("");
+  const [b1Low, setB1Low] = useState("");
+  const [c1Low, setC1Low] = useState("");
+  const [b01Low, setB01Low] = useState("");
+  const [c01Low, setC01Low] = useState("");
+  const [bVram, setBVram] = useState("");
+  const [cVram, setCVram] = useState("");
+  const [bCpu, setBCpu] = useState("");
+  const [cCpu, setCCpu] = useState("");
+  const [feedbackText, setFeedbackText] = useState("");
+  const [sendingFeedback, setSendingFeedback] = useState(false);
   const benchCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  const applyRunToFields = (run: BenchRunSummary | undefined, slot: "base" | "cand") => {
+    const lbl = run?.label ?? "";
+    const avg = run ? String(run.avgFps) : "";
+    const l1 = run ? String(run.low1Fps) : "";
+    const l01 = run ? String(run.low01Fps) : "";
+    const vram = run && run.peakVramMb !== null ? String(run.peakVramMb) : "";
+    const cpu = run && run.cpuPrepMs !== null ? String(run.cpuPrepMs) : "";
+    if (slot === "base") {
+      setBaseLabel(lbl); setBAvg(avg); setB1Low(l1); setB01Low(l01); setBVram(vram); setBCpu(cpu);
+    } else {
+      setCandLabel(lbl); setCAvg(avg); setC1Low(l1); setC01Low(l01); setCVram(vram); setCCpu(cpu);
+    }
+  };
+
+  const loadBench = (notify = false) => {
+    if (!isTauriRuntime()) return;
+    listBenchRuns()
+      .then((runs) => {
+        setBenchRuns(runs);
+        if (runs.length >= 2) {
+          setBaseRunId(runs[1].id);
+          setCandRunId(runs[0].id);
+          applyRunToFields(runs[1], "base");
+          applyRunToFields(runs[0], "cand");
+        } else if (runs.length === 1) {
+          setBaseRunId("");
+          setCandRunId(runs[0].id);
+          applyRunToFields(undefined, "base");
+          applyRunToFields(runs[0], "cand");
+        }
+        if (notify) {
+          onToast(
+            runs.length > 0
+              ? `Loaded ${runs.length} recorded run(s) from logs\\.`
+              : "No recorded frametime CSVs found in logs\\ yet."
+          );
+        }
+      })
+      .catch(() => {});
+  };
 
   const loadSaves = () => {
     if (isTauriRuntime()) fetchSaves().then(setSaves).catch(() => {});
@@ -196,6 +255,8 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
     if (sub === "controls") loadControls();
     if (sub === "logs") loadLogs(logName);
     if (sub === "hdr") loadHdr();
+    if (sub === "bench") loadBench(false);
+    if (sub === "fixes") onRefreshSnapshot();
   }, [sub, logName]);
 
   // Live pixel-by-pixel Rust .lhdr BMP preview
@@ -289,9 +350,9 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
 
       ctx.fillStyle = "#CBB9A6";
       ctx.font = "22px Consolas, monospace";
-      ctx.fillText(`${isFinite(r.a) ? r.a.toFixed(1) : "—"} ${r.unit}`, 380, y + 37);
+      ctx.fillText(isFinite(r.a) ? `${r.a.toFixed(1)} ${r.unit}` : "—", 380, y + 37);
       ctx.fillStyle = "#FFF5E4";
-      ctx.fillText(`${isFinite(r.b) ? r.b.toFixed(1) : "—"} ${r.unit}`, 620, y + 37);
+      ctx.fillText(isFinite(r.b) ? `${r.b.toFixed(1)} ${r.unit}` : "—", 620, y + 37);
 
       if (isFinite(r.a) && isFinite(r.b) && r.a !== 0) {
         const pct = ((r.b - r.a) / r.a) * 100;
@@ -299,6 +360,10 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
         ctx.fillStyle = good ? "#6EE7A8" : "#F26D7D";
         ctx.font = "bold 23px Consolas, monospace";
         ctx.fillText(`${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`, 920, y + 37);
+      } else {
+        ctx.fillStyle = "#8C7868";
+        ctx.font = "20px Consolas, monospace";
+        ctx.fillText("—", 920, y + 37);
       }
     });
 
@@ -338,8 +403,8 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
           { id: "controls" as SubTab, label: "Controls", icon: Keyboard },
           { id: "hdr" as SubTab, label: "HDR Calibrator", icon: SunMedium },
           { id: "bench" as SubTab, label: "Bench Card", icon: BarChart3 },
-          { id: "logs" as SubTab, label: "Logs & Bug Report", icon: FileText },
-          { id: "fixes" as SubTab, label: "PC Fixes", icon: Shield },
+          { id: "logs" as SubTab, label: "Logs & Feedback", icon: FileText },
+          { id: "fixes" as SubTab, label: "PC Health & Fixes", icon: Shield },
         ].map((t) => {
           const Icon = t.icon;
           const sel = sub === t.id;
@@ -705,89 +770,296 @@ export function ToolsView({ cfg, onConfigChange, onToast }: ToolsViewProps) {
         </section>
       )}
 
-      {/* BENCH COMPARE A/B PNG CARD */}
+      {/* BENCH COMPARE A/B PNG CARD (real recorded logs only!) */}
       {sub === "bench" && (
         <section className="bc-glass rounded-2xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-extrabold">Compare A/B Bench Card (1200×630 PNG)</h2>
-              <p className="text-[11px] text-[var(--fg-muted)]">100% local ButterCream Espresso branded comparison card generator (zero telemetry).</p>
+              <p className="text-[11px] text-[var(--fg-muted)]">
+                Auto-loads real frametime logs from <span className="font-mono">logs\*-frametimes.csv</span> (zero made-up defaults).
+              </p>
             </div>
-            <button onClick={() => void handleSaveBenchPng()} className="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer">
-              <Download className="w-3.5 h-3.5" /> Export PNG
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                onClick={() => loadBench(true)}
+                className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold cursor-pointer"
+              >
+                Re-scan logs\
+              </button>
+              <button
+                onClick={() => setShowManualBench((v) => !v)}
+                className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold cursor-pointer"
+              >
+                {showManualBench ? "Hide Manual Edit" : "Edit Values Manually"}
+              </button>
+              <button
+                disabled={!bAvg && !cAvg}
+                onClick={() => void handleSaveBenchPng()}
+                className="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+              >
+                <Download className="w-3.5 h-3.5" /> Export PNG
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px]">
-            <label className="col-span-2 space-y-1"><span className="text-[var(--fg-muted)]">Title</span><input value={benchTitle} onChange={(e) => setBenchTitle(e.target.value)} className="w-full h-8 px-2 rounded bg-[var(--surface)] border border-[var(--border)]" /></label>
-            <label className="space-y-1"><span className="text-[var(--fg-muted)]">Base Label</span><input value={baseLabel} onChange={(e) => setBaseLabel(e.target.value)} className="w-full h-8 px-2 rounded bg-[var(--surface)] border border-[var(--border)]" /></label>
-            <label className="space-y-1"><span className="text-[var(--fg-muted)]">Cand Label</span><input value={candLabel} onChange={(e) => setCandLabel(e.target.value)} className="w-full h-8 px-2 rounded bg-[var(--surface)] border border-[var(--border)]" /></label>
-            <label className="space-y-1"><span className="text-[var(--fg-muted)]">Avg FPS (A/B)</span><div className="flex gap-1"><input value={bAvg} onChange={(e) => setBAvg(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /><input value={cAvg} onChange={(e) => setCAvg(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /></div></label>
-            <label className="space-y-1"><span className="text-[var(--fg-muted)]">1% Low (A/B)</span><div className="flex gap-1"><input value={b1Low} onChange={(e) => setB1Low(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /><input value={c1Low} onChange={(e) => setC1Low(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /></div></label>
-            <label className="space-y-1"><span className="text-[var(--fg-muted)]">0.1% Low (A/B)</span><div className="flex gap-1"><input value={b01Low} onChange={(e) => setB01Low(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /><input value={c01Low} onChange={(e) => setC01Low(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /></div></label>
-            <label className="space-y-1"><span className="text-[var(--fg-muted)]">VRAM MiB (A/B)</span><div className="flex gap-1"><input value={bVram} onChange={(e) => setBVram(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /><input value={cVram} onChange={(e) => setCVram(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /></div></label>
-            <label className="space-y-1"><span className="text-[var(--fg-muted)]">CPU ms (A/B)</span><div className="flex gap-1"><input value={bCpu} onChange={(e) => setBCpu(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /><input value={cCpu} onChange={(e) => setCCpu(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /></div></label>
-          </div>
+          {benchRuns.length === 0 ? (
+            <div className="rounded-xl p-4 bg-[var(--surface)]/65 border border-[var(--glass-edge)] text-xs text-[var(--fg-muted)] space-y-1">
+              <div className="font-bold text-[var(--fg)]">No recorded benchmark logs found yet.</div>
+              <p>
+                Launch ButterCream via the <strong>Launch ▾ → Run Diagnostic ButterCream</strong> menu with <strong>Stutter / Hitch</strong> checked (or copy a <span className="font-mono">*-frametimes.csv</span> into <span className="font-mono">logs\</span>) to populate real FPS, 1% Low, and 0.1% Low comparisons automatically.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <label className="space-y-1">
+                <span className="text-[var(--fg-muted)] font-semibold">Baseline Run</span>
+                <select
+                  value={baseRunId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setBaseRunId(id);
+                    applyRunToFields(benchRuns.find((r) => r.id === id), "base");
+                  }}
+                  className="w-full h-9 px-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] font-mono text-[11px]"
+                >
+                  <option value="">(None / single-run card)</option>
+                  {benchRuns.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label} — {r.avgFps} FPS ({r.frames}f · {r.modifiedLocal})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[var(--fg-muted)] font-semibold">Candidate Run</span>
+                <select
+                  value={candRunId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setCandRunId(id);
+                    applyRunToFields(benchRuns.find((r) => r.id === id), "cand");
+                  }}
+                  className="w-full h-9 px-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] font-mono text-[11px]"
+                >
+                  <option value="">Select run...</option>
+                  {benchRuns.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label} — {r.avgFps} FPS ({r.frames}f · {r.modifiedLocal})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
 
-          <canvas ref={benchCanvasRef} width={1200} height={630} className="w-full rounded-xl border border-[var(--border-strong)]" />
+          {showManualBench && (
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px] pt-1">
+              <label className="col-span-2 space-y-1"><span className="text-[var(--fg-muted)]">Title</span><input value={benchTitle} onChange={(e) => setBenchTitle(e.target.value)} className="w-full h-8 px-2 rounded bg-[var(--surface)] border border-[var(--border)]" /></label>
+              <label className="space-y-1"><span className="text-[var(--fg-muted)]">Base Label</span><input value={baseLabel} onChange={(e) => setBaseLabel(e.target.value)} className="w-full h-8 px-2 rounded bg-[var(--surface)] border border-[var(--border)]" /></label>
+              <label className="space-y-1"><span className="text-[var(--fg-muted)]">Cand Label</span><input value={candLabel} onChange={(e) => setCandLabel(e.target.value)} className="w-full h-8 px-2 rounded bg-[var(--surface)] border border-[var(--border)]" /></label>
+              <label className="space-y-1"><span className="text-[var(--fg-muted)]">Avg FPS (A/B)</span><div className="flex gap-1"><input value={bAvg} onChange={(e) => setBAvg(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /><input value={cAvg} onChange={(e) => setCAvg(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /></div></label>
+              <label className="space-y-1"><span className="text-[var(--fg-muted)]">1% Low (A/B)</span><div className="flex gap-1"><input value={b1Low} onChange={(e) => setB1Low(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /><input value={c1Low} onChange={(e) => setC1Low(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /></div></label>
+              <label className="space-y-1"><span className="text-[var(--fg-muted)]">0.1% Low (A/B)</span><div className="flex gap-1"><input value={b01Low} onChange={(e) => setB01Low(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /><input value={c01Low} onChange={(e) => setC01Low(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /></div></label>
+              <label className="space-y-1"><span className="text-[var(--fg-muted)]">VRAM MiB (A/B)</span><div className="flex gap-1"><input value={bVram} onChange={(e) => setBVram(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /><input value={cVram} onChange={(e) => setCVram(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /></div></label>
+              <label className="space-y-1"><span className="text-[var(--fg-muted)]">CPU ms (A/B)</span><div className="flex gap-1"><input value={bCpu} onChange={(e) => setBCpu(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /><input value={cCpu} onChange={(e) => setCCpu(e.target.value)} className="w-1/2 h-8 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono" /></div></label>
+            </div>
+          )}
+
+          {(bAvg || cAvg || showManualBench) && (
+            <canvas ref={benchCanvasRef} width={1200} height={630} className="w-full rounded-xl border border-[var(--border-strong)]" />
+          )}
         </section>
       )}
 
-      {/* LOGS & LIGHTWEIGHT BUG REPORT */}
+      {/* LOGS, DIAGNOSTICS LITE & UNIFIED GIVE FEEDBACK */}
       {sub === "logs" && (
-        <section className="bc-glass rounded-2xl p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <section className="space-y-4">
+          <div className="bc-glass rounded-2xl p-5 space-y-3">
             <div>
-              <h2 className="text-base font-extrabold">Lightweight Logs &amp; Bug Report</h2>
-              <p className="text-[11px] text-[var(--fg-muted)]">Redacts user paths, computer name, tokens, and store IDs (deep diag/ETW trace cuts kept lean).</p>
+              <h2 className="text-base font-extrabold flex items-center gap-2">
+                <Bug className="w-4 h-4 text-[var(--accent)]" />
+                Give Feedback / Report a Bug
+              </h2>
+              <p className="text-[11px] text-[var(--fg-muted)]">
+                One step: packs your privacy-scrubbed logs, opens Explorer with the <span className="font-mono">.zip</span> selected, and pre-fills your PC diagnostics into a GitHub issue. Just drag &amp; drop the highlighted zip!
+              </p>
             </div>
-            <div className="flex gap-2">
+            <textarea
+              value={feedbackText}
+              onChange={(e) => setFeedbackText(e.target.value)}
+              rows={3}
+              placeholder="What would you like to share or report?"
+              className="w-full p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--fg)] focus:outline-none focus:border-[var(--accent)]"
+            />
+            <button
+              disabled={sendingFeedback || !isTauriRuntime()}
+              onClick={() => {
+                setSendingFeedback(true);
+                submitFeedback(feedbackText)
+                  .then(async (res) => {
+                    try { await navigator.clipboard.writeText(res.markdownBody); } catch {}
+                    await openSafeExternal(res.issueUrl);
+                    onToast("Packed logs & selected zip in Explorer — drag & drop it into the GitHub issue!");
+                  })
+                  .catch((e) => onToast(`Feedback pack failed: ${String(e)}`))
+                  .finally(() => setSendingFeedback(false));
+              }}
+              className="h-9 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+            >
+              {sendingFeedback ? "Packing logs..." : "Pack Logs & Open GitHub Issue"}
+            </button>
+          </div>
+
+          <div className="bc-glass rounded-2xl p-5 space-y-3">
+            <div>
+              <h3 className="text-sm font-extrabold">Diagnostics Lite Checks (used by Launch ▾ → Run Diagnostic ButterCream)</h3>
+              <p className="text-[11px] text-[var(--fg-muted)]">Runs on your normal release build — zero separate diag download needed.</p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+              {[
+                { key: "liteDiagStutter" as const, title: "Stutter / Hitch Profiler", desc: "Logs >40ms hitches, CardTimes & perf overlay." },
+                { key: "liteDiagGpuCrash" as const, title: "GPU Crash (DRED + Dump)", desc: "Full DRED breadcrumbs, sync log & small crash dump." },
+                { key: "liteDiagHang" as const, title: "Hang / Freeze Watchdog", desc: "Tracks sync stalls & page-fault breadcrumbs." },
+                { key: "liteDiagCardTimesAll" as const, title: "CardTimes All Passes", desc: "Heavier per-pass GPU timing (requires Stutter)." },
+                { key: "liteDiagHeavyD3d12" as const, title: "Heavy D3D12 Debug Layer", desc: "Validation errors (requires GPU Crash + Graphics Tools)." },
+              ].map((item) => (
+                <label
+                  key={item.key}
+                  className="rounded-xl p-2.5 bg-[var(--surface)]/70 border border-[var(--glass-edge)] flex items-start gap-2.5 cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(cfg[item.key])}
+                    onChange={(e) => {
+                      const next = { ...cfg, [item.key]: e.target.checked };
+                      onConfigChange(next);
+                      if (isTauriRuntime()) {
+                        void persistConfig(next).then(onConfigChange).catch(() => {});
+                      }
+                    }}
+                    className="accent-[var(--accent)] mt-0.5 w-3.5 h-3.5 cursor-pointer"
+                  />
+                  <div>
+                    <div className="font-bold">{item.title}</div>
+                    <div className="text-[10.5px] text-[var(--fg-muted)]">{item.desc}</div>
+                  </div>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="bc-glass rounded-2xl p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-extrabold">Log Viewer</h3>
               <select value={logName} onChange={(e) => setLogName(e.target.value as "play.log" | "precompile-last.log")} className="h-8 px-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs font-mono">
                 <option value="play.log">play.log</option>
                 <option value="precompile-last.log">precompile-last.log</option>
               </select>
-              <button onClick={() => void createBugReport().then((zp) => { onToast(`Created report: ${zp}`); void openFolderNative(zp); }).catch((e) => onToast(String(e)))} className="h-8 px-3 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer">
-                <Bug className="w-3.5 h-3.5" /> Pack Bug Report Zip
-              </button>
             </div>
+            <pre className="p-3 rounded-xl bg-[var(--bg)] border border-[var(--border)] font-mono text-[10.5px] text-[var(--fg-muted)] max-h-72 overflow-auto bc-scroll whitespace-pre-wrap">
+              {logTail?.exists ? logTail.lines.join("\n") : "No log lines recorded yet — launch or precompile once."}
+            </pre>
           </div>
-          <pre className="p-3 rounded-xl bg-[var(--bg)] border border-[var(--border)] font-mono text-[10.5px] text-[var(--fg-muted)] max-h-72 overflow-auto bc-scroll whitespace-pre-wrap">
-            {logTail?.exists ? logTail.lines.join("\n") : "No log lines recorded yet — launch or precompile once."}
-          </pre>
         </section>
       )}
 
-      {/* PC FIXES */}
+      {/* PC HEALTH CHECKS & ONE-CLICK FIXES */}
       {sub === "fixes" && (
-        <section className="bc-glass rounded-2xl p-5 space-y-3">
-          <div>
-            <h2 className="text-base font-extrabold">One-Click PC Fixes &amp; Restore Defaults (Native UAC)</h2>
-            <p className="text-[11px] text-[var(--fg-muted)]">Re-launches this EXE with <span className="font-mono">--admin-task</span> (closed allowlist, zero PowerShell, zero <span className="font-mono">-EncodedCommand</span>).</p>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {[
-              { op: "devmode-on" as const, title: "Enable Windows Developer Mode", desc: "Win10 ReBAR GPU_UPLOAD & Win11 BG shader compile boost." },
-              { op: "devmode-off" as const, title: "Disable Windows Developer Mode", desc: "Restores OS default Off." },
-              { op: "tdr-raise" as const, title: "Raise GPU TDR Delay (10s)", desc: "Prevents false timeouts during heavy shader compiles (reboot)." },
-              { op: "tdr-reset" as const, title: "Reset GPU TDR Delay", desc: "Removes custom TdrDelay / TdrDdiDelay (reboot)." },
-              { op: "pagefile-managed" as const, title: "Set Pagefile System Managed", desc: "Prevents OOM crashes from undersized fixed pagefiles (reboot)." },
-              { op: "hugepages-grant" as const, title: "Grant 2 MiB Huge Pages", desc: "Adds SeLockMemoryPrivilege via secedit.exe (sign out/reboot)." },
-              { op: "hugepages-revoke" as const, title: "Revoke 2 MiB Huge Pages", desc: "Removes SeLockMemoryPrivilege cleanly." },
-              { op: "nv-heap-1024" as const, title: "NVIDIA Shader Heap 1024 MiB", desc: "Sets 0x001ABC0F + isolates DXCache (unlimited)." },
-              { op: "nv-heap-2048" as const, title: "NVIDIA Shader Heap 2048 MiB", desc: "Sets 0x001ABC0F to 2048 MiB + isolates DXCache." },
-              { op: "nv-heap-remove" as const, title: "Remove NVIDIA Profile", desc: "Deletes ButterCream's custom NVIDIA DRS profile." },
-              { op: "restore-defaults" as const, title: "Restore All PC Defaults", desc: "Resets Dev Mode, TDR, Huge Pages & NV profile in one UAC prompt." },
-            ].map((fx) => (
-              <div key={fx.op} className="rounded-xl p-3 bg-[var(--surface)]/70 border border-[var(--glass-edge)] flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-xs font-bold">{fx.title}</div>
-                  <div className="text-[10.5px] text-[var(--fg-muted)] mt-0.5">{fx.desc}</div>
-                </div>
-                <button onClick={() => void runPcFix(fx.op).then((m) => onToast(m)).catch((e) => onToast(String(e)))} className="h-8 px-3 shrink-0 rounded-lg bc-btn-soft text-[11px] font-bold cursor-pointer">
-                  Apply (UAC)
-                </button>
+        <section className="space-y-4">
+          <div className="bc-glass rounded-2xl p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-extrabold">PC Health Checks (Live D3D12 ReBAR, Dev Mode, HAGS, Pagefile &amp; More)</h2>
+                <p className="text-[11px] text-[var(--fg-muted)]">
+                  Detects real Windows &amp; GPU readiness directly via D3D12 <span className="font-mono">OPTIONS16</span> and registry checks — zero PowerShell.
+                </p>
               </div>
-            ))}
+              <button
+                disabled={!isTauriRuntime()}
+                onClick={() => { onRefreshSnapshot(); onToast("Re-scanned PC health checks."); }}
+                className="h-8 px-3 rounded-lg bc-btn-soft text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+              >
+                Re-check Health
+              </button>
+            </div>
+
+            {snapshot.pcHealthChecks.length === 0 ? (
+              <p className="text-xs text-[var(--fg-muted)]">Run native EXE to probe ReBAR, Developer Mode, HAGS, Pagefile, TDR, Huge Pages, and microcode.</p>
+            ) : (
+              <div className="space-y-2">
+                {snapshot.pcHealthChecks.map((c) => {
+                  const tone =
+                    c.status === "pass"
+                      ? "bg-[var(--ok)]/15 text-[var(--ok)] border-[var(--ok)]/35"
+                      : c.status === "fail"
+                      ? "bg-[var(--danger)]/15 text-[var(--danger)] border-[var(--danger)]/35"
+                      : c.status === "warn"
+                      ? "bg-[var(--warn)]/15 text-[var(--warn)] border-[var(--warn)]/35"
+                      : "bg-[var(--surface)] text-[var(--fg-subtle)] border-[var(--border)]";
+                  return (
+                    <div
+                      key={c.id}
+                      className={`rounded-xl p-3 border flex flex-wrap items-center justify-between gap-3 ${
+                        c.id === "rebar" && (c.status === "warn" || c.status === "fail")
+                          ? "bg-[var(--warn)]/10 border-[var(--warn)]/45"
+                          : "bg-[var(--surface)]/70 border-[var(--glass-edge)]"
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold flex flex-wrap items-center gap-2">
+                          {c.name}
+                          <span className={`font-mono text-[9px] font-extrabold px-1.5 py-0.5 rounded-full border uppercase ${tone}`}>
+                            {c.status}
+                          </span>
+                          <span className="font-mono text-[10.5px] font-normal text-[var(--fg-subtle)]">
+                            {c.value}
+                          </span>
+                        </div>
+                        <div className="text-[10.5px] text-[var(--fg-muted)] mt-0.5">{c.detail}</div>
+                      </div>
+                      {c.fixOp && (
+                        <button
+                          onClick={() =>
+                            void runPcFix(c.fixOp as Parameters<typeof runPcFix>[0])
+                              .then((m) => { onToast(m); onRefreshSnapshot(); })
+                              .catch((e) => onToast(String(e)))
+                          }
+                          className="h-8 px-3 shrink-0 rounded-lg bc-btn-soft text-[11px] font-bold cursor-pointer"
+                        >
+                          {c.fixLabel || "Apply (UAC)"}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="bc-glass rounded-2xl p-5 space-y-3">
+            <div>
+              <h3 className="text-sm font-extrabold">Advanced Tuning &amp; Restore Defaults (Native UAC)</h3>
+              <p className="text-[11px] text-[var(--fg-muted)]">Closed <span className="font-mono">--admin-task</span> allowlist, zero PowerShell, zero <span className="font-mono">-EncodedCommand</span>.</p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {[
+                { op: "nv-heap-1024" as const, title: "NVIDIA Shader Heap 1024 MiB", desc: "Sets 0x001ABC0F + isolates DXCache (unlimited)." },
+                { op: "nv-heap-2048" as const, title: "NVIDIA Shader Heap 2048 MiB", desc: "Sets 0x001ABC0F to 2048 MiB + isolates DXCache." },
+                { op: "nv-heap-remove" as const, title: "Remove NVIDIA Profile", desc: "Deletes ButterCream's custom NVIDIA DRS profile." },
+                { op: "restore-defaults" as const, title: "Restore All PC Defaults", desc: "Resets Dev Mode, TDR, Huge Pages & NV profile in one UAC prompt." },
+              ].map((fx) => (
+                <div key={fx.op} className="rounded-xl p-3 bg-[var(--surface)]/70 border border-[var(--glass-edge)] flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold">{fx.title}</div>
+                    <div className="text-[10.5px] text-[var(--fg-muted)] mt-0.5">{fx.desc}</div>
+                  </div>
+                  <button onClick={() => void runPcFix(fx.op).then((m) => { onToast(m); onRefreshSnapshot(); }).catch((e) => onToast(String(e)))} className="h-8 px-3 shrink-0 rounded-lg bc-btn-soft text-[11px] font-bold cursor-pointer">
+                    Apply (UAC)
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         </section>
       )}

@@ -14,6 +14,7 @@ import {
   importModDll,
   installViperFramework,
   isTauriRuntime,
+  openFolderNative,
   openSafeExternal,
   pickFile,
   removeMod,
@@ -32,6 +33,7 @@ export function ModsView({ onToast }: ModsViewProps) {
   const [viseInfo, setViseInfo] = useState<ViseCatalogInfo | null>(null);
   const [checking, setChecking] = useState(false);
   const [installingViper, setInstallingViper] = useState(false);
+  const [viperErr, setViperErr] = useState<string | null>(null);
 
   const refresh = () => {
     if (isTauriRuntime()) {
@@ -157,22 +159,35 @@ export function ModsView({ onToast }: ModsViewProps) {
             <div>
               <div className="text-xs font-bold">VIper Framework</div>
               <div className="font-mono text-[10px] text-[var(--fg-subtle)]">
-                {data.frameworkInstalled ? "viper_core.dll present" : "Not installed yet"}
+                {data.frameworkInstalled
+                  ? `viper_core.dll ${data.frameworkVersion ? `v${data.frameworkVersion}` : "present"}`
+                  : "Not installed yet"}
               </div>
             </div>
             {data.frameworkInstalled ? (
               <div className="flex items-center gap-2">
                 <span className="font-mono text-[10px] font-bold text-[var(--ok)] inline-flex items-center gap-1">
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  {data.frameworkAudit?.hasViperHomeDir ? "VIPER_HOME_DIR" : "Legacy"}
+                  {data.frameworkAudit?.hasViperHomeDir ? "VIPER_HOME_DIR" : "Installed"}
                 </span>
+                <button
+                  onClick={() => void openFolderNative(data.viperDir)}
+                  className="text-[10.5px] font-semibold text-[var(--fg-muted)] hover:underline cursor-pointer"
+                >
+                  Open
+                </button>
                 <button
                   disabled={installingViper}
                   onClick={() => {
                     setInstallingViper(true);
+                    setViperErr(null);
                     installViperFramework()
                       .then((m) => { refresh(); onToast(m); })
-                      .catch((e) => onToast(`VIper update failed: ${String(e)}`))
+                      .catch((e) => {
+                        const msg = String(e);
+                        setViperErr(msg);
+                        onToast(`VIper update failed: ${msg}`);
+                      })
                       .finally(() => setInstallingViper(false));
                   }}
                   className="text-[10.5px] font-semibold text-[var(--accent)] hover:underline cursor-pointer disabled:opacity-50"
@@ -186,9 +201,14 @@ export function ModsView({ onToast }: ModsViewProps) {
                   disabled={installingViper}
                   onClick={() => {
                     setInstallingViper(true);
+                    setViperErr(null);
                     installViperFramework()
                       .then((m) => { refresh(); onToast(m); })
-                      .catch((e) => onToast(`VIper install failed: ${String(e)}`))
+                      .catch((e) => {
+                        const msg = String(e);
+                        setViperErr(msg);
+                        onToast(`VIper install failed: ${msg}`);
+                      })
                       .finally(() => setInstallingViper(false));
                   }}
                   className="h-7 px-2.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[10.5px] font-bold cursor-pointer disabled:opacity-50"
@@ -226,6 +246,12 @@ export function ModsView({ onToast }: ModsViewProps) {
             </button>
           </div>
         </div>
+
+        {viperErr && (
+          <div className="rounded-xl p-3 bg-[var(--danger)]/12 border border-[var(--danger)]/40 text-xs text-[var(--danger)]">
+            {viperErr}
+          </div>
+        )}
 
         {data.hasLegacyTrap && (
           <div className="rounded-xl p-3 bg-[var(--warn)]/12 border border-[var(--warn)]/40 flex items-center gap-2.5 text-xs">

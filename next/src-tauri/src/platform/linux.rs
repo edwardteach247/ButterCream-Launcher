@@ -46,6 +46,8 @@ pub fn detect_system_snapshot() -> SystemSnapshot {
         portable_root,
         folder_issue,
         prefs,
+        rebar_enabled: None,
+        pc_health_checks: Vec::new(),
     }
 }
 

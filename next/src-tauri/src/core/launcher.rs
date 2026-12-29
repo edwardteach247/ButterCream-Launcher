@@ -106,7 +106,11 @@ pub fn prepare_ini_and_env(root: &Path, cfg: &LauncherNextConfig) -> Result<(Vec
         }
         let mut pic = preset.picture_ini.clone();
         let mut unt = preset.untested_ini.clone();
-        let overrides = active_overrides(cfg);
+        let overrides = if cfg.run_default_once {
+            BTreeMap::new()
+        } else {
+            active_overrides(cfg)
+        };
         if !overrides.is_empty() {
             let schema = load_settings_schema(root);
             for (k, v) in overrides {
@@ -165,12 +169,66 @@ fn attach_kill_on_close_job(pid: u32) -> Option<windows::Win32::Foundation::HAND
     }
 }
 
+pub fn has_d3d12_debug_layer() -> bool {
+    #[cfg(windows)]
+    {
+        if let Some(sr) = std::env::var_os("SystemRoot") {
+            return PathBuf::from(sr)
+                .join("System32")
+                .join("d3d12sdklayers.dll")
+                .is_file();
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+pub fn apply_lite_diag_env(cfg: &LauncherNextConfig, env_map: &mut BTreeMap<String, String>) -> Vec<String> {
+    let mut notes = Vec::new();
+    let any = cfg.lite_diag_stutter || cfg.lite_diag_gpu_crash || cfg.lite_diag_hang;
+    if !any {
+        notes.push("No Diagnostics Lite checks selected — running normal flags.".to_string());
+        return notes;
+    }
+    env_map.insert("LARP_LITE_DIAG".to_string(), "1".to_string());
+    if cfg.lite_diag_stutter {
+        env_map.insert("LARP_PERF_OVERLAY".to_string(), "1".to_string());
+        env_map.insert("LARP_HITCH_MS".to_string(), "40".to_string());
+        env_map.insert(
+            "LARP_CARD_TIMES".to_string(),
+            if cfg.lite_diag_card_times_all { "all" } else { "1" }.to_string(),
+        );
+    }
+    if cfg.lite_diag_hang {
+        env_map.insert("LARP_HITCH_MS".to_string(), "40".to_string());
+        env_map.insert("LARP_SYNC_LOG".to_string(), "1".to_string());
+        env_map.insert("LARP_D3D12_DRED".to_string(), "auto".to_string());
+    }
+    if cfg.lite_diag_gpu_crash {
+        // Full DRED breadcrumbs supersede page-fault-only ("auto").
+        env_map.insert("LARP_D3D12_DRED".to_string(), "1".to_string());
+        env_map.insert("LARP_SYNC_LOG".to_string(), "1".to_string());
+        env_map.insert("LARP_CRASH_DUMP".to_string(), "small".to_string());
+        if cfg.lite_diag_heavy_d3d12 {
+            if has_d3d12_debug_layer() {
+                env_map.insert("LARP_D3D12_DEBUG".to_string(), "1".to_string());
+            } else {
+                notes.push("Skipped LARP_D3D12_DEBUG=1: Windows Graphics Tools (System32\\d3d12sdklayers.dll) is not installed.".to_string());
+            }
+        }
+    }
+    notes
+}
+
 pub async fn spawn_managed_process(
     app: AppHandle,
     state: RunningProcessState,
     root: PathBuf,
     cfg: LauncherNextConfig,
-    mode: String, // "game" | "precompile"
+    mode: String, // "game" | "precompile" | "diag"
 ) -> Result<u32, String> {
     if state.pid.lock().unwrap().is_some() {
         return Err("A ButterCream process is already running.".to_string());
@@ -184,7 +242,8 @@ pub async fn spawn_managed_process(
         return Err("No ButterCream.exe / larp.exe installed in bin\\. Download a build in Setup.".to_string());
     };
 
-    let (mut args, env_map) = prepare_ini_and_env(&root, &cfg)?;
+    let (mut args, mut env_map) = prepare_ini_and_env(&root, &cfg)?;
+    let mut diag_notes = Vec::new();
     if mode == "precompile" {
         args.push("--warm".to_string());
         args.push(if cfg.precompile_scope == "all" {
@@ -192,6 +251,16 @@ pub async fn spawn_managed_process(
         } else {
             "used_only".to_string()
         });
+    } else if mode == "diag" {
+        diag_notes = apply_lite_diag_env(&cfg, &mut env_map);
+    }
+
+    // One-shot "Run with default" clears automatically right after launching.
+    if cfg.run_default_once {
+        let mut next_cfg = cfg.clone();
+        next_cfg.run_default_once = false;
+        let _ = crate::core::state::save_config(&root, &next_cfg);
+        diag_notes.push("Used clean built-in preset defaults for this run (your saved overrides remain intact).".to_string());
     }
 
     let logs_dir = root.join("logs");
@@ -223,11 +292,27 @@ pub async fn spawn_managed_process(
         "process-log",
         ProcessLogEvent {
             mode: mode.clone(),
-            line: format!("Started {} (PID {pid}) {}", exe.display(), args.join(" ")),
+            line: format!(
+                "Started {} (PID {pid}) {}{}",
+                exe.display(),
+                args.join(" "),
+                if mode == "diag" { " [DIAG LITE]" } else { "" }
+            ),
             done: false,
             exit_code: None,
         },
     );
+    for note in diag_notes {
+        let _ = app.emit(
+            "process-log",
+            ProcessLogEvent {
+                mode: mode.clone(),
+                line: format!("[note] {note}"),
+                done: false,
+                exit_code: None,
+            },
+        );
+    }
 
     let app_clone = app.clone();
     let state_clone = state.clone();
