@@ -15,6 +15,7 @@ import {
   applyActivePresetToIni,
   createCustomPreset,
   deleteCustomPreset,
+  estimateEffectiveVram,
   exportBc2Code,
   fetchSettingsSchema,
   importBc2Code,
@@ -27,13 +28,16 @@ import {
 import {
   LauncherNextConfig,
   PresetDefinition,
+  PresetVramEstimate,
   SettingSchemaEntry,
   SettingsSchemaPayload,
+  SystemSnapshot,
 } from "../types";
 
 interface PresetWorkbenchProps {
   presets: PresetDefinition[];
   cfg: LauncherNextConfig;
+  snapshot: SystemSnapshot;
   onConfigChange: (next: LauncherNextConfig) => void;
   onSelectPreset: (id: string, isCustom: boolean) => void;
   onToast: (msg: string) => void;
@@ -55,11 +59,13 @@ function parseDomainOptions(domain: string): string[] | null {
 export function PresetWorkbench({
   presets,
   cfg,
+  snapshot,
   onConfigChange,
   onSelectPreset,
   onToast,
 }: PresetWorkbenchProps) {
   const [schema, setSchema] = useState<SettingsSchemaPayload | null>(null);
+  const [liveVram, setLiveVram] = useState<PresetVramEstimate | null>(null);
   const [query, setQuery] = useState("");
   const [pageFilter, setPageFilter] = useState("All");
   const [whenFilter, setWhenFilter] = useState("all");
@@ -91,6 +97,54 @@ export function PresetWorkbench({
   }, [activeCustom, cfg.presetOverrides, cfg.activePreset]);
 
   const modifiedCount = Object.keys(activeOverrides).length;
+  const vramByPreset = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const est of snapshot.vramEstimates) {
+      m.set(est.presetId, est.totalPeakMb / 1024);
+    }
+    return m;
+  }, [snapshot.vramEstimates]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const t = window.setTimeout(() => {
+      estimateEffectiveVram(
+        basePresetId,
+        cfg.runDefaultOnce ? {} : activeOverrides,
+        snapshot.gpu.dedicatedVramMb
+      )
+        .then(setLiveVram)
+        .catch(() => {});
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [basePresetId, activeOverrides, cfg.runDefaultOnce, snapshot.gpu.dedicatedVramMb]);
+
+  const baseEstMb =
+    snapshot.vramEstimates.find((e) => e.presetId === basePresetId)?.totalPeakMb ?? 0;
+  const effEstMb = liveVram?.totalPeakMb ?? baseEstMb;
+  const effEstGb = effEstMb / 1024;
+  const gpuVramGb = snapshot.gpu.dedicatedVramMb / 1024;
+  const vramDeltaMb = baseEstMb > 0 && effEstMb > 0 ? effEstMb - baseEstMb : 0;
+  const vramPct = gpuVramGb > 0 && effEstGb > 0 ? Math.round((effEstGb / gpuVramGb) * 100) : 0;
+  const vramStatus =
+    isUnlockedIngame && modifiedCount === 0
+      ? "unlocked"
+      : liveVram?.status ??
+        (gpuVramGb <= 0
+          ? "unknown"
+          : effEstGb / gpuVramGb <= 0.82
+          ? "ok"
+          : effEstGb / gpuVramGb <= 0.96
+          ? "warn"
+          : "over");
+  const vramColor =
+    vramStatus === "ok" || vramStatus === "unlocked"
+      ? "var(--ok)"
+      : vramStatus === "warn"
+      ? "var(--warn)"
+      : vramStatus === "over"
+      ? "var(--danger)"
+      : "var(--accent)";
 
   const pages = useMemo(() => {
     if (!schema) return ["All"];
@@ -239,17 +293,28 @@ export function PresetWorkbench({
                   }`}
                 >
                   <span className="text-xs truncate">{p.name}</span>
-                  {ovCount > 0 && (
-                    <span
-                      className={`font-mono text-[9px] px-1.5 py-0.5 rounded-full ${
-                        sel
-                          ? "bg-black/20 text-[var(--accent-fg)]"
-                          : "bg-[rgba(var(--accent-2-rgb),0.2)] text-[var(--accent-2)]"
-                      }`}
-                    >
-                      +{ovCount}
-                    </span>
-                  )}
+                  <span className="flex items-center gap-1 shrink-0">
+                    {p.id !== "ingame" && (vramByPreset.get(p.id) ?? 0) > 0 && (
+                      <span
+                        className={`font-mono text-[9px] ${
+                          sel ? "text-[var(--accent-fg)]/80" : "text-[var(--fg-subtle)]"
+                        }`}
+                      >
+                        {(vramByPreset.get(p.id) ?? 0).toFixed(1)}G
+                      </span>
+                    )}
+                    {ovCount > 0 && (
+                      <span
+                        className={`font-mono text-[9px] px-1.5 py-0.5 rounded-full ${
+                          sel
+                            ? "bg-black/20 text-[var(--accent-fg)]"
+                            : "bg-[rgba(var(--accent-2-rgb),0.2)] text-[var(--accent-2)]"
+                        }`}
+                      >
+                        +{ovCount}
+                      </span>
+                    )}
+                  </span>
                 </button>
               );
             })}
@@ -421,6 +486,39 @@ export function PresetWorkbench({
                 Apply to settings.ini
               </button>
             </div>
+          </div>
+
+          {/* Live Dynamic VRAM Meter (updates as presets & features change) */}
+          <div className="rounded-xl p-3 bg-[var(--surface)]/70 border border-[var(--glass-edge)] space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+              <span className="font-bold text-[var(--fg)]">
+                Estimated Peak VRAM{" "}
+                {vramDeltaMb !== 0 && !cfg.runDefaultOnce && (
+                  <span className={vramDeltaMb > 0 ? "text-[var(--warn)]" : "text-[var(--ok)]"}>
+                    ({vramDeltaMb > 0 ? "+" : ""}
+                    {(vramDeltaMb / 1024).toFixed(2)} GB from edits)
+                  </span>
+                )}
+              </span>
+              <span className="font-bold" style={{ color: vramColor }}>
+                {vramStatus === "unlocked"
+                  ? "F10 owns VRAM"
+                  : gpuVramGb > 0
+                  ? `${effEstGb.toFixed(2)} / ${gpuVramGb.toFixed(1)} GB (${vramPct}% · ${vramStatus.toUpperCase()})`
+                  : `~${effEstGb.toFixed(2)} GB`}
+              </span>
+            </div>
+            {vramStatus !== "unlocked" && (
+              <div className="h-2 rounded-full bg-[var(--bg)] overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all"
+                  style={{
+                    width: `${gpuVramGb > 0 ? Math.min(100, Math.max(4, vramPct)) : 40}%`,
+                    background: vramColor,
+                  }}
+                />
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-2 items-center">

@@ -145,6 +145,9 @@ export interface SystemSnapshot {
   folderIssue: FolderIssue | null;
   prefs: LauncherPrefsSummary;
   rebarEnabled: boolean | null;
+  monitorWidth: number;
+  monitorHeight: number;
+  monitorRefreshHz: number;
   pcHealthChecks: PcHealthCheck[];
 }
 
@@ -494,7 +497,7 @@ export const FALLBACK_PRESETS: PresetDefinition[] = [
 ];
 
 export const FALLBACK_SNAPSHOT: SystemSnapshot = {
-  launcherVersion: "3.0.0-alpha.5",
+  launcherVersion: "3.0.0-alpha.6",
   osFamily: "web-preview",
   osLabel: "Browser Preview (non-Tauri)",
   osBuild: 0,
@@ -541,5 +544,8 @@ export const FALLBACK_SNAPSHOT: SystemSnapshot = {
     showPrereleases: false,
   },
   rebarEnabled: null,
+  monitorWidth: 0,
+  monitorHeight: 0,
+  monitorRefreshHz: 0,
   pcHealthChecks: [],
 };

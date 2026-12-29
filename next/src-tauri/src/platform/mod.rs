@@ -62,6 +62,9 @@ pub struct SystemSnapshot {
     pub folder_issue: Option<FolderIssue>,
     pub prefs: LauncherPrefsSummary,
     pub rebar_enabled: Option<bool>,
+    pub monitor_width: u32,
+    pub monitor_height: u32,
+    pub monitor_refresh_hz: u32,
     pub pc_health_checks: Vec<PcHealthCheck>,
 }
 

@@ -23,6 +23,7 @@ import {
   ModsOverview,
   NextReleaseCheck,
   PresetDefinition,
+  PresetVramEstimate,
   ProcessLogEvent,
   RuntimeReadiness,
   SavesOverview,
@@ -163,6 +164,18 @@ export async function fetchSettingsSchema(): Promise<SettingsSchemaPayload | nul
   } catch {
     return null;
   }
+}
+
+export async function estimateEffectiveVram(
+  presetId: string,
+  overrides: Record<string, string>,
+  gpuVramMb: number
+): Promise<PresetVramEstimate> {
+  return invoke<PresetVramEstimate>("estimate_effective_vram", {
+    presetId,
+    overrides,
+    gpuVramMb,
+  });
 }
 
 export async function pickFolder(title: string): Promise<string | null> {

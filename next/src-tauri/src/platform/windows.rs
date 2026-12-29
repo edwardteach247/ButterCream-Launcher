@@ -19,6 +19,7 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE,
 };
+use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use winreg::enums::HKEY_LOCAL_MACHINE;
@@ -115,6 +116,20 @@ fn query_cpu_and_dev_mode() -> (String, Option<Vec<u8>>, bool) {
         .map(|v| v != 0)
         .unwrap_or(false);
     (cpu_name, rev_bytes, dev_mode)
+}
+
+fn query_primary_monitor_mode() -> (u32, u32, u32) {
+    let mut dm = DEVMODEW {
+        dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    unsafe {
+        if EnumDisplaySettingsW(None, ENUM_CURRENT_SETTINGS, &mut dm).as_bool() {
+            (dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency)
+        } else {
+            (0, 0, 0)
+        }
+    }
 }
 
 fn probe_primary_d3d12_rebar() -> Option<bool> {
@@ -545,6 +560,7 @@ pub fn detect_system_snapshot() -> SystemSnapshot {
     let prefs = load_prefs_readonly(&portable_dir);
     let folder_issue = check_portable_folder(&portable_root, &prefs.ignored_install_folder_warn_path);
     let rebar_enabled = probe_primary_d3d12_rebar();
+    let (monitor_width, monitor_height, monitor_refresh_hz) = query_primary_monitor_mode();
     let pc_health_checks = build_pc_health_checks(
         build,
         dev_mode_enabled,
@@ -578,6 +594,9 @@ pub fn detect_system_snapshot() -> SystemSnapshot {
         folder_issue,
         prefs,
         rebar_enabled,
+        monitor_width,
+        monitor_height,
+        monitor_refresh_hz,
         pc_health_checks,
     }
 }

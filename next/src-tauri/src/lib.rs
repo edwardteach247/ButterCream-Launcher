@@ -46,7 +46,10 @@ use core::updater::{
     apply_next_self_update as core_apply_next_update,
     check_next_prerelease as core_check_next_prerelease, cleanup_old_exe, NextReleaseCheck,
 };
-use core::vram::{estimate_preset_vram as calc_preset_vram, PresetVramEstimate};
+use core::vram::{
+    estimate_effective_vram as calc_effective_vram, estimate_preset_vram as calc_preset_vram,
+    PresetVramEstimate,
+};
 use platform::{BackdropMode, SystemSnapshot};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -375,6 +378,15 @@ fn estimate_preset_vram(preset_id: String, gpu_vram_mb: u64) -> PresetVramEstima
 }
 
 #[tauri::command]
+fn estimate_effective_vram(
+    preset_id: String,
+    overrides: BTreeMap<String, String>,
+    gpu_vram_mb: u64,
+) -> PresetVramEstimate {
+    calc_effective_vram(&preset_id, &overrides, gpu_vram_mb)
+}
+
+#[tauri::command]
 fn check_folder_safety(folder_path: String) -> Option<FolderIssue> {
     check_portable_folder(&folder_path, "")
 }
@@ -564,8 +576,48 @@ fn submit_feedback(message: String) -> Result<FeedbackPackResult, String> {
     let cfg = core_load_config(&root);
     let snap = platform::detect_system_snapshot();
     let installed_tag = installed_build_tag(&root);
-    let ov_count = core::launcher::active_overrides(&cfg).len();
+    let ov_map = core::launcher::active_overrides(&cfg);
+    let ov_count = ov_map.len();
     let hw_json = serde_json::to_string_pretty(&snap).unwrap_or_else(|_| "{}".to_string());
+
+    // Resolve effective display mode (windowed / borderless / fullscreen) and game resolution.
+    let title_dir = root.join("data").join(core::saves::SAVE_TITLE_ID);
+    let ini_secs = core::ini::read_ini_sections(&title_dir.join("settings.ini")).unwrap_or_default();
+    let menu_secs = core::ini::read_ini_sections(&title_dir.join("menu_style.ini")).unwrap_or_default();
+    let get_ini = |k: &str| -> Option<String> {
+        ov_map
+            .get(k)
+            .cloned()
+            .or_else(|| ini_secs.get("picture").and_then(|s| s.get(k)).cloned())
+            .or_else(|| ini_secs.get("").and_then(|s| s.get(k)).cloned())
+            .or_else(|| menu_secs.get("").and_then(|s| s.get(k)).cloned())
+    };
+    let display_mode = if let Some(wm) = get_ini("window_mode") {
+        wm
+    } else if let Some(dm) = get_ini("display_mode") {
+        dm
+    } else if get_ini("fullscreen")
+        .map(|f| matches!(f.to_ascii_lowercase().as_str(), "on" | "1" | "true"))
+        .unwrap_or(false)
+    {
+        "fullscreen".to_string()
+    } else {
+        "windowed (default)".to_string()
+    };
+    let game_res = get_ini("resolution").unwrap_or_else(|| {
+        core::presets::find_preset(&cfg.active_preset)
+            .and_then(|p| p.env_vars.get("LARP_RESOLUTION").cloned())
+            .unwrap_or_else(|| "auto / preset default".to_string())
+    });
+    let monitor_str = if snap.monitor_width > 0 && snap.monitor_height > 0 {
+        if snap.monitor_refresh_hz > 0 {
+            format!("{}x{} @ {} Hz", snap.monitor_width, snap.monitor_height, snap.monitor_refresh_hz)
+        } else {
+            format!("{}x{}", snap.monitor_width, snap.monitor_height)
+        }
+    } else {
+        "Unknown".to_string()
+    };
 
     let mut lines = vec![
         format!("- **Launcher Next:** v{}", snap.launcher_version),
@@ -574,6 +626,8 @@ fn submit_feedback(message: String) -> Result<FeedbackPackResult, String> {
             if installed_tag.is_empty() { "not installed" } else { &installed_tag }
         ),
         format!("- **Active Preset:** `{}` (+{} overrides)", cfg.active_preset, ov_count),
+        format!("- **Monitor:** {monitor_str}"),
+        format!("- **Display Mode:** {display_mode} | **Game Resolution:** {game_res}"),
         format!("- **OS:** {}", snap.os_label),
         format!("- **CPU:** {} ({} threads)", snap.cpu_name, snap.logical_threads),
         format!(
@@ -747,6 +801,7 @@ pub fn run() {
             apply_active_preset_to_ini,
             get_settings_schema,
             estimate_preset_vram,
+            estimate_effective_vram,
             check_folder_safety,
             pick_folder,
             pick_file,

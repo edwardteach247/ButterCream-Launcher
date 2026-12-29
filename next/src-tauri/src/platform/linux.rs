@@ -47,6 +47,9 @@ pub fn detect_system_snapshot() -> SystemSnapshot {
         folder_issue,
         prefs,
         rebar_enabled: None,
+        monitor_width: 0,
+        monitor_height: 0,
+        monitor_refresh_hz: 0,
         pc_health_checks: Vec::new(),
     }
 }

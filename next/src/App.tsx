@@ -28,6 +28,7 @@ import cupcakeSvg from "./assets/buttercream-cupcake.svg";
 import {
   applyBackdropMode,
   dismissFolderWarning,
+  estimateEffectiveVram,
   fetchConfig,
   fetchPresets,
   fetchReadiness,
@@ -58,6 +59,7 @@ import {
   LauncherNextConfig,
   NavTabId,
   PresetDefinition,
+  PresetVramEstimate,
   RuntimeReadiness,
   SystemSnapshot,
   THEMES,
@@ -77,8 +79,9 @@ const EASY_MODE_SUBTABS = [
   { n: 1, label: "Theme" },
   { n: 2, label: "Game Folder" },
   { n: 3, label: "Build & DLLs" },
-  { n: 4, label: "PC Fixes (Opt.)" },
-  { n: 5, label: "Launch" },
+  { n: 4, label: "Preset" },
+  { n: 5, label: "PC Fixes (Opt.)" },
+  { n: 6, label: "Launch" },
 ];
 
 export function App() {
@@ -107,6 +110,7 @@ export function App() {
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState("");
   const [sendingFeedback, setSendingFeedback] = useState(false);
+  const [livePlayVram, setLivePlayVram] = useState<PresetVramEstimate | null>(null);
 
   const refreshSnapshot = () => {
     fetchSystemSnapshot().then(setSnapshot).catch(() => {});
@@ -301,11 +305,20 @@ export function App() {
     presets.find((p) => p.id === (activeCustom ? activeCustom.basePreset : cfg.activePreset)) ??
     presets[5] ??
     presets[0];
-  const activeOvCount = Object.keys(
-    activeCustom
-      ? activeCustom.overrides
-      : cfg.presetOverrides[cfg.activePreset] || {}
-  ).length;
+  const activeOverridesMap = activeCustom
+    ? activeCustom.overrides
+    : cfg.presetOverrides[cfg.activePreset] || {};
+  const activeOvCount = Object.keys(activeOverridesMap).length;
+
+  useEffect(() => {
+    if (!isTauriRuntime() || activeOvCount === 0 || cfg.runDefaultOnce) {
+      setLivePlayVram(null);
+      return;
+    }
+    estimateEffectiveVram(activePresetObj.id, activeOverridesMap, snapshot.gpu.dedicatedVramMb)
+      .then(setLivePlayVram)
+      .catch(() => setLivePlayVram(null));
+  }, [activePresetObj.id, activeOvCount, cfg.runDefaultOnce, snapshot.gpu.dedicatedVramMb, JSON.stringify(activeOverridesMap)]);
 
   const gpuVramGb = snapshot.gpu.dedicatedVramMb / 1024;
   const vramByPreset = useMemo(() => {
@@ -316,11 +329,15 @@ export function App() {
     return m;
   }, [snapshot.vramEstimates]);
 
-  const activeEstObj = snapshot.vramEstimates.find(
-    (e) => e.presetId === activePresetObj.id
-  );
+  const activeEstObj =
+    livePlayVram ??
+    snapshot.vramEstimates.find((e) => e.presetId === activePresetObj.id);
   const activeEstGb =
-    activePresetObj.id === "ingame" ? 0 : vramByPreset.get(activePresetObj.id) ?? 8.1;
+    activePresetObj.id === "ingame" && !livePlayVram
+      ? 0
+      : livePlayVram
+      ? livePlayVram.totalPeakMb / 1024
+      : vramByPreset.get(activePresetObj.id) ?? 8.1;
   const vramRatio =
     activeEstGb > 0 && gpuVramGb > 0 ? Math.min(1.25, activeEstGb / gpuVramGb) : 0;
   const vramTone =
@@ -807,6 +824,7 @@ export function App() {
             <PresetWorkbench
               presets={presets}
               cfg={cfg}
+              snapshot={snapshot}
               onConfigChange={setCfg}
               onSelectPreset={handleSelectPreset}
               onToast={flashToast}
@@ -838,11 +856,13 @@ export function App() {
           {activeTab === "easymode" && (
             <EasyModeView
               cfg={cfg}
+              presets={presets}
               snapshot={snapshot}
               readiness={readiness}
               step={easyStep}
               onStepChange={setEasyStep}
               onThemeSelect={handleSelectTheme}
+              onSelectPreset={handleSelectPreset}
               onConfigChange={setCfg}
               onNavigate={setActiveTab}
               onLaunch={(m) => void handleLaunch(m)}

@@ -1,7 +1,9 @@
-import { CheckCircle2, FolderOpen, Play, Shield, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useRef } from "react";
+import { CheckCircle2, FolderOpen, Play, Shield, Sparkles, Wand2 } from "lucide-react";
 import { isTauriRuntime, persistConfig, pickFolder, runPcFix } from "../bridge";
 import {
   LauncherNextConfig,
+  PresetDefinition,
   RuntimeReadiness,
   SystemSnapshot,
   THEMES,
@@ -10,11 +12,13 @@ import {
 
 interface EasyModeViewProps {
   cfg: LauncherNextConfig;
+  presets: PresetDefinition[];
   snapshot: SystemSnapshot;
   readiness: RuntimeReadiness;
   step: number;
   onStepChange: (step: number) => void;
   onThemeSelect: (id: ThemeId) => void;
+  onSelectPreset: (id: string, isCustom: boolean) => void;
   onConfigChange: (next: LauncherNextConfig) => void;
   onNavigate: (tab: "setup" | "play" | "tools") => void;
   onLaunch: (mode: "precompile" | "game") => void;
@@ -23,17 +27,43 @@ interface EasyModeViewProps {
 
 export function EasyModeView({
   cfg,
+  presets,
   snapshot,
   readiness,
   step,
   onStepChange,
   onThemeSelect,
+  onSelectPreset,
   onConfigChange,
   onNavigate,
   onLaunch,
   onToast,
 }: EasyModeViewProps) {
   const isNvidia = snapshot.gpu.vendor.toLowerCase().includes("nvidia");
+  const autoSeededRef = useRef(false);
+
+  const vramByPreset = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const est of snapshot.vramEstimates) {
+      m.set(est.presetId, est.totalPeakMb / 1024);
+    }
+    return m;
+  }, [snapshot.vramEstimates]);
+
+  // First-boot auto-tune: preselect recommended preset once when Easy Mode hasn't finished yet.
+  useEffect(() => {
+    if (
+      !autoSeededRef.current &&
+      !cfg.easyModeDone &&
+      snapshot.recommendedPreset &&
+      snapshot.gpu.dedicatedVramMb > 0
+    ) {
+      autoSeededRef.current = true;
+      if (cfg.activePreset !== snapshot.recommendedPreset && !cfg.activeCustomPresetId) {
+        onSelectPreset(snapshot.recommendedPreset, false);
+      }
+    }
+  }, [cfg.easyModeDone, cfg.activePreset, cfg.activeCustomPresetId, snapshot.recommendedPreset, snapshot.gpu.dedicatedVramMb]);
 
   const pickGame = async () => {
     const dir = await pickFolder("Select folder containing game_scarlett_master.exe");
@@ -60,8 +90,9 @@ export function EasyModeView({
           { n: 1, label: "Theme" },
           { n: 2, label: "Game Folder" },
           { n: 3, label: "Build & DLLs" },
-          { n: 4, label: "PC Fixes (Opt.)" },
-          { n: 5, label: "Launch" },
+          { n: 4, label: "Preset" },
+          { n: 5, label: "PC Fixes (Opt.)" },
+          { n: 6, label: "Launch" },
         ].map(({ n, label }) => (
           <button
             key={n}
@@ -178,6 +209,80 @@ export function EasyModeView({
         {step === 4 && (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-2xl font-extrabold">Pick a Graphics Preset</h2>
+                <p className="text-xs text-[var(--fg-muted)] mt-0.5">
+                  Ordered from lowest to highest VRAM. Your GPU:{" "}
+                  <span className="font-mono text-[var(--fg)] font-semibold">
+                    {snapshot.gpu.name}
+                    {snapshot.gpu.dedicatedVramMb > 0
+                      ? ` (${(snapshot.gpu.dedicatedVramMb / 1024).toFixed(1)} GB VRAM)`
+                      : ""}
+                  </span>
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  onSelectPreset(snapshot.recommendedPreset, false);
+                  const nm =
+                    presets.find((p) => p.id === snapshot.recommendedPreset)?.name ??
+                    snapshot.recommendedPreset;
+                  onToast(`Auto-tuned to recommended preset: ${nm}`);
+                }}
+                className="h-9 px-3.5 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Wand2 className="w-3.5 h-3.5" />
+                Auto-Tune / Select Best
+              </button>
+            </div>
+            <div className="space-y-1.5 max-h-[380px] overflow-y-auto bc-scroll pr-1">
+              {presets.map((p) => {
+                const sel = !cfg.activeCustomPresetId && cfg.activePreset === p.id;
+                const isRec = p.id === snapshot.recommendedPreset;
+                const recGb = p.id === "ingame" ? 0 : vramByPreset.get(p.id) ?? 0;
+                return (
+                  <button
+                    key={p.id}
+                    onClick={() => onSelectPreset(p.id, false)}
+                    className={`w-full rounded-xl p-3 border text-left cursor-pointer transition flex items-center justify-between gap-3 ${
+                      sel
+                        ? "bg-[var(--card-sel)] border-[var(--accent)]"
+                        : "bg-[var(--surface)]/70 border-[var(--glass-edge)] hover:border-[rgba(var(--accent-rgb),0.45)]"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold flex flex-wrap items-center gap-2">
+                        {p.name}
+                        {isRec && (
+                          <span className="font-mono text-[9px] font-extrabold px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)]">
+                            BEST FOR YOUR PC
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10.5px] text-[var(--fg-muted)] mt-0.5 truncate">
+                        {p.tagline}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 font-mono">
+                      <div className="text-[11px] font-bold text-[var(--accent)]">
+                        {p.id === "ingame"
+                          ? "Unlocked"
+                          : recGb > 0
+                          ? `~${recGb.toFixed(1)} GB VRAM`
+                          : p.target}
+                      </div>
+                      <div className="text-[9.5px] text-[var(--fg-subtle)]">{p.target}</div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        {step === 5 && (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-2xl font-extrabold flex items-center gap-2">
                 <Shield className="w-5 h-5 text-[var(--accent)]" />
                 PC Fixes
@@ -267,7 +372,7 @@ export function EasyModeView({
           </>
         )}
 
-        {step === 5 && (
+        {step === 6 && (
           <>
             <h2 className="text-2xl font-extrabold">Ready to Roll!</h2>
             <p className="text-sm text-[var(--fg-muted)]">
@@ -300,12 +405,12 @@ export function EasyModeView({
           >
             Back
           </button>
-          {step < 5 && (
+          {step < 6 && (
             <button
-              onClick={() => onStepChange(Math.min(5, step + 1))}
+              onClick={() => onStepChange(Math.min(6, step + 1))}
               className="h-8 px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-bold cursor-pointer"
             >
-              {step === 4 ? "Next / Skip →" : "Next →"}
+              {step === 5 ? "Next / Skip →" : "Next →"}
             </button>
           )}
         </div>

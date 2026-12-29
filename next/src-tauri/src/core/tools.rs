@@ -435,12 +435,21 @@ fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> &str {
     &s[..end]
 }
 
+fn format_explorer_select_arg(path: &Path) -> String {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let s = resolved.to_string_lossy().to_string();
+    let clean = s.strip_prefix("\\\\?\\").unwrap_or(&s).replace('/', "\\");
+    format!("/select,\"{clean}\"")
+}
+
 fn open_explorer_select(path: &Path) {
     #[cfg(windows)]
     {
-        let p = path.to_string_lossy().to_string();
+        use std::os::windows::process::CommandExt;
+        // CRITICAL: use raw_arg so Rust does NOT wrap `/select,<path with spaces>` in outer quotes
+        // (which makes explorer.exe silently fall back to opening Documents!).
         let _ = std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{p}"))
+            .raw_arg(format_explorer_select_arg(path))
             .spawn();
     }
     #[cfg(not(windows))]
@@ -931,5 +940,15 @@ mod tests {
         assert_eq!(runs[0].peak_vram_mb, Some(8200.0));
         assert_eq!(runs[0].cpu_prep_ms, Some(9.5));
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn explorer_select_arg_keeps_unquoted_switch_and_strips_verbatim_prefix() {
+        let p = Path::new(r"\\?\C:\Games\Butter Cream\tmp\buttercream-feedback-1.zip");
+        let arg = format_explorer_select_arg(p);
+        assert_eq!(
+            arg,
+            r#"/select,"C:\Games\Butter Cream\tmp\buttercream-feedback-1.zip""#
+        );
     }
 }
