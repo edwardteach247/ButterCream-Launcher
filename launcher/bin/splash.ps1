@@ -18,7 +18,19 @@ param(
 $ErrorActionPreference = "SilentlyContinue"
 $binDir = $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($StatusFile)) {
-    $StatusFile = Join-Path ([System.IO.Path]::GetTempPath()) "bc-launcher-splash.status"
+    $spRoot = Split-Path -Parent $binDir
+    $spTmp = if ($spRoot) { Join-Path $spRoot "tmp" } else { "" }
+    try {
+        if ($spTmp) {
+            if (-not (Test-Path -LiteralPath $spTmp -PathType Container)) {
+                New-Item -ItemType Directory -Path $spTmp -Force -ErrorAction Stop | Out-Null
+            }
+            $StatusFile = Join-Path $spTmp "bc-launcher-splash.status"
+        }
+    } catch { $StatusFile = "" }
+    if ([string]::IsNullOrWhiteSpace($StatusFile)) {
+        $StatusFile = Join-Path ([System.IO.Path]::GetTempPath()) "bc-launcher-splash.status"
+    }
 }
 if ([string]::IsNullOrWhiteSpace($LauncherScript)) {
     $LauncherScript = Join-Path $binDir "launcher.ps1"

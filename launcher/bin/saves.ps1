@@ -301,11 +301,27 @@ function Copy-NormalizedSaves([string]$SrcSaves, [string]$DstSaves) {
     }
 }
 
-function Resolve-SaveSource([string]$PathValue, [string]$Stage = "") {
+function Get-BcSavesTempRoot([string]$BaseRoot = "") {
+    if (-not [string]::IsNullOrWhiteSpace($BaseRoot) -and (Test-Path -LiteralPath $BaseRoot -PathType Container)) {
+        try {
+            $cand = Join-Path $BaseRoot "tmp"
+            if (-not (Test-Path -LiteralPath $cand -PathType Container)) {
+                New-Item -ItemType Directory -Path $cand -Force -ErrorAction Stop | Out-Null
+            }
+            $probe = Join-Path $cand (".bc-w-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+            [System.IO.File]::WriteAllText($probe, "", [System.Text.UTF8Encoding]::new($false))
+            Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+            return $cand
+        } catch {}
+    }
+    return [System.IO.Path]::GetTempPath()
+}
+
+function Resolve-SaveSource([string]$PathValue, [string]$Stage = "", [string]$RootDir = "") {
     $tid = Get-SaveTitleId
     $scid = Get-SaveScid $tid
     $getStageTitle = {
-        if (-not $Stage) { $Stage = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-save-stage-" + [Guid]::NewGuid().ToString("N")) }
+        if (-not $Stage) { $Stage = Join-Path (Get-BcSavesTempRoot $RootDir) ("bc-save-stage-" + [Guid]::NewGuid().ToString("N")) }
         Join-Path $Stage "title"
     }
     $from = $PathValue
@@ -313,7 +329,7 @@ function Resolve-SaveSource([string]$PathValue, [string]$Stage = "") {
         if ([System.IO.Path]::GetExtension($PathValue) -ine ".zip") {
             throw "$([System.IO.Path]::GetFileName($PathValue)): choose a save folder or a .zip archive"
         }
-        if (-not $Stage) { $Stage = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-save-stage-" + [Guid]::NewGuid().ToString("N")) }
+        if (-not $Stage) { $Stage = Join-Path (Get-BcSavesTempRoot $RootDir) ("bc-save-stage-" + [Guid]::NewGuid().ToString("N")) }
         $from = Join-Path $Stage "unzipped"
         Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $from) { Remove-SaveDirForce $from }
@@ -399,8 +415,8 @@ function Import-LarpSaves([string]$Root, [string]$Source, [switch]$ForceKeepLoca
         }
         $srcItem = Get-Item -LiteralPath $Source -ErrorAction Stop
         if (($srcItem -is [System.IO.FileInfo]) -or -not (Get-SaveSummary (Join-Path $Source "saves"))) {
-            $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-save-imp-" + [Guid]::NewGuid().ToString("N"))
-            $resolvedSrc = Resolve-SaveSource -PathValue $Source -Stage $stage
+            $stage = Join-Path (Get-BcSavesTempRoot $Root) ("bc-save-imp-" + [Guid]::NewGuid().ToString("N"))
+            $resolvedSrc = Resolve-SaveSource -PathValue $Source -Stage $stage -RootDir $Root
         }
         if (-not (Get-SaveSummary (Join-Path $resolvedSrc "saves"))) {
             return [PSCustomObject]@{ Ok = $false; BackupPath = ""; Message = "No readable game saves in $Source"; Lines = @() }

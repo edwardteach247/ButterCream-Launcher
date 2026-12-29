@@ -2159,13 +2159,29 @@ function Expand-BcSafeZip {
     return [PSCustomObject]@{ Files = $fileCount; Bytes = $totalBytes }
 }
 
+function Get-BcModsTempRoot([string]$BaseRoot = "") {
+    if (-not [string]::IsNullOrWhiteSpace($BaseRoot) -and (Test-Path -LiteralPath $BaseRoot -PathType Container)) {
+        try {
+            $cand = Join-Path $BaseRoot "tmp"
+            if (-not (Test-Path -LiteralPath $cand -PathType Container)) {
+                New-Item -ItemType Directory -Path $cand -Force -ErrorAction Stop | Out-Null
+            }
+            $probe = Join-Path $cand (".bc-w-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+            [System.IO.File]::WriteAllText($probe, "", [System.Text.UTF8Encoding]::new($false))
+            Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+            return $cand
+        } catch {}
+    }
+    return [System.IO.Path]::GetTempPath()
+}
+
 function Inspect-LocalModSource([string]$SourcePath, [string]$RootDir) {
     if (-not (Test-Path -LiteralPath $SourcePath -PathType Leaf)) {
         throw "Selected mod file does not exist: $SourcePath"
     }
     $leaf = Split-Path -Leaf $SourcePath
     $ext = [System.IO.Path]::GetExtension($leaf).ToLowerInvariant()
-    $stagingDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-mod-stage-" + [Guid]::NewGuid().ToString("N").Substring(0, 10))
+    $stagingDir = Join-Path (Get-BcModsTempRoot $RootDir) ("bc-mod-stage-" + [Guid]::NewGuid().ToString("N").Substring(0, 10))
     New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
 
     $warnings = New-Object System.Collections.Generic.List[string]
@@ -2796,7 +2812,7 @@ function Install-ViseRuntime {
         } catch {}
     }
 
-    $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-vise-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+    $tmpDir = Join-Path (Get-BcModsTempRoot $RootDir) ("bc-vise-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
     New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
     try {
         $zipPath = Join-Path $tmpDir $zipName
@@ -3137,7 +3153,7 @@ function Install-ViperStoreMod {
                 $trackedFiles.Add("scripts\$($ModEntry.file)")
             } elseif ($ext -eq ".zip") {
                 $kindTag = "zip"
-                $extTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-vmod-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+                $extTmp = Join-Path (Get-BcModsTempRoot $RootDir) ("bc-vmod-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
                 try {
                     [void](Expand-BcSafeZip -ZipPath $tmpDst -DestDir $extTmp -MaxTotalBytes 268435456 -MaxFiles 4096)
                     $modRoot = Join-Path $vp.ViseDir ("mods\" + $ModEntry.id)

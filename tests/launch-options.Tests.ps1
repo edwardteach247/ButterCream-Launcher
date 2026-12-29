@@ -104,6 +104,7 @@ try {
 
     $sb2 = Get-FunctionsScriptBlock $launcherPath @(
         "Test-BcCmd",
+        "Get-BcTempRoot",
         "Read-TextFileWithRetry",
         "Write-TextFileAtomicWithRetry",
         "Assert-SettingsIniReadableAndValid",
@@ -134,7 +135,8 @@ try {
         "Build-GitHubIssueUrl"
     )
     . $sb2.Block
-    Assert-Equal $sb2.Count 29 "Imported 29 testable functions from launcher.ps1"
+    Assert-Equal $sb2.Count 30 "Imported 30 testable functions from launcher.ps1"
+    $script:bcTempRootVerified = ""
     $script:bcCmdOk = @{}
     $script:bcEngineSwitchesCache = @{}
     $script:bcViperStateCache = @{}
@@ -5133,6 +5135,67 @@ Load-Prefs
     Assert-Equal $freshPrefs88.setupSeen $false "Fresh install defaults setupSeen = false"
     Assert-Equal $freshPrefs88.overlayTheme "buttercream" "Fresh install defaults overlayTheme = buttercream"
     Assert-Match $lText88 '\$bootEasyStep\s*=\s*if\s*\(-not\s+\$script:prefs\.welcomeChosen\)\s*\{\s*"welcome"' "Boot routes !welcomeChosen straight to welcome theme-selector screen"
+
+    Write-Host "`n[89] Self-Contained Portable tmp\, Updater Log & Same-Drive Relative Paths" -ForegroundColor Cyan
+    Assert-True (Test-ForbiddenLauncherRelPath "tmp/bc-build-123/Buttercream-Win11.zip") "Packager rejects tmp/ directory entries"
+    Assert-Match $relText88 'profiles\|logs\|data\|cache\|mods\|viper\|runs\|tmp' "Release-Launcher.ps1 excludes tmp/ in clean-zip gate"
+
+    # AST-extract portable path & temp helpers from launcher.ps1
+    $portFns89 = @("Normalize-FolderPath", "ConvertTo-BcPortablePath", "Resolve-BcPortablePath", "Get-BcTempRoot")
+    $portSrc89 = New-Object System.Collections.Generic.List[string]
+    foreach ($fn89 in $portFns89) {
+        $fAst89 = $lAst88.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fn89 }, $true)
+        Assert-True ($null -ne $fAst89) "Found $fn89 in launcher.ps1"
+        $portSrc89.Add($fAst89.Extent.Text)
+    }
+    $portBase89 = Join-Path $tmpRoot "portable-suite-89\ButterCream Launcher"
+    $portGame89 = Join-Path $tmpRoot "portable-suite-89\Game Files"
+    $portNested89 = Join-Path $portBase89 "my saves"
+    New-Item -ItemType Directory -Path $portBase89, $portGame89, $portNested89 -Force | Out-Null
+    . ([scriptblock]::Create(($portSrc89 -join "`r`n") + "`r`n`$script:bcTempRootVerified = ''`r`n`$rootDir = '$($portBase89.Replace("'", "''"))'"))
+
+    $relSib89 = ConvertTo-BcPortablePath $portGame89 $portBase89
+    Assert-Equal $relSib89 "..\Game Files" "Sibling same-drive path stored relatively"
+    Assert-Equal (Resolve-BcPortablePath $relSib89 $portBase89) ([System.IO.Path]::GetFullPath($portGame89).TrimEnd('\')) "Relative sibling path resolves cleanly"
+    $relNest89 = ConvertTo-BcPortablePath $portNested89 $portBase89
+    Assert-Equal $relNest89 ".\my saves" "Nested same-drive path stored relatively"
+    Assert-Equal (Resolve-BcPortablePath $relNest89 $portBase89) ([System.IO.Path]::GetFullPath($portNested89).TrimEnd('\')) "Relative nested path resolves cleanly"
+    Assert-Equal (ConvertTo-BcPortablePath $portBase89 $portBase89) "." "Same folder stored as '.'"
+    Assert-Equal (Resolve-BcPortablePath "." $portBase89) ([System.IO.Path]::GetFullPath($portBase89).TrimEnd('\')) "'.' resolves back to base dir"
+    $altDrive89 = if ($portBase89.StartsWith("C:", [System.StringComparison]::OrdinalIgnoreCase)) { "Z:\Other\Game" } else { "C:\Other\Game" }
+    Assert-Equal (ConvertTo-BcPortablePath $altDrive89 $portBase89) $altDrive89 "Cross-drive path stays absolute"
+    Assert-Equal (Resolve-BcPortablePath $altDrive89 $portBase89) $altDrive89 "Legacy absolute path stays unchanged on resolve"
+
+    # Simulated move of the entire parent suite folder keeps relative paths intact
+    $movedBase89 = Join-Path $tmpRoot "moved-suite-89\ButterCream Launcher"
+    $movedGame89 = Join-Path $tmpRoot "moved-suite-89\Game Files"
+    Assert-Equal (Resolve-BcPortablePath $relSib89 $movedBase89) ([System.IO.Path]::GetFullPath($movedGame89).TrimEnd('\')) "Relative game path survives suite folder move"
+
+    # Portable tmp root uses <BaseRoot>\tmp when writable and falls back to OS %TEMP% otherwise
+    $gotTmp89 = Get-BcTempRoot $portBase89
+    Assert-Equal $gotTmp89 (Join-Path $portBase89 "tmp") "Get-BcTempRoot returns <BaseRoot>\tmp when writable"
+    Assert-True (Test-Path -LiteralPath $gotTmp89 -PathType Container) "Get-BcTempRoot creates <BaseRoot>\tmp directory"
+    $missingBase89 = Join-Path $tmpRoot "does-not-exist-89"
+    Assert-Equal (Get-BcTempRoot $missingBase89) ([System.IO.Path]::GetTempPath()) "Get-BcTempRoot falls back to %TEMP% when base dir missing"
+
+    # Helper scripts route temp & updater log inside <LauncherRoot>
+    $updTxt89 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "apply-launcher-update.ps1"))
+    $gbTxt89  = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "get-build.ps1"))
+    $gdTxt89  = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "get-dlls.ps1"))
+    $spTxt89  = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "splash.ps1"))
+    $svTxt89  = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "saves.ps1"))
+    $mdTxt89  = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "mods.ps1"))
+    Assert-Match $updTxt89 'Join-Path \$updLogsRoot "launcher-update\.log"' "apply-launcher-update.ps1 logs directly into <InstallDir>\logs\launcher-update.log"
+    Assert-Match $updTxt89 'Join-Path \$updTmpRoot \("bc-launcher-rollback-"' "apply-launcher-update.ps1 stores rollback backup in <InstallDir>\tmp"
+    Assert-Match $gbTxt89 'Join-Path \(Get-BcPortableTempRoot\) \("bc-build-"' "get-build.ps1 stages game builds in <LauncherRoot>\tmp"
+    Assert-Match $gbTxt89 'Join-Path \(Get-BcPortableTempRoot\) \("bc-launcher-upd-"' "get-build.ps1 stages launcher updates in <LauncherRoot>\tmp"
+    Assert-Match $gdTxt89 'Join-Path \(Get-BcPortableTempRoot\) \("bc-dlls-"' "get-dlls.ps1 stages DLL packs in <LauncherRoot>\tmp"
+    Assert-Match $spTxt89 'Join-Path \$spTmp "bc-launcher-splash\.status"' "splash.ps1 defaults status file inside <LauncherRoot>\tmp"
+    Assert-Match $svTxt89 'Get-BcSavesTempRoot \$Root' "saves.ps1 stages save imports inside <Root>\tmp"
+    Assert-Match $mdTxt89 'Get-BcModsTempRoot \$RootDir' "mods.ps1 stages mod/VISE downloads inside <RootDir>\tmp"
+
+    # Carry-over crawler still excludes OS %TEMP%
+    Assert-Match $lText88 '\[System\.IO\.Path\]::GetTempPath\(\),' "Carry-over crawler keeps OS %TEMP% exclusion"
 
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {

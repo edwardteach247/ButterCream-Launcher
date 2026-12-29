@@ -558,7 +558,7 @@ try {
         foreach ($ze in $zipObj.Entries) {
             $zf = $ze.FullName.Replace('\', '/').TrimStart('/')
             $zLeaf = [System.IO.Path]::GetFileName($zf)
-            if (($zf -match '(?i)(?:^|/)(?:profiles|logs|data|cache|mods|viper|runs)(?:/|$)') -or
+            if (($zf -match '(?i)(?:^|/)(?:profiles|logs|data|cache|mods|viper|runs|tmp)(?:/|$)') -or
                 ($zLeaf -match '(?i)^(?:launcher-prefs\.json|game-dir\.txt|custom-presets\.json|installed-builds\.json|engine-switches\.txt|last-session\.json|pc-defaults-snapshot\.json|user\.env|user\.ps1|settings\.ini|menu_style\.ini|controls\.ini|f10-sync\.json)$') -or
                 ($zLeaf -match '(?i)\.(?:log|dmp|etl|tmp|bak|lnk)$')) {
                 $zipLeaks.Add($zf)

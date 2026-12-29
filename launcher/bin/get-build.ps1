@@ -31,11 +31,27 @@ $installedPath = Join-Path $binDir "installed-builds.json"
 $versionTxtPath = Join-Path $binDir "version.txt"
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
+function Get-BcPortableTempRoot {
+    if (-not [string]::IsNullOrWhiteSpace($rootDir) -and (Test-Path -LiteralPath $rootDir -PathType Container)) {
+        try {
+            $cand = Join-Path $rootDir "tmp"
+            if (-not (Test-Path -LiteralPath $cand -PathType Container)) {
+                New-Item -ItemType Directory -Path $cand -Force -ErrorAction Stop | Out-Null
+            }
+            $probe = Join-Path $cand (".bc-w-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+            [System.IO.File]::WriteAllText($probe, "", $utf8NoBom)
+            Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+            return $cand
+        } catch {}
+    }
+    return [System.IO.Path]::GetTempPath()
+}
+
 # Load defaults from bin\launcher-config.json
 $defaultFallbackGameRepos = @("https://git.gtahub.st/edwearteach247/ButterCream")
 $defaultFallbackLauncherRepos = @("https://git.gtahub.st/edwearteach247/ButterCream_Launcher")
 $cfg = [PSCustomObject]@{
-    launcherVersion       = "2.69.1"
+    launcherVersion       = "2.70.0"
     gameRepo              = "edwardteach247/ButterCream"
     launcherRepo          = "edwardteach247/ButterCream-Launcher"
     fallbackGameRepos     = $defaultFallbackGameRepos
@@ -1319,7 +1335,7 @@ try {
                 throw "Release '$actualTag' does not contain a '$Channel' package in manifest.json."
             }
 
-            $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-build-" + [Guid]::NewGuid().ToString("N"))
+            $tempRoot = Join-Path (Get-BcPortableTempRoot) ("bc-build-" + [Guid]::NewGuid().ToString("N"))
             New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
             try {
                 $zipFile = Join-Path $tempRoot ([string]$asset.file)
@@ -1619,7 +1635,7 @@ try {
                 throw "No launcher update download URL available. $($info.error)"
             }
 
-            $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-launcher-upd-" + [Guid]::NewGuid().ToString("N"))
+            $tempRoot = Join-Path (Get-BcPortableTempRoot) ("bc-launcher-upd-" + [Guid]::NewGuid().ToString("N"))
             New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
             $dlLeaf = ""
             if ($info.PSObject.Properties['file'] -and -not [string]::IsNullOrWhiteSpace($info.file)) {

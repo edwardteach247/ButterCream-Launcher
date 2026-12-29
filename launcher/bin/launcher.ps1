@@ -427,7 +427,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion       = "2.69.1"
+        launcherVersion       = "2.70.0"
         gameRepo              = "edwardteach247/ButterCream"
         launcherRepo          = "edwardteach247/ButterCream-Launcher"
         fallbackGameRepos     = @("https://git.gtahub.st/edwearteach247/ButterCream")
@@ -540,6 +540,91 @@ if (Test-Path -LiteralPath $versionFile -PathType Leaf) {
 function Normalize-FolderPath([string]$Raw) {
     if ([string]::IsNullOrWhiteSpace($Raw)) { return "" }
     return $Raw.Trim().Trim('"').TrimEnd('\', '/')
+}
+
+function ConvertTo-BcPortablePath([string]$PathValue, [string]$BaseDir = "") {
+    $norm = Normalize-FolderPath $PathValue
+    if ([string]::IsNullOrWhiteSpace($norm)) { return "" }
+    if ([string]::IsNullOrWhiteSpace($BaseDir)) { $BaseDir = $rootDir }
+    if ([string]::IsNullOrWhiteSpace($BaseDir)) { return $norm }
+    if (-not [System.IO.Path]::IsPathRooted($norm)) { return $norm }
+    try {
+        $baseFull = [System.IO.Path]::GetFullPath($BaseDir).TrimEnd('\', '/')
+        $tgtFull = [System.IO.Path]::GetFullPath($norm).TrimEnd('\', '/')
+        $baseRoot = [System.IO.Path]::GetPathRoot($baseFull)
+        $tgtRoot = [System.IO.Path]::GetPathRoot($tgtFull)
+        if ([string]::IsNullOrWhiteSpace($baseRoot) -or -not $baseRoot.Equals($tgtRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $tgtFull
+        }
+        if ($tgtFull.Equals($baseFull, [System.StringComparison]::OrdinalIgnoreCase)) { return "." }
+        $baseSegs = @($baseFull.Split([char[]]@('\', '/'), [System.StringSplitOptions]::RemoveEmptyEntries))
+        $tgtSegs = @($tgtFull.Split([char[]]@('\', '/'), [System.StringSplitOptions]::RemoveEmptyEntries))
+        $common = 0
+        $maxC = [Math]::Min($baseSegs.Count, $tgtSegs.Count)
+        while ($common -lt $maxC -and $baseSegs[$common].Equals($tgtSegs[$common], [System.StringComparison]::OrdinalIgnoreCase)) {
+            $common++
+        }
+        $relParts = New-Object System.Collections.Generic.List[string]
+        $upCount = $baseSegs.Count - $common
+        for ($i = 0; $i -lt $upCount; $i++) { $relParts.Add("..") }
+        for ($j = $common; $j -lt $tgtSegs.Count; $j++) { $relParts.Add($tgtSegs[$j]) }
+        if ($relParts.Count -eq 0) { return "." }
+        $rel = ($relParts -join '\')
+        if ($upCount -eq 0) { return (".\" + $rel) }
+        return $rel
+    } catch {
+        return $norm
+    }
+}
+
+function Resolve-BcPortablePath([string]$PathValue, [string]$BaseDir = "") {
+    $norm = Normalize-FolderPath $PathValue
+    if ([string]::IsNullOrWhiteSpace($norm)) { return "" }
+    if ([System.IO.Path]::IsPathRooted($norm)) { return $norm }
+    if ([string]::IsNullOrWhiteSpace($BaseDir)) { $BaseDir = $rootDir }
+    if ([string]::IsNullOrWhiteSpace($BaseDir)) { return $norm }
+    try {
+        return (Normalize-FolderPath ([System.IO.Path]::GetFullPath((Join-Path $BaseDir $norm))))
+    } catch {
+        return $norm
+    }
+}
+
+$script:bcTempRootVerified = ""
+function Get-BcTempRoot([string]$BaseRoot = "") {
+    if ([string]::IsNullOrWhiteSpace($BaseRoot)) { $BaseRoot = $rootDir }
+    if (-not [string]::IsNullOrWhiteSpace($BaseRoot) -and (Test-Path -LiteralPath $BaseRoot -PathType Container)) {
+        try {
+            $cand = Join-Path $BaseRoot "tmp"
+            if ($script:bcTempRootVerified -and $script:bcTempRootVerified.Equals($cand, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $cand -PathType Container)) {
+                return $cand
+            }
+            if (-not (Test-Path -LiteralPath $cand -PathType Container)) {
+                New-Item -ItemType Directory -Path $cand -Force -ErrorAction Stop | Out-Null
+            }
+            $probe = Join-Path $cand (".bc-w-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+            [System.IO.File]::WriteAllText($probe, "", [System.Text.UTF8Encoding]::new($false))
+            Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+            if ($BaseRoot.Equals($rootDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $script:bcTempRootVerified = $cand
+            }
+            return $cand
+        } catch {}
+    }
+    return [System.IO.Path]::GetTempPath()
+}
+
+function Clear-BcStaleTempDirs {
+    try {
+        $tmpBase = Join-Path $rootDir "tmp"
+        if (-not (Test-Path -LiteralPath $tmpBase -PathType Container)) { return }
+        $cut = (Get-Date).AddMinutes(-10)
+        foreach ($pat in @("bc-launcher-upd-*", "bc-launcher-splash-*", "bc-launcher-themes-*")) {
+            Get-ChildItem -LiteralPath $tmpBase -Filter $pat -Force -ErrorAction SilentlyContinue |
+                Where-Object { $_.LastWriteTime -lt $cut } |
+                ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    } catch {}
 }
 
 function Test-GameFolder([string]$FolderPath) {
@@ -770,12 +855,12 @@ function Confirm-PreLaunchGameChecks($OwnerForm, [string]$GamePath) {
 
 function Get-SavedGameDir {
     if (-not [string]::IsNullOrWhiteSpace($GameDir)) {
-        return (Normalize-FolderPath $GameDir)
+        return (Resolve-BcPortablePath $GameDir $rootDir)
     }
     if (Test-Path -LiteralPath $gameDirFile -PathType Leaf) {
         $line = Get-Content -LiteralPath $gameDirFile -TotalCount 1 -ErrorAction SilentlyContinue
-        $norm = Normalize-FolderPath $line
-        if (-not [string]::IsNullOrWhiteSpace($norm)) { return $norm }
+        $resolved = Resolve-BcPortablePath $line $rootDir
+        if (-not [string]::IsNullOrWhiteSpace($resolved)) { return $resolved }
     }
     foreach ($localCand in @((Join-Path $rootDir "game"), $rootDir)) {
         if (Test-Path -LiteralPath (Join-Path $localCand "game_scarlett_master.exe") -PathType Leaf) {
@@ -788,8 +873,9 @@ function Get-SavedGameDir {
 function Save-GameDir([string]$PathValue) {
     $norm = Normalize-FolderPath $PathValue
     if (-not [string]::IsNullOrWhiteSpace($norm)) {
+        $stored = ConvertTo-BcPortablePath $norm $rootDir
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-        [System.IO.File]::WriteAllText($gameDirFile, $norm + "`r`n", $utf8NoBom)
+        [System.IO.File]::WriteAllText($gameDirFile, $stored + "`r`n", $utf8NoBom)
     }
 }
 
@@ -892,9 +978,9 @@ function Load-Prefs {
             if ($null -ne $parsed.enableMfgUnlocker) { $defaults.enableMfgUnlocker = [bool]$parsed.enableMfgUnlocker }
             if ($null -ne $parsed.autoMinimize) { $defaults.autoMinimize = [bool]$parsed.autoMinimize }
             if ($null -ne $parsed.carryOverAsk) { $defaults.carryOverAsk = [string]$parsed.carryOverAsk }
-            if ($null -ne $parsed.savesDir) { $defaults.savesDir = [string]$parsed.savesDir }
+            if ($null -ne $parsed.savesDir) { $defaults.savesDir = Resolve-BcPortablePath ([string]$parsed.savesDir) $rootDir }
             if ($null -ne $parsed.cacheDir) {
-                $loadedCacheDir = [string]$parsed.cacheDir
+                $loadedCacheDir = Resolve-BcPortablePath ([string]$parsed.cacheDir) $rootDir
                 if (Test-ForeignVodkaCacheDir $loadedCacheDir) {
                     $defaults.cacheDir = ""
                     $migratedVodkaCache = $true
@@ -1059,8 +1145,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             enableMfgUnlocker    = [bool]$p.enableMfgUnlocker
             autoMinimize         = [bool]$p.autoMinimize
             carryOverAsk         = [string]$p.carryOverAsk
-            savesDir             = [string]$p.savesDir
-            cacheDir             = $curCacheDir
+            savesDir             = ConvertTo-BcPortablePath ([string]$p.savesDir) $rootDir
+            cacheDir             = ConvertTo-BcPortablePath $curCacheDir $rootDir
             streamBudgetMb       = [int]$p.streamBudgetMb
             compact8GbAmd        = [bool]$p.compact8GbAmd
             compact6Gb           = [bool]($p.PSObject.Properties['compact6Gb'] -and $p.compact6Gb)
@@ -3158,12 +3244,15 @@ function New-LargePagesSeceditCommand {
     } else {
         "SeLockMemoryPrivilege was not assigned to your account in local policy (nothing to remove)."
     }
+    $bcTmpEsc = (Get-BcTempRoot).Replace("'", "''")
     return @"
 `$ErrorActionPreference = 'Stop'
 $helperDef
 `$sid = '$bareSid'
 `$action = '$Action'
-`$tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ('bc-lockmem-' + [Guid]::NewGuid().ToString('N'))
+`$tmpBase = '$bcTmpEsc'
+if ([string]::IsNullOrWhiteSpace(`$tmpBase) -or -not (Test-Path -LiteralPath `$tmpBase -PathType Container)) { `$tmpBase = [System.IO.Path]::GetTempPath() }
+`$tmpDir = Join-Path `$tmpBase ('bc-lockmem-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path `$tmpDir -Force | Out-Null
 try {
     `$cfg = Join-Path `$tmpDir 'secpol.inf'
@@ -3811,9 +3900,12 @@ function New-SystemRestoreElevatedCommand {
                     $lpAct = if ([string]$it.TargetVal -eq "Grant") { "Grant" } else { "Revoke" }
                     $helperDef = "function Update-SeceditPrivilegeLines {`r`n" + ((Get-Item Function:\Update-SeceditPrivilegeLines).ScriptBlock.ToString()) + "`r`n}"
                     $lines.Add($helperDef)
+                    $bcTmpEscLp = (Get-BcTempRoot).Replace("'", "''")
                     $lines.Add(@"
 try {
-    `$tmpLp = Join-Path ([System.IO.Path]::GetTempPath()) ('bc-restore-lp-' + [Guid]::NewGuid().ToString('N'))
+    `$tmpBaseLp = '$bcTmpEscLp'
+    if ([string]::IsNullOrWhiteSpace(`$tmpBaseLp) -or -not (Test-Path -LiteralPath `$tmpBaseLp -PathType Container)) { `$tmpBaseLp = [System.IO.Path]::GetTempPath() }
+    `$tmpLp = Join-Path `$tmpBaseLp ('bc-restore-lp-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path `$tmpLp -Force | Out-Null
     try {
         `$cfg = Join-Path `$tmpLp 'secpol.inf'
@@ -3910,7 +4002,7 @@ function Invoke-SystemRestoreExecution {
     $cancelled = $false
 
     if (@($Plan.ElevatedItems).Count -gt 0) {
-        $tmpRes = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-restore-res-" + [Guid]::NewGuid().ToString("N") + ".json")
+        $tmpRes = Join-Path (Get-BcTempRoot) ("bc-restore-res-" + [Guid]::NewGuid().ToString("N") + ".json")
         $curSid = ""
         try { $curSid = ([System.Security.Principal.WindowsIdentity]::GetCurrent()).User.Value } catch {}
         $targetExe = ""
@@ -6462,7 +6554,7 @@ function Invoke-PrecompileShaders([string]$SelectedGameDir, [switch]$AllPipeline
     # into the embedded ButterCream precompile overlay (larp precompile --progress writes to stdout).
     if ($OwnerForm -and (Test-BcCmd "Show-BuildView")) {
         New-Item -ItemType Directory -Path $dataDir, $cacheDir -Force | Out-Null
-        $progFile = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-precompile-" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".progress")
+        $progFile = Join-Path (Get-BcTempRoot) ("bc-precompile-" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".progress")
         $outLog = Join-Path $rootDir "logs\precompile-last.log"
         $prevLog = Join-Path $rootDir "logs\precompile-prev.log"
         New-Item -ItemType Directory -Path (Split-Path -Parent $outLog) -Force | Out-Null
@@ -10256,9 +10348,9 @@ function Release-LauncherGuiMutex {
         $script:launcherGuiMutexHeld = $false
     }
 }
-$script:bootSplashStatusFile = Join-Path ([System.IO.Path]::GetTempPath()) "bc-launcher-splash.status"
-$script:bootSplashEventName  = "Local\ButterCreme-Launcher-Ready"
 $script:bootSplashEnabled    = (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoLaunch)
+$script:bootSplashStatusFile = if ($script:bootSplashEnabled) { Join-Path (Get-BcTempRoot) "bc-launcher-splash.status" } else { "" }
+$script:bootSplashEventName  = "Local\ButterCreme-Launcher-Ready"
 $script:bootSplashClosed     = $false
 function Set-BootSplashStatus([string]$Text) {
     if (-not $script:bootSplashEnabled -or $script:bootSplashClosed) { return }
@@ -10283,6 +10375,7 @@ function Close-BootSplash {
 }
 
 if (-not $SelfTest -and [string]::IsNullOrWhiteSpace($CaptureDir) -and -not $NoLaunch) {
+    Clear-BcStaleTempDirs
     try {
         $script:launcherGuiMutex = New-Object System.Threading.Mutex($false, "Local\ButterCreme-Launcher-Gui")
         try {
@@ -19231,7 +19324,13 @@ function Show-CarryOverDialog([object[]]$DiscoveredSources = @(), [switch]$First
                             $dPar = Split-Path -Parent $dFile
                             if (-not (Test-Path -LiteralPath $dPar -PathType Container)) { New-Item -ItemType Directory -Path $dPar -Force | Out-Null }
                             Backup-CarryOverTarget $dFile
-                            Copy-Item -LiteralPath $sFile -Destination $dFile -Force
+                            if ($cf -eq "game-dir.txt") {
+                                $rawGd = Get-Content -LiteralPath $sFile -TotalCount 1 -ErrorAction SilentlyContinue
+                                $resGd = Resolve-BcPortablePath $rawGd $src
+                                if ($resGd) { Save-GameDir $resGd } else { Copy-Item -LiteralPath $sFile -Destination $dFile -Force }
+                            } else {
+                                Copy-Item -LiteralPath $sFile -Destination $dFile -Force
+                            }
                             $done.Add((Split-Path -Leaf $cf))
                         }
                     }
@@ -21107,7 +21206,7 @@ function New-CappedBugReportFileCopy {
     $fs = $null
     try {
         if ([string]::IsNullOrWhiteSpace($TempDir)) {
-            $TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-bugreport-extra-" + [guid]::NewGuid().ToString("N").Substring(0, 10))
+            $TempDir = Join-Path (Get-BcTempRoot) ("bc-bugreport-extra-" + [guid]::NewGuid().ToString("N").Substring(0, 10))
         }
         if (-not (Test-Path -LiteralPath $TempDir -PathType Container)) {
             New-Item -ItemType Directory -Path $TempDir -Force | Out-Null
@@ -21224,7 +21323,7 @@ function Get-BugReportInputs($CrashReport = $null, [string]$LogFileOverride = ""
     try {
         $rawShots = @(Get-SessionF12Screenshots -LogFile $effLogForMeta -MaxCount 12 -PadMinutes 2)
         if ($rawShots.Count -gt 0) {
-            $shotCleanupDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-bugreport-shots-" + [guid]::NewGuid().ToString("N").Substring(0, 10))
+            $shotCleanupDir = Join-Path (Get-BcTempRoot) ("bc-bugreport-shots-" + [guid]::NewGuid().ToString("N").Substring(0, 10))
             New-Item -ItemType Directory -Path $shotCleanupDir -Force | Out-Null
             $shotNames = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
             foreach ($rs in $rawShots) {
@@ -21545,7 +21644,7 @@ function New-SanitizedBugReportZip($CrashReport = $null, [string]$UserReportText
     }
     # Fallback when C# compilation is unavailable
     Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
-    $stageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-bugreport-" + (Get-Date -Format "yyyyMMdd-HHmmss") + "-" + [guid]::NewGuid().ToString("N").Substring(0, 6))
+    $stageDir = Join-Path (Get-BcTempRoot) ("bc-bugreport-" + (Get-Date -Format "yyyyMMdd-HHmmss") + "-" + [guid]::NewGuid().ToString("N").Substring(0, 6))
     New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     $included = New-Object System.Collections.Generic.List[string]

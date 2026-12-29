@@ -23,7 +23,26 @@ if (-not (Test-Path -LiteralPath $InstallDir -PathType Container) -and $ExtraArg
     }
 }
 
-$tempLogPath = Join-Path ([System.IO.Path]::GetTempPath()) "bc-launcher-update-last.log"
+function Get-UpdPortableDir([string]$SubName) {
+    if (-not [string]::IsNullOrWhiteSpace($InstallDir) -and (Test-Path -LiteralPath $InstallDir -PathType Container)) {
+        try {
+            $cand = Join-Path $InstallDir $SubName
+            if (-not (Test-Path -LiteralPath $cand -PathType Container)) {
+                New-Item -ItemType Directory -Path $cand -Force -ErrorAction Stop | Out-Null
+            }
+            $probe = Join-Path $cand (".bc-w-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+            [System.IO.File]::WriteAllText($probe, "", [System.Text.UTF8Encoding]::new($false))
+            Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+            return $cand
+        } catch {}
+    }
+    return [System.IO.Path]::GetTempPath()
+}
+
+$updTmpRoot = Get-UpdPortableDir "tmp"
+$updLogsRoot = Get-UpdPortableDir "logs"
+$updLogInInstall = ($updLogsRoot -ne [System.IO.Path]::GetTempPath())
+$tempLogPath = if ($updLogInInstall) { Join-Path $updLogsRoot "launcher-update.log" } else { Join-Path $updLogsRoot "bc-launcher-update-last.log" }
 $logLines = New-Object System.Collections.Generic.List[string]
 function Write-UpdLog([string]$Msg) {
     $line = ("[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss.fff"), $Msg)
@@ -34,6 +53,7 @@ function Write-UpdLog([string]$Msg) {
 }
 
 function Flush-InstallLog([string]$TargetRoot) {
+    if ($updLogInInstall) { return }
     if ([string]::IsNullOrWhiteSpace($TargetRoot) -or -not (Test-Path -LiteralPath $TargetRoot -PathType Container)) { return }
     try {
         $logsDir = Join-Path $TargetRoot "logs"
@@ -61,7 +81,7 @@ try {
     [System.IO.File]::WriteAllText($tempLogPath, "", [System.Text.UTF8Encoding]::new($false))
 } catch {}
 
-$splashStatusFile = Join-Path ([System.IO.Path]::GetTempPath()) "bc-launcher-splash.status"
+$splashStatusFile = Join-Path $updTmpRoot "bc-launcher-splash.status"
 $splashShownByUpdater = $false
 function Set-UpdaterSplashStatus([string]$Text) {
     if (-not $splashShownByUpdater) { return }
@@ -76,7 +96,7 @@ if ($Relaunch) {
             $candSplash = Join-Path $InstallDir "bin\splash.ps1"
         }
         if (Test-Path -LiteralPath $candSplash -PathType Leaf) {
-            $tempSplash = Join-Path ([System.IO.Path]::GetTempPath()) "bc-launcher-splash-upd.ps1"
+            $tempSplash = Join-Path $updTmpRoot "bc-launcher-splash-upd.ps1"
             Copy-Item -LiteralPath $candSplash -Destination $tempSplash -Force -ErrorAction Stop
             $iconArg = ""
             $candIco = Join-Path $StageDir "bin\buttercream.ico"
@@ -90,7 +110,7 @@ if ($Relaunch) {
                 $candIco = Join-Path $InstallDir "bin\buttercreme.ico"
             }
             if (Test-Path -LiteralPath $candIco -PathType Leaf) {
-                $tempIco = Join-Path ([System.IO.Path]::GetTempPath()) "bc-launcher-splash-upd.ico"
+                $tempIco = Join-Path $updTmpRoot "bc-launcher-splash-upd.ico"
                 Copy-Item -LiteralPath $candIco -Destination $tempIco -Force -ErrorAction SilentlyContinue
                 if (Test-Path -LiteralPath $tempIco -PathType Leaf) {
                     $iconArg = ' -IconPath "{0}"' -f $tempIco
@@ -102,7 +122,7 @@ if ($Relaunch) {
                 $candThemes = Join-Path $InstallDir "bin\themes.ps1"
             }
             if (Test-Path -LiteralPath $candThemes -PathType Leaf) {
-                $tempThemes = Join-Path ([System.IO.Path]::GetTempPath()) "bc-launcher-themes-upd.ps1"
+                $tempThemes = Join-Path $updTmpRoot "bc-launcher-themes-upd.ps1"
                 Copy-Item -LiteralPath $candThemes -Destination $tempThemes -Force -ErrorAction SilentlyContinue
                 if (Test-Path -LiteralPath $tempThemes -PathType Leaf) {
                     $themeArgs += ' -ThemesPath "{0}"' -f $tempThemes
@@ -121,9 +141,9 @@ if ($Relaunch) {
             $spArgLine = '-NoProfile -ExecutionPolicy Bypass -STA -File "{0}" -InitialStatus "Updating ButterCream Launcher..." -StatusFile "{1}" -MaxSeconds 45{2}{3}' -f $tempSplash, $splashStatusFile, $iconArg, $themeArgs
             $conhostUpd = Join-Path $env:SystemRoot "System32\conhost.exe"
             if (Test-Path -LiteralPath $conhostUpd -PathType Leaf) {
-                Start-Process -FilePath $conhostUpd -ArgumentList ("--headless powershell.exe " + $spArgLine) -WorkingDirectory ([System.IO.Path]::GetTempPath()) | Out-Null
+                Start-Process -FilePath $conhostUpd -ArgumentList ("--headless powershell.exe " + $spArgLine) -WorkingDirectory $updTmpRoot | Out-Null
             } else {
-                Start-Process -FilePath "powershell.exe" -ArgumentList $spArgLine -WorkingDirectory ([System.IO.Path]::GetTempPath()) -WindowStyle Hidden | Out-Null
+                Start-Process -FilePath "powershell.exe" -ArgumentList $spArgLine -WorkingDirectory $updTmpRoot -WindowStyle Hidden | Out-Null
             }
             $splashShownByUpdater = $true
         }
@@ -244,7 +264,7 @@ try {
     }
 
     # Pre-flight symlink check + atomic backup for guaranteed rollback on partial failure
-    $rollbackDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-launcher-rollback-" + [Guid]::NewGuid().ToString("N"))
+    $rollbackDir = Join-Path $updTmpRoot ("bc-launcher-rollback-" + [Guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $rollbackDir -Force | Out-Null
     $backedUp = New-Object System.Collections.Generic.List[string]
     $createdNew = New-Object System.Collections.Generic.List[string]
@@ -340,11 +360,15 @@ try {
         } catch {}
     }
 
-    # Clean up staging temp folder if it lives under %TEMP%
+    # Clean up staging temp folder if it lives under <InstallDir>\tmp or %TEMP%
     try {
         $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\', '/')
+        $localTmpRoot = [System.IO.Path]::GetFullPath((Join-Path $installFull "tmp")).TrimEnd('\', '/')
         $stageParent = Split-Path -Parent $stageFull
-        if ($stageParent -and $stageParent.StartsWith($tempRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        if ($stageParent -and (
+                $stageParent.StartsWith($localTmpRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
+                $stageParent.StartsWith($tempRoot, [System.StringComparison]::OrdinalIgnoreCase)
+            )) {
             Remove-Item -LiteralPath $stageFull -Recurse -Force -ErrorAction SilentlyContinue
         }
     } catch {}

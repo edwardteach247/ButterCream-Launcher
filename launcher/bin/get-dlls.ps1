@@ -21,6 +21,22 @@ $mfgDir = Join-Path $binDir "mfg"
 $partialDir = Join-Path $rootDir "cache\downloads"
 New-Item -ItemType Directory -Path $d3d12Dir, $dlssDir, $fsrDir, $xessDir, $streamlineDir, $dittosrDir, $partialDir -Force | Out-Null
 
+function Get-BcPortableTempRoot {
+    if (-not [string]::IsNullOrWhiteSpace($rootDir) -and (Test-Path -LiteralPath $rootDir -PathType Container)) {
+        try {
+            $cand = Join-Path $rootDir "tmp"
+            if (-not (Test-Path -LiteralPath $cand -PathType Container)) {
+                New-Item -ItemType Directory -Path $cand -Force -ErrorAction Stop | Out-Null
+            }
+            $probe = Join-Path $cand (".bc-w-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+            [System.IO.File]::WriteAllText($probe, "", [System.Text.UTF8Encoding]::new($false))
+            Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+            return $cand
+        } catch {}
+    }
+    return [System.IO.Path]::GetTempPath()
+}
+
 # Prune stale interrupted download partials older than 3 days
 try {
     $cutoff = (Get-Date).AddDays(-3)
@@ -444,7 +460,7 @@ Write-Host ("  Target bin\ : " + $binDir)
 Write-Host ("  Packs       : " + ($resolved -join ", "))
 Write-Host ""
 
-$tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bc-dlls-" + [Guid]::NewGuid().ToString("N"))
+$tempDir = Join-Path (Get-BcPortableTempRoot) ("bc-dlls-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 
 $errors = New-Object System.Collections.Generic.List[string]

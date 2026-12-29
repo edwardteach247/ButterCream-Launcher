@@ -189,7 +189,7 @@ function Get-PePdbSignature([string]$ExePath) {
 function Test-ForbiddenLauncherRelPath([string]$RelPath) {
     if ([string]::IsNullOrWhiteSpace($RelPath)) { return $false }
     $norm = $RelPath.Replace('\', '/').TrimStart('/')
-    if ($norm -match '(?i)(?:^|/)(?:profiles|logs|data|cache|mods|viper|runs)(?:/|$)') { return $true }
+    if ($norm -match '(?i)(?:^|/)(?:profiles|logs|data|cache|mods|viper|runs|tmp)(?:/|$)') { return $true }
     $leaf = [System.IO.Path]::GetFileName($norm)
     if ($leaf -match '(?i)^(?:launcher-prefs\.json|game-dir\.txt|custom-presets\.json|installed-builds\.json|engine-switches\.txt|last-session\.json|pc-defaults-snapshot\.json|user\.env|user\.ps1|settings\.ini|menu_style\.ini|controls\.ini|f10-sync\.json)$') {
         return $true
