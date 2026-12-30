@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
@@ -22,7 +22,7 @@ pub struct RunningProcessState {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessLogEvent {
-    pub mode: String, // "game" | "precompile"
+    pub mode: String, // "game" | "diag" | "precompile"
     pub line: String,
     pub done: bool,
     pub exit_code: Option<i32>,
@@ -416,8 +416,15 @@ pub async fn spawn_managed_process(
         }
         log_buf.push_str(&format!("Exited with code {:?}", status));
         write_log_line(&log_file, &log_buf);
+        drop(log_file);
         *state_clone.pid.lock().unwrap() = None;
         *state_clone.mode.lock().unwrap() = None;
+        if mode_clone == "diag" {
+            if let Some(win) = app_clone.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+            }
+        }
         let _ = app_clone.emit(
             "process-log",
             ProcessLogEvent {

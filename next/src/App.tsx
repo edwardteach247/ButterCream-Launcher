@@ -210,9 +210,17 @@ export function App() {
       }
       if (ev.done) {
         refreshReadiness();
-        flashToast(
-          `${ev.mode === "precompile" ? "Precompile" : "Game"} exited (code ${ev.exitCode ?? "?"}).`
-        );
+        if (ev.mode === "diag") {
+          setShowLaunchMenu(false);
+          setShowFeedbackModal(true);
+          flashToast(
+            `Diagnostic ButterCream exited (code ${ev.exitCode ?? "?"}) — ready to send feedback!`
+          );
+        } else {
+          flashToast(
+            `${ev.mode === "precompile" ? "Precompile" : "Game"} exited (code ${ev.exitCode ?? "?"}).`
+          );
+        }
       }
     }).then((fn) => {
       unsub = fn;
