@@ -595,9 +595,9 @@ function Get-WbEffectiveValues($Meta) {
     return $flat
 }
 
-function Get-WbVramEstimateForMeta($Meta, [double]$GpuVramGb) {
+function Get-WbVramEstimateForMeta($Meta, [double]$GpuVramGb, [switch]$IncludeRecLookup) {
     if ($Meta.Kind -eq "unlocked") {
-        return (Get-PresetVramEstimate -PresetId "ingame" -GpuVramGb $GpuVramGb -SkipRecLookup)
+        return (Get-PresetVramEstimate -PresetId "ingame" -GpuVramGb $GpuVramGb -SkipRecLookup:(-not $IncludeRecLookup))
     }
     $eff = Get-WbEffectiveValues $Meta
     $fakeOv = [PSCustomObject]@{
@@ -620,7 +620,7 @@ function Get-WbVramEstimateForMeta($Meta, [double]$GpuVramGb) {
         frameGeneration   = if ($eff["frame_generation"]) { [string]$eff["frame_generation"] } else { "default" }
         dlssNr            = if ($eff["dlss_nr"]) { [string]$eff["dlss_nr"] } else { "off" }
     }
-    return (Get-PresetVramEstimate -PresetId $Meta.BaseId -GpuVramGb $GpuVramGb -OverridesObj $fakeOv -InGameMap $eff -SkipRecLookup)
+    return (Get-PresetVramEstimate -PresetId $Meta.BaseId -GpuVramGb $GpuVramGb -OverridesObj $fakeOv -InGameMap $eff -SkipRecLookup:(-not $IncludeRecLookup))
 }
 
 function Get-WbLaunchOverridesForRunGame {

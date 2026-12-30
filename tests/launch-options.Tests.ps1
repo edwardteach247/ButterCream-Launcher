@@ -1755,8 +1755,8 @@ size = 14702080
 
     $vramDiffs = @(Compare-JsonObjects $vramDisk $vramFb)
     Assert-Equal $vramDiffs.Count 0 ("vram-estimates.json matches `$fallbackJson: " + ($vramDiffs -join "; "))
-    Assert-Equal $vramDisk.consoleBaseMb.'series-s' 6045 "series-s base recalibrated to 4.4.x/V6 (6045 MiB)"
-    Assert-Equal $vramDisk.consoleBaseMb.'series-x' 7284 "series-x base recalibrated to 4.4.x/V6 (7284 MiB)"
+    Assert-Equal $vramDisk.consoleBaseMb.'series-s' 7285 "series-s base recalibrated to 8.3.0 (7285 MiB)"
+    Assert-Equal $vramDisk.consoleBaseMb.'series-x' 7949 "series-x base recalibrated to 8.3.0 (7949 MiB)"
 
     Write-Host "`n[22] PEG-25 Shader-Cache Freshness (shader-abi --json)" -ForegroundColor Cyan
     $abiHexA = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"

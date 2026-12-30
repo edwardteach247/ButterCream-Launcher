@@ -428,7 +428,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion       = "2.70.2"
+        launcherVersion       = "2.70.3"
         gameRepo              = "edwardteach247/ButterCream"
         launcherRepo          = "edwardteach247/ButterCream-Launcher"
         fallbackGameRepos     = @("https://git.gtahub.st/edwearteach247/ButterCream")
@@ -8072,12 +8072,12 @@ function Get-VramEstimateModel {
     $fallbackJson = @'
 {
   "schemaVersion": 1,
-  "calibratedAgainstBuild": "ButterCream 4.4.0/4.4.1, V6-final & V7 live 3 GB / 8 GB 30 FPS benches",
-  "calibratedDate": "2026-12-24",
+  "calibratedAgainstBuild": "ButterCream 8.3.0 (a9f4cf03)",
+  "calibratedDate": "2026-12-30",
   "osReserveMb": 700,
   "thresholds": { "safeRatio": 0.82, "warnRatio": 0.96, "popupGuardRatio": 0.98 },
   "presetMinGameMb": { "vram4gb": 2200, "gtx1080": 5013 },
-  "consoleBaseMb": { "series-s": 6045, "series-x": 7284 },
+  "consoleBaseMb": { "series-s": 7285, "series-x": 7949 },
   "defaultResolution": { "series-s": "1920x1080", "series-x": "3840x2160" },
   "defaultUpscalerScale": { "series-s": 0.6667, "series-x": 0.58 },
   "pixelModel": { "fixedFrameOverheadMb": 260, "outputMbPerMp": 72, "renderMbPerMp": 310 },
@@ -8092,7 +8092,7 @@ function Get-VramEstimateModel {
   "dlssNrDeltaMb": 650,
   "densityPerPctMb": { "drawScale": 8.0, "crowdDensity": 3.0, "trafficDensity": 4.0 },
   "streamBudgetModel": { "seriesSDefaultMb": 3000, "seriesXDefaultMb": 3800, "scaleFactor": 0.75, "minSaveMb": -2200, "maxAddMb": 1800 },
-  "smallGpuAutoTrimMb": { "under95GbNormal": -600, "under95GbMaxSettings": -350, "under70GbNormal": -1000, "under70GbMaxSettings": -500 }
+  "smallGpuAutoTrimMb": { "under95GbNormal": -1350, "under95GbMaxSettings": -700, "under70GbNormal": -1750, "under70GbMaxSettings": -850 }
 }
 '@
     $model = $fallbackJson | ConvertFrom-Json
@@ -13551,6 +13551,14 @@ function Show-VramBreakdownDialog([string]$CaptureTo = "") {
     if (-not $est) {
         Update-VramBudgetUi
         $est = $script:lastVramEst
+    }
+    if ($est -and $est.GpuVramGb -gt 0 -and $est.RecommendedTotalGb -le 0) {
+        $wbActive = ($script:wbState -and $script:wbState.Initialized)
+        if ($wbActive -and (Test-BcCmd "Get-WbVramEstimateForMeta")) {
+            $est = Get-WbVramEstimateForMeta -Meta (Get-WbActiveMeta) -GpuVramGb ([double]$est.GpuVramGb) -IncludeRecLookup
+        } else {
+            $est = Get-PresetVramEstimate -PresetId $script:selectedPreset -GpuVramGb ([double]$est.GpuVramGb) -OverridesObj (Get-LivePresetOverridesObj) -InGameMap (Get-LiveInGameSelectionMap)
+        }
     }
     $vdlg = New-Object System.Windows.Forms.Form
     $vdlg.Text = "Estimated VRAM Breakdown"
