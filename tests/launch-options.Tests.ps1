@@ -5337,21 +5337,90 @@ Load-Prefs
     $rgOff91 = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $rgPath91 -Preset seriesx -GameDir $cbGame91 -NoLaunch -NoPauseOnError 2>&1 | Out-String)
     Assert-Match $rgOff91 'DRYRUN_CUSTOM_BUILD=0' "run-game.ps1 default-off leaves DRYRUN_CUSTOM_BUILD=0"
 
-    # get-build.ps1 refuses installing into customBuildDir and launcher-config.json matches 2.71.0
+    # get-build.ps1 refuses installing into customBuildDir and launcher-config.json matches 2.71.1
     $gbTxt91 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "get-build.ps1"))
     Assert-Match $gbTxt91 'customBuildEnabled' "get-build.ps1 guards customBuildDir against overwrite"
     $cfg91 = Get-Content -LiteralPath (Join-Path $launcherBinDir "launcher-config.json") -Raw | ConvertFrom-Json
-    Assert-Equal ([string]$cfg91.launcherVersion) "2.71.0" "launcher-config.json version bumped to 2.71.0"
-    Assert-Match $lText88 'launcherVersion\s*=\s*"2\.71\.0"' "launcher.ps1 fallback version matches 2.71.0"
-    Assert-Match $gbTxt91 'launcherVersion\s*=\s*"2\.71\.0"' "get-build.ps1 fallback version matches 2.71.0"
+    Assert-Equal ([string]$cfg91.launcherVersion) "2.71.1" "launcher-config.json version bumped to 2.71.1"
+    Assert-Match $lText88 'launcherVersion\s*=\s*"2\.71\.1"' "launcher.ps1 fallback version matches 2.71.1"
+    Assert-Match $gbTxt91 'launcherVersion\s*=\s*"2\.71\.1"' "get-build.ps1 fallback version matches 2.71.1"
+
+    # BNT-157: Agility SDK 1.620 vs 1.621 customBuildDir handling (get-dlls.ps1, launcher.ps1, run-game.ps1)
+    $gdPath91 = Join-Path $launcherBinDir "get-dlls.ps1"
+    $gdTxt91 = [System.IO.File]::ReadAllText($gdPath91)
+    $rgTxt91 = [System.IO.File]::ReadAllText($rgPath91)
+    Assert-Match $gdTxt91 '\[string\]\$CustomBuildDir' "get-dlls.ps1 accepts optional -CustomBuildDir"
+    Assert-Match $gdTxt91 'Sync-AgilitySdkToCustomDir' "get-dlls.ps1 defines Sync-AgilitySdkToCustomDir"
+    Assert-Match $lText88 'CustomStale' "launcher.ps1 Test-RuntimeDlls tracks stale custom D3D12 while preferring managed >=621"
+    Assert-Match $lText88 '-CustomBuildDir' "launcher.ps1 passes -CustomBuildDir to get-dlls.ps1"
+    Assert-Match $rgTxt91 'Get-BcFileAgilityMinor' "run-game.ps1 compares Agility SDK minor version in Resolve-CompanionPath"
+    Assert-Match $rgTxt91 'DRYRUN_D3D12_CORE=' "run-game.ps1 emits DRYRUN_D3D12_CORE under -NoLaunch"
+
+    # Functional test of Sync-AgilitySdkToCustomDir with mocked Get-AgilitySdkMinor (1.620 -> 1.621, keeps >=1.621 untouched)
+    $gdAst91 = [System.Management.Automation.Language.Parser]::ParseFile($gdPath91, [ref]$null, [ref]$null)
+    $syncFn91 = $gdAst91.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Sync-AgilitySdkToCustomDir" }, $true)
+    $moveFn91 = $gdAst91.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Move-AsideStaleAgility" }, $true)
+    Assert-True (($null -ne $syncFn91) -and ($null -ne $moveFn91)) "Found Sync-AgilitySdkToCustomDir and Move-AsideStaleAgility in get-dlls.ps1"
+    . ([scriptblock]::Create($moveFn91.Extent.Text))
+    . ([scriptblock]::Create($syncFn91.Extent.Text))
+    function Get-AgilitySdkMinor([string]$Path) {
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+        $t = ([System.IO.File]::ReadAllText($Path)).Trim()
+        if ($t -eq "VER_621") { return 621 }
+        if ($t -eq "VER_620") { return 620 }
+        return $null
+    }
+    $agManaged91 = Join-Path $tmpRoot "ag-managed\D3D12"
+    $agCustom91 = Join-Path $tmpRoot "ag-custom"
+    $agCustomD3d91 = Join-Path $agCustom91 "D3D12"
+    New-Item -ItemType Directory -Path $agManaged91, $agCustomD3d91 -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $agManaged91 "D3D12Core.dll"), "VER_621")
+    [System.IO.File]::WriteAllText((Join-Path $agManaged91 "d3d12SDKLayers.dll"), "LAYERS_621")
+    [System.IO.File]::WriteAllText((Join-Path $agCustomD3d91 "D3D12Core.dll"), "VER_620")
+    $sr1 = Sync-AgilitySdkToCustomDir -SourceD3dDir $agManaged91 -TargetRootDir $agCustom91 -SkipSignatureCheck
+    Assert-True ($sr1.Synced -and ($sr1.Minor -eq 621) -and ((Get-AgilitySdkMinor (Join-Path $agCustomD3d91 "D3D12Core.dll")) -eq 621)) "Sync-AgilitySdkToCustomDir upgrades stale 1.620 custom D3D12Core.dll to 1.621"
+    Assert-True (@(Get-ChildItem -LiteralPath $agCustomD3d91 -Filter "D3D12Core.dll.1.620*.old").Count -eq 1) "Sync-AgilitySdkToCustomDir moves stale 1.620 aside as .old"
+    $sr2 = Sync-AgilitySdkToCustomDir -SourceD3dDir $agManaged91 -TargetRootDir $agCustom91 -SkipSignatureCheck
+    Assert-True ((-not $sr2.Synced) -and ($sr2.Reason -eq "up_to_date")) "Sync-AgilitySdkToCustomDir skips when custom D3D12Core.dll is already >= 1.621"
+
+    # Functional test of Test-RuntimeDlls prefer-newer managed 1.621 over stale custom 1.620 (and flags stale when both < 621)
+    $trFn91 = $lAst88.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Test-RuntimeDlls" }, $true)
+    Assert-True ($null -ne $trFn91) "Found Test-RuntimeDlls in launcher.ps1"
+    . ([scriptblock]::Create($trFn91.Extent.Text))
+    $script:binDir = Join-Path $tmpRoot "ag-managed"
+    $script:prefs = [PSCustomObject]@{ customBuildEnabled = $true; customBuildDir = $agCustom91 }
+    # Reset custom back to stale 1.620 while managed is 1.621
+    [System.IO.File]::WriteAllText((Join-Path $agCustomD3d91 "D3D12Core.dll"), "VER_620")
+    $trPref91 = Test-RuntimeDlls -IsNvidia $true
+    $d3dPack91 = @($trPref91.Packs | Where-Object { $_.Id -eq "d3d12" })[0]
+    Assert-True ($d3dPack91.Present -and (-not $d3dPack91.Stale) -and $d3dPack91.CustomStale) "Test-RuntimeDlls prefers managed 1.621 over stale custom 1.620 (Present=True, Stale=False, CustomStale=True)"
+    # Both stale 1.620 -> must flag Stale=True
+    [System.IO.File]::WriteAllText((Join-Path $agManaged91 "D3D12Core.dll"), "VER_620")
+    $trBothStale91 = Test-RuntimeDlls -IsNvidia $true
+    $d3dBoth91 = @($trBothStale91.Packs | Where-Object { $_.Id -eq "d3d12" })[0]
+    Assert-True ((-not $d3dBoth91.Present) -and $d3dBoth91.Stale) "Test-RuntimeDlls flags Stale=True when both custom and managed D3D12Core.dll are < 1.621"
+    # Restore mock managed back to 1.621 and verify run-game.ps1 Resolve-CompanionPath prefers managed path cleanly
+    $binDir = Join-Path $tmpRoot "ag-managed"
+    $customBuildActive = $true
+    $customBuildRoot = $agCustom91
+    [System.IO.File]::WriteAllText((Join-Path $agManaged91 "D3D12Core.dll"), "VER_621")
+    $rgAst91 = [System.Management.Automation.Language.Parser]::ParseFile($rgPath91, [ref]$null, [ref]$null)
+    $rcpFn91 = $rgAst91.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Resolve-CompanionPath" }, $true)
+    function Get-BcFileAgilityMinor([string]$DllPath) { return (Get-AgilitySdkMinor $DllPath) }
+    $script:agilityOverrideNote = ""
+    . ([scriptblock]::Create($rcpFn91.Extent.Text))
+    $resolvedD3d91 = Resolve-CompanionPath "D3D12\D3D12Core.dll"
+    Assert-Equal $resolvedD3d91 (Join-Path $agManaged91 "D3D12Core.dll") "run-game.ps1 Resolve-CompanionPath prefers managed 1.621 over stale custom 1.620"
+    Assert-Match $script:agilityOverrideNote '1\.620.*1\.621' "run-game.ps1 sets clear 1-line agility override note"
+    $script:binDir = $launcherBinDir
 
     # apply-launcher-update.ps1 preserves launcher-prefs.json customBuildEnabled/customBuildDir
     $updInst91 = Join-Path $tmpRoot "upd-install"
     $updStage91 = Join-Path $tmpRoot "upd-stage"
     New-Item -ItemType Directory -Path (Join-Path $updInst91 "bin"), (Join-Path $updStage91 "bin") -Force | Out-Null
     [System.IO.File]::WriteAllText((Join-Path $updInst91 "launcher-prefs.json"), ('{"customBuildEnabled":true,"customBuildDir":"' + ($cbLarp91 -replace '\\', '\\') + '","preset":"balanced"}'))
-    [System.IO.File]::WriteAllText((Join-Path $updInst91 "bin\launcher-config.json"), '{"launcherVersion":"2.70.3","gameRepo":"edwardteach247/ButterCream","launcherRepo":"edwardteach247/ButterCream-Launcher"}')
-    [System.IO.File]::WriteAllText((Join-Path $updStage91 "bin\launcher-config.json"), '{"launcherVersion":"2.71.0","gameRepo":"edwardteach247/ButterCream","launcherRepo":"edwardteach247/ButterCream-Launcher"}')
+    [System.IO.File]::WriteAllText((Join-Path $updInst91 "bin\launcher-config.json"), '{"launcherVersion":"2.71.0","gameRepo":"edwardteach247/ButterCream","launcherRepo":"edwardteach247/ButterCream-Launcher"}')
+    [System.IO.File]::WriteAllText((Join-Path $updStage91 "bin\launcher-config.json"), '{"launcherVersion":"2.71.1","gameRepo":"edwardteach247/ButterCream","launcherRepo":"edwardteach247/ButterCream-Launcher"}')
     [System.IO.File]::WriteAllText((Join-Path $updStage91 "bin\launcher.ps1"), "# staged")
     [System.IO.File]::WriteAllText((Join-Path $updStage91 "bin\apply-launcher-update.ps1"), "# staged")
     $updScript91 = Join-Path $launcherBinDir "apply-launcher-update.ps1"

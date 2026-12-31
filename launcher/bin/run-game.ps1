@@ -136,12 +136,33 @@ if (-not $isDiag -and -not [string]::IsNullOrWhiteSpace($CustomBuildDir)) {
         }
     }
 }
+function Get-BcFileAgilityMinor([string]$DllPath) {
+    if (-not (Test-Path -LiteralPath $DllPath -PathType Leaf)) { return $null }
+    try {
+        $vi = (Get-Item -LiteralPath $DllPath).VersionInfo
+        if ($vi.FileMajorPart -eq 1 -and $vi.FileMinorPart -ge 600) {
+            return [int]$vi.FileMinorPart
+        }
+    } catch {}
+    return $null
+}
+$script:agilityOverrideNote = ""
 function Resolve-CompanionPath([string]$RelPath) {
+    $managedPath = Join-Path $binDir $RelPath
     if ($customBuildActive -and -not [string]::IsNullOrWhiteSpace($customBuildRoot)) {
         $pCustom = Join-Path $customBuildRoot $RelPath
+        if ($RelPath -ieq "D3D12\D3D12Core.dll") {
+            $cMinor = Get-BcFileAgilityMinor $pCustom
+            $mMinor = Get-BcFileAgilityMinor $managedPath
+            if ($null -ne $mMinor -and $mMinor -ge 621 -and ($null -eq $cMinor -or $cMinor -lt $mMinor)) {
+                $cLabel = if ($null -ne $cMinor) { "1.$cMinor" } else { "missing" }
+                $script:agilityOverrideNote = "Custom folder D3D12\D3D12Core.dll is $cLabel while managed bin\ has 1.$mMinor - run Download DLLs to sync the custom folder for exe-relative loading."
+                return $managedPath
+            }
+        }
         if (Test-Path -LiteralPath $pCustom) { return $pCustom }
     }
-    return (Join-Path $binDir $RelPath)
+    return $managedPath
 }
 $cleanGameDir = $GameDir.Trim().Trim('"').TrimEnd('\', '/')
 $gameExe = Join-Path $cleanGameDir "game_scarlett_master.exe"
@@ -166,6 +187,9 @@ if (-not (Test-Path -LiteralPath $gameExe -PathType Leaf)) {
 }
 
 $d3d12Core = Resolve-CompanionPath "D3D12\D3D12Core.dll"
+if (-not [string]::IsNullOrWhiteSpace($script:agilityOverrideNote)) {
+    Write-Host ("[INFO] " + $script:agilityOverrideNote) -ForegroundColor Yellow
+}
 if (-not $NoLaunch -and -not (Test-Path -LiteralPath $d3d12Core -PathType Leaf)) {
     Write-Host "[ERROR] Missing D3D12 Agility SDK: $d3d12Core" -ForegroundColor Red
     Write-Host "        Use the launcher's 'Download DLLs...' button (or copy D3D12Core.dll into bin\D3D12\)." -ForegroundColor Yellow
@@ -2812,6 +2836,7 @@ try {
         foreach ($k in ($presetUntestedIni.Keys | Sort-Object)) { $iniPairs.Add("untested.$k=$($presetUntestedIni[$k])") }
         Write-Both ("DRYRUN_EXE=" + $larpExe) White
         Write-Both ("DRYRUN_CUSTOM_BUILD=" + $(if ($customBuildActive) { "1" } else { "0" })) Gray
+        Write-Both ("DRYRUN_D3D12_CORE=" + $d3d12Core) Gray
         Write-Both ("DRYRUN_ARGS=" + ($runArgs -join " ")) White
         Write-Both ("DRYRUN_ENV=" + ($larpVars -join ";")) Gray
         Write-Both ("DRYRUN_VIPER_ENV=" + ($viperVars -join ";")) Gray

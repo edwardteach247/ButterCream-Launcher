@@ -538,7 +538,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion       = "2.71.0"
+        launcherVersion       = "2.71.1"
         gameRepo              = "edwardteach247/ButterCream"
         launcherRepo          = "edwardteach247/ButterCream-Launcher"
         fallbackGameRepos     = @("https://git.gtahub.st/edwearteach247/ButterCream")
@@ -8915,8 +8915,23 @@ function Test-RuntimeDlls([bool]$IsNvidia, [bool]$IsNonRtxNvidia = $false) {
         }
         return (Join-Path $binDir $Rel)
     }
+    $managedD3dCore = Join-Path $binDir "D3D12\D3D12Core.dll"
     $d3dCorePath = & $resolveDll "D3D12\D3D12Core.dll"
     $d3dMinor = Get-AgilitySdkMinor $d3dCorePath
+    $d3dCustomStale = $false
+    $d3dNote = ""
+    if ($cbDllRoot) {
+        $customD3dCore = Join-Path $cbDllRoot "D3D12\D3D12Core.dll"
+        $cMinor = Get-AgilitySdkMinor $customD3dCore
+        $mMinor = Get-AgilitySdkMinor $managedD3dCore
+        if ($null -ne $mMinor -and $mMinor -ge 621 -and ($null -eq $cMinor -or $cMinor -lt $mMinor)) {
+            $d3dCorePath = $managedD3dCore
+            $d3dMinor = $mMinor
+            $d3dCustomStale = $true
+            $cLabel = if ($null -ne $cMinor) { "1.$cMinor" } else { "missing" }
+            $d3dNote = "using managed 1.$mMinor; custom folder has $cLabel"
+        }
+    }
     $d3dExists = (Test-Path -LiteralPath $d3dCorePath -PathType Leaf)
     $d3dStale = ($d3dExists -and ($null -eq $d3dMinor -or $d3dMinor -lt 621))
     $hasD3D12 = ($d3dExists -and -not $d3dStale)
@@ -8945,7 +8960,7 @@ function Test-RuntimeDlls([bool]$IsNvidia, [bool]$IsNonRtxNvidia = $false) {
     $packs = @(
         [PSCustomObject]@{
             Id           = "d3d12"
-            Name         = if ($d3dStale) { "D3D12 Agility SDK 1.621.0 ($d3dStaleMsg)" } else { "D3D12 Agility SDK 1.621.0" }
+            Name         = if ($d3dStale) { "D3D12 Agility SDK 1.621.0 ($d3dStaleMsg)" } elseif ($d3dCustomStale -and $d3dNote) { "D3D12 Agility SDK 1.$d3dMinor ($d3dNote)" } else { "D3D12 Agility SDK 1.621.0" }
             Files        = "bin\D3D12\D3D12Core.dll"
             Source       = "Official Microsoft NuGet (api.nuget.org)"
             SizeHint     = "~33 MB"
@@ -8954,6 +8969,8 @@ function Test-RuntimeDlls([bool]$IsNvidia, [bool]$IsNonRtxNvidia = $false) {
             Present      = $hasD3D12
             Stale        = $d3dStale
             StaleMessage = $d3dStaleMsg
+            CustomStale  = $d3dCustomStale
+            Note         = $d3dNote
             Required     = $true
         },
         [PSCustomObject]@{
@@ -9655,6 +9672,12 @@ function Invoke-DllDownload([string[]]$PackIds) {
     if (-not $PackIds -or $PackIds.Count -eq 0) { return $true }
     $packArg = ($PackIds -join ",")
     $argStr = "-NoProfile -ExecutionPolicy Bypass -File `"$getDllsScript`" -Packs $packArg"
+    if ($script:prefs -and $script:prefs.PSObject.Properties['customBuildEnabled'] -and [bool]$script:prefs.customBuildEnabled -and $script:prefs.PSObject.Properties['customBuildDir'] -and -not [string]::IsNullOrWhiteSpace([string]$script:prefs.customBuildDir)) {
+        $cbDl = Normalize-FolderPath ([string]$script:prefs.customBuildDir)
+        if ($cbDl -and (Test-Path -LiteralPath $cbDl -PathType Container)) {
+            $argStr += " -CustomBuildDir `"$cbDl`""
+        }
+    }
     $proc = Start-Process -FilePath "powershell.exe" -ArgumentList $argStr -WorkingDirectory $rootDir -PassThru
     if ($proc) {
         $proc.WaitForExit()
@@ -10523,7 +10546,11 @@ if (-not [string]::IsNullOrWhiteSpace($Preset)) {
             $ans = (Read-Host "Download missing DLLs from official public sources now? [Y/n]").Trim().ToUpperInvariant()
             if ([string]::IsNullOrWhiteSpace($ans) -or $ans -eq "Y") {
                 $ids = @($dlls.MissingRequired | ForEach-Object { $_.Id })
-                & $getDllsScript -Packs $ids -NoPause
+                $dlArgsCli = @{ Packs = $ids; NoPause = $true }
+                if ($prefs.PSObject.Properties['customBuildEnabled'] -and [bool]$prefs.customBuildEnabled -and -not [string]::IsNullOrWhiteSpace([string]$prefs.customBuildDir)) {
+                    $dlArgsCli.CustomBuildDir = Normalize-FolderPath ([string]$prefs.customBuildDir)
+                }
+                & $getDllsScript @dlArgsCli
                 $dlls = Test-RuntimeDlls $gpu.IsNvidia $isNonRtxNvCli
                 if (-not $dlls.AllRequiredOk) {
                     Write-Host "[ERROR] Required DLLs are still missing." -ForegroundColor Red
@@ -10671,7 +10698,11 @@ if ($Text) {
         }
         if ($pick -eq "D") {
             $ids = if ($dlls.MissingRequired.Count -gt 0) { @($dlls.MissingRequired | ForEach-Object { $_.Id }) } else { @("all") }
-            & $getDllsScript -Packs $ids
+            $dlArgsTxt = @{ Packs = $ids }
+            if ($prefs.PSObject.Properties['customBuildEnabled'] -and [bool]$prefs.customBuildEnabled -and -not [string]::IsNullOrWhiteSpace([string]$prefs.customBuildDir)) {
+                $dlArgsTxt.CustomBuildDir = Normalize-FolderPath ([string]$prefs.customBuildDir)
+            }
+            & $getDllsScript @dlArgsTxt
             continue
         }
         if ($pick -eq "G") {

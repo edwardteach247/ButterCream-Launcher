@@ -1,6 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [string[]]$Packs = @("auto"),
+    [string]$CustomBuildDir = "",
     [switch]$Force,
     [switch]$NoPause
 )
@@ -161,6 +162,68 @@ function Move-AsideStaleAgility([string]$Dir, [string]$Tag) {
             Write-Host ("     [WARN] Could not move aside {0}: {1}" -f $name, $_.Exception.Message) -ForegroundColor Yellow
         }
     }
+}
+
+function Sync-AgilitySdkToCustomDir {
+    param(
+        [Parameter(Mandatory = $true)][string]$SourceD3dDir,
+        [Parameter(Mandatory = $true)][string]$TargetRootDir,
+        [switch]$SkipSignatureCheck
+    )
+    $cleanTarget = if ([string]::IsNullOrWhiteSpace($TargetRootDir)) { "" } else { $TargetRootDir.Trim().Trim('"').TrimEnd('\', '/') }
+    if (-not $cleanTarget -or -not [System.IO.Path]::IsPathRooted($cleanTarget) -or -not (Test-Path -LiteralPath $cleanTarget -PathType Container)) {
+        return [PSCustomObject]@{ Synced = $false; Skipped = $true; Reason = "target_invalid" }
+    }
+    $srcCore = Join-Path $SourceD3dDir "D3D12Core.dll"
+    if (-not (Test-Path -LiteralPath $srcCore -PathType Leaf)) {
+        return [PSCustomObject]@{ Synced = $false; Skipped = $true; Reason = "source_missing" }
+    }
+    $srcFull = [System.IO.Path]::GetFullPath($SourceD3dDir).TrimEnd('\', '/')
+    $dstD3dDir = Join-Path $cleanTarget "D3D12"
+    $dstFull = [System.IO.Path]::GetFullPath($dstD3dDir).TrimEnd('\', '/')
+    if ($srcFull -ieq $dstFull) {
+        return [PSCustomObject]@{ Synced = $false; Skipped = $true; Reason = "same_dir" }
+    }
+    $srcMinor = Get-AgilitySdkMinor $srcCore
+    $dstCore = Join-Path $dstD3dDir "D3D12Core.dll"
+    $dstMinor = Get-AgilitySdkMinor $dstCore
+    if ($null -ne $dstMinor -and $null -ne $srcMinor -and $dstMinor -ge $srcMinor) {
+        return [PSCustomObject]@{ Synced = $false; Skipped = $true; Reason = "up_to_date"; Minor = $dstMinor }
+    }
+    # Never overwrite DLLs while a process is actively executing from TargetRootDir.
+    $tgtPrefix = [System.IO.Path]::GetFullPath($cleanTarget).TrimEnd('\', '/').ToLowerInvariant() + '\'
+    $lockedPids = @()
+    try {
+        $lockedPids = @(Get-CimInstance Win32_Process -Filter "Name='larp.exe' OR Name='ButterCream.exe' OR Name='ButterCreme.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.ExecutablePath -and ([string]$_.ExecutablePath).ToLowerInvariant().StartsWith($tgtPrefix) } |
+            ForEach-Object { [int]$_.ProcessId })
+    } catch {}
+    if ($lockedPids.Count -gt 0) {
+        Write-Host ("  [WARN] Custom build folder is in use (PID=$($lockedPids -join ',')); close the game and re-run Download DLLs to sync Agility SDK 1.$srcMinor into $dstD3dDir.") -ForegroundColor Yellow
+        return [PSCustomObject]@{ Synced = $false; Skipped = $true; Reason = "in_use"; Pids = $lockedPids }
+    }
+    if (-not (Test-Path -LiteralPath $dstD3dDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $dstD3dDir -Force | Out-Null
+    }
+    if (Test-Path -LiteralPath $dstCore -PathType Leaf) {
+        $oldTag = if ($null -ne $dstMinor) { "1.$dstMinor" } else { "stale" }
+        Move-AsideStaleAgility -Dir $dstD3dDir -Tag $oldTag
+    }
+    foreach ($fn in @("D3D12Core.dll", "d3d12SDKLayers.dll", "microsoft-d3d12-license.txt")) {
+        $sp = Join-Path $SourceD3dDir $fn
+        if (Test-Path -LiteralPath $sp -PathType Leaf) {
+            Copy-Item -LiteralPath $sp -Destination (Join-Path $dstD3dDir $fn) -Force -ErrorAction Stop
+        }
+    }
+    $afterMinor = Get-AgilitySdkMinor $dstCore
+    if ($null -eq $afterMinor -or ($null -ne $srcMinor -and $afterMinor -lt $srcMinor)) {
+        throw "Custom folder D3D12Core.dll sync failed (expected >= 1.$srcMinor, got 1.$afterMinor)."
+    }
+    if (-not $SkipSignatureCheck -and -not (Test-AuthenticodeSigned $dstCore 'O=Microsoft Corporation')) {
+        throw "Custom folder D3D12Core.dll failed Microsoft Authenticode check after sync."
+    }
+    Write-Host ("  [OK] Synced D3D12 Agility SDK 1.$afterMinor -> $dstD3dDir") -ForegroundColor Green
+    return [PSCustomObject]@{ Synced = $true; Skipped = $false; Reason = "synced"; Minor = $afterMinor }
 }
 
 function Resolve-HttpsRedirectResponse([string]$Url, [int64]$RangeOffset) {
@@ -472,6 +535,14 @@ try {
                 $minor = Get-AgilitySdkMinor $coreOut
                 if (-not $Force -and $null -ne $minor -and $minor -ge 621 -and (Test-AuthenticodeSigned $coreOut 'O=Microsoft Corporation')) {
                     Write-Host ("[SKIP] D3D12 Agility SDK 1.{0} already present & Microsoft-signed." -f $minor) -ForegroundColor DarkGray
+                    if (-not [string]::IsNullOrWhiteSpace($CustomBuildDir)) {
+                        try {
+                            [void](Sync-AgilitySdkToCustomDir -SourceD3dDir $d3d12Dir -TargetRootDir $CustomBuildDir)
+                        } catch {
+                            $errors.Add("Custom folder D3D12 sync: $($_.Exception.Message)")
+                            Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
+                        }
+                    }
                     continue
                 }
                 if (Test-Path -LiteralPath $coreOut -PathType Leaf) {
@@ -495,6 +566,9 @@ try {
                     $newMinor = Get-AgilitySdkMinor $coreOut
                     if ($null -eq $newMinor -or $newMinor -lt 621 -or -not (Test-AuthenticodeSigned $coreOut 'O=Microsoft Corporation')) {
                         throw "D3D12Core.dll was not extracted cleanly (expected >= 1.621 & Microsoft-signed)."
+                    }
+                    if (-not [string]::IsNullOrWhiteSpace($CustomBuildDir)) {
+                        [void](Sync-AgilitySdkToCustomDir -SourceD3dDir $d3d12Dir -TargetRootDir $CustomBuildDir)
                     }
                 } catch {
                     $errors.Add("D3D12 Agility SDK: $($_.Exception.Message)")

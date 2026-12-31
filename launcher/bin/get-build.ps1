@@ -51,7 +51,7 @@ function Get-BcPortableTempRoot {
 $defaultFallbackGameRepos = @("https://git.gtahub.st/edwearteach247/ButterCream")
 $defaultFallbackLauncherRepos = @("https://git.gtahub.st/edwearteach247/ButterCream_Launcher")
 $cfg = [PSCustomObject]@{
-    launcherVersion       = "2.71.0"
+    launcherVersion       = "2.71.1"
     gameRepo              = "edwardteach247/ButterCream"
     launcherRepo          = "edwardteach247/ButterCream-Launcher"
     fallbackGameRepos     = $defaultFallbackGameRepos
