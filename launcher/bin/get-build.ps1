@@ -51,7 +51,7 @@ function Get-BcPortableTempRoot {
 $defaultFallbackGameRepos = @("https://git.gtahub.st/edwearteach247/ButterCream")
 $defaultFallbackLauncherRepos = @("https://git.gtahub.st/edwearteach247/ButterCream_Launcher")
 $cfg = [PSCustomObject]@{
-    launcherVersion       = "2.70.3"
+    launcherVersion       = "2.71.0"
     gameRepo              = "edwardteach247/ButterCream"
     launcherRepo          = "edwardteach247/ButterCream-Launcher"
     fallbackGameRepos     = $defaultFallbackGameRepos
@@ -1315,6 +1315,25 @@ try {
         }
 
         "install" {
+            $prefsPathChk = Join-Path $rootDir "launcher-prefs.json"
+            if (Test-Path -LiteralPath $prefsPathChk -PathType Leaf) {
+                try {
+                    $pChk = Get-Content -LiteralPath $prefsPathChk -Raw | ConvertFrom-Json
+                    if ($pChk -and $pChk.PSObject.Properties['customBuildEnabled'] -and [bool]$pChk.customBuildEnabled -and $pChk.PSObject.Properties['customBuildDir'] -and -not [string]::IsNullOrWhiteSpace([string]$pChk.customBuildDir)) {
+                        $cbRaw = ([string]$pChk.customBuildDir).Trim().Trim('"').TrimEnd('\', '/')
+                        if ($cbRaw) {
+                            $cbNorm = try { [System.IO.Path]::GetFullPath($cbRaw).TrimEnd('\', '/') } catch { $cbRaw }
+                            $binNorm = [System.IO.Path]::GetFullPath($binDir).TrimEnd('\', '/')
+                            if ($cbNorm -ieq $binNorm) {
+                                throw "Custom local build folder points to managed bin\. Disable custom build override before installing."
+                            }
+                            Write-Log ("[INFO] Custom local build override active ($cbNorm). Installing GitHub build into managed bin\ only - custom folder will NOT be modified.") DarkGray
+                        }
+                    }
+                } catch {
+                    if ($_.Exception.Message -like "Custom local build folder*") { throw }
+                }
+            }
             $runningExe = Test-ChannelExeRunning $Channel
             if ($runningExe) {
                 throw "ButterCream ($runningExe) is currently running. Please close the game before installing/switching builds."

@@ -13,7 +13,8 @@ $script:BcGlobalPrefKeys = @(
     "autoOpenBugReportAfterDiag", "carryOverAsk",
     "prewarmAfterUpdate", "bootAfterUpdatePrecompile",
     "precompileScope", "precompileScopeChosen", "precompileHandledScope",
-    "showBenchmarkMaxFps"
+    "showBenchmarkMaxFps",
+    "customBuildEnabled", "customBuildDir"
 )
 
 $script:BcAllowedPictureKeys = @(

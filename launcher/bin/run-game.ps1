@@ -65,6 +65,7 @@ param(
     [string]$F10SyncMode = "prompt",
     [switch]$LauncherManaged,
     [switch]$SkipAutoPrecompile,
+    [string]$CustomBuildDir = "",
     [switch]$NoLaunch,
 
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -86,16 +87,61 @@ if (Test-Path -LiteralPath $profilesHelperScript -PathType Leaf) {
     try { . $profilesHelperScript } catch {} finally { $ErrorActionPreference = $prevProfEap }
 }
 $isDiag = ($Channel -eq "diag")
+$customBuildActive = $false
+$customBuildRoot = ""
+$customBuildMeta = $null
 $exeCandidates = if ($isDiag) { @("ButterCream-diag.exe", "larp-diag.exe") } else { @("ButterCream.exe", "larp.exe") }
 $exeName = $exeCandidates[0]
 $larpExe = Join-Path $binDir $exeName
-foreach ($candName in $exeCandidates) {
-    $candPath = Join-Path $binDir $candName
-    if (Test-Path -LiteralPath $candPath -PathType Leaf) {
-        $exeName = $candName
-        $larpExe = $candPath
-        break
+if (-not $isDiag -and -not [string]::IsNullOrWhiteSpace($CustomBuildDir)) {
+    $cbCand = $CustomBuildDir.Trim().Trim('"').TrimEnd('\', '/')
+    if (-not [System.IO.Path]::IsPathRooted($cbCand)) {
+        Write-Host "[ERROR] Custom build folder must be an absolute path: $CustomBuildDir" -ForegroundColor Red
+        if (-not $NoPauseOnError) { Read-Host "Press Enter to close" }
+        exit 1
     }
+    if (-not (Test-Path -LiteralPath $cbCand -PathType Container)) {
+        Write-Host "[ERROR] Custom build folder does not exist: $cbCand" -ForegroundColor Red
+        if (-not $NoPauseOnError) { Read-Host "Press Enter to close" }
+        exit 1
+    }
+    $foundCustom = ""
+    foreach ($candName in $exeCandidates) {
+        $candPath = Join-Path $cbCand $candName
+        if (Test-Path -LiteralPath $candPath -PathType Leaf) {
+            $exeName = $candName
+            $larpExe = $candPath
+            $foundCustom = $candPath
+            break
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($foundCustom)) {
+        Write-Host "[ERROR] Custom build folder has no ButterCream.exe or larp.exe: $cbCand" -ForegroundColor Red
+        if (-not $NoPauseOnError) { Read-Host "Press Enter to close" }
+        exit 1
+    }
+    $customBuildActive = $true
+    $customBuildRoot = $cbCand
+    $biPath = Join-Path $cbCand "build-info.json"
+    if (Test-Path -LiteralPath $biPath -PathType Leaf) {
+        try { $customBuildMeta = Get-Content -LiteralPath $biPath -Raw | ConvertFrom-Json } catch {}
+    }
+} else {
+    foreach ($candName in $exeCandidates) {
+        $candPath = Join-Path $binDir $candName
+        if (Test-Path -LiteralPath $candPath -PathType Leaf) {
+            $exeName = $candName
+            $larpExe = $candPath
+            break
+        }
+    }
+}
+function Resolve-CompanionPath([string]$RelPath) {
+    if ($customBuildActive -and -not [string]::IsNullOrWhiteSpace($customBuildRoot)) {
+        $pCustom = Join-Path $customBuildRoot $RelPath
+        if (Test-Path -LiteralPath $pCustom) { return $pCustom }
+    }
+    return (Join-Path $binDir $RelPath)
 }
 $cleanGameDir = $GameDir.Trim().Trim('"').TrimEnd('\', '/')
 $gameExe = Join-Path $cleanGameDir "game_scarlett_master.exe"
@@ -119,7 +165,7 @@ if (-not (Test-Path -LiteralPath $gameExe -PathType Leaf)) {
     exit 2
 }
 
-$d3d12Core = Join-Path $binDir "D3D12\D3D12Core.dll"
+$d3d12Core = Resolve-CompanionPath "D3D12\D3D12Core.dll"
 if (-not $NoLaunch -and -not (Test-Path -LiteralPath $d3d12Core -PathType Leaf)) {
     Write-Host "[ERROR] Missing D3D12 Agility SDK: $d3d12Core" -ForegroundColor Red
     Write-Host "        Use the launcher's 'Download DLLs...' button (or copy D3D12Core.dll into bin\D3D12\)." -ForegroundColor Yellow
@@ -783,31 +829,31 @@ if (-not [string]::IsNullOrWhiteSpace($SavesDir)) {
     }
 }
 
-$fsrDir = Join-Path $binDir "fsr"
+$fsrDir = Split-Path -Parent (Resolve-CompanionPath "fsr\amd_fidelityfx_loader_dx12.dll")
 if (Test-Path -LiteralPath (Join-Path $fsrDir "amd_fidelityfx_loader_dx12.dll") -PathType Leaf) {
     $env:LARP_FSR_PATH = $fsrDir
 }
-$dlssDir = Join-Path $binDir "dlss"
+$dlssDir = Split-Path -Parent (Resolve-CompanionPath "dlss\nvngx_dlss.dll")
 if (Test-Path -LiteralPath (Join-Path $dlssDir "nvngx_dlss.dll") -PathType Leaf) {
     $env:LARP_DLSS_PATH = $dlssDir
 }
-$xessDir = Join-Path $binDir "xess"
+$xessDir = Split-Path -Parent (Resolve-CompanionPath "xess\libxess.dll")
 if (Test-Path -LiteralPath (Join-Path $xessDir "libxess.dll") -PathType Leaf) {
     $env:LARP_XESS_PATH = $xessDir
 }
-$dittoDir = Join-Path $binDir "dittosr"
+$dittoDir = Split-Path -Parent (Resolve-CompanionPath "dittosr\amd_fidelityfx_dx12.dll")
 if (Test-Path -LiteralPath (Join-Path $dittoDir "amd_fidelityfx_dx12.dll") -PathType Leaf) {
     $env:LARP_DITTOSR_PATH = $dittoDir
 }
-$streamlineDir = Join-Path $binDir "streamline"
+$streamlineDir = Split-Path -Parent (Resolve-CompanionPath "streamline\sl.interposer.dll")
 if (Test-Path -LiteralPath (Join-Path $streamlineDir "sl.interposer.dll") -PathType Leaf) {
     $env:LARP_STREAMLINE_DIR = $streamlineDir
 }
-$dxcPath = Join-Path $binDir "dxcompiler.dll"
+$dxcPath = Resolve-CompanionPath "dxcompiler.dll"
 if (Test-Path -LiteralPath $dxcPath -PathType Leaf) {
     $env:LARP_DXC_DLL = $dxcPath
 }
-$sdlPath = Join-Path $binDir "SDL3.dll"
+$sdlPath = Resolve-CompanionPath "SDL3.dll"
 if (Test-Path -LiteralPath $sdlPath -PathType Leaf) {
     $env:LARP_SDL_PATH = $sdlPath
 }
@@ -2585,7 +2631,15 @@ if ($PipelineMode -eq "fast") {
 # Read installed build metadata for traceable logs / PDB lookup
 $buildMetaText = "local"
 $installedFile = Join-Path $binDir "installed-builds.json"
-if (Test-Path -LiteralPath $installedFile -PathType Leaf) {
+if ($customBuildActive) {
+    $cbParts = New-Object System.Collections.Generic.List[string]
+    if ($customBuildMeta) {
+        if ($customBuildMeta.PSObject.Properties['version'] -and $customBuildMeta.version) { $cbParts.Add("ver=$($customBuildMeta.version)") }
+        if ($customBuildMeta.PSObject.Properties['gitSha'] -and $customBuildMeta.gitSha) { $cbParts.Add("sha=$($customBuildMeta.gitSha)") }
+    }
+    $cbTag = if ($cbParts.Count -gt 0) { " " + ($cbParts -join " ") } else { "" }
+    $buildMetaText = "CUSTOM ($larpExe$cbTag)"
+} elseif (Test-Path -LiteralPath $installedFile -PathType Leaf) {
     try {
         $ib = Get-Content -LiteralPath $installedFile -Raw | ConvertFrom-Json
         $chMeta = if ($isDiag) { $ib.diag } else { $ib.release }
@@ -2756,6 +2810,8 @@ try {
         $iniPairs = New-Object System.Collections.Generic.List[string]
         foreach ($k in ($presetPictureIni.Keys | Sort-Object)) { $iniPairs.Add("picture.$k=$($presetPictureIni[$k])") }
         foreach ($k in ($presetUntestedIni.Keys | Sort-Object)) { $iniPairs.Add("untested.$k=$($presetUntestedIni[$k])") }
+        Write-Both ("DRYRUN_EXE=" + $larpExe) White
+        Write-Both ("DRYRUN_CUSTOM_BUILD=" + $(if ($customBuildActive) { "1" } else { "0" })) Gray
         Write-Both ("DRYRUN_ARGS=" + ($runArgs -join " ")) White
         Write-Both ("DRYRUN_ENV=" + ($larpVars -join ";")) Gray
         Write-Both ("DRYRUN_VIPER_ENV=" + ($viperVars -join ";")) Gray

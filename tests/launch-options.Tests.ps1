@@ -5275,6 +5275,114 @@ Load-Prefs
     $profTxt90 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "profiles.ps1"))
     Assert-Match $profTxt90 'ignoredInstallFolderWarnPath' "profiles.ps1 tracks ignoredInstallFolderWarnPath globally"
 
+    Write-Host "`n[91] Advanced Custom Local Build Folder Override + Privacy Hygiene + Updater Preservation" -ForegroundColor Cyan
+    $cbFn91 = $lAst88.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Resolve-BcCustomBuild" }, $true)
+    Assert-True ($null -ne $cbFn91) "Found Resolve-BcCustomBuild in launcher.ps1"
+    . ([scriptblock]::Create($cbFn91.Extent.Text))
+
+    # Default-off parity
+    $cbOff91 = Resolve-BcCustomBuild -Enabled $false -CustomDir ""
+    Assert-True ((-not $cbOff91.Enabled) -and (-not $cbOff91.Valid) -and ($cbOff91.Status -eq "disabled")) "Default disabled custom build returns disabled/invalid"
+
+    # Enabled missing/relative safe guard
+    $cbMiss91 = Resolve-BcCustomBuild -Enabled $true -CustomDir (Join-Path $tmpRoot "does-not-exist-cb")
+    Assert-True ($cbMiss91.Enabled -and (-not $cbMiss91.Valid) -and ($cbMiss91.Status -eq "missing")) "Missing custom build dir returns missing/invalid safely"
+    $cbRel91 = Resolve-BcCustomBuild -Enabled $true -CustomDir "relative\build"
+    Assert-True ($cbRel91.Enabled -and (-not $cbRel91.Valid) -and ($cbRel91.Status -eq "missing")) "Relative custom build dir rejected safely"
+
+    # Empty folder with no exe
+    $cbEmpty91 = Join-Path $tmpRoot "cb-empty"
+    New-Item -ItemType Directory -Path $cbEmpty91 -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $cbEmpty91 "larp-diag.exe"), "DIAG_ONLY")
+    $cbEmptyRes = Resolve-BcCustomBuild -Enabled $true -CustomDir $cbEmpty91
+    Assert-True ((-not $cbEmptyRes.Valid) -and ($cbEmptyRes.Status -eq "missing")) "Folder with only larp-diag.exe is rejected safely"
+
+    # Enabled valid larp.exe + build-info.json metadata
+    $cbLarp91 = Join-Path $tmpRoot "cb-larp"
+    New-Item -ItemType Directory -Path $cbLarp91 -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $cbLarp91 "larp.exe"), "MOCK_LARP_EXE")
+    [System.IO.File]::WriteAllText((Join-Path $cbLarp91 "build-info.json"), '{"version":"8.4.0-playtest","gitSha":"8d5b6918","builtAtUtc":"2026-12-30T23:44:05Z"}')
+    $cbLarpRes = Resolve-BcCustomBuild -Enabled $true -CustomDir $cbLarp91
+    Assert-True ($cbLarpRes.Valid -and ($cbLarpRes.ExeName -eq "larp.exe") -and ($cbLarpRes.Version -eq "8.4.0-playtest") -and ($cbLarpRes.GitSha -eq "8d5b6918") -and ($cbLarpRes.BuiltLabel -eq "2026-12-30") -and ($cbLarpRes.ShortBadge -eq "CUSTOM: 8d5b6918")) "Valid larp.exe + build-info.json parses metadata & badge cleanly"
+
+    # Disabled with valid dir stays paused (does not activate override)
+    $cbPaused91 = Resolve-BcCustomBuild -Enabled $false -CustomDir $cbLarp91
+    Assert-True ((-not $cbPaused91.Valid) -and ($cbPaused91.Status -eq "paused")) "Disabled checkbox with valid folder stays paused"
+
+    # Enabled valid ButterCream.exe without build-info.json falls back to file date
+    $cbBc91 = Join-Path $tmpRoot "cb-bc"
+    New-Item -ItemType Directory -Path $cbBc91 -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $cbBc91 "ButterCream.exe"), "MOCK_BC_EXE")
+    $cbBcRes = Resolve-BcCustomBuild -Enabled $true -CustomDir $cbBc91
+    Assert-True ($cbBcRes.Valid -and ($cbBcRes.ExeName -eq "ButterCream.exe") -and ($cbBcRes.ShortBadge -eq "CUSTOM: ButterCream.exe")) "Valid ButterCream.exe without build-info.json resolves cleanly"
+
+    # profiles.ps1 global tracking + launcher.ps1 Load/Save/Invoke-VerifiedAdminRun/Start-SelectedGame wiring
+    Assert-Match $profTxt90 '"customBuildEnabled"' "profiles.ps1 tracks customBuildEnabled globally"
+    Assert-Match $profTxt90 '"customBuildDir"' "profiles.ps1 tracks customBuildDir globally"
+    Assert-Match $lText88 'customBuildEnabled' "launcher.ps1 persists customBuildEnabled"
+    Assert-Match $lText88 'customBuildDir' "launcher.ps1 persists customBuildDir"
+    Assert-Match $lText88 '-CustomBuildDir' "launcher.ps1 passes -CustomBuildDir to run-game.ps1"
+
+    # run-game.ps1 dry-run test with -CustomBuildDir verifying custom exe + companion DLL fallback
+    $cbGame91 = Join-Path $tmpRoot "cb-game"
+    New-Item -ItemType Directory -Path $cbGame91 -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $cbGame91 "game_scarlett_master.exe"), "MOCK_GAME")
+    New-Item -ItemType Directory -Path (Join-Path $cbLarp91 "D3D12") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $cbLarp91 "D3D12\D3D12Core.dll"), "MOCK_D3D12")
+    $rgPath91 = Join-Path $launcherBinDir "run-game.ps1"
+    $rgOut91 = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $rgPath91 -Preset seriesx -GameDir $cbGame91 -CustomBuildDir $cbLarp91 -NoLaunch -NoPauseOnError 2>&1 | Out-String)
+    Assert-Match $rgOut91 'DRYRUN_CUSTOM_BUILD=1' "run-game.ps1 activates custom build when -CustomBuildDir is valid"
+    Assert-Match $rgOut91 ([regex]::Escape((Join-Path $cbLarp91 "larp.exe"))) "run-game.ps1 resolves custom larp.exe"
+    Assert-Match $rgOut91 'sha=8d5b6918' "run-game.ps1 logs build-info.json gitSha"
+    $rgOff91 = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $rgPath91 -Preset seriesx -GameDir $cbGame91 -NoLaunch -NoPauseOnError 2>&1 | Out-String)
+    Assert-Match $rgOff91 'DRYRUN_CUSTOM_BUILD=0' "run-game.ps1 default-off leaves DRYRUN_CUSTOM_BUILD=0"
+
+    # get-build.ps1 refuses installing into customBuildDir and launcher-config.json matches 2.71.0
+    $gbTxt91 = [System.IO.File]::ReadAllText((Join-Path $launcherBinDir "get-build.ps1"))
+    Assert-Match $gbTxt91 'customBuildEnabled' "get-build.ps1 guards customBuildDir against overwrite"
+    $cfg91 = Get-Content -LiteralPath (Join-Path $launcherBinDir "launcher-config.json") -Raw | ConvertFrom-Json
+    Assert-Equal ([string]$cfg91.launcherVersion) "2.71.0" "launcher-config.json version bumped to 2.71.0"
+    Assert-Match $lText88 'launcherVersion\s*=\s*"2\.71\.0"' "launcher.ps1 fallback version matches 2.71.0"
+    Assert-Match $gbTxt91 'launcherVersion\s*=\s*"2\.71\.0"' "get-build.ps1 fallback version matches 2.71.0"
+
+    # apply-launcher-update.ps1 preserves launcher-prefs.json customBuildEnabled/customBuildDir
+    $updInst91 = Join-Path $tmpRoot "upd-install"
+    $updStage91 = Join-Path $tmpRoot "upd-stage"
+    New-Item -ItemType Directory -Path (Join-Path $updInst91 "bin"), (Join-Path $updStage91 "bin") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $updInst91 "launcher-prefs.json"), ('{"customBuildEnabled":true,"customBuildDir":"' + ($cbLarp91 -replace '\\', '\\') + '","preset":"balanced"}'))
+    [System.IO.File]::WriteAllText((Join-Path $updInst91 "bin\launcher-config.json"), '{"launcherVersion":"2.70.3","gameRepo":"edwardteach247/ButterCream","launcherRepo":"edwardteach247/ButterCream-Launcher"}')
+    [System.IO.File]::WriteAllText((Join-Path $updStage91 "bin\launcher-config.json"), '{"launcherVersion":"2.71.0","gameRepo":"edwardteach247/ButterCream","launcherRepo":"edwardteach247/ButterCream-Launcher"}')
+    [System.IO.File]::WriteAllText((Join-Path $updStage91 "bin\launcher.ps1"), "# staged")
+    [System.IO.File]::WriteAllText((Join-Path $updStage91 "bin\apply-launcher-update.ps1"), "# staged")
+    $updScript91 = Join-Path $launcherBinDir "apply-launcher-update.ps1"
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $updScript91 -InstallDir $updInst91 -StageDir $updStage91 | Out-Null
+    $prefsAfter91 = Get-Content -LiteralPath (Join-Path $updInst91 "launcher-prefs.json") -Raw | ConvertFrom-Json
+    Assert-True (([bool]$prefsAfter91.customBuildEnabled) -and ([string]$prefsAfter91.customBuildDir -eq $cbLarp91)) "apply-launcher-update.ps1 preserves customBuildEnabled & customBuildDir in launcher-prefs.json"
+
+    # Strict privacy hygiene across public launcher files (ZERO private environment tokens)
+    $repoRoot91 = Split-Path -Parent $launcherBinDir
+    $repoRoot91 = Split-Path -Parent $repoRoot91
+    $badTerms91 = @(
+        ("bc-" + "fleet"),
+        ("fleet-" + "test"),
+        ("playtest-" + "bin"),
+        ("grey" + "son"),
+        ("tuf" + "book"),
+        "10\.0\.0\.\d+",
+        ("gtavi" + " cl"),
+        ("c:\\pro" + "jects\\")
+    )
+    $forbiddenRe91 = '(?i)(' + ($badTerms91 -join '|') + ')'
+    $privHits91 = @()
+    foreach ($pf91 in @("launcher\bin\launcher.ps1", "launcher\bin\run-game.ps1", "launcher\bin\get-build.ps1", "launcher\bin\profiles.ps1", "launcher\bin\launcher-config.json")) {
+        $pFull91 = Join-Path $repoRoot91 $pf91
+        $pTxt91 = [System.IO.File]::ReadAllText($pFull91)
+        if ($pTxt91 -match $forbiddenRe91) {
+            $privHits91 += "${pf91}:$($Matches[0])"
+        }
+    }
+    Assert-Equal $privHits91.Count 0 ("Privacy hygiene clean (0 forbidden tokens): " + ($privHits91 -join ", "))
+
 } finally {
     if (Test-Path -LiteralPath $tmpRoot -PathType Container) {
         Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

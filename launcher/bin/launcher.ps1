@@ -57,6 +57,116 @@ function Get-BcInstalledExeList([string]$TargetBinDir = $binDir, [switch]$Includ
     }
     return @($list)
 }
+function Resolve-BcCustomBuild {
+    param(
+        [bool]$Enabled = $false,
+        [string]$CustomDir = ""
+    )
+    $cleanDir = if ([string]::IsNullOrWhiteSpace($CustomDir)) { "" } else { $CustomDir.Trim().Trim('"').TrimEnd('\', '/') }
+    $out = [PSCustomObject]@{
+        Enabled     = $Enabled
+        Valid       = $false
+        Dir         = $cleanDir
+        ExePath     = ""
+        ExeName     = ""
+        Version     = ""
+        GitSha      = ""
+        BuiltUtc    = ""
+        BuiltLabel  = ""
+        SizeMb      = 0.0
+        BuildInfo   = $null
+        Status      = "disabled"
+        ShortBadge  = ""
+        Message     = "Disabled - launcher uses its managed bin\ build from Releases & Version Manager."
+    }
+    if (-not $cleanDir) {
+        if ($Enabled) {
+            $out.Status = "missing"
+            $out.ShortBadge = "CUSTOM: NO FOLDER"
+            $out.Message = "[MISSING] Select a custom local build folder containing ButterCream.exe or larp.exe."
+        }
+        return $out
+    }
+    $isRooted = $false
+    try { $isRooted = [System.IO.Path]::IsPathRooted($cleanDir) } catch { $isRooted = $false }
+    if (-not $isRooted -or -not (Test-Path -LiteralPath $cleanDir -PathType Container)) {
+        if ($Enabled) {
+            $out.Status = "missing"
+            $out.ShortBadge = "CUSTOM: MISSING"
+            $out.Message = "[MISSING] No ButterCream.exe / larp.exe found in folder ($cleanDir)."
+        } else {
+            $out.Message = "Paused (checkbox unchecked) - folder not found: $cleanDir"
+        }
+        return $out
+    }
+    $foundExe = ""
+    $foundName = ""
+    foreach ($nm in @("ButterCream.exe", "larp.exe")) {
+        $cand = Join-Path $cleanDir $nm
+        if (Test-Path -LiteralPath $cand -PathType Leaf) {
+            $foundExe = $cand
+            $foundName = $nm
+            break
+        }
+    }
+    if (-not $foundExe) {
+        if ($Enabled) {
+            $out.Status = "missing"
+            $out.ShortBadge = "CUSTOM: MISSING"
+            $out.Message = "[MISSING] No ButterCream.exe / larp.exe found in folder."
+        } else {
+            $out.Message = "Paused (checkbox unchecked) - no ButterCream.exe / larp.exe found in folder."
+        }
+        return $out
+    }
+    $out.ExePath = $foundExe
+    $out.ExeName = $foundName
+    try {
+        $fi = Get-Item -LiteralPath $foundExe -ErrorAction Stop
+        $out.SizeMb = [Math]::Round(($fi.Length / 1MB), 1)
+        $out.BuiltUtc = $fi.LastWriteTimeUtc.ToString("yyyy-MM-dd HH:mm 'UTC'")
+        $out.BuiltLabel = $fi.LastWriteTimeUtc.ToString("yyyy-MM-dd")
+    } catch {}
+    $biPath = Join-Path $cleanDir "build-info.json"
+    if (Test-Path -LiteralPath $biPath -PathType Leaf) {
+        try {
+            $bi = Get-Content -LiteralPath $biPath -Raw | ConvertFrom-Json
+            $out.BuildInfo = $bi
+            if ($bi.PSObject.Properties['version'] -and $bi.version) { $out.Version = ([string]$bi.version).Trim() }
+            if ($bi.PSObject.Properties['gitSha'] -and $bi.gitSha) { $out.GitSha = ([string]$bi.gitSha).Trim() }
+            foreach ($tsKey in @("builtAtUtc", "pushedAtUtc", "timestamp")) {
+                if ($bi.PSObject.Properties[$tsKey] -and $bi.$tsKey) {
+                    $dtVal = [DateTime]::MinValue
+                    if ([DateTime]::TryParse(([string]$bi.$tsKey), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$dtVal)) {
+                        $out.BuiltUtc = $dtVal.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'")
+                        $out.BuiltLabel = $dtVal.ToUniversalTime().ToString("yyyy-MM-dd")
+                    } else {
+                        $out.BuiltLabel = ([string]$bi.$tsKey).Trim()
+                    }
+                    break
+                }
+            }
+        } catch {}
+    }
+    $detailParts = New-Object System.Collections.Generic.List[string]
+    if ($out.Version) { $detailParts.Add($out.Version) }
+    if ($out.GitSha) { $detailParts.Add($out.GitSha) }
+    if ($out.BuiltLabel) { $detailParts.Add($out.BuiltLabel) }
+    if ($out.SizeMb -gt 0) { $detailParts.Add("$($out.SizeMb) MB") }
+    $detailStr = if ($detailParts.Count -gt 0) { " (" + ($detailParts -join " | ") + ")" } else { "" }
+    $badgeId = if ($out.GitSha) { $out.GitSha } elseif ($out.Version) { $out.Version } else { $foundName }
+    $out.ShortBadge = "CUSTOM: $badgeId"
+    if ($Enabled) {
+        $out.Valid = $true
+        $out.Status = "ready"
+        $out.Message = "[READY] Custom build ready: $foundName$detailStr"
+    } else {
+        $out.Status = "paused"
+        $out.Message = "Paused (checkbox unchecked) - found $foundName$detailStr"
+    }
+    return $out
+}
+
 function Sync-BcActiveExeVars {
     $n = Get-BcNormalExe $binDir
     $d = Get-BcDiagExe $binDir
@@ -428,7 +538,7 @@ function Get-EngineSwitchScriptLines([object]$ParsedSwitches, [System.Collection
 function Load-LauncherConfig([string]$ConfigPathOverride = "") {
     $targetCfg = if ($ConfigPathOverride) { $ConfigPathOverride } else { $configFile }
     $c = [PSCustomObject]@{
-        launcherVersion       = "2.70.3"
+        launcherVersion       = "2.71.0"
         gameRepo              = "edwardteach247/ButterCream"
         launcherRepo          = "edwardteach247/ButterCream-Launcher"
         fallbackGameRepos     = @("https://git.gtahub.st/edwearteach247/ButterCream")
@@ -470,9 +580,18 @@ $script:launcherCfg = Load-LauncherConfig
 
 function Get-InstalledBuildState {
     Sync-BcActiveExeVars
-    $hasNormal = -not [string]::IsNullOrWhiteSpace((Get-BcNormalExe $binDir))
+    $managedNormal = -not [string]::IsNullOrWhiteSpace((Get-BcNormalExe $binDir))
+    $hasNormal = $managedNormal
     $hasDiag = -not [string]::IsNullOrWhiteSpace((Get-BcDiagExe $binDir))
     $hasProfiler = Test-Path -LiteralPath (Join-Path $rootDir "scripts\profile\buttercream-profile.ps1") -PathType Leaf
+    $isCustomBuild = $false
+    $customBuildInfo = $null
+    if ($script:prefs -and $script:prefs.PSObject.Properties['customBuildEnabled'] -and [bool]$script:prefs.customBuildEnabled) {
+        $cbDirState = if ($script:prefs.PSObject.Properties['customBuildDir']) { [string]$script:prefs.customBuildDir } else { "" }
+        $customBuildInfo = Resolve-BcCustomBuild -Enabled $true -CustomDir $cbDirState
+        $isCustomBuild = $true
+        $hasNormal = [bool]$customBuildInfo.Valid
+    }
 
     $relMeta = $null
     $diagMeta = $null
@@ -489,7 +608,14 @@ function Get-InstalledBuildState {
     }
 
     $normalLabel = "Not installed"
-    if ($hasNormal) {
+    if ($isCustomBuild) {
+        if ($customBuildInfo.Valid) {
+            $cbId = if ($customBuildInfo.GitSha) { $customBuildInfo.GitSha } elseif ($customBuildInfo.Version) { $customBuildInfo.Version } elseif ($customBuildInfo.BuiltLabel) { $customBuildInfo.BuiltLabel } else { "local" }
+            $normalLabel = "Custom: $($customBuildInfo.ExeName) ($cbId)"
+        } else {
+            $normalLabel = "Custom folder invalid (missing exe)"
+        }
+    } elseif ($hasNormal) {
         if ($relMeta -and $relMeta.tag) {
             $cPart = if ($relMeta.commit) { " ($($relMeta.commit))" } else { "" }
             $normalLabel = "$($relMeta.tag)$cPart"
@@ -518,15 +644,18 @@ function Get-InstalledBuildState {
     }
 
     return [PSCustomObject]@{
-        HasNormal      = $hasNormal
-        HasDiag        = $hasDiag
-        HasProfiler    = $hasProfiler
-        NormalMeta     = $relMeta
-        DiagMeta       = $diagMeta
-        PrevReleaseTag = if ($prevRelMeta -and $prevRelMeta.tag) { [string]$prevRelMeta.tag } else { "" }
-        PrevDiagTag    = if ($prevDiagMeta -and $prevDiagMeta.tag) { [string]$prevDiagMeta.tag } else { "" }
-        NormalLabel    = $normalLabel
-        DiagLabel      = $diagLabel
+        HasNormal        = $hasNormal
+        ManagedHasNormal = $managedNormal
+        IsCustomBuild    = $isCustomBuild
+        CustomBuildInfo  = $customBuildInfo
+        HasDiag          = $hasDiag
+        HasProfiler      = $hasProfiler
+        NormalMeta       = $relMeta
+        DiagMeta         = $diagMeta
+        PrevReleaseTag   = if ($prevRelMeta -and $prevRelMeta.tag) { [string]$prevRelMeta.tag } else { "" }
+        PrevDiagTag      = if ($prevDiagMeta -and $prevDiagMeta.tag) { [string]$prevDiagMeta.tag } else { "" }
+        NormalLabel      = $normalLabel
+        DiagLabel        = $diagLabel
     }
 }
 
@@ -956,6 +1085,8 @@ function Load-Prefs {
         windowW                      = $null
         windowH                      = $null
         lastDisplayName              = ""
+        customBuildEnabled           = $false
+        customBuildDir               = ""
     }
     $activeProf = Get-ActiveProfilePaths
     $activePrefsPath = $activeProf.PrefsFile
@@ -1010,6 +1141,8 @@ function Load-Prefs {
             if ($parsed.PSObject.Properties['windowW'] -and $null -ne $parsed.windowW) { $defaults.windowW = [int]$parsed.windowW }
             if ($parsed.PSObject.Properties['windowH'] -and $null -ne $parsed.windowH) { $defaults.windowH = [int]$parsed.windowH }
             if ($parsed.PSObject.Properties['lastDisplayName'] -and $null -ne $parsed.lastDisplayName) { $defaults.lastDisplayName = [string]$parsed.lastDisplayName }
+            if ($parsed.PSObject.Properties['customBuildEnabled'] -and $null -ne $parsed.customBuildEnabled) { $defaults.customBuildEnabled = [bool]$parsed.customBuildEnabled }
+            if ($parsed.PSObject.Properties['customBuildDir'] -and $null -ne $parsed.customBuildDir) { $defaults.customBuildDir = [string]$parsed.customBuildDir }
             if ($null -ne $parsed.showBenchmarkMaxFps) { $defaults.showBenchmarkMaxFps = [bool]$parsed.showBenchmarkMaxFps }
             if ($null -ne $parsed.setupSeen) { $defaults.setupSeen = [bool]$parsed.setupSeen }
             if ($null -ne $parsed.desktopShortcutAsked) { $defaults.desktopShortcutAsked = [bool]$parsed.desktopShortcutAsked }
@@ -1129,6 +1262,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
         $curWinW = if ($p.PSObject.Properties['windowW'] -and $null -ne $p.windowW) { [int]$p.windowW } else { $null }
         $curWinH = if ($p.PSObject.Properties['windowH'] -and $null -ne $p.windowH) { [int]$p.windowH } else { $null }
         $curLastDisp = if ($p.PSObject.Properties['lastDisplayName'] -and $null -ne $p.lastDisplayName) { [string]$p.lastDisplayName } else { "" }
+        $curCustomBuildEnabled = if ($p.PSObject.Properties['customBuildEnabled']) { [bool]$p.customBuildEnabled } else { $false }
+        $curCustomBuildDir = if ($p.PSObject.Properties['customBuildDir'] -and $null -ne $p.customBuildDir) { [string]$p.customBuildDir } else { "" }
         $curF10SyncMode = if ($p.PSObject.Properties['f10SyncMode'] -and ($p.f10SyncMode -in @("prompt", "auto"))) { [string]$p.f10SyncMode } else { "prompt" }
         $curShowBenchMax = if ($p.PSObject.Properties['showBenchmarkMaxFps']) { [bool]$p.showBenchmarkMaxFps } else { $false }
         $obj = [PSCustomObject]@{
@@ -1206,6 +1341,8 @@ function Save-Prefs([string]$SelectedPreset, [string]$SelectedPipelineMode, [boo
             windowW                      = $curWinW
             windowH                      = $curWinH
             lastDisplayName              = $curLastDisp
+            customBuildEnabled           = $curCustomBuildEnabled
+            customBuildDir               = $curCustomBuildDir
         }
         $json = $obj | ConvertTo-Json -Depth 6
         $activeProf = Get-ActiveProfilePaths
@@ -2844,18 +2981,29 @@ function Invoke-VerifiedAdminRun {
             }
             $want = $ExpectedSha256.Trim().ToLowerInvariant()
             if ([string]::IsNullOrWhiteSpace($want)) {
-                # Cross-check against installed-builds.json exeSha256 for larp.exe / larp-diag.exe if recorded
-                $instPath = Join-Path $binDir "installed-builds.json"
-                if (Test-Path -LiteralPath $instPath -PathType Leaf) {
+                # Skip managed exeSha256 lookup when targeting an active custom local build exe
+                $skipManagedSha = $false
+                if ($script:prefs -and $script:prefs.PSObject.Properties['customBuildEnabled'] -and [bool]$script:prefs.customBuildEnabled -and $script:prefs.PSObject.Properties['customBuildDir'] -and -not [string]::IsNullOrWhiteSpace([string]$script:prefs.customBuildDir)) {
                     try {
-                        $ib = Get-Content -LiteralPath $instPath -Raw | ConvertFrom-Json
-                        $leaf = [System.IO.Path]::GetFileName($TargetFilePath)
-                        if ($leaf -in @("ButterCream.exe", "larp.exe") -and $ib.release -and $ib.release.exeSha256) {
-                            $want = ([string]$ib.release.exeSha256).Trim().ToLowerInvariant()
-                        } elseif ($leaf -in @("ButterCream-diag.exe", "larp-diag.exe") -and $ib.diag -and $ib.diag.exeSha256) {
-                            $want = ([string]$ib.diag.exeSha256).Trim().ToLowerInvariant()
-                        }
+                        $cbNormAdm = [System.IO.Path]::GetFullPath(([string]$script:prefs.customBuildDir).Trim().Trim('"')).TrimEnd('\', '/')
+                        $tgtDirAdm = [System.IO.Path]::GetFullPath((Split-Path -Parent $TargetFilePath)).TrimEnd('\', '/')
+                        if ($cbNormAdm -ieq $tgtDirAdm) { $skipManagedSha = $true }
                     } catch {}
+                }
+                if (-not $skipManagedSha) {
+                    # Cross-check against installed-builds.json exeSha256 for larp.exe / larp-diag.exe if recorded
+                    $instPath = Join-Path $binDir "installed-builds.json"
+                    if (Test-Path -LiteralPath $instPath -PathType Leaf) {
+                        try {
+                            $ib = Get-Content -LiteralPath $instPath -Raw | ConvertFrom-Json
+                            $leaf = [System.IO.Path]::GetFileName($TargetFilePath)
+                            if ($leaf -in @("ButterCream.exe", "larp.exe") -and $ib.release -and $ib.release.exeSha256) {
+                                $want = ([string]$ib.release.exeSha256).Trim().ToLowerInvariant()
+                            } elseif ($leaf -in @("ButterCream-diag.exe", "larp-diag.exe") -and $ib.diag -and $ib.diag.exeSha256) {
+                                $want = ([string]$ib.diag.exeSha256).Trim().ToLowerInvariant()
+                            }
+                        } catch {}
+                    }
                 }
             }
             if (-not [string]::IsNullOrWhiteSpace($want) -and $actual -ne $want) {
@@ -8754,28 +8902,41 @@ function Get-PresetVramEstimate {
 
 function Test-RuntimeDlls([bool]$IsNvidia, [bool]$IsNonRtxNvidia = $false) {
     $isRtxNvidia = ($IsNvidia -and (-not $IsNonRtxNvidia))
-    $d3dCorePath = Join-Path $binDir "D3D12\D3D12Core.dll"
+    $cbDllRoot = ""
+    if ($script:prefs -and $script:prefs.PSObject.Properties['customBuildEnabled'] -and [bool]$script:prefs.customBuildEnabled -and $script:prefs.PSObject.Properties['customBuildDir'] -and -not [string]::IsNullOrWhiteSpace([string]$script:prefs.customBuildDir)) {
+        $candCb = Normalize-FolderPath ([string]$script:prefs.customBuildDir)
+        if ($candCb -and (Test-Path -LiteralPath $candCb -PathType Container)) { $cbDllRoot = $candCb }
+    }
+    $resolveDll = {
+        param([string]$Rel)
+        if ($cbDllRoot) {
+            $pc = Join-Path $cbDllRoot $Rel
+            if (Test-Path -LiteralPath $pc -PathType Leaf) { return $pc }
+        }
+        return (Join-Path $binDir $Rel)
+    }
+    $d3dCorePath = & $resolveDll "D3D12\D3D12Core.dll"
     $d3dMinor = Get-AgilitySdkMinor $d3dCorePath
     $d3dExists = (Test-Path -LiteralPath $d3dCorePath -PathType Leaf)
     $d3dStale = ($d3dExists -and ($null -eq $d3dMinor -or $d3dMinor -lt 621))
     $hasD3D12 = ($d3dExists -and -not $d3dStale)
-    $hasDxc   = (Test-Path -LiteralPath (Join-Path $binDir "dxcompiler.dll") -PathType Leaf)
-    $hasDlss  = (Test-Path -LiteralPath (Join-Path $binDir "dlss\nvngx_dlss.dll") -PathType Leaf) -and
-                (Test-Path -LiteralPath (Join-Path $binDir "dlss\nvngx_dlssg.dll") -PathType Leaf)
-    $hasDlssRr = (Test-Path -LiteralPath (Join-Path $binDir "dlss\nvngx_dlssd.dll") -PathType Leaf)
-    $hasSkodar = (Test-Path -LiteralPath (Join-Path $binDir "streamline\sl.interposer.dll") -PathType Leaf) -and
-                 (Test-Path -LiteralPath (Join-Path $binDir "streamline\sl.dlss_g.dll") -PathType Leaf) -and
-                 (Test-Path -LiteralPath (Join-Path $binDir "dlss\nvngx_dlssg.dll") -PathType Leaf)
-    $hasFsr   = (Test-Path -LiteralPath (Join-Path $binDir "fsr\amd_fidelityfx_loader_dx12.dll") -PathType Leaf) -and
-                (Test-Path -LiteralPath (Join-Path $binDir "fsr\amd_fidelityfx_upscaler_dx12.dll") -PathType Leaf) -and
-                (Test-Path -LiteralPath (Join-Path $binDir "fsr\amd_fidelityfx_framegeneration_dx12.dll") -PathType Leaf)
-    $hasFsrRr = (Test-Path -LiteralPath (Join-Path $binDir "fsr\amd_fidelityfx_denoiser_dx12.dll") -PathType Leaf)
-    $hasXess  = (Test-Path -LiteralPath (Join-Path $binDir "xess\libxess.dll") -PathType Leaf) -and
-                (Test-Path -LiteralPath (Join-Path $binDir "xess\libxess_fg.dll") -PathType Leaf) -and
-                (Test-Path -LiteralPath (Join-Path $binDir "xess\libxell.dll") -PathType Leaf)
-    $hasDitto = (Test-Path -LiteralPath (Join-Path $binDir "dittosr\amd_fidelityfx_dx12.dll") -PathType Leaf)
-    $hasMfg   = (Test-Path -LiteralPath (Join-Path $binDir "mfg\MFGUnlocker.dll") -PathType Leaf)
-    $hasSdl3  = (Test-Path -LiteralPath (Join-Path $binDir "SDL3.dll") -PathType Leaf)
+    $hasDxc   = (Test-Path -LiteralPath (& $resolveDll "dxcompiler.dll") -PathType Leaf)
+    $hasDlss  = (Test-Path -LiteralPath (& $resolveDll "dlss\nvngx_dlss.dll") -PathType Leaf) -and
+                (Test-Path -LiteralPath (& $resolveDll "dlss\nvngx_dlssg.dll") -PathType Leaf)
+    $hasDlssRr = (Test-Path -LiteralPath (& $resolveDll "dlss\nvngx_dlssd.dll") -PathType Leaf)
+    $hasSkodar = (Test-Path -LiteralPath (& $resolveDll "streamline\sl.interposer.dll") -PathType Leaf) -and
+                 (Test-Path -LiteralPath (& $resolveDll "streamline\sl.dlss_g.dll") -PathType Leaf) -and
+                 (Test-Path -LiteralPath (& $resolveDll "dlss\nvngx_dlssg.dll") -PathType Leaf)
+    $hasFsr   = (Test-Path -LiteralPath (& $resolveDll "fsr\amd_fidelityfx_loader_dx12.dll") -PathType Leaf) -and
+                (Test-Path -LiteralPath (& $resolveDll "fsr\amd_fidelityfx_upscaler_dx12.dll") -PathType Leaf) -and
+                (Test-Path -LiteralPath (& $resolveDll "fsr\amd_fidelityfx_framegeneration_dx12.dll") -PathType Leaf)
+    $hasFsrRr = (Test-Path -LiteralPath (& $resolveDll "fsr\amd_fidelityfx_denoiser_dx12.dll") -PathType Leaf)
+    $hasXess  = (Test-Path -LiteralPath (& $resolveDll "xess\libxess.dll") -PathType Leaf) -and
+                (Test-Path -LiteralPath (& $resolveDll "xess\libxess_fg.dll") -PathType Leaf) -and
+                (Test-Path -LiteralPath (& $resolveDll "xess\libxell.dll") -PathType Leaf)
+    $hasDitto = (Test-Path -LiteralPath (& $resolveDll "dittosr\amd_fidelityfx_dx12.dll") -PathType Leaf)
+    $hasMfg   = (Test-Path -LiteralPath (& $resolveDll "mfg\MFGUnlocker.dll") -PathType Leaf)
+    $hasSdl3  = (Test-Path -LiteralPath (& $resolveDll "SDL3.dll") -PathType Leaf)
 
     $d3dStaleMsg = if ($d3dStale) {
         if ($null -ne $d3dMinor) { "STALE (1.$d3dMinor < 1.621)" } else { "STALE (< 1.621)" }
@@ -10324,6 +10485,12 @@ function Start-SelectedGame(
     }
     if ($p.PSObject.Properties['cacheDir'] -and -not [string]::IsNullOrWhiteSpace($p.cacheDir) -and (Test-SafeDataDir $p.cacheDir) -and -not (Test-ForeignVodkaCacheDir $p.cacheDir)) {
         $argList += @("-CacheDir", "`"$($p.cacheDir)`"")
+    }
+    if ($SelectedChannel -eq "release" -and $p.PSObject.Properties['customBuildEnabled'] -and [bool]$p.customBuildEnabled) {
+        $cbLaunch = Resolve-BcCustomBuild -Enabled $true -CustomDir ([string]$p.customBuildDir)
+        if ($cbLaunch.Valid) {
+            $argList += @("-CustomBuildDir", "`"$($cbLaunch.Dir)`"")
+        }
     }
 
     if ($PassThru) {
@@ -12425,6 +12592,138 @@ $btnAdvDriverCache.Cursor = [System.Windows.Forms.Cursors]::Hand
 $pnlAdvTools.Controls.Add($btnAdvDriverCache)
 $script:advToolTip.SetToolTip($btnAdvDriverCache, "Inspect and safely clean Windows D3DSCache and NVIDIA/AMD/Intel driver shader caches (manual only, skips locked files).")
 
+# Bottom Full-Width Card: Custom Local Build Folder (Advanced Override)
+$pnlCustomBuild = New-Object System.Windows.Forms.Panel
+$pnlCustomBuild.Location = New-Object System.Drawing.Point(0, 368)
+$pnlCustomBuild.Size = New-Object System.Drawing.Size(1192, 178)
+$pnlCustomBuild.BackColor = $colCard
+$pnlCustomBuild.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+Set-DoubleBuffered $pnlCustomBuild
+$pnlCustomBuild.Add_Paint({
+    param($s, $ev)
+    $r = New-Object System.Drawing.Rectangle(0, 0, $s.Width, 2)
+    $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush($r, $colAccent, $colAccent2, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal)
+    try { $ev.Graphics.FillRectangle($br, $r) } finally { $br.Dispose() }
+})
+$tabAdv.Controls.Add($pnlCustomBuild)
+
+$lblCustomBuildHdr = New-Object System.Windows.Forms.Label
+$lblCustomBuildHdr.UseMnemonic = $false
+$lblCustomBuildHdr.Text = "CUSTOM LOCAL BUILD FOLDER (ADVANCED OVERRIDE)"
+$lblCustomBuildHdr.Font = $fontSecTitle
+$lblCustomBuildHdr.ForeColor = $colAccent
+$lblCustomBuildHdr.Location = New-Object System.Drawing.Point(20, 14)
+$lblCustomBuildHdr.AutoSize = $true
+$pnlCustomBuild.Controls.Add($lblCustomBuildHdr)
+
+$lblCustomBuildSub = New-Object System.Windows.Forms.Label
+$lblCustomBuildSub.UseMnemonic = $false
+$lblCustomBuildSub.Text = "Playtest local or dev builds while keeping all launcher presets, profiles, game folder & F12 bundles"
+$lblCustomBuildSub.Font = $fontSmall
+$lblCustomBuildSub.ForeColor = $colMuted
+$lblCustomBuildSub.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+$lblCustomBuildSub.Location = New-Object System.Drawing.Point(500, 15)
+$lblCustomBuildSub.Size = New-Object System.Drawing.Size(672, 18)
+$pnlCustomBuild.Controls.Add($lblCustomBuildSub)
+
+$chkCustomBuildEnabled = New-Object System.Windows.Forms.CheckBox
+$chkCustomBuildEnabled.UseMnemonic = $false
+$chkCustomBuildEnabled.Text = "Use custom local build folder (Advanced)"
+$chkCustomBuildEnabled.Font = $fontBtn
+$chkCustomBuildEnabled.ForeColor = $colText
+$chkCustomBuildEnabled.Location = New-Object System.Drawing.Point(20, 42)
+$chkCustomBuildEnabled.AutoSize = $true
+$chkCustomBuildEnabled.Checked = [bool]($prefs.PSObject.Properties['customBuildEnabled'] -and $prefs.customBuildEnabled)
+$pnlCustomBuild.Controls.Add($chkCustomBuildEnabled)
+
+$lblCustomBuildPathLbl = New-Object System.Windows.Forms.Label
+$lblCustomBuildPathLbl.UseMnemonic = $false
+$lblCustomBuildPathLbl.Text = "Folder:"
+$lblCustomBuildPathLbl.Font = $fontSmall
+$lblCustomBuildPathLbl.ForeColor = $colMuted
+$lblCustomBuildPathLbl.Location = New-Object System.Drawing.Point(20, 74)
+$lblCustomBuildPathLbl.Size = New-Object System.Drawing.Size(54, 18)
+$pnlCustomBuild.Controls.Add($lblCustomBuildPathLbl)
+
+$txtCustomBuildDir = New-Object System.Windows.Forms.TextBox
+$txtCustomBuildDir.Font = $fontSmall
+$txtCustomBuildDir.BackColor = $colInputBg
+$txtCustomBuildDir.ForeColor = $colText
+$txtCustomBuildDir.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+$txtCustomBuildDir.Location = New-Object System.Drawing.Point(80, 71)
+$txtCustomBuildDir.Size = New-Object System.Drawing.Size(816, 24)
+$txtCustomBuildDir.Text = if ($prefs.PSObject.Properties['customBuildDir'] -and $prefs.customBuildDir) { [string]$prefs.customBuildDir } else { "" }
+$pnlCustomBuild.Controls.Add($txtCustomBuildDir)
+
+$btnCustomBuildBrowse = New-Object System.Windows.Forms.Button
+$btnCustomBuildBrowse.UseMnemonic = $false
+$btnCustomBuildBrowse.Text = "Browse..."
+$btnCustomBuildBrowse.Font = $fontSmall
+$btnCustomBuildBrowse.Location = New-Object System.Drawing.Point(906, 69)
+$btnCustomBuildBrowse.Size = New-Object System.Drawing.Size(98, 28)
+$btnCustomBuildBrowse.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnCustomBuildBrowse.FlatAppearance.BorderColor = $colAccent
+$btnCustomBuildBrowse.BackColor = $colBtnBlue
+$btnCustomBuildBrowse.ForeColor = $colText
+$btnCustomBuildBrowse.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlCustomBuild.Controls.Add($btnCustomBuildBrowse)
+
+$btnCustomBuildClear = New-Object System.Windows.Forms.Button
+$btnCustomBuildClear.UseMnemonic = $false
+$btnCustomBuildClear.Text = "Clear"
+$btnCustomBuildClear.Font = $fontSmall
+$btnCustomBuildClear.Location = New-Object System.Drawing.Point(1012, 69)
+$btnCustomBuildClear.Size = New-Object System.Drawing.Size(74, 28)
+$btnCustomBuildClear.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnCustomBuildClear.FlatAppearance.BorderColor = $colBorder
+$btnCustomBuildClear.BackColor = $colBtnSec
+$btnCustomBuildClear.ForeColor = $colText
+$btnCustomBuildClear.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlCustomBuild.Controls.Add($btnCustomBuildClear)
+
+$btnCustomBuildOpen = New-Object System.Windows.Forms.Button
+$btnCustomBuildOpen.UseMnemonic = $false
+$btnCustomBuildOpen.Text = "Open"
+$btnCustomBuildOpen.Font = $fontSmall
+$btnCustomBuildOpen.Location = New-Object System.Drawing.Point(1094, 69)
+$btnCustomBuildOpen.Size = New-Object System.Drawing.Size(78, 28)
+$btnCustomBuildOpen.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnCustomBuildOpen.FlatAppearance.BorderColor = $colBorder
+$btnCustomBuildOpen.BackColor = $colBtnSec
+$btnCustomBuildOpen.ForeColor = $colText
+$btnCustomBuildOpen.Cursor = [System.Windows.Forms.Cursors]::Hand
+$pnlCustomBuild.Controls.Add($btnCustomBuildOpen)
+
+$pnlCustomBuildStatus = New-Object System.Windows.Forms.Panel
+$pnlCustomBuildStatus.Location = New-Object System.Drawing.Point(20, 108)
+$pnlCustomBuildStatus.Size = New-Object System.Drawing.Size(1152, 30)
+$pnlCustomBuildStatus.BackColor = $colBtnSec
+$pnlCustomBuildStatus.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+$pnlCustomBuild.Controls.Add($pnlCustomBuildStatus)
+
+$lblCustomBuildStatus = New-Object System.Windows.Forms.Label
+$lblCustomBuildStatus.UseMnemonic = $false
+$lblCustomBuildStatus.AutoEllipsis = $true
+$lblCustomBuildStatus.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+$lblCustomBuildStatus.Font = $fontCardTag
+$lblCustomBuildStatus.ForeColor = $colMuted
+$lblCustomBuildStatus.Location = New-Object System.Drawing.Point(12, 4)
+$lblCustomBuildStatus.Size = New-Object System.Drawing.Size(1128, 20)
+$pnlCustomBuildStatus.Controls.Add($lblCustomBuildStatus)
+
+$lblCustomBuildHint = New-Object System.Windows.Forms.Label
+$lblCustomBuildHint.UseMnemonic = $false
+$lblCustomBuildHint.AutoEllipsis = $true
+$lblCustomBuildHint.Text = "Example: C:\Builds\ButterCream  |  Checks ButterCream.exe / larp.exe + optional build-info.json. Missing companion DLLs fall back to launcher\bin; GitHub updates never overwrite this folder."
+$lblCustomBuildHint.Font = $fontSmall
+$lblCustomBuildHint.ForeColor = $colMuted
+$lblCustomBuildHint.Location = New-Object System.Drawing.Point(20, 146)
+$lblCustomBuildHint.Size = New-Object System.Drawing.Size(1152, 20)
+$pnlCustomBuild.Controls.Add($lblCustomBuildHint)
+
+$script:advToolTip.SetToolTip($txtCustomBuildDir, "Full path to a folder containing ButterCream.exe or larp.exe (for example, C:\Builds\ButterCream).")
+$script:advToolTip.SetToolTip($chkCustomBuildEnabled, "Launch the executable inside the custom local build folder instead of the managed bin\ build. Preserved across launcher auto-updates.")
+
 # ==============================================================================
 # TAB 4: MODS (Portable VIper Framework + Native mods\ + Privacy & Drag-Drop)
 # ==============================================================================
@@ -13115,6 +13414,20 @@ $lblFooterStatus.Font = $fontBtn
 $lblFooterStatus.ForeColor = $colAccent
 $form.Controls.Add($lblFooterStatus)
 
+$btnCustomBuildPill = New-Object System.Windows.Forms.Button
+$btnCustomBuildPill.UseMnemonic = $false
+$btnCustomBuildPill.Text = "CUSTOM BUILD"
+$btnCustomBuildPill.Font = $fontCardTag
+$btnCustomBuildPill.Location = New-Object System.Drawing.Point(436, 778)
+$btnCustomBuildPill.Size = New-Object System.Drawing.Size(204, 22)
+$btnCustomBuildPill.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnCustomBuildPill.FlatAppearance.BorderSize = 0
+$btnCustomBuildPill.BackColor = $colLaunch
+$btnCustomBuildPill.ForeColor = $colAccentFg
+$btnCustomBuildPill.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnCustomBuildPill.Visible = $false
+$form.Controls.Add($btnCustomBuildPill)
+
 $lblReadyPill = New-Object System.Windows.Forms.Label
 $lblReadyPill.UseMnemonic = $false
 $lblReadyPill.AutoEllipsis = $true
@@ -13739,7 +14052,10 @@ function Update-SetupReadinessState {
     $btnTabSetup.Text = if ($allReady) { "1. Setup & Req  [OK]" } else { "1. Setup & Req  [!]" }
     $hasGameUpd = ($script:gameUpdateInfo -and $script:gameUpdateInfo.updateAvailable -and $script:gameUpdateInfo.latestTag)
     if ($allReady) {
-        if ($hasGameUpd) {
+        if ($script:buildState -and $script:buildState.IsCustomBuild) {
+            $lblReadyPill.Text = "[CUSTOM] Active local build override (click badge to edit)"
+            $lblReadyPill.ForeColor = $colAccent
+        } elseif ($hasGameUpd) {
             $lblReadyPill.Text = "[UPDATE] Game release $($script:gameUpdateInfo.latestTag) available!"
             $lblReadyPill.ForeColor = $colOkFg
         } else {
@@ -13779,6 +14095,25 @@ function Update-SetupReadinessState {
         $vWarnPrefix = "[!] OVER VRAM ($ovStr)  |  "
     }
     $smFoot = if ($SelfTest -or -not [string]::IsNullOrWhiteSpace($CaptureDir)) { $null } else { Get-SafeModeStatus }
+    if ($btnCustomBuildPill) {
+        $cbPillOn = [bool]($script:buildState -and $script:buildState.IsCustomBuild)
+        $btnCustomBuildPill.Visible = $cbPillOn
+        if ($cbPillOn) {
+            $lblFooterStatus.Size = New-Object System.Drawing.Size(404, 20)
+            $cbObj = $script:buildState.CustomBuildInfo
+            if ($cbObj -and $cbObj.Valid) {
+                $btnCustomBuildPill.Text = $cbObj.ShortBadge
+                $btnCustomBuildPill.BackColor = $colLaunch
+                $btnCustomBuildPill.ForeColor = $colAccentFg
+            } else {
+                $btnCustomBuildPill.Text = "CUSTOM BUILD MISSING"
+                $btnCustomBuildPill.BackColor = $colErrFg
+                $btnCustomBuildPill.ForeColor = $colAccentFg
+            }
+        } else {
+            $lblFooterStatus.Size = New-Object System.Drawing.Size(616, 20)
+        }
+    }
     if ($smFoot -and $smFoot.Armed) {
         $smTag = if ($smFoot.StrictNext) { "STRICT SAFE MODE" } else { "SAFE MODE" }
         $smOff = if ($smFoot.StrictNext) { "Mods/FG/Upscalers off" } else { "Mods/FG/RT-SER off" }
@@ -13806,6 +14141,9 @@ function Sync-AdvOverridesFromPrefs {
         if ($chkAdvGpuCrashAuto) { $chkAdvGpuCrashAuto.Checked = if ($script:prefs.PSObject.Properties['gpuCrashAuto']) { [bool]$script:prefs.gpuCrashAuto } else { $true } }
         $chkAdvAutoMin.Checked = [bool]$script:prefs.autoMinimize
         $chkAdvBypassSetup.Checked = [bool]$script:prefs.bypassSetupTab
+        if ($chkCustomBuildEnabled) { $chkCustomBuildEnabled.Checked = [bool]($script:prefs.PSObject.Properties['customBuildEnabled'] -and $script:prefs.customBuildEnabled) }
+        if ($txtCustomBuildDir) { $txtCustomBuildDir.Text = if ($script:prefs.PSObject.Properties['customBuildDir'] -and $script:prefs.customBuildDir) { [string]$script:prefs.customBuildDir } else { "" } }
+        if (Test-BcCmd "Update-CustomBuildUi") { [void](Update-CustomBuildUi) }
     } finally {
         $script:suppressVramEvents = $false
     }
@@ -15824,7 +16162,7 @@ function Get-BuildChannelMismatch($BuildState = $null) {
         PairKey      = ""
         ShortNote    = ""
     }
-    if (-not $bs -or -not $bs.HasNormal -or -not $bs.HasDiag) { return $empty }
+    if (-not $bs -or -not $bs.HasNormal -or -not $bs.HasDiag -or $bs.IsCustomBuild) { return $empty }
 
     $nTag = if ($bs.NormalMeta -and $bs.NormalMeta.tag) { ([string]$bs.NormalMeta.tag).Trim() } else { "" }
     $dTag = if ($bs.DiagMeta -and $bs.DiagMeta.tag) { ([string]$bs.DiagMeta.tag).Trim() } else { "" }
@@ -16268,6 +16606,15 @@ function Update-GameUpdateButton {
         $script:gameUpdateInfo.updateAvailable = $updAvail
     }
 
+    if ($bs -and $bs.IsCustomBuild) {
+        $btnGameUpd.Text = if ($bs.HasNormal) { "Custom Build" } else { "Custom Missing!" }
+        $btnGameUpd.Font = $fontCardTag
+        $btnGameUpd.BackColor = $colBtnBlue
+        $btnGameUpd.FlatAppearance.BorderColor = if ($bs.HasNormal) { $colAccent } else { $colErrFg }
+        $btnGameUpd.ForeColor = if ($bs.HasNormal) { $colAccent } else { $colErrFg }
+        if ($btnVersions) { $btnVersions.Text = "Versions & Download..." }
+        return
+    }
     if ($updAvail -and $latTag) {
         $btnGameUpd.Text = "Game Update $latTag!"
         $btnGameUpd.Font = $fontCardTag
@@ -16301,9 +16648,46 @@ function Update-GameUpdateButton {
     }
 }
 
+function Update-CustomBuildUi {
+    $cbEn = [bool]($script:prefs -and $script:prefs.PSObject.Properties['customBuildEnabled'] -and $script:prefs.customBuildEnabled)
+    $cbDir = if ($script:prefs -and $script:prefs.PSObject.Properties['customBuildDir']) { [string]$script:prefs.customBuildDir } else { "" }
+    $info = Resolve-BcCustomBuild -Enabled $cbEn -CustomDir $cbDir
+    if ($lblCustomBuildStatus) {
+        $lblCustomBuildStatus.Text = $info.Message
+        if ($info.Status -eq "ready") {
+            $lblCustomBuildStatus.ForeColor = $colOkFg
+        } elseif ($info.Status -eq "missing") {
+            $lblCustomBuildStatus.ForeColor = $colErrFg
+        } else {
+            $lblCustomBuildStatus.ForeColor = $colMuted
+        }
+    }
+    if ($btnCustomBuildOpen) {
+        $cbCanOpen = (-not [string]::IsNullOrWhiteSpace($info.Dir) -and (Test-Path -LiteralPath $info.Dir -PathType Container))
+        $btnCustomBuildOpen.Enabled = $cbCanOpen
+        $btnCustomBuildOpen.ForeColor = if ($cbCanOpen) { $colText } else { $colMuted }
+    }
+    return $info
+}
+
 function Update-BuildStatus {
     $script:buildState = Get-InstalledBuildState
-    if ($script:buildState.HasNormal) {
+    [void](Update-CustomBuildUi)
+    if ($script:buildState.IsCustomBuild) {
+        if ($script:buildState.HasNormal) {
+            $pnlBuild.BackColor = $colCard
+            $lblBuildNormal.ForeColor = $colAccent
+            $lblBuildNormal.Text = "[CUSTOM] Active override: " + $script:buildState.NormalLabel
+        } else {
+            $pnlBuild.BackColor = $colWarnCard
+            $lblBuildNormal.ForeColor = $colErrFg
+            $lblBuildNormal.Text = "[CUSTOM MISSING] No ButterCream.exe / larp.exe in custom folder"
+        }
+        $btnVersions.Text = "Versions & Download..."
+        $btnVersions.BackColor = $colBtnSec
+        $btnVersions.ForeColor = $colText
+        $btnVersions.FlatAppearance.BorderColor = $colBorder
+    } elseif ($script:buildState.HasNormal) {
         $pnlBuild.BackColor = $colCard
         $lblBuildNormal.ForeColor = $colOkFg
         $lblBuildNormal.Text = "[OK] Normal Build: " + $script:buildState.NormalLabel
@@ -29544,6 +29928,67 @@ $btnDesktop.Add_Click({
     }
 })
 
+$btnCustomBuildPill.Add_Click({
+    Select-LauncherTab "advanced" -UserClicked
+    if ($txtCustomBuildDir) { $txtCustomBuildDir.Focus() }
+})
+$chkCustomBuildEnabled.Add_CheckedChanged({
+    if ($script:suppressVramEvents) { return }
+    $script:prefs.customBuildEnabled = [bool]$chkCustomBuildEnabled.Checked
+    $script:prefs.customBuildDir = [string]$txtCustomBuildDir.Text.Trim()
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    [void](Update-BuildStatus)
+    [void](Update-DllStatus)
+})
+$txtCustomBuildDir.Add_TextChanged({
+    if ($script:suppressVramEvents) { return }
+    $script:prefs.customBuildDir = [string]$txtCustomBuildDir.Text.Trim()
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    [void](Update-BuildStatus)
+    [void](Update-DllStatus)
+})
+$btnCustomBuildBrowse.Add_Click({
+    $fb = New-Object System.Windows.Forms.FolderBrowserDialog
+    $fb.Description = "Select a custom local build folder containing ButterCream.exe or larp.exe"
+    $fb.ShowNewFolderButton = $false
+    $curCb = Normalize-FolderPath $txtCustomBuildDir.Text
+    if ($curCb -and (Test-Path -LiteralPath $curCb -PathType Container)) { $fb.SelectedPath = $curCb }
+    if ($fb.ShowDialog($form) -eq [System.Windows.Forms.DialogResult]::OK) {
+        $script:suppressVramEvents = $true
+        try {
+            $txtCustomBuildDir.Text = $fb.SelectedPath
+            $chkCustomBuildEnabled.Checked = $true
+        } finally {
+            $script:suppressVramEvents = $false
+        }
+        $script:prefs.customBuildDir = [string]$fb.SelectedPath
+        $script:prefs.customBuildEnabled = $true
+        Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+        [void](Update-BuildStatus)
+        [void](Update-DllStatus)
+    }
+})
+$btnCustomBuildClear.Add_Click({
+    $script:suppressVramEvents = $true
+    try {
+        $txtCustomBuildDir.Text = ""
+        $chkCustomBuildEnabled.Checked = $false
+    } finally {
+        $script:suppressVramEvents = $false
+    }
+    $script:prefs.customBuildDir = ""
+    $script:prefs.customBuildEnabled = $false
+    Save-Prefs $script:selectedPreset $script:selectedPipelineMode $chkOverlay.Checked $chkHighPerf.Checked
+    [void](Update-BuildStatus)
+    [void](Update-DllStatus)
+})
+$btnCustomBuildOpen.Add_Click({
+    $curCb = Normalize-FolderPath $txtCustomBuildDir.Text
+    if ($curCb -and (Test-Path -LiteralPath $curCb -PathType Container)) {
+        Start-Process -FilePath "explorer.exe" -ArgumentList "`"$curCb`""
+    }
+})
+
 $btnLaunch.Add_MouseEnter({
     if ($script:watchedGameProc -and -not $script:watchedGameProc.HasExited) {
         $btnLaunch.BackColor = [System.Drawing.Color]::FromArgb(185, 28, 28)
@@ -29591,6 +30036,20 @@ function Invoke-MainLaunchFlow {
         }
         if (-not (Confirm-DiagLaunchVersion -Owner $form -ActionVerb "Launch")) { return }
     } else {
+        if ($bStateNow.IsCustomBuild -and -not $bStateNow.HasNormal) {
+            $cbErrAns = [System.Windows.Forms.MessageBox]::Show(
+                $form,
+                "Custom Local Build Folder is enabled, but no ButterCream.exe or larp.exe was found in:`r`n$($bStateNow.CustomBuildInfo.Dir)`r`n`r`nOpen Tools & System to fix or disable the override?",
+                "Custom Build Folder Invalid",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Warning
+            )
+            if ($cbErrAns -eq [System.Windows.Forms.DialogResult]::Yes) {
+                Select-LauncherTab "advanced" -UserClicked
+                if ($txtCustomBuildDir) { $txtCustomBuildDir.Focus() }
+            }
+            return
+        }
         if (-not $bStateNow.HasNormal) {
             $dlAns = [System.Windows.Forms.MessageBox]::Show(
                 $form,
@@ -30709,6 +31168,38 @@ if (-not [string]::IsNullOrWhiteSpace($CaptureDir) -and $CaptureWorkbench) {
             $advBmp.Save((Join-Path $CaptureDir "36-advanced-easymode-top-and-footer.png"), [System.Drawing.Imaging.ImageFormat]::Png); $advBmp.Dispose()
             [void](Show-RuntimeDllsDialog -CaptureTo (Join-Path $CaptureDir "37-runtime-dlls-dlss5.png"))
             [void](Show-Dlss5DllDialog -CaptureTo (Join-Path $CaptureDir "38-dlss5-dll-setup.png"))
+
+            # Capture Tab 3 Custom Local Build Folder (Advanced Override) + Active Footer Pill
+            $savedCbEn = [bool]$script:prefs.customBuildEnabled
+            $savedCbDir = [string]$script:prefs.customBuildDir
+            $mockCbDir = Join-Path $CaptureDir "_mock_custom_build"
+            try {
+                New-Item -ItemType Directory -Path $mockCbDir -Force | Out-Null
+                [System.IO.File]::WriteAllText((Join-Path $mockCbDir "larp.exe"), "MOCK_BUILD")
+                [System.IO.File]::WriteAllText((Join-Path $mockCbDir "build-info.json"), '{"version":"8.4.0-playtest","gitSha":"8d5b6918","builtAtUtc":"2026-12-30T23:44:05Z"}')
+                $script:suppressVramEvents = $true
+                try {
+                    $chkCustomBuildEnabled.Checked = $true
+                    $txtCustomBuildDir.Text = $mockCbDir
+                } finally { $script:suppressVramEvents = $false }
+                $script:prefs.customBuildEnabled = $true
+                $script:prefs.customBuildDir = $mockCbDir
+                [void](Update-BuildStatus)
+                Select-LauncherTab "advanced"
+                [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
+                $cbBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+                $form.DrawToBitmap($cbBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+                $cbBmp.Save((Join-Path $CaptureDir "39-tab-tools-custom-build.png"), [System.Drawing.Imaging.ImageFormat]::Png); $cbBmp.Dispose()
+                Select-LauncherTab "play"
+                [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
+                $cbfBmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+                $form.DrawToBitmap($cbfBmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+                $cbfBmp.Save((Join-Path $CaptureDir "40-footer-custom-build-active.png"), [System.Drawing.Imaging.ImageFormat]::Png); $cbfBmp.Dispose()
+            } finally {
+                $script:prefs.customBuildEnabled = $savedCbEn
+                $script:prefs.customBuildDir = $savedCbDir
+                if (Test-Path -LiteralPath $mockCbDir) { Remove-Item -LiteralPath $mockCbDir -Recurse -Force -ErrorAction SilentlyContinue }
+            }
         }
         $form.Close()
     })
