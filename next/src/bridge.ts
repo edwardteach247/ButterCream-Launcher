@@ -388,6 +388,15 @@ export async function applyBackdropMode(mode: BackdropMode, dark: boolean): Prom
   }
 }
 
+export async function applyUiScale(mode: string): Promise<number> {
+  if (!isTauriRuntime()) return 1.0;
+  try {
+    return await invoke<number>("set_ui_scale", { mode });
+  } catch {
+    return 1.0;
+  }
+}
+
 export async function windowMinimize(): Promise<void> {
   if (isTauriRuntime()) await invoke("minimize_window");
 }

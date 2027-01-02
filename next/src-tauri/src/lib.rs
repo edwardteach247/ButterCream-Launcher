@@ -790,6 +790,68 @@ fn open_folder_native(path: String) -> Result<(), String> {
     }
 }
 
+pub fn compute_auto_ui_scale(work_w: f64, work_h: f64) -> f64 {
+    if work_w <= 0.0 || work_h <= 0.0 {
+        return 1.0;
+    }
+    if work_w < 1300.0 || work_h < 720.0 {
+        0.80
+    } else if work_w < 1400.0 || work_h < 810.0 {
+        0.85
+    } else if work_w < 1560.0 || work_h < 920.0 {
+        0.90
+    } else {
+        1.0
+    }
+}
+
+pub fn resolve_ui_scale(mode: &str, work_w: f64, work_h: f64) -> f64 {
+    let clean = mode.trim().to_ascii_lowercase();
+    if clean.is_empty() || clean == "auto" {
+        return compute_auto_ui_scale(work_w, work_h);
+    }
+    match clean.parse::<f64>() {
+        Ok(v) if v.is_finite() => v.clamp(0.70, 1.50),
+        _ => compute_auto_ui_scale(work_w, work_h),
+    }
+}
+
+pub fn compute_fitted_window_rect(work_x: f64, work_y: f64, work_w: f64, work_h: f64) -> (f64, f64, f64, f64) {
+    if work_w <= 0.0 || work_h <= 0.0 {
+        return (work_x, work_y, 1440.0, 920.0);
+    }
+    let w = (work_w - 16.0).max(work_w.min(860.0)).clamp(work_w.min(860.0), 1440.0).min(work_w);
+    let h = (work_h - 16.0).max(work_h.min(540.0)).clamp(work_h.min(540.0), 920.0).min(work_h);
+    let x = work_x + ((work_w - w) * 0.5).max(0.0);
+    let y = work_y + ((work_h - h) * 0.5).max(0.0);
+    (x.round(), y.round(), w.round(), h.round())
+}
+
+fn monitor_work_area_logical(window: &WebviewWindow) -> Option<(f64, f64, f64, f64)> {
+    let mon = window.current_monitor().ok()??;
+    let scale = mon.scale_factor();
+    if scale <= 0.0 {
+        return None;
+    }
+    let wa = mon.work_area();
+    Some((
+        wa.position.x as f64 / scale,
+        wa.position.y as f64 / scale,
+        wa.size.width as f64 / scale,
+        wa.size.height as f64 / scale,
+    ))
+}
+
+#[tauri::command]
+fn set_ui_scale(window: WebviewWindow, mode: String) -> Result<f64, String> {
+    let (ww, wh) = monitor_work_area_logical(&window)
+        .map(|(_, _, w, h)| (w, h))
+        .unwrap_or((1920.0, 1080.0));
+    let factor = resolve_ui_scale(&mode, ww, wh);
+    window.set_zoom(factor).map_err(|e| e.to_string())?;
+    Ok(factor)
+}
+
 #[tauri::command]
 fn set_backdrop_mode(window: WebviewWindow, mode: BackdropMode, dark: bool) -> Result<String, String> {
     let applied = platform::apply_window_surface(&window, mode, dark)?;
@@ -837,16 +899,18 @@ pub fn run() {
         .manage(RunningProcessState::default())
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
-                if let Ok(Some(mon)) = window.current_monitor() {
-                    let scale = mon.scale_factor();
-                    let log_w = (mon.size().width as f64 / scale).round();
-                    let log_h = (mon.size().height as f64 / scale).round();
-                    if log_w > 0.0 && log_h > 0.0 && (log_w < 1480.0 || log_h < 960.0) {
-                        let cw = (log_w - 32.0).clamp(960.0, 1440.0);
-                        let ch = (log_h - 64.0).clamp(600.0, 920.0);
-                        let _ = window.set_size(tauri::LogicalSize::new(cw, ch));
-                        let _ = window.center();
+                let cfg = core_load_config(&portable_root());
+                if let Some((wx, wy, ww, wh)) = monitor_work_area_logical(&window) {
+                    if ww < 1480.0 || wh < 960.0 {
+                        let (x, y, w, h) = compute_fitted_window_rect(wx, wy, ww, wh);
+                        let _ = window.set_size(tauri::LogicalSize::new(w, h));
+                        let _ = window.set_position(tauri::LogicalPosition::new(x, y));
                     }
+                    let zoom = resolve_ui_scale(&cfg.ui_scale, ww, wh);
+                    let _ = window.set_zoom(zoom);
+                } else {
+                    let zoom = resolve_ui_scale(&cfg.ui_scale, 1920.0, 1080.0);
+                    let _ = window.set_zoom(zoom);
                 }
                 let _ = platform::apply_window_surface(&window, BackdropMode::Auto, true);
             }
@@ -922,6 +986,7 @@ pub fn run() {
             run_pc_fix,
             open_folder_native,
             set_backdrop_mode,
+            set_ui_scale,
             minimize_window,
             toggle_maximize_window,
             close_window,
@@ -929,4 +994,29 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running ButterCream Launcher Next");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn computes_work_area_window_fit_and_ui_scale() {
+        // 1080p @ 100% with 40px taskbar
+        assert_eq!(compute_auto_ui_scale(1920.0, 1040.0), 1.0);
+        // 1080p @ 125% (1536x824 work area)
+        assert_eq!(compute_auto_ui_scale(1536.0, 824.0), 0.90);
+        let (_, _, w125, h125) = compute_fitted_window_rect(0.0, 0.0, 1536.0, 824.0);
+        assert!(w125 <= 1440.0 && h125 <= 808.0, "got {w125}x{h125}");
+        // 1366x768 laptop (728px work height)
+        assert_eq!(compute_auto_ui_scale(1366.0, 728.0), 0.85);
+        // 1280x720 / 1080p @ 150% (680px work height)
+        assert_eq!(compute_auto_ui_scale(1280.0, 680.0), 0.80);
+        let (x720, y720, w720, h720) = compute_fitted_window_rect(0.0, 40.0, 1280.0, 680.0);
+        assert!(w720 <= 1264.0 && h720 <= 664.0 && y720 >= 40.0, "got ({x720},{y720}) {w720}x{h720}");
+        // Manual override + clamp
+        assert_eq!(resolve_ui_scale("0.90", 1920.0, 1040.0), 0.90);
+        assert_eq!(resolve_ui_scale("9.9", 1920.0, 1040.0), 1.50);
+        assert_eq!(resolve_ui_scale("bad", 1280.0, 680.0), 0.80);
+    }
 }

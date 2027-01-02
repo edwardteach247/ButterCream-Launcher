@@ -28,6 +28,7 @@ import {
 import { CupcakeLogo } from "./components/CupcakeLogo";
 import {
   applyBackdropMode,
+  applyUiScale,
   dismissFolderWarning,
   estimateEffectiveVram,
   fetchConfig,
@@ -237,6 +238,11 @@ export function App() {
       setEffectiveSurface(applied);
     });
   }, [cfg.backdropMode, activeTheme.dark]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    void applyUiScale(cfg.uiScale || "auto");
+  }, [cfg.uiScale]);
 
   useEffect(() => {
     const syncIdle = () => {
@@ -496,7 +502,7 @@ export function App() {
 
       <header
         data-tauri-drag-region
-        className="flex items-center justify-between px-4 h-12 shrink-0 border-b border-[var(--glass-edge)] relative z-30"
+        className="bc-header flex items-center justify-between px-4 h-12 shrink-0 border-b border-[var(--glass-edge)] relative z-30"
       >
         <div className="flex items-center gap-2.5 min-w-0" data-tauri-drag-region>
           <CupcakeLogo
@@ -504,12 +510,12 @@ export function App() {
             className="w-6 h-6 shrink-0 pointer-events-none"
           />
           <span className="font-bold text-sm tracking-tight truncate pointer-events-none">
-            ButterCream <span className="text-[var(--accent)]">Launcher Next</span>
+            ButterCream <span className="text-[var(--accent)] bc-header-subtitle">Launcher Next</span>
           </span>
-          <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[rgba(var(--accent-2-rgb),0.18)] text-[var(--accent-2)] border border-[rgba(var(--accent-2-rgb),0.34)] pointer-events-none">
+          <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[rgba(var(--accent-2-rgb),0.18)] text-[var(--accent-2)] border border-[rgba(var(--accent-2-rgb),0.34)] pointer-events-none shrink-0">
             v{snapshot.launcherVersion}
           </span>
-          <span className="hidden md:inline-flex items-center gap-1 font-mono text-[10px] px-2 py-0.5 rounded-full bg-[var(--surface)] text-[var(--fg-muted)] border border-[var(--border)] pointer-events-none">
+          <span className="hidden xl:inline-flex items-center gap-1 font-mono text-[10px] px-2 py-0.5 rounded-full bg-[var(--surface)] text-[var(--fg-muted)] border border-[var(--border)] pointer-events-none shrink-0">
             <Layers className="w-3 h-3 text-[var(--accent)]" />
             {surfaceBadgeText}
           </span>
@@ -542,10 +548,10 @@ export function App() {
 
           <button
             onClick={() => setShowFeedbackModal(true)}
-            className="px-2.5 h-7 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border cursor-pointer transition bg-[var(--surface)] text-[var(--fg-muted)] border-[var(--border)] hover:border-[rgba(var(--accent-2-rgb),0.55)] hover:text-[var(--fg)]"
+            className="px-2.5 h-7 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border cursor-pointer transition bg-[var(--surface)] text-[var(--fg-muted)] border-[var(--border)] hover:border-[rgba(var(--accent-2-rgb),0.55)] hover:text-[var(--fg)] shrink-0"
           >
-            <MessageSquarePlus className="w-3.5 h-3.5 text-[var(--accent-2)]" />
-            Give Feedback
+            <MessageSquarePlus className="w-3.5 h-3.5 text-[var(--accent-2)] shrink-0" />
+            <span><span className="bc-compact-hide">Give </span>Feedback</span>
           </button>
 
           <button
@@ -596,7 +602,7 @@ export function App() {
       </header>
 
       <div className="flex flex-1 min-h-0">
-        <aside className="w-[180px] shrink-0 p-3 flex flex-col justify-between border-r border-[var(--glass-edge)]">
+        <aside className="bc-sidebar w-[180px] shrink-0 p-3 flex flex-col justify-between border-r border-[var(--glass-edge)]">
           <nav className="flex flex-col gap-1">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
@@ -604,38 +610,41 @@ export function App() {
               return (
                 <button
                   key={item.id}
+                  title={item.label}
                   onClick={() => switchTab(item.id)}
-                  className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-xs font-semibold cursor-pointer transition border ${
+                  className={`bc-nav-btn w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-xs font-semibold cursor-pointer transition border ${
                     selected
                       ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent shadow-sm"
                       : "bg-transparent text-[var(--fg-muted)] border-transparent hover:bg-[var(--surface)] hover:text-[var(--fg)]"
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
-                  <span className="flex-1 text-left">{item.label}</span>
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="bc-sidebar-label flex-1 text-left">{item.label}</span>
                 </button>
               );
             })}
           </nav>
 
-          <div className="bc-glass rounded-xl p-3 space-y-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ok)]">
+          <div className="bc-sidebar-card bc-glass rounded-xl p-3 space-y-2">
+            <div className="bc-sidebar-meta flex items-center gap-1.5 text-[11px] font-bold text-[var(--ok)]">
               <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
               Native Rust · 0 PS1
             </div>
-            <p className="text-[10.5px] leading-relaxed text-[var(--fg-muted)]">
+            <p className="bc-sidebar-meta text-[10.5px] leading-relaxed text-[var(--fg-muted)]">
               Game: <span className={readiness.gameDirValid ? "text-[var(--ok)]" : "text-[var(--warn)]"}>{readiness.gameDirValid ? "OK" : "Set"}</span>{" "}
               · Build: <span className={readiness.gameExeInstalled ? "text-[var(--ok)]" : "text-[var(--warn)]"}>{readiness.gameExeInstalled ? "OK" : "Get"}</span>{" "}
               · DLLs: <span className={readiness.coreDllsReady ? "text-[var(--ok)]" : "text-[var(--warn)]"}>{readiness.coreDllsReady ? "OK" : "Get"}</span>
             </p>
             <button
+              title="Give Feedback"
               onClick={() => setShowFeedbackModal(true)}
               className="w-full py-1.5 rounded-lg text-[10.5px] font-semibold flex items-center justify-center gap-1 bc-btn-soft cursor-pointer"
             >
-              <Bug className="w-3 h-3 text-[var(--accent-2)]" />
-              Give Feedback
+              <Bug className="w-3 h-3 text-[var(--accent-2)] shrink-0" />
+              <span className="bc-sidebar-label">Give Feedback</span>
             </button>
             <button
+              title="Releases"
               onClick={() =>
                 void openSafeExternal(
                   "https://github.com/edwardteach247/ButterCream-Launcher/releases"
@@ -643,12 +652,12 @@ export function App() {
               }
               className="w-full py-1.5 rounded-lg text-[10.5px] font-semibold flex items-center justify-center gap-1 bc-btn-soft cursor-pointer"
             >
-              Releases <ExternalLink className="w-3 h-3" />
+              <span className="bc-sidebar-label">Releases </span><ExternalLink className="w-3 h-3 shrink-0" />
             </button>
           </div>
         </aside>
 
-        <main className="flex-1 min-w-0 overflow-y-auto bc-scroll p-5">
+        <main className="bc-main flex-1 min-w-0 overflow-y-auto bc-scroll p-5">
           {activeTab === "play" && (
             <div className="space-y-4 bc-view-enter">
               {snapshot.folderIssue && (
@@ -708,13 +717,13 @@ export function App() {
               )}
 
               {/* Hero */}
-              <section className="bc-glass rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+              <section className="bc-hero bc-glass rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
                 <div className="space-y-2.5 max-w-2xl">
                   <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[rgba(var(--accent-rgb),0.14)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.3)]">
                     <Sparkles className="w-3.5 h-3.5" />
                     {cfg.advancedMode ? "Advanced View · Full v2.70.2 Parity" : "EZ View · Toggle Advanced (top right) for all knobs"}
                   </div>
-                  <h1 className="text-3xl font-extrabold tracking-tight leading-tight">
+                  <h1 className="bc-hero-title text-3xl font-extrabold tracking-tight leading-tight">
                     Whipped <span className="text-[var(--accent)]">ButterCream</span>{" "}
                     for <span className="text-[var(--accent-2)]">Vice City</span>
                   </h1>
@@ -798,7 +807,7 @@ export function App() {
                   <div className="bc-mascot-halo">
                     <CupcakeLogo
                       themeId={cfg.theme}
-                      className="relative z-10 w-28 h-28 transition-transform duration-300 hover:scale-105"
+                      className="bc-hero-logo relative z-10 w-28 h-28 transition-transform duration-300 hover:scale-105"
                     />
                   </div>
                 </div>
@@ -1142,7 +1151,7 @@ export function App() {
       )}
 
       {/* Sticky Bottom Launch Dock */}
-      <footer className="h-[72px] shrink-0 px-5 flex items-center justify-between gap-4 border-t border-[var(--glass-edge)] bg-[rgba(var(--bg-elevated-rgb),0.78)]">
+      <footer className="bc-footer h-[72px] shrink-0 px-5 flex items-center justify-between gap-3 border-t border-[var(--glass-edge)] bg-[rgba(var(--bg-elevated-rgb),0.78)]">
         <div className="flex items-center gap-3 min-w-0">
           <div
             className={`w-2.5 h-2.5 rounded-full shrink-0 ${
@@ -1184,7 +1193,27 @@ export function App() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <div className="hidden md:flex items-center rounded-xl p-0.5 bg-[var(--surface)] border border-[var(--border)] text-[10px] font-semibold">
+          <select
+            aria-label="UI Scale"
+            title="Launcher UI Scale (Auto adjusts for <1080p screens and 125%–150% Windows DPI)"
+            value={cfg.uiScale || "auto"}
+            onChange={(e) => {
+              const mode = e.target.value;
+              const label = mode === "auto" ? "Auto" : `${Math.round(parseFloat(mode) * 100)}%`;
+              void updateCfg({ uiScale: mode }, `UI Scale: ${label}`);
+            }}
+            className="h-7 px-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[10.5px] font-mono font-semibold text-[var(--fg-muted)] hover:border-[rgba(var(--accent-rgb),0.55)] hover:text-[var(--fg)] focus:outline-none focus:border-[var(--accent)] cursor-pointer"
+          >
+            <option value="auto">Scale: Auto</option>
+            <option value="0.80">80%</option>
+            <option value="0.85">85%</option>
+            <option value="0.90">90%</option>
+            <option value="1.00">100%</option>
+            <option value="1.10">110%</option>
+            <option value="1.25">125%</option>
+          </select>
+
+          <div className="hidden lg:flex items-center rounded-xl p-0.5 bg-[var(--surface)] border border-[var(--border)] text-[10px] font-semibold">
             {(["auto", "frosted", "lite"] as BackdropMode[]).map((m) => (
               <button
                 key={m}

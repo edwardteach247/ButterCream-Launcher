@@ -759,3 +759,72 @@ body,
 .bc-shell[data-surface="lite"] .bc-view-enter {
   animation: none;
 }
+
+/* Responsive compact chrome for <1080p PCs, narrow resizes, and 125%–150% DPI laptops */
+@media (max-width: 1120px) {
+  .bc-header {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .bc-header-subtitle,
+  .bc-compact-hide {
+    display: none;
+  }
+  .bc-sidebar {
+    width: 64px;
+    padding: 8px 6px;
+  }
+  .bc-nav-btn {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .bc-sidebar-label,
+  .bc-sidebar-meta {
+    display: none;
+  }
+  .bc-sidebar-card {
+    padding: 6px;
+  }
+  .bc-footer {
+    padding-left: 12px;
+    padding-right: 12px;
+    gap: 8px;
+  }
+}
+
+@media (max-height: 760px) {
+  .bc-header {
+    height: 42px;
+  }
+  .bc-main {
+    padding: 12px 16px;
+  }
+  .bc-hero {
+    padding: 14px 18px;
+    gap: 14px;
+  }
+  .bc-hero-title {
+    font-size: 1.45rem;
+    line-height: 1.2;
+  }
+  .bc-hero-logo {
+    width: 76px;
+    height: 76px;
+  }
+  .bc-mascot-halo::before {
+    inset: -10px;
+  }
+  .bc-footer {
+    height: 58px;
+  }
+}
+
+@media (max-height: 640px) {
+  .bc-sidebar-meta {
+    display: none;
+  }
+  .bc-sidebar-card {
+    padding: 8px;
+  }
+}

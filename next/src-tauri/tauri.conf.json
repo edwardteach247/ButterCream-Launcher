@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ButterCream Launcher Next",
-  "version": "3.0.0-alpha.16",
+  "version": "3.0.0-alpha.17",
   "identifier": "com.buttercream.launcher.next",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -16,8 +16,8 @@
         "title": "ButterCream Launcher Next",
         "width": 1440,
         "height": 920,
-        "minWidth": 960,
-        "minHeight": 600,
+        "minWidth": 860,
+        "minHeight": 540,
         "center": true,
         "decorations": false,
         "transparent": true,

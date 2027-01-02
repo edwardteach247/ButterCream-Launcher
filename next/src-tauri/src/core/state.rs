@@ -79,10 +79,16 @@ pub struct LauncherNextConfig {
     pub custom_build_enabled: bool,
     #[serde(default)]
     pub custom_build_dir: String,
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale: String, // "auto" | "0.80" | "0.85" | "0.90" | "1.00" | "1.10" | "1.25"
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_ui_scale() -> String {
+    "auto".to_string()
 }
 
 impl Default for LauncherNextConfig {
@@ -121,6 +127,7 @@ impl Default for LauncherNextConfig {
             upscaler_prompt_seen: false,
             custom_build_enabled: false,
             custom_build_dir: String::new(),
+            ui_scale: default_ui_scale(),
         }
     }
 }
@@ -218,6 +225,9 @@ pub fn load_config(root: &Path) -> LauncherNextConfig {
         cfg.cache_dir = resolve_portable_path(&cfg.cache_dir, root);
     }
     cfg.custom_build_dir = cfg.custom_build_dir.trim().trim_matches('"').to_string();
+    if cfg.ui_scale.trim().is_empty() {
+        cfg.ui_scale = default_ui_scale();
+    }
     cfg
 }
 

@@ -204,6 +204,7 @@ export interface LauncherNextConfig {
   upscalerPromptSeen: boolean;
   customBuildEnabled: boolean;
   customBuildDir: string;
+  uiScale: string;
 }
 
 export function recommendedUpscalerId(
@@ -527,6 +528,7 @@ export const DEFAULT_CONFIG: LauncherNextConfig = {
   upscalerPromptSeen: false,
   customBuildEnabled: false,
   customBuildDir: "",
+  uiScale: "auto",
 };
 
 export const FALLBACK_PRESETS: PresetDefinition[] = [
@@ -545,7 +547,7 @@ export const FALLBACK_PRESETS: PresetDefinition[] = [
 ];
 
 export const FALLBACK_SNAPSHOT: SystemSnapshot = {
-  launcherVersion: "3.0.0-alpha.16",
+  launcherVersion: "3.0.0-alpha.17",
   osFamily: "web-preview",
   osLabel: "Browser Preview (non-Tauri)",
   osBuild: 0,
