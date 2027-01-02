@@ -14,7 +14,8 @@ use core::downloader::{
 use core::hdr::{render_hdr_preview as core_render_hdr, HdrPreviewOutput, HdrRenderParams};
 use core::folder_guard::{check_portable_folder, FolderIssue};
 use core::launcher::{
-    prepare_ini_and_env, spawn_managed_process, stop_managed_process, RunningProcessState,
+    prepare_ini_and_env, resolve_custom_build, spawn_managed_process, stop_managed_process,
+    sync_agility_sdk_to_custom_dir, CustomBuildStatus, RunningProcessState,
 };
 use core::mods::{
     check_viper_latest_tag, check_vise_catalog as core_check_vise, import_mod_file,
@@ -76,6 +77,8 @@ pub struct RuntimeReadiness {
     pub core_dlls_ready: bool,
     pub running_pid: Option<u32>,
     pub running_mode: Option<String>,
+    pub custom_build_active: bool,
+    pub custom_build_status: Option<CustomBuildStatus>,
 }
 
 fn portable_root() -> PathBuf {
@@ -105,11 +108,25 @@ fn get_runtime_readiness(proc_state: State<RunningProcessState>) -> RuntimeReadi
         && PathBuf::from(&cfg.game_dir)
             .join("game_scarlett_master.exe")
             .is_file();
-    let exe_opt = installed_game_exe(&root);
-    let installed_exe_name = exe_opt
-        .as_ref()
-        .and_then(|p| p.file_name().map(|s| s.to_string_lossy().to_string()))
-        .unwrap_or_default();
+    let (game_exe_installed, installed_exe_name, installed_tag, custom_build_active, custom_build_status) =
+        if cfg.custom_build_enabled {
+            let cb = resolve_custom_build(&root, true, &cfg.custom_build_dir);
+            let valid = cb.valid;
+            let ename = cb.exe_name.clone();
+            let tag = if valid {
+                cb.short_badge.clone()
+            } else {
+                String::new()
+            };
+            (valid, ename, tag, true, Some(cb))
+        } else {
+            let exe_opt = installed_game_exe(&root);
+            let ename = exe_opt
+                .as_ref()
+                .and_then(|p| p.file_name().map(|s| s.to_string_lossy().to_string()))
+                .unwrap_or_default();
+            (exe_opt.is_some(), ename, installed_build_tag(&root), false, None)
+        };
     let dlls = check_dll_packs(&root);
     let core_dlls_ready = dlls
         .iter()
@@ -118,12 +135,14 @@ fn get_runtime_readiness(proc_state: State<RunningProcessState>) -> RuntimeReadi
     RuntimeReadiness {
         portable_root: root.to_string_lossy().to_string(),
         game_dir_valid,
-        game_exe_installed: exe_opt.is_some(),
+        game_exe_installed,
         installed_exe_name,
-        installed_tag: installed_build_tag(&root),
+        installed_tag,
         core_dlls_ready,
         running_pid: *proc_state.pid.lock().unwrap(),
         running_mode: proc_state.mode.lock().unwrap().clone(),
+        custom_build_active,
+        custom_build_status,
     }
 }
 
@@ -275,6 +294,8 @@ fn create_profile(name: String) -> Result<LauncherNextConfig, String> {
         active_custom_preset_id: cfg.active_custom_preset_id.clone(),
         theme: cfg.theme.clone(),
         saves_dir: cfg.saves_dir.clone(),
+        custom_build_enabled: cfg.custom_build_enabled,
+        custom_build_dir: cfg.custom_build_dir.clone(),
     });
     cfg.active_profile_id = id;
     core_save_config(&root, &cfg)?;
@@ -293,6 +314,8 @@ fn switch_profile(profile_id: String) -> Result<LauncherNextConfig, String> {
     cfg.active_custom_preset_id = prof.active_custom_preset_id;
     cfg.theme = core::themes::resolve_theme_id(&prof.theme).to_string();
     cfg.saves_dir = prof.saves_dir;
+    cfg.custom_build_enabled = prof.custom_build_enabled;
+    cfg.custom_build_dir = prof.custom_build_dir;
     core_save_config(&root, &cfg)?;
     Ok(cfg)
 }
@@ -320,7 +343,29 @@ fn dismiss_folder_warning(folder_path: String) -> Result<LauncherNextConfig, Str
 
 #[tauri::command]
 fn check_shader_abi() -> ShaderAbiInfo {
-    dl_check_shader_abi(&portable_root())
+    let root = portable_root();
+    let cfg = core_load_config(&root);
+    let custom_exe = if cfg.custom_build_enabled {
+        let cb = resolve_custom_build(&root, true, &cfg.custom_build_dir);
+        if cb.valid {
+            Some(PathBuf::from(cb.exe_path))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    dl_check_shader_abi(&root, custom_exe.as_deref())
+}
+
+#[tauri::command]
+fn get_custom_build_status(enabled: bool, custom_dir: String) -> CustomBuildStatus {
+    resolve_custom_build(&portable_root(), enabled, &custom_dir)
+}
+
+#[tauri::command]
+fn sync_custom_build_agility(custom_dir: String) -> Result<String, String> {
+    sync_agility_sdk_to_custom_dir(&portable_root(), &custom_dir)
 }
 
 #[tauri::command]
@@ -654,6 +699,13 @@ fn submit_feedback(message: String) -> Result<FeedbackPackResult, String> {
     for c in &snap.pc_health_checks {
         lines.push(format!("- **{}:** [{}] {}", c.name, c.status.to_ascii_uppercase(), c.value));
     }
+    if cfg.custom_build_enabled {
+        let cb = resolve_custom_build(&root, true, &cfg.custom_build_dir);
+        lines.push(format!("- **Custom Local Build:** {} ({})", cb.short_badge, cb.message));
+        if !cb.agility_mismatch_note.is_empty() {
+            lines.push(format!("- **Custom Agility SDK Note:** {}", cb.agility_mismatch_note));
+        }
+    }
     let summary_md = lines.join("\n");
     pack_feedback_and_build_issue(&root, &message, &hw_json, &summary_md)
 }
@@ -818,6 +870,8 @@ pub fn run() {
             delete_profile,
             dismiss_folder_warning,
             check_shader_abi,
+            get_custom_build_status,
+            sync_custom_build_agility,
             check_launcher_update,
             install_viper_framework,
             apply_controls_preset,

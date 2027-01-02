@@ -88,6 +88,8 @@ export interface LauncherPrefsSummary {
   cacheDir: string;
   ignoredInstallFolderWarnPath: string;
   showPrereleases: boolean;
+  customBuildEnabled: boolean;
+  customBuildDir: string;
 }
 
 export interface PcHealthCheck {
@@ -164,6 +166,8 @@ export interface PlayerProfile {
   activeCustomPresetId: string;
   theme: string;
   savesDir: string;
+  customBuildEnabled?: boolean;
+  customBuildDir?: string;
 }
 
 export interface LauncherNextConfig {
@@ -198,6 +202,8 @@ export interface LauncherNextConfig {
   themePicked: boolean;
   savesPromptSeen: boolean;
   upscalerPromptSeen: boolean;
+  customBuildEnabled: boolean;
+  customBuildDir: string;
 }
 
 export function recommendedUpscalerId(
@@ -211,6 +217,26 @@ export function recommendedUpscalerId(
   return null;
 }
 
+export interface CustomBuildStatus {
+  enabled: boolean;
+  valid: boolean;
+  pointsToManagedBin: boolean;
+  dir: string;
+  exePath: string;
+  exeName: string;
+  version: string;
+  gitSha: string;
+  builtUtc: string;
+  builtLabel: string;
+  sizeMb: number;
+  status: "disabled" | "paused" | "missing" | "ready";
+  shortBadge: string;
+  message: string;
+  agilityMinor: number | null;
+  managedAgilityMinor: number | null;
+  agilityMismatchNote: string;
+}
+
 export interface RuntimeReadiness {
   portableRoot: string;
   gameDirValid: boolean;
@@ -220,6 +246,8 @@ export interface RuntimeReadiness {
   coreDllsReady: boolean;
   runningPid: number | null;
   runningMode: string | null;
+  customBuildActive: boolean;
+  customBuildStatus: CustomBuildStatus | null;
 }
 
 export interface PresetDefinition {
@@ -497,6 +525,8 @@ export const DEFAULT_CONFIG: LauncherNextConfig = {
   themePicked: false,
   savesPromptSeen: false,
   upscalerPromptSeen: false,
+  customBuildEnabled: false,
+  customBuildDir: "",
 };
 
 export const FALLBACK_PRESETS: PresetDefinition[] = [
@@ -515,7 +545,7 @@ export const FALLBACK_PRESETS: PresetDefinition[] = [
 ];
 
 export const FALLBACK_SNAPSHOT: SystemSnapshot = {
-  launcherVersion: "3.0.0-alpha.15",
+  launcherVersion: "3.0.0-alpha.16",
   osFamily: "web-preview",
   osLabel: "Browser Preview (non-Tauri)",
   osBuild: 0,
@@ -560,6 +590,8 @@ export const FALLBACK_SNAPSHOT: SystemSnapshot = {
     cacheDir: "",
     ignoredInstallFolderWarnPath: "",
     showPrereleases: false,
+    customBuildEnabled: false,
+    customBuildDir: "",
   },
   rebarEnabled: null,
   monitorWidth: 0,

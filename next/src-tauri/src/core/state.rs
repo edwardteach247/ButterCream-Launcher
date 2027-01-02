@@ -24,6 +24,10 @@ pub struct PlayerProfile {
     pub active_custom_preset_id: String,
     pub theme: String,
     pub saves_dir: String,
+    #[serde(default)]
+    pub custom_build_enabled: bool,
+    #[serde(default)]
+    pub custom_build_dir: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,6 +75,10 @@ pub struct LauncherNextConfig {
     pub saves_prompt_seen: bool,
     #[serde(default)]
     pub upscaler_prompt_seen: bool,
+    #[serde(default)]
+    pub custom_build_enabled: bool,
+    #[serde(default)]
+    pub custom_build_dir: String,
 }
 
 fn default_true() -> bool {
@@ -111,6 +119,8 @@ impl Default for LauncherNextConfig {
             theme_picked: false,
             saves_prompt_seen: false,
             upscaler_prompt_seen: false,
+            custom_build_enabled: false,
+            custom_build_dir: String::new(),
         }
     }
 }
@@ -188,6 +198,8 @@ pub fn load_config(root: &Path) -> LauncherNextConfig {
             c.cache_dir = legacy.cache_dir;
             c.ignored_folder_warn_path = legacy.ignored_install_folder_warn_path;
             c.show_prereleases = legacy.show_prereleases;
+            c.custom_build_enabled = legacy.custom_build_enabled;
+            c.custom_build_dir = legacy.custom_build_dir;
         }
         if !legacy.game_dir.is_empty() {
             c.game_dir = legacy.game_dir;
@@ -205,6 +217,7 @@ pub fn load_config(root: &Path) -> LauncherNextConfig {
     if !cfg.cache_dir.is_empty() {
         cfg.cache_dir = resolve_portable_path(&cfg.cache_dir, root);
     }
+    cfg.custom_build_dir = cfg.custom_build_dir.trim().trim_matches('"').to_string();
     cfg
 }
 
@@ -214,6 +227,7 @@ pub fn save_config(root: &Path, cfg: &LauncherNextConfig) -> Result<(), String> 
     to_store.game_dir = to_portable_path(&to_store.game_dir, root);
     to_store.saves_dir = to_portable_path(&to_store.saves_dir, root);
     to_store.cache_dir = to_portable_path(&to_store.cache_dir, root);
+    to_store.custom_build_dir = to_store.custom_build_dir.trim().trim_matches('"').to_string();
 
     let json = serde_json::to_string_pretty(&to_store)
         .map_err(|e| format!("Failed serializing config: {e}"))?;

@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
   Download,
   ExternalLink,
+  FolderCog,
   FolderOpen,
   Loader2,
   PackageCheck,
   RefreshCw,
   ShieldCheck,
+  Trash2,
   Upload,
 } from "lucide-react";
 import {
@@ -15,6 +18,7 @@ import {
   checkGameRelease,
   checkNextUpdate,
   checkShaderAbi,
+  fetchCustomBuildStatus,
   fetchDllPacks,
   importDlssNr,
   importSavesFolder,
@@ -29,8 +33,10 @@ import {
   pickFile,
   pickFolder,
   scanDlssNr,
+  syncCustomBuildAgility,
 } from "../bridge";
 import {
+  CustomBuildStatus,
   DlssNrStatus,
   DllPackStatus,
   DownloadProgressEvent,
@@ -83,6 +89,9 @@ export function SetupView({
   const [nextUpd, setNextUpd] = useState<NextReleaseCheck | null>(null);
   const [dlss5, setDlss5] = useState<DlssNrStatus | null>(null);
   const [importingSaves, setImportingSaves] = useState(false);
+  const [customStatus, setCustomStatus] = useState<CustomBuildStatus | null>(null);
+  const [customDirDraft, setCustomDirDraft] = useState(cfg.customBuildDir);
+  const [syncingAgility, setSyncingAgility] = useState(false);
   const manifestReqRef = useRef(0);
   const buildRef = useRef<HTMLElement>(null);
   const folderRef = useRef<HTMLElement>(null);
@@ -135,6 +144,52 @@ export function SetupView({
       fetchDllPacks().then(setDlls).catch(() => {});
       checkShaderAbi().then(setAbiInfo).catch(() => {});
       scanDlssNr().then(setDlss5).catch(() => {});
+    }
+  };
+
+  const refreshCustomBuild = (enabled = cfg.customBuildEnabled, dir = cfg.customBuildDir) => {
+    if (!isTauriRuntime()) return;
+    fetchCustomBuildStatus(enabled, dir).then(setCustomStatus).catch(() => {});
+  };
+
+  useEffect(() => {
+    setCustomDirDraft(cfg.customBuildDir);
+    refreshCustomBuild(cfg.customBuildEnabled, cfg.customBuildDir);
+  }, [cfg.customBuildEnabled, cfg.customBuildDir]);
+
+  const applyCustomBuildPatch = async (enabled: boolean, dir: string, toastMsg: string) => {
+    const cleanDir = dir.trim().replace(/^"|"$/g, "");
+    const optimistic = { ...cfg, customBuildEnabled: enabled, customBuildDir: cleanDir };
+    onConfigChange(optimistic);
+    setCustomDirDraft(cleanDir);
+    if (isTauriRuntime()) {
+      try {
+        const saved = await persistConfig(optimistic);
+        onConfigChange(saved);
+        const st = await fetchCustomBuildStatus(saved.customBuildEnabled, saved.customBuildDir);
+        setCustomStatus(st);
+        checkShaderAbi().then(setAbiInfo).catch(() => {});
+        onRefreshReadiness();
+      } catch (e) {
+        onToast(`Failed saving custom build setting: ${String(e)}`);
+        return;
+      }
+    }
+    onToast(toastMsg);
+  };
+
+  const handleSyncCustomAgility = async () => {
+    if (!isTauriRuntime()) return;
+    setSyncingAgility(true);
+    try {
+      const msg = await syncCustomBuildAgility(cfg.customBuildDir);
+      onToast(msg);
+      refreshCustomBuild(cfg.customBuildEnabled, cfg.customBuildDir);
+      onRefreshReadiness();
+    } catch (e) {
+      onToast(`Agility SDK sync failed: ${String(e)}`);
+    } finally {
+      setSyncingAgility(false);
     }
   };
 
@@ -191,6 +246,7 @@ export function SetupView({
       if (ev.stage === "done" || ev.stage === "error") {
         setBusyId(null);
         loadDlls();
+        refreshCustomBuild();
         onRefreshReadiness();
       }
     }).then((fn) => {
@@ -394,6 +450,54 @@ export function SetupView({
         </div>
       )}
 
+      {/* Compact Custom Build Active Banner when Advanced view is OFF */}
+      {readiness.customBuildActive && !advancedMode && (
+        <div
+          className={`bc-glass rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2.5 border ${
+            readiness.gameExeInstalled
+              ? "border-[var(--warn)]/50 bg-[var(--warn)]/10"
+              : "border-[var(--danger)]/70 bg-[var(--danger)]/12"
+          }`}
+        >
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex items-center gap-2 text-xs font-extrabold">
+              <FolderCog className="w-4 h-4 text-[var(--accent)] shrink-0" />
+              <span>Custom Local Build Override Active</span>
+              <span
+                className={`font-mono text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full ${
+                  readiness.gameExeInstalled
+                    ? "bg-[var(--ok)]/18 text-[var(--ok)] border border-[var(--ok)]/40"
+                    : "bg-[var(--danger)] text-[#1a110c]"
+                }`}
+              >
+                {readiness.customBuildStatus?.shortBadge || "CUSTOM"}
+              </span>
+            </div>
+            <div className="text-[11px] text-[var(--fg-muted)] truncate">
+              {readiness.customBuildStatus?.message || "Launching from your custom local folder instead of managed bin\\."}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={() => void applyCustomBuildPatch(false, cfg.customBuildDir, "Disabled custom build override — back to managed bin\\.")}
+              className="h-7 px-2.5 rounded-lg bc-btn-soft text-[10.5px] font-semibold cursor-pointer"
+            >
+              Disable Override
+            </button>
+            <button
+              onClick={() => {
+                const next = { ...cfg, advancedMode: true };
+                onConfigChange(next);
+                if (isTauriRuntime()) void persistConfig(next).then(onConfigChange).catch(() => {});
+              }}
+              className="h-7 px-2.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[10.5px] font-extrabold cursor-pointer"
+            >
+              Open Advanced
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Game Release & Paths */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <section
@@ -484,13 +588,22 @@ export function SetupView({
           </div>
 
           <div className="rounded-xl p-3 bg-[var(--surface)]/70 border border-[var(--glass-edge)] flex items-center justify-between text-xs">
-            <span className="text-[var(--fg-muted)]">Installed</span>
+            <span className="text-[var(--fg-muted)]">
+              {readiness.customBuildActive ? "Active Build (Custom)" : "Installed"}
+            </span>
             <span className="font-mono font-bold text-[var(--fg)]">
               {readiness.gameExeInstalled
                 ? `${readiness.installedTag || "installed"} (${readiness.installedExeName})`
+                : readiness.customBuildActive
+                ? "Custom build missing/invalid"
                 : "Not installed yet"}
             </span>
           </div>
+          {readiness.customBuildActive && (
+            <div className="text-[10.5px] font-mono text-[var(--warn)]">
+              Custom build override active — installing releases writes to managed <span className="underline">bin\</span> only (custom folder untouched).
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
             {advancedMode ? (
@@ -866,6 +979,167 @@ export function SetupView({
           </p>
         )}
       </section>
+
+      {/* Custom Local Build Folder Override (Advanced) */}
+      {advancedMode && (
+      <section
+        className={`bc-glass rounded-2xl p-5 space-y-3.5 transition ${
+          cfg.customBuildEnabled && customStatus && !customStatus.valid
+            ? "border-[var(--danger)]/75 bg-[var(--danger)]/8"
+            : cfg.customBuildEnabled && customStatus?.agilityMismatchNote
+            ? "border-[var(--warn)]/60 bg-[var(--warn)]/6"
+            : ""
+        }`}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-extrabold flex items-center gap-2">
+              <FolderCog className="w-4 h-4 text-[var(--accent)]" />
+              Custom Local Build Folder (Advanced Override)
+            </h2>
+            <p className="text-[11px] text-[var(--fg-muted)]">
+              Run your own compiled <span className="font-mono">ButterCream.exe</span> / <span className="font-mono">larp.exe</span> for Launch, Precompile &amp; Diagnostics Lite. Managed <span className="font-mono">bin\</span> downloads never overwrite it.
+            </p>
+          </div>
+          <span
+            className={`font-mono text-[9.5px] font-extrabold px-2 py-0.5 rounded-full shrink-0 border ${
+              customStatus?.status === "ready"
+                ? "bg-[var(--ok)]/16 text-[var(--ok)] border-[var(--ok)]/40"
+                : customStatus?.status === "missing"
+                ? "bg-[var(--danger)] text-[#1a110c] border-transparent"
+                : customStatus?.status === "paused"
+                ? "bg-[var(--warn)]/16 text-[var(--warn)] border-[var(--warn)]/40"
+                : "bg-[var(--surface)] text-[var(--fg-subtle)] border-[var(--border)]"
+            }`}
+          >
+            {customStatus?.status ? customStatus.status.toUpperCase() : cfg.customBuildEnabled ? "CHECKING" : "DISABLED"}
+          </span>
+        </div>
+
+        <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={cfg.customBuildEnabled}
+            onChange={(e) =>
+              void applyCustomBuildPatch(
+                e.target.checked,
+                customDirDraft,
+                e.target.checked
+                  ? "Custom local build override enabled."
+                  : "Custom local build override disabled — using managed bin\\."
+              )
+            }
+            className="accent-[var(--accent)] w-4 h-4 cursor-pointer"
+          />
+          Use custom local build folder instead of managed <span className="font-mono font-semibold text-[var(--accent)]">bin\</span>
+        </label>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={customDirDraft}
+            onChange={(e) => setCustomDirDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                void applyCustomBuildPatch(cfg.customBuildEnabled, customDirDraft, "Saved custom build folder.");
+              }
+            }}
+            onBlur={() => {
+              if (customDirDraft.trim() !== cfg.customBuildDir.trim()) {
+                void applyCustomBuildPatch(cfg.customBuildEnabled, customDirDraft, "Saved custom build folder.");
+              }
+            }}
+            placeholder="Absolute path, e.g. D:\builds\buttercream-dev"
+            className="flex-1 min-w-[260px] h-9 px-3 rounded-xl bg-[var(--surface)]/85 border border-[var(--glass-edge)] text-xs font-mono text-[var(--fg)] focus:outline-none focus:border-[var(--accent)]"
+          />
+          {customDirDraft.trim() !== cfg.customBuildDir.trim() && (
+            <button
+              onClick={() => void applyCustomBuildPatch(cfg.customBuildEnabled, customDirDraft, "Saved custom build folder.")}
+              className="h-9 px-3 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-extrabold cursor-pointer"
+            >
+              Apply
+            </button>
+          )}
+          <button
+            disabled={!isTauriRuntime()}
+            onClick={async () => {
+              const picked = await pickFolder("Select Custom Local Build Folder (ButterCream.exe / larp.exe)");
+              if (!picked) return;
+              await applyCustomBuildPatch(true, picked, "Selected & enabled custom local build folder.");
+            }}
+            className="h-9 px-3 rounded-xl bc-btn-soft text-xs font-semibold cursor-pointer disabled:opacity-50"
+          >
+            Browse...
+          </button>
+          {cfg.customBuildDir && (
+            <button
+              onClick={() => void openFolderNative(cfg.customBuildDir).catch((e) => onToast(String(e)))}
+              className="h-9 px-3 rounded-xl bc-btn-soft text-xs font-semibold flex items-center gap-1 cursor-pointer"
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              Open
+            </button>
+          )}
+          {(cfg.customBuildDir || cfg.customBuildEnabled) && (
+            <button
+              onClick={() => void applyCustomBuildPatch(false, "", "Cleared custom local build folder.")}
+              className="h-9 px-3 rounded-xl bc-btn-soft text-xs font-semibold flex items-center gap-1 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Clear
+            </button>
+          )}
+        </div>
+
+        <div className="rounded-xl p-3 bg-[var(--surface)]/70 border border-[var(--glass-edge)] space-y-1.5 text-xs">
+          <div
+            className={`font-mono text-[11px] font-bold ${
+              customStatus?.status === "ready"
+                ? "text-[var(--ok)]"
+                : customStatus?.status === "missing"
+                ? "text-[var(--danger)]"
+                : customStatus?.status === "paused"
+                ? "text-[var(--warn)]"
+                : "text-[var(--fg-muted)]"
+            }`}
+          >
+            {customStatus?.message || (cfg.customBuildEnabled ? "Validating custom build folder..." : "Disabled (using managed bin\\ build).")}
+          </div>
+          {customStatus?.exeName && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10.5px] text-[var(--fg-subtle)]">
+              <span>Exe: <strong className="text-[var(--fg)]">{customStatus.exeName}</strong></span>
+              {customStatus.version && <span>Ver: <strong className="text-[var(--fg)]">{customStatus.version}</strong></span>}
+              {customStatus.gitSha && <span>SHA: <strong className="text-[var(--accent)]">{customStatus.gitSha}</strong></span>}
+              {customStatus.builtUtc && <span>Built: <strong className="text-[var(--fg)]">{customStatus.builtUtc}</strong></span>}
+              {customStatus.sizeMb > 0 && <span>Size: <strong className="text-[var(--fg)]">{customStatus.sizeMb.toFixed(1)} MB</strong></span>}
+              <span>
+                Agility SDK:{" "}
+                <strong className={customStatus.agilityMismatchNote ? "text-[var(--warn)]" : "text-[var(--ok)]"}>
+                  {customStatus.agilityMinor !== null ? `1.${customStatus.agilityMinor}` : "missing"}
+                </strong>
+                {customStatus.managedAgilityMinor !== null ? ` (bin\\: 1.${customStatus.managedAgilityMinor})` : ""}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {customStatus?.agilityMismatchNote && (
+          <div className="rounded-xl p-3 bg-[var(--warn)]/12 border border-[var(--warn)]/45 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-2 text-[11px] text-[var(--fg)] min-w-0 flex-1">
+              <AlertTriangle className="w-4 h-4 text-[var(--warn)] shrink-0 mt-0.5" />
+              <span>{customStatus.agilityMismatchNote}</span>
+            </div>
+            <button
+              disabled={syncingAgility || !isTauriRuntime()}
+              onClick={() => void handleSyncCustomAgility()}
+              className="h-8 px-3 shrink-0 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-extrabold cursor-pointer disabled:opacity-50"
+            >
+              {syncingAgility ? "Syncing..." : "Sync Agility SDK"}
+            </button>
+          </div>
+        )}
+      </section>
+      )}
 
       {/* DLSS 5 Neural Rendering Scanner & Importer (Advanced) */}
       {advancedMode && (

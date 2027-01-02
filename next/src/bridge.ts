@@ -3,6 +3,7 @@ import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import {
   BackdropMode,
   BenchRunSummary,
+  CustomBuildStatus,
   DEFAULT_CONFIG,
   DlssNrStatus,
   DllPackStatus,
@@ -57,6 +58,8 @@ export async function fetchReadiness(): Promise<RuntimeReadiness> {
       coreDllsReady: false,
       runningPid: null,
       runningMode: null,
+      customBuildActive: false,
+      customBuildStatus: null,
     };
   }
   return invoke<RuntimeReadiness>("get_runtime_readiness");
@@ -131,6 +134,17 @@ export async function dismissFolderWarning(folderPath: string): Promise<Launcher
 
 export async function checkShaderAbi(): Promise<ShaderAbiInfo> {
   return invoke<ShaderAbiInfo>("check_shader_abi");
+}
+
+export async function fetchCustomBuildStatus(
+  enabled: boolean,
+  customDir: string
+): Promise<CustomBuildStatus> {
+  return invoke<CustomBuildStatus>("get_custom_build_status", { enabled, customDir });
+}
+
+export async function syncCustomBuildAgility(customDir: string): Promise<string> {
+  return invoke<string>("sync_custom_build_agility", { customDir });
 }
 
 export async function checkLauncherUpdate(): Promise<LauncherUpdateInfo> {

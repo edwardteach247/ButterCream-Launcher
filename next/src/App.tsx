@@ -96,6 +96,8 @@ export function App() {
     coreDllsReady: false,
     runningPid: null,
     runningMode: null,
+    customBuildActive: false,
+    customBuildStatus: null,
   });
   const [activeTab, setActiveTab] = useState<NavTabId>("play");
   const [effectiveSurface, setEffectiveSurface] = useState<BackdropMode>("frosted");
@@ -1152,11 +1154,25 @@ export function App() {
             }`}
           />
           <div className="min-w-0">
-            <div className="text-xs font-bold truncate">
-              {activeCustom ? activeCustom.name : activePresetObj.name}{" "}
-              <span className="font-mono text-[10px] font-normal text-[var(--fg-muted)]">
-                · {activePresetObj.target}{activeOvCount > 0 ? ` · +${activeOvCount} edits` : ""}
+            <div className="text-xs font-bold truncate flex items-center gap-1.5">
+              <span className="truncate">
+                {activeCustom ? activeCustom.name : activePresetObj.name}{" "}
+                <span className="font-mono text-[10px] font-normal text-[var(--fg-muted)]">
+                  · {activePresetObj.target}{activeOvCount > 0 ? ` · +${activeOvCount} edits` : ""}
+                </span>
               </span>
+              {readiness.customBuildActive && (
+                <span
+                  title={readiness.customBuildStatus?.message || "Custom local build override active"}
+                  className={`font-mono text-[9px] font-extrabold px-1.5 py-0.5 rounded-full shrink-0 ${
+                    readiness.gameExeInstalled
+                      ? "bg-[var(--ok)]/18 text-[var(--ok)] border border-[var(--ok)]/40"
+                      : "bg-[var(--danger)] text-[#1a110c]"
+                  }`}
+                >
+                  {readiness.customBuildStatus?.shortBadge || "CUSTOM"}
+                </span>
+              )}
             </div>
             <div className="text-[11px] text-[var(--fg-subtle)] truncate">
               {statusToast ??

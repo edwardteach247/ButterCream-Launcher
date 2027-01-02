@@ -47,8 +47,12 @@ pub struct LauncherUpdateInfo {
 }
 
 /// Calls `larp.exe shader-abi --json` cleanly without console window.
-pub fn check_shader_abi(root: &Path) -> ShaderAbiInfo {
-    let Some(exe) = installed_game_exe(root) else {
+pub fn check_shader_abi(root: &Path, custom_exe: Option<&Path>) -> ShaderAbiInfo {
+    let exe_opt = custom_exe
+        .filter(|p| p.is_file())
+        .map(|p| p.to_path_buf())
+        .or_else(|| installed_game_exe(root));
+    let Some(exe) = exe_opt else {
         return ShaderAbiInfo {
             ok: false,
             fingerprint: String::new(),
@@ -457,7 +461,15 @@ pub async fn install_dll_pack(app: AppHandle, root: PathBuf, pack_id: String) ->
             if n == 0 || !has_pe_magic(&core_dst) {
                 return Err("D3D12Core.dll failed PE verification after extract.".to_string());
             }
-            Ok("Installed D3D12 Agility SDK 1.621.0.".to_string())
+            let cfg = crate::core::state::load_config(&root);
+            let mut msg = "Installed D3D12 Agility SDK 1.621.0.".to_string();
+            if cfg.custom_build_enabled && !cfg.custom_build_dir.trim().is_empty() {
+                match crate::core::launcher::sync_agility_sdk_to_custom_dir(&root, &cfg.custom_build_dir) {
+                    Ok(sync_msg) => msg.push_str(&format!(" {sync_msg}")),
+                    Err(e) => msg.push_str(&format!(" (Custom folder sync skipped: {e})")),
+                }
+            }
+            Ok(msg)
         }
         "dxc" => {
             let url = latest_github_asset(
@@ -1240,6 +1252,15 @@ pub async fn install_game_release(app: AppHandle, root: PathBuf, info: GameRelea
     if !is_safe_leaf_name(&info.asset_file) {
         return Err(format!("Refusing unsafe release asset name: {}", info.asset_file));
     }
+    let cfg = crate::core::state::load_config(&root);
+    let mut custom_note = String::new();
+    if cfg.custom_build_enabled && !cfg.custom_build_dir.trim().is_empty() {
+        let cb_dir = PathBuf::from(cfg.custom_build_dir.trim().trim_matches('"'));
+        if crate::core::launcher::paths_equal(&cb_dir, &root.join("bin")) {
+            return Err("Custom local build folder points to managed bin\\. Disable custom build override before installing.".to_string());
+        }
+        custom_note = " (Installed into managed bin\\ only — custom local build folder was untouched.)".to_string();
+    }
     let tmp = root.join("tmp").join("build-dl");
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let zip_path = tmp.join(&info.asset_file);
@@ -1292,7 +1313,7 @@ pub async fn install_game_release(app: AppHandle, root: PathBuf, info: GameRelea
     )
     .map_err(|e| e.to_string())?;
 
-    let msg = format!("Installed ButterCream {} cleanly.", info.tag);
+    let msg = format!("Installed ButterCream {} cleanly.{custom_note}", info.tag);
     emit_progress(&app, "game-build", &info.tag, 1, Some(1), "done", &msg);
     Ok(msg)
 }
